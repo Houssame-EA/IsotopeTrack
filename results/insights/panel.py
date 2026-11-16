@@ -908,6 +908,26 @@ def _save_filter(node_type: str | None) -> None:
         _itk_log.debug("[Insights] could not save the plot type filter")
 
 
+def _exclusive_group(menu):
+    """The exclusive action group of *menu*, made once and reused on every refill.
+
+    Clearing a menu deletes its actions but not a group that belongs to it,
+    so a new group on each refill would leave the old ones behind.
+
+    Args:
+        menu: The menu whose checkable actions exclude each other.
+
+    Returns:
+        The menu's action group.
+    """
+    from PySide6.QtGui import QActionGroup
+    group = menu.findChild(QActionGroup)
+    if group is None:
+        group = QActionGroup(menu)
+        group.setExclusive(True)
+    return group
+
+
 def _discard(widget: QWidget):
     """Take a widget off the screen now and delete it once Qt is idle.
 
@@ -1261,9 +1281,7 @@ class SmartInsightsPanel(QWidget):
         """List the elements that can be searched around, and mark the current one."""
         self._focus_symbols = list(symbols)
         self._focus_menu.clear()
-        from PySide6.QtGui import QActionGroup
-        group = QActionGroup(self._focus_menu)
-        group.setExclusive(True)
+        group = _exclusive_group(self._focus_menu)
         every = self._focus_menu.addAction("All elements")
         every.setCheckable(True)
         every.setChecked(not self._focus)
@@ -1444,9 +1462,7 @@ class SmartInsightsPanel(QWidget):
             return
         self._node_menu_stale = False
         self._node_menu.clear()
-        from PySide6.QtGui import QActionGroup
-        group = QActionGroup(self._node_menu)
-        group.setExclusive(True)
+        group = _exclusive_group(self._node_menu)
         every = self._node_menu.addAction("All")
         every.setCheckable(True)
         every.setChecked(not self._node_number)

@@ -1923,9 +1923,8 @@ class IsotopicRatioDisplayDialog(QDialog):
             if not e1 or not e2:
                 return
 
-            from results.results_periodic import CompactPeriodicTableWidget
-            pt = CompactPeriodicTableWidget()
-            elements = pt.get_elements()
+            from widget.periodic_table_widget import PeriodicTableWidget
+            elements = PeriodicTableWidget.create_elements_data()
 
             a1 = a2 = None
             for elem in elements:
