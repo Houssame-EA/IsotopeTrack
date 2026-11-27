@@ -251,8 +251,7 @@ EXPLANATIONS: dict[str, Explanation] = {
             "Two ratios in one sample, sorted by a third element, point to two phases sharing "
             "the two elements, such as talc and an Al-bearing clay that both carry Si and Mg. "
             "A single mean over all particles then describes neither. In the plot, each "
-            "population has its own counting-statistics envelope; particles outside both are "
-            "worth a look."
+            "population is drawn in its own colour with a line at its median ratio."
         ),
         check=(
             "The ratio is in counts, so compare it with a formula only after calibrating both "

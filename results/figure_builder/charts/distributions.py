@@ -56,7 +56,7 @@ def draw_histogram(fig, ax, panel, table, report, style):
     cumulative = bool(panel.get('cumulative'))
     handles(report, panel)['hist'] = [(g.label, edges, np.histogram(v, bins=edges, weights=w)[0])
                                       for (g, v), w in zip(groups, weights)]
-    for (g, v), w in zip(groups, weights):
+    for gi, ((g, v), w) in enumerate(zip(groups, weights)):
         scale_n = float(np.sum(w)) if w is not None else float(v.size)
         if cumulative:
             order = np.argsort(v)
@@ -94,7 +94,9 @@ def draw_histogram(fig, ax, panel, table, report, style):
                         lw=float(panel.get('line_width') or 1.6), ls=panel.get('line_style') or '-')
         if not cumulative:
             _fit_curve(ax, g, v, edges, log_x, density, panel, report, scale_n)
-        _stat_lines(ax, g, v, panel, edges, len(groups) == 1)
+        labelled = len(groups) == 1 or (bool(panel.get('mark_labels'))
+                                         and len(groups) <= LABELLED_GROUPS)
+        _stat_lines(ax, g, v, panel, edges, labelled, gi)
     report.counts[panel['id']] = int(allv.size)
     draw_marks(ax, panel, [v for _g, v in groups], vertical=True)
     _, lines = run_tests([(g.label, v) for g, v in groups], panel)
@@ -138,8 +140,16 @@ def _mode_of(v, edges):
     return float(np.sqrt(lo * hi)) if lo > 0 and hi / lo > 1.5 else float((lo + hi) / 2)
 
 
-def _stat_lines(ax, g, v, panel, edges=None, label=False):
-    """Lines at a group's median, mean and/or mode, each with its value written on top."""
+LABELLED_GROUPS = 3
+"""Most groups whose statistic lines get their value written with ``mark_labels``."""
+
+
+def _stat_lines(ax, g, v, panel, edges=None, label=False, index=0):
+    """Lines at a group's median, mean and/or mode, each with its value written on top.
+
+    With several groups, each group's labels sit one step below the
+    previous group's, in the group's colour, so they do not overlap.
+    """
     mode = panel.get('mark_stats', 'none')
     if mode == 'none' or v.size == 0:
         return
@@ -161,8 +171,9 @@ def _stat_lines(ax, g, v, panel, edges=None, label=False):
     for k, (name, value, ls) in enumerate(wanted):
         ax.axvline(value, color=color, lw=1.4, ls=ls, zorder=5)
         if label:
-            t = ax.text(value, top - 0.09 * k, f' {name}: {value:.3g}', transform=trans, ha='left',
-                        va='top', fontsize='x-small', color=color, zorder=8,
+            step = k + index * len(wanted)
+            t = ax.text(value, top - 0.09 * step, f' {name}: {value:.3g}', transform=trans,
+                        ha='left', va='top', fontsize='x-small', color=color, zorder=8,
                         bbox={'boxstyle': 'round,pad=0.15', 'fc': 'white', 'ec': 'none', 'alpha': 0.75})
             t._fb_cell = True
 
@@ -355,6 +366,7 @@ def draw_distribution(fig, ax, panel, table, report, style):
     dl = float_or_none(panel.get('dl_value'))
     if in_log10 and dl is not None:
         marks['dl_value'] = np.log10(dl) if dl > 0 else None
+        marks['dl_shown'] = dl
     draw_marks(ax, marks, [np.log10(v) if in_log10 else v for v in data], vertical=False)
     draw_brackets(ax, pairs, positions, panel)
     draw_summary_box(ax, panel, [(g.label, v) for g, v in groups])

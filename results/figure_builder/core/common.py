@@ -737,11 +737,13 @@ def draw_marks(ax, panel, values, vertical: bool):
             ax.axhspan(lo, hi, color=color, alpha=0.22, lw=0, zorder=0.5, label=label)
     dl = float_or_none(panel.get('dl_value'))
     if dl is not None:
-        text = (panel.get('dl_label') or '').strip() or f'DL: {dl:g}'
+        shown = float_or_none(panel.get('dl_shown'))
+        shown = dl if shown is None else shown
+        text = (panel.get('dl_label') or '').strip() or f'DL: {shown:g}'
         dcol = panel.get('dl_color') or '#dc2626'
         if panel.get('marks_in_legend'):
             line = (ax.axvline if vertical else ax.axhline)(dl, color=dcol, lw=1.4, ls='--', zorder=7,
-                                                           label=f'{text} ({dl:.3g})')
+                                                           label=f'{text} ({shown:.3g})')
             merge_legend(ax, panel, [line])
             return
         if vertical:

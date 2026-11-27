@@ -111,7 +111,7 @@ def draw_scatter(fig, ax, panel, table, report, style):
         if trends is not None:
             fx = np.log10(x[m]) if log_x else x[m]
             draw_lines(ax, trends, fx, g, panel, report, log_x, log_y, len(groups))
-        elif panel.get('show_fit') or panel.get('show_r'):
+        elif panel.get('show_fit') or panel.get('show_r') or panel.get('show_rho'):
             draw_fit(ax, x[m], y[m], g, panel, report, log_x, log_y)
         if panel.get('fit_range'):
             draw_slope_range(ax, x[m], y[m], g, panel, report, log_x, log_y)
@@ -120,6 +120,7 @@ def draw_scatter(fig, ax, panel, table, report, style):
     draw_group_shapes(ax, panel, drawn, log_x, log_y, table,
                       handles(report, panel).get('band_index'), report)
     draw_trends(ax, panel, drawn, log_x, log_y)
+    draw_median_lines(ax, panel, drawn, report)
     poisson_band(ax, panel, drawn, report, table)
     natural_line(ax, panel, table, report)
     isotope_references(ax, panel, table, report)
@@ -164,6 +165,33 @@ def draw_scatter(fig, ax, panel, table, report, style):
     add_legend(ax, panel, [extra] if extra is not None else None)
     add_marginals(fig, ax, panel, drawn, log_x, log_y, report, table, style)
     add_zoom_inset(ax, panel, report)
+
+
+def draw_median_lines(ax, panel, data, report):
+    """A horizontal line at each group's median Y, with the value written at its right end.
+
+    Two populations that sit at different heights, such as a ratio with and
+    without a third element, read at a glance from their medians; a single
+    mean over all particles would sit between them and describe neither.
+    """
+    if not panel.get('median_lines'):
+        return
+    from matplotlib import transforms
+    trans = transforms.blended_transform_factory(ax.transAxes, ax.transData)
+    for g, _x, y in data:
+        v = y[np.isfinite(y)]
+        if ax.get_yscale() == 'log':
+            v = v[v > 0]
+        if v.size < 3:
+            continue
+        med = float(np.median(v))
+        dark = _darker(g.color)
+        ax.axhline(med, color=dark, lw=1.8, zorder=5.5)
+        t = ax.text(0.99, med, f'median {med:.3g}', transform=trans, ha='right', va='bottom',
+                    color=dark, fontsize='small', fontweight='bold', zorder=8,
+                    bbox={'boxstyle': 'round,pad=0.15', 'fc': 'white', 'ec': 'none', 'alpha': 0.75})
+        t._fb_cell = True
+        report.stats.append(f'{g.label}: median Y = {med:.4g} (n = {v.size})')
 
 
 def draw_series(ax, panel, table, style, log_x, log_y):
@@ -437,6 +465,15 @@ def draw_fit(ax, x, y, g, panel, report, log_x, log_y):
                     transform=ax.transAxes, ha='left', va='top', color=g.color,
                     fontsize='small')
         t._fb_r = True
+    if panel.get('show_rho'):
+        existing = sum(1 for t in ax.texts if getattr(t, '_fb_r', False))
+        t = ax.text(0.03, 0.97 - existing * 0.07,
+                    f'slope {res.slope:.2f}, ρ = {rho:+.2f}, n = {x.size:,}',
+                    transform=ax.transAxes, ha='left', va='top', color=_darker(g.color),
+                    fontsize='small', zorder=8,
+                    bbox={'boxstyle': 'round,pad=0.2', 'fc': 'white', 'ec': 'none', 'alpha': 0.8})
+        t._fb_r = True
+        t._fb_cell = True
 
 
 def draw_line(fig, ax, panel, table, report, style):

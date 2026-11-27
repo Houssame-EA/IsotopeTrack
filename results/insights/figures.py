@@ -1159,14 +1159,9 @@ def _ratio_split(s, ctx):
             fold = max(mw, mwo) / max(min(mw, mwo), 1e-12)
             pooled = float(np.mean(np.concatenate([rw, rwo])))
             nb_w, nb_wo = ev.values(ctx.table, b, with_c), ev.values(ctx.table, b, without_c)
-            inside = []
-            for r, nb, centre in ((rwo, nb_wo, mwo), (rw, nb_w, mw)):
-                n = min(r.size, nb.size)
-                sigma = np.sqrt(centre * (1 + centre) / np.maximum(nb[:n], 1.0))
-                inside.append(float(np.mean(np.abs(r[:n] - centre) <= 2 * sigma)))
-            first = (f" Measured: {ev.pct(inside[0])} of particles without {c} and "
-                     f"{ev.pct(inside[1])} of those with it fall inside their own envelope; a "
-                     f"single mean over all particles ({pooled:.3g}) sits between the two.")
+            first = (f" Measured: median {a}/{b} {mwo:.3g} without {c} and {mw:.3g} with it; a "
+                     f"single mean over all particles ({pooled:.3g}) sits between the two and "
+                     "describes neither.")
             try:
                 from scipy import stats as _st
                 p = float(_st.mannwhitneyu(rw, rwo).pvalue)
@@ -1214,24 +1209,25 @@ def _ratio_split(s, ctx):
         if rows:
             shares = (" Measured: " + "; ".join(f"{n} {ev.pct(v)}" for n, v, _k in rows) + ".")
     return [
-        (_panel(**{**ratio_split_panel(a, b, c), "title": f"{a}/{b} against {b}, coloured by {c}"}),
-         f"Each particle's {a}/{b} against its {b} signal. Grey particles carry no {c}; the "
-         f"others are coloured by their {c} signal. Dashed lines are each population's ±2σ "
-         f"counting-statistics envelope, σ = √(R(1 + R)/N), the spread counting alone gives "
-         f"around its ratio; two populations in separate envelopes are not counting noise."
-         + first),
+        (_panel(**ratio_split_panel(a, b, c)),
+         f"Each particle's {a}/{b} against its {b} signal, in grey without {c} and in colour "
+         f"with it. The solid line across each population is its median ratio, with its value "
+         f"written at the right; two populations at different heights are two phases, not "
+         f"counting noise." + first),
         (_panel("histogram", f"{a}/{b} with and without {c}", value=ratio, log_x=True, bins=50,
-                filter=both, x_label=f"{a}/{b} (counts)", hist_percent=True, **split),
+                filter=both, x_label=f"{a}/{b} (counts)", hist_percent=True, mark_stats="median",
+                mark_labels=True, **split),
          f"The ratio of the particles with and without {c}, each as a share of its own "
-         "population so the smaller one stays visible. Two separate peaks point to two "
-         "phases; one broad peak shifting with the third element would point to one phase of "
-         "variable composition." + shape),
+         "population so the smaller one stays visible, with each population's median marked. "
+         "Two separate peaks point to two phases; one broad peak shifting with the third "
+         "element would point to one phase of variable composition." + shape),
         (_panel("scatter", f"{a}/{b} against {c}", x=c, y=ratio, log_x=True, log_y=True,
-                filter=with_c, show_fit=True, x_label=f"{c} (counts)", y_label=f"{a}/{b}",
-                color=split["rules"][0]["color"], marker_size=12),
-         f"Within the particles carrying {c}, {a}/{b} against the {c} signal. A ratio that "
-         f"moves with {c} points to {c} substituting in one structure; a flat ratio points to "
-         f"a separate {c}-bearing phase." + meaning),
+                filter=with_c, show_fit=True, show_rho=True, x_label=f"{c} (counts)",
+                y_label=f"{a}/{b}", color=split["rules"][1]["color"], marker_size=12),
+         f"Within the particles carrying {c}, {a}/{b} against the {c} signal, with the fitted "
+         f"slope and ρ written on the panel. A ratio that moves with {c} points to {c} "
+         f"substituting in one structure; a flat ratio points to a separate {c}-bearing phase."
+         + meaning),
         (_panel("bar", f"Particles carrying {c}, by size", value=c, agg="detect_pct",
                 group_by="size", filter=both, y_label=f"With {c} (%)", error="ci95", bar_values=True,
                 xtick_rotation=15),
@@ -1301,6 +1297,47 @@ def _size_is_circular(ctx: FigureContext, xa: str, xb: str, rule: str) -> float 
     return share if share >= CIRCULAR_SHARE else None
 
 
+POPULATION_COLORS = ("#2563eb", "#7c3aed")
+"""Colours of the low- and high-ratio populations when a ratio falls into two."""
+
+
+def _populations(ratio: str, both: str, a: str, b: str, peaks: dict) -> dict:
+    """Grouping rules splitting particles at the valley between two ratio peaks.
+
+    Each rule is named after its population's centre, so the legend reads
+    as the two kinds of particle rather than as a threshold.
+    """
+    cut = f"{peaks['split']:.6g}"
+    r1, r2 = peaks["centres"]
+    return {"group_by": "rules", "show_other": False, "rules": [
+        {"name": f"{a}/{b} near {r1:.3g}", "when": f"{both} and {ratio} < {cut}",
+         "color": POPULATION_COLORS[0]},
+        {"name": f"{a}/{b} near {r2:.3g}", "when": f"{both} and {ratio} >= {cut}",
+         "color": POPULATION_COLORS[1]},
+    ]}
+
+
+def _population_fits(ctx: FigureContext, xa: str, xb: str, ratio: str, both: str,
+                     peaks: dict, a: str, b: str) -> str:
+    """Measured sentence giving each population's own slope and rank correlation."""
+    cut = peaks["split"]
+    parts = []
+    for name, rule in ((f"near {peaks['centres'][0]:.3g}", f"{both} and {ratio} < {cut:.6g}"),
+                       (f"near {peaks['centres'][1]:.3g}", f"{both} and {ratio} >= {cut:.6g}")):
+        x, y = ev.values(ctx.table, xb, rule), ev.values(ctx.table, xa, rule)
+        n = min(x.size, y.size)
+        if n < 10:
+            continue
+        x, y = x[:n], y[:n]
+        ok = (x > 0) & (y > 0)
+        if int(ok.sum()) < 10:
+            continue
+        slope = float(np.polyfit(np.log10(x[ok]), np.log10(y[ok]), 1)[0])
+        rho, _p, k = ev.spearman(x[ok], y[ok])
+        parts.append(f"{a}/{b} {name}: slope {slope:.2f}, ρ = {rho:+.2f} ({k:,} particles)")
+    return (" Measured within each population: " + "; ".join(parts) + ".") if parts else ""
+
+
 def _correlation(s, ctx):
     a, b = s.elements[0], s.elements[1]
     rho = _detail(s, "Rank correlation (ρ)")
@@ -1324,11 +1361,10 @@ def _correlation(s, ctx):
         if peaks is not None:
             r1, r2 = peaks["centres"]
             if peaks["two"]:
-                lines = f"{r1:.4g}, {r2:.4g}"
-                marks = {"vlines": lines}
                 peaks_text = (f" Measured: two populations, near {a}/{b} = {r1:.3g} "
                               f"({ev.pct(peaks['shares'][0])} of the particles) and {r2:.3g} "
-                              f"({ev.pct(peaks['shares'][1])}), marked by the dashed lines.")
+                              f"({ev.pct(peaks['shares'][1])}), split at "
+                              f"{peaks['split']:.3g} where the two peaks meet.")
                 ctx.checks.add(False, f"the {a}/{b} ratio falls into two populations, near "
                                       f"{r1:.3g} and {r2:.3g}, so one line and one ρ over all "
                                       "particles describe neither")
@@ -1336,10 +1372,8 @@ def _correlation(s, ctx):
                 med = float(np.median(ev.values(ctx.table, ratio, both)))
                 peaks_text = f" Measured: one population, median {a}/{b} = {med:.3g}."
                 ctx.checks.add(True, f"the {a}/{b} ratio forms one population (median {med:.3g})")
-        if bounds is not None and peaks is not None and peaks["two"]:
-            slope = (f" Measured over all particles: the slope lies between {bounds[0]:.2f} and "
-                     f"{bounds[1]:.2f}, but with two populations in the cloud that range "
-                     "describes neither; each population follows its own dashed line.")
+        if peaks is not None and peaks["two"]:
+            slope = _population_fits(ctx, xa, xb, ratio, both, peaks, a, b)
         circular = _size_is_circular(ctx, xa, xb, both)
         rows = [r for r in ev.size_holds(ctx.table, xb, xa, both) if r[2] >= 10]
         if rows:
@@ -1365,6 +1399,9 @@ def _correlation(s, ctx):
                              "more than counting alone gives, so the composition itself "
                              "varies from particle to particle."))
     two = bool(peaks and peaks["two"])
+    if two:
+        return _two_populations(ctx, a, b, xa, xb, name, both, ratio, peaks, rho_p,
+                                slope + _coincidence_sentence(ctx, a, b), peaks_text, holds)
     story = [
         (_panel("scatter", f"{a} against {b}", x=xb, y=xa, log_x=True, log_y=True,
                 fit_range=True, ratio_lines=lines, ratio_lines_label=f"{a}/{b}",
@@ -1405,9 +1442,63 @@ def _correlation(s, ctx):
          "two only grow together"
          + (f" (proportionality ρp = {rho_p})" if rho_p and rho_p != "n/a" else "") + "."),
     ]
-    if two:
-        story.insert(2, story.pop(-1))
     return story
+
+
+def _two_populations(ctx, a, b, xa, xb, name, both, ratio, peaks, rho_p, fits, peaks_text,
+                     holds):
+    """The correlation story when the ratio falls into two populations.
+
+    The particles are split at the valley between the two ratio peaks and
+    each population keeps one colour through the figure: in the ratio
+    histogram, in the cloud with its own fit line, slope and ρ, and in the
+    ratio against particle size with its own running median. A single fit,
+    its slope wedge and fixed-ratio lines would run between the two and
+    describe neither, so they are left out. With several samples the
+    histogram overlays the samples instead and marks the split.
+    """
+    pops = _populations(ratio, both, a, b, peaks)
+    cut = f"{peaks['split']:.6g}"
+    if ctx.multi_sample:
+        hist = _panel("histogram", f"{a}/{b} in each particle", value=ratio, log_x=True,
+                      bins=60, filter=both, x_label=f"{a}/{b} ({name})", vlines=cut)
+        hist_caption = ("The ratio of each particle. One peak means one kind of particle; two "
+                        "peaks mean two kinds, each with its own ratio. The dashed line marks "
+                        "where the two populations are split for the other panels.")
+    else:
+        hist = _panel("histogram", f"{a}/{b} in each particle", value=ratio, log_x=True,
+                      bins=60, x_label=f"{a}/{b} ({name})", mark_stats="median",
+                      mark_labels=True, **pops)
+        hist_caption = ("The ratio of each particle, each population in its own colour with its "
+                        "median marked. One peak means one kind of particle; two peaks mean two "
+                        "kinds, each with its own ratio, which a single fit line would run "
+                        "between.")
+    return [
+        (hist, hist_caption + peaks_text),
+        (_panel("scatter", f"{a} against {b}, by population", x=xb, y=xa, log_x=True,
+                log_y=True, show_fit=True, fit_band=False, show_rho=True,
+                x_label=_amount_name(ctx, b), y_label=_amount_name(ctx, a), marker_size=10,
+                alpha=0.5, **pops),
+         f"In particles carrying both, {a} against {b}, each population in its own colour "
+         "with its own fit line; its slope, ρ and number of particles are written on the "
+         "panel. A slope of 1 on these axes is a fixed ratio." + fits),
+        (_panel("scatter", "Ratio against particle size, by population", x=f"{xa} + {xb}",
+                y=ratio, log_x=True, log_y=True, trend="median", x_label=f"{a} + {b} {name}",
+                y_label=f"{a}/{b}", marker_size=10, alpha=0.4, **pops),
+         "Each population's ratio against particle size, with its running median. A flat line "
+         "means that population has a fixed composition; a line that changes with size means "
+         "its two elements only grow together"
+         + (f" (proportionality over all particles ρp = {rho_p})"
+            if rho_p and rho_p != "n/a" else "") + "."),
+        _where_most(ctx, xb, xa, both, _amount_name(ctx, b), _amount_name(ctx, a)),
+        (_panel("scatter", f"{a} against {b} by particle size", x=xb, y=xa, log_x=True,
+                log_y=True, group_by="size", show_other=False, show_fit=True, fit_band=False,
+                filter=both, x_label=_amount_name(ctx, b), y_label=_amount_name(ctx, a),
+                marker_size=10),
+         "The same particles split into small, medium and large thirds by total mass, each "
+         "with its own fit; elements that only grow together with particle size correlate "
+         "overall but not within a size class." + holds),
+    ]
 
 
 MATRIX_ELEMENTS = 8
@@ -1565,9 +1656,23 @@ def _distribution(s, ctx):
                   "detection limit; a curve that starts steeply at the threshold means "
                   "the population continues below it."))
     if ctx.multi_sample:
-        story.append((_histogram(ctx, unit, el, f"{el} {_qname(unit)} by sample",
-                                 group_by="sample"),
-                      "Each sample on its own, to see whether they share the same shape."))
+        story.append((_panel("violin", f"{el} {_qname(unit)} in each group",
+                             value=_amount(ctx, el), group_by="sample", log_y=True,
+                             y_label=_amount_name(ctx, el), filter=f"{el} > 0",
+                             **_limit(ctx, unit, el), **_test(len(group_names(ctx)))),
+                      "Each group's spread side by side: the white dot is the median and the "
+                      "dark bar the interquartile range, so a shift between groups reads "
+                      "directly." + _test_sentence(len(group_names(ctx)), f"the {el} amounts")))
+        if limit is not None and ctx.limits.get((unit, el)):
+            near = f"{_amount(ctx, el)} < {2 * limit:.6g}"
+            story.append((_panel("bar", f"{el} particles near the detection limit",
+                                 value=near, agg="detect_pct", group_by="sample",
+                                 filter=f"{el} > 0", y_label="Within 2× the limit (%)",
+                                 error="ci95", bar_values=True),
+                          f"The share of each group's {el} particles that sit within twice the "
+                          "detection limit. A large share means part of that group's population "
+                          "is likely cut off below the limit, so its median is biased upward "
+                          "and a difference between groups may partly come from detection."))
     return story
 
 
