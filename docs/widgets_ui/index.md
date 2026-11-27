@@ -89,11 +89,6 @@ Drop-in replacement for the QTableWidget used as the parameters table in
 
 **6** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **63** methods
 
-### [`Info_table.py`](info-table.md)
-
-
-**1** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **9** methods
-
 ### [`info_file.py`](info-file.md)
 File information display dialogs and menus for viewing method and run information.
 

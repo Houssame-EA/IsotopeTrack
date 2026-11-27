@@ -42,7 +42,6 @@ from widget.results_table_view import ResultsTableView
 from widget.calibration_info import CalibrationInfoDialog
 from loading.data_thread import DataProcessThread
 from loading import nu_blanking
-from tools.Info_table import InfoTooltip
 from processing.peak_detection import PeakDetection
 from tools.info_file import FileInfoMenu
 from widget.batch_parameters import BatchElementParametersDialog
@@ -68,7 +67,6 @@ from tools.theme import (
     calibration_panel_qss,
     sample_table_qss,
     parameters_table_qss,
-    info_button_qss,
     theme_toggle_button_qss,
     sidebar_toggle_button_qss,
     primary_button_qss,
@@ -1386,10 +1384,6 @@ class MainWindow(QMainWindow):
                 "Switch to Light Mode" if theme.is_dark else "Switch to Dark Mode"
             )
 
-        if hasattr(self, 'info_button'):
-            self.info_button.setIcon(qta.icon('fa6s.circle-info', color=p.accent))
-            self.info_button.setStyleSheet(info_button_qss(p))
-
         if hasattr(self, '_view_btn_time') and hasattr(self, '_view_btn_mz'):
             if hasattr(self, '_view_switch'):
                 self._view_switch.setStyleSheet(view_switch_qss(p))
@@ -1532,14 +1526,6 @@ class MainWindow(QMainWindow):
         self._view_btn_mz.clicked.connect(lambda: self.switch_plot_view('mz'))
         self._view_btn_spectrum.clicked.connect(lambda: self.switch_plot_view('spectrum'))
         header.addWidget(self._view_switch, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        self.info_button = QPushButton()
-        self.info_button.setIcon(qta.icon('fa6s.circle-info', color=theme.palette.accent))
-        self.info_button.setFixedSize(28, 28)
-        self.info_button.setToolTip("Sample information")
-        self.info_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.info_button.clicked.connect(self.toggle_info)
-        header.addWidget(self.info_button)
 
         self.theme_toggle_button = ThemeSwitch()
         self.theme_toggle_button.set_palette(theme.palette)
@@ -2077,49 +2063,6 @@ class MainWindow(QMainWindow):
             except (RuntimeError, TypeError):
                 _itk_log.exception("Handled exception in on_animation_finished")
             self.animation_group = None
-
-    def toggle_info(self):
-        """Toggle visibility of sample information tooltip."""
-        if not hasattr(self, 'info_tooltip'):
-            self.info_tooltip = InfoTooltip(self)
-            self.info_tooltip.set_trigger_widget(self.info_button)
-
-        if self.info_tooltip.isVisible():
-            self.info_tooltip.hide()
-        else:
-            active_samples = len(self.data_by_sample) if hasattr(self, 'data_by_sample') else 0
-            total_elements = sum(
-                len(isotopes) for isotopes in self.selected_isotopes.values()) if self.selected_isotopes else 0
-            accuracy = self.calculate_accuracy()
-
-            analysis_date_info = None
-            if self.current_sample and self.current_sample in self.sample_analysis_dates:
-                analysis_date_info = self.sample_analysis_dates[self.current_sample]
-
-            self.info_tooltip.update_stats(
-                active_samples,
-                total_elements,
-                accuracy,
-                analysis_date_info
-            )
-
-            self.info_tooltip.update_sample_content(
-                self.current_sample,
-                self.selected_isotopes,
-                getattr(self, 'detected_peaks', {}),
-                getattr(self, 'multi_element_particles', []),
-                periodic_table_info=self.periodic_table_info
-            )
-
-            button_pos = self.info_button.mapToGlobal(self.info_button.rect().topLeft())
-            tooltip_pos = QPoint(button_pos.x() - self.info_tooltip.width() - 10, button_pos.y())
-            self.info_tooltip.move(tooltip_pos)
-            self.info_tooltip.show()
-
-    def hide_info_tooltip(self, event):
-        """Hide the information tooltip."""
-        if hasattr(self, 'info_tooltip'):
-            self.info_tooltip.hide()
 
     def toggle_fullscreen(self):
         """Toggle fullscreen mode."""
@@ -3465,32 +3408,6 @@ class MainWindow(QMainWindow):
                         self.parameters_table.selectRow(0)
                         self.parameters_table_clicked(0, 0)
 
-            if hasattr(self, 'info_tooltip') and self.info_tooltip.isVisible():
-                active_samples = len(self.data_by_sample)
-                total_elements = (sum(len(isotopes)
-                                      for isotopes in self.selected_isotopes.values())
-                                  if self.selected_isotopes else 0)
-                accuracy = self.calculate_accuracy()
-
-                analysis_date_info = None
-                if sample_name in self.sample_analysis_dates:
-                    analysis_date_info = self.sample_analysis_dates[sample_name]
-
-                self.info_tooltip.update_stats(
-                    active_samples,
-                    total_elements,
-                    accuracy,
-                    analysis_date_info
-                )
-
-                self.info_tooltip.update_sample_content(
-                    sample_name,
-                    self.selected_isotopes,
-                    self.detected_peaks,
-                    getattr(self, 'multi_element_particles', []),
-                    periodic_table_info=self.periodic_table_info
-                )
-
         self._refresh_spectrum_view()
 
     def update_sample_table(self):
@@ -3534,6 +3451,7 @@ class MainWindow(QMainWindow):
                 self,
                 self._tuning_for(sample_name),
                 self._sample_blanking_for(sample_name),
+                self.sample_analysis_dates.get(sample_name),
             ))
 
             menu.addSeparator()
@@ -8974,32 +8892,6 @@ class MainWindow(QMainWindow):
     def get_snr_color(self, snr):
         """Get color code based on signal-to-noise ratio."""
         return self.peak_detector.get_snr_color(snr)
-
-    def calculate_accuracy(self):
-        """Calculate suspected percentage using SNR criteria.
-
-        Returns:
-            float: Suspected percentage (0-100)
-        """
-        if not hasattr(self, 'detected_peaks') or not self.detected_peaks:
-            return 0
-
-        total_peaks = 0
-        strong_peaks = 0
-
-        for (element, isotope), peaks in self.detected_peaks.items():
-            peak_count = len(peaks)
-            total_peaks += peak_count
-
-            strong_peaks += sum(1 for p in peaks if p.get('SNR', 0) >= 2.5)
-
-        if total_peaks == 0:
-            return 0
-
-        strong_percentage = (strong_peaks / total_peaks * 100)
-        Suspected_percentage = 100 - strong_percentage
-
-        return round(Suspected_percentage, 1)
 
     def clear_all_displays(self):
         """Clear all display elements when no samples available."""

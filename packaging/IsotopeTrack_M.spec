@@ -391,7 +391,6 @@ a = Analysis(
         'tools.element_picker',
         'tools.update_checker',
         'tools.help_dialogs',
-        'tools.Info_table',
         'tools.info_file',
         'tools.logging_utils',
         'tools.mass_fraction_calculator',
