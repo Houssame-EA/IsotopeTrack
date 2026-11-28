@@ -397,9 +397,16 @@ class FileInfoDialog(QDialog):
         self.resize(820, 720)
         self.setup_ui()
         theme.themeChanged.connect(self._rebuild)
-        self.destroyed.connect(
-            lambda *_: theme.themeChanged.disconnect(self._rebuild)
-        )
+        self.finished.connect(self._disconnect_theme)
+
+    def _disconnect_theme(self, *_):
+        """Stop following theme changes once the dialog is closed, while the
+        dialog still exists, so the theme never calls into a deleted window.
+        """
+        try:
+            theme.themeChanged.disconnect(self._rebuild)
+        except (RuntimeError, TypeError):
+            pass
 
     def _rebuild(self, *_):
         """Re-create the entire UI so every sub-widget picks up the new
