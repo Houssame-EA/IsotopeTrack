@@ -6303,6 +6303,11 @@ class CanvasResultsDialog(QDialog):
         _app_theme.themeChanged.connect(self._apply_chrome_theme)
         self._build()
         self._apply_chrome_theme()
+        try:
+            from tools.memory_probe import watch_canvas
+            watch_canvas(self)
+        except Exception:
+            _itk_log.exception("Could not start the canvas memory readings")
         ual = _ual()
         if ual:
             ual.log_action('NEW_WINDOW', 'Opened Workflow Builder canvas',

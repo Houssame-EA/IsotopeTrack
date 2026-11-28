@@ -400,6 +400,7 @@ a = Analysis(
         'tools.help_dialogs',
         'tools.info_file',
         'tools.logging_utils',
+        'tools.memory_probe',
         'tools.mass_fraction_calculator',
         'tools.mass_fraction_calculator_widgets',
         'tools.mass_fraction_table_model',

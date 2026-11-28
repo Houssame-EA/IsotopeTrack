@@ -1281,6 +1281,19 @@ class UserActionLogger:
         self._logger        = logger
         self._session_start = datetime.now()
         self._action_count  = 0
+        self._listeners     = []
+
+    def add_listener(self, listener) -> None:
+        """Call *listener(action_type, description)* after every logged action.
+
+        Adding the same listener again has no effect. A listener that raises
+        is logged and does not stop the others.
+
+        Args:
+            listener (callable): Function taking the action type and description.
+        """
+        if listener not in self._listeners:
+            self._listeners.append(listener)
 
     # -- generic -----------------------------------------------------------
 
@@ -1305,6 +1318,11 @@ class UserActionLogger:
         )
         record.context = ctx
         self._logger.handle(record)
+        for listener in list(self._listeners):
+            try:
+                listener(action_type, description)
+            except Exception:
+                _itk_log.exception("User action listener failed")
 
     # -- convenience wrappers ──────────────────────────────────────────
 
