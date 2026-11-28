@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the classifier -> viz "one size fits most" foundation:
 
 - ``results/classifier_view.py`` — the shared reader API every viz node

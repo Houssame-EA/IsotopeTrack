@@ -357,8 +357,7 @@ def reduction_kwargs(dim_reduction, params, n_samples, n_features,
               'spread': float(params.get('spread', 1.0) or 1.0),
               'metric': params.get('metric', 'euclidean'),
               'random_state': seed}
-        if kw['min_dist'] > kw['spread']:
-            kw['min_dist'] = kw['spread']
+        kw['min_dist'] = min(kw['min_dist'], kw['spread'])
         return kw
 
     return {}

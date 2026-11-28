@@ -175,7 +175,7 @@ class _StructureDelegate(QStyledItemDelegate):
     def editorEvent(self, event, model, option, index):
         if (event.type() == event.Type.MouseButtonRelease and isinstance(option.rect, QRect)
                 and option.rect.contains(event.position().toPoint())):
-            compound: Optional[Compound] = index.data(Qt.ItemDataRole.UserRole)
+            compound: Compound | None = index.data(Qt.ItemDataRole.UserRole)
             if compound and compound.mp_url:
                 QDesktopServices.openUrl(compound.mp_url)
                 return True

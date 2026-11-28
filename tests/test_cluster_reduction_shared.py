@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests that every clustering entry point reduces the same way.
 
 The sweep tool, the ② Cluster matrix and the live panel's projection each used

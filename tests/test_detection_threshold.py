@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the detection-threshold machinery in processing/peak_detection.py.
 
 `get_threshold` turns a background level into the count above which a signal is

@@ -397,7 +397,7 @@ class MplPieCanvas(QWidget):
                 path, dpi=dpi, bbox_inches='tight',
                 facecolor=self.figure.get_facecolor())
 
-    def subplot_at(self, canvas_pos) -> 'dict | None':
+    def subplot_at(self, canvas_pos) -> dict | None:
         """Return the subplot dict for the axes under canvas_pos, or None."""
         w = self.canvas.width()
         h = self.canvas.height()

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the chemical-formula helpers in tools/mass_fraction_calculator.py.
 
 These parse user-typed formulas (including parenthesised/nested groups) into

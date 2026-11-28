@@ -2304,7 +2304,6 @@ class CorrelationGraphicsLayoutWidget(EnhancedGraphicsLayoutWidget):
     legend and background use the shared editors. The scatter series are tagged
     with their colour identity in ``_plot_scatter`` so no override is needed.
     """
-    pass
 
 
 class CorrelationPlotNode(QObject):

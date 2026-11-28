@@ -250,7 +250,7 @@ def main():
     # ── rewrite nav: block in mkdocs.yml ─────────────────────────────────────
     cfg = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
     new_nav = "\n".join(nav_lines) + "\n"
-    m = re.search(r"^nav:\n(?:[-\s].*\n?)*", cfg, re.M)
+    m = re.search(r"^nav:\n(?:[-\s].*\n?)*", cfg, re.MULTILINE)
     if m:
         cfg = cfg[:m.start()] + new_nav + cfg[m.end():]
     else:

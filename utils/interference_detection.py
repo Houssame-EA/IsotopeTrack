@@ -56,7 +56,7 @@ MIN_ELEMENT_IONS = 20.0
 MIN_IONS = 50
 TIE_DA = 0.005
 SUPERSCRIPT = str.maketrans("0123456789+", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺")
-_ELEMENTS: Optional[List[dict]] = None
+_ELEMENTS: list[dict] | None = None
 
 
 def sup(number) -> str:
@@ -64,7 +64,7 @@ def sup(number) -> str:
     return str(number).translate(SUPERSCRIPT)
 
 
-def load_reference(path: Optional[str] = None) -> dict:
+def load_reference(path: str | None = None) -> dict:
     """Read the measured MO+, MOH+, M2+ and MH+ rates.
 
     Args:
@@ -84,7 +84,7 @@ def load_reference(path: Optional[str] = None) -> dict:
         return {"default": {"MO": 0.02, "M2+": 0.0}, "elements": {}}
 
 
-def isotope_table(elements: Sequence[dict]) -> Dict[str, List[Tuple[int, float, float]]]:
+def isotope_table(elements: Sequence[dict]) -> dict[str, list[tuple[int, float, float]]]:
     """Return ``{symbol: [(nominal, exact mass, fraction), ...]}`` for natural isotopes."""
     table = {}
     for el in elements or []:
@@ -95,7 +95,7 @@ def isotope_table(elements: Sequence[dict]) -> Dict[str, List[Tuple[int, float, 
     return table
 
 
-def nominal_spectrum(masses, values) -> Dict[int, float]:
+def nominal_spectrum(masses, values) -> dict[int, float]:
     """Sum signals by nominal mass.
 
     Args:
@@ -105,14 +105,14 @@ def nominal_spectrum(masses, values) -> Dict[int, float]:
     Returns:
         dict: ``{nominal mass: signal}``.
     """
-    out: Dict[int, float] = {}
+    out: dict[int, float] = {}
     for m, v in zip(np.asarray(masses, dtype=float), np.asarray(values, dtype=float)):
         if np.isfinite(v):
             out[int(round(m))] = out.get(int(round(m)), 0.0) + float(v)
     return out
 
 
-def nominal_spectrum_from_raw(masses, spectrum, windows, single_ion_area=None) -> Dict[int, float]:
+def nominal_spectrum_from_raw(masses, spectrum, windows, single_ion_area=None) -> dict[int, float]:
     """Sum a resolved spectrum inside each integration window.
 
     Args:
@@ -127,7 +127,7 @@ def nominal_spectrum_from_raw(masses, spectrum, windows, single_ion_area=None) -
     masses = np.asarray(masses, dtype=float)
     spectrum = np.clip(np.asarray(spectrum, dtype=float), 0, None)
     scale = float(single_ion_area) if single_ion_area and single_ion_area > 0 else 1.0
-    out: Dict[int, float] = {}
+    out: dict[int, float] = {}
     for lo, hi in windows or []:
         sel = (masses >= lo) & (masses <= hi)
         if sel.any():
@@ -177,15 +177,15 @@ class Identification:
     its Poisson uncertainty.
     """
 
-    amounts: Dict[str, float]
+    amounts: dict[str, float]
     oxide_scale: float
-    measured: Dict[int, float]
-    predicted: Dict[int, float]
-    species: Dict[int, List[Tuple[str, str, str, float]]] = field(default_factory=dict)
-    significance: Dict[str, float] = field(default_factory=dict)
-    background: List[str] = field(default_factory=list)
+    measured: dict[int, float]
+    predicted: dict[int, float]
+    species: dict[int, list[tuple[str, str, str, float]]] = field(default_factory=dict)
+    significance: dict[str, float] = field(default_factory=dict)
+    background: list[str] = field(default_factory=list)
     blank_used: bool = False
-    oxide_scales: Dict[str, float] = field(default_factory=dict)
+    oxide_scales: dict[str, float] = field(default_factory=dict)
 
     def residual(self, nominal: int) -> float:
         """Signal at a nominal mass that no identified species explains."""
@@ -298,13 +298,13 @@ def _doubly_charged(usable, table, symbols, reference):
     return out
 
 
-def identify_elements(measured: Dict[int, float], elements: Sequence[dict],
-                      reference: Optional[dict] = None,
-                      blank: Optional[Dict[int, float]] = None,
+def identify_elements(measured: dict[int, float], elements: Sequence[dict],
+                      reference: dict | None = None,
+                      blank: dict[int, float] | None = None,
                       blank_scale: float = 1.0,
                       z_min: float = Z_MIN,
                       min_ions: float = MIN_ELEMENT_IONS,
-                      model_error: float = MODEL_ERROR) -> Optional[Identification]:
+                      model_error: float = MODEL_ERROR) -> Identification | None:
     """Find which elements explain a nominal-mass spectrum, without prior knowledge.
 
     An element is accepted when its fitted amount is at least ``z_min`` times
@@ -351,7 +351,7 @@ def identify_elements(measured: Dict[int, float], elements: Sequence[dict],
                        reference, MOLECULAR_ERROR, scale_variance=gross + 1.0,
                        refine=not blank)
     present = accepted(x, z)
-    background: List[str] = []
+    background: list[str] = []
     used = dict(measured)
     if blank:
         bl = np.array([max(blank.get(m, 0.0), 0.0) * blank_scale for m in usable])
@@ -368,8 +368,8 @@ def identify_elements(measured: Dict[int, float], elements: Sequence[dict],
     amounts = {s: float(x[symbols.index(s)]) for s in present}
     significance = {s: float(z[symbols.index(s)]) for s in present}
     oxide_scales = {s: float(scale[symbols.index(s)]) for s in present}
-    predicted: Dict[int, float] = {}
-    species: Dict[int, List[Tuple[str, str, str, float]]] = {}
+    predicted: dict[int, float] = {}
+    species: dict[int, list[tuple[str, str, str, float]]] = {}
     for s, amount in amounts.items():
         for nominal, label, kind, value in _species_signals(s, amount, table[s], reference,
                                                             oxide_scales[s], row):
@@ -384,7 +384,7 @@ def identify_elements(measured: Dict[int, float], elements: Sequence[dict],
                           oxide_scales=oxide_scales)
 
 
-def contributions(ident: Identification, nominal: int) -> List[Tuple[str, str, str, float]]:
+def contributions(ident: Identification, nominal: int) -> list[tuple[str, str, str, float]]:
     """Return ``(element, label, kind, share)`` of every species at a nominal mass.
 
     Shares are fractions of the measured signal; the part no species explains
@@ -399,8 +399,8 @@ def contributions(ident: Identification, nominal: int) -> List[Tuple[str, str, s
     return out
 
 
-def database_species(nominal: int, present: Optional[Sequence[str]] = None
-                     ) -> List[Tuple[str, float, str, str]]:
+def database_species(nominal: int, present: Sequence[str] | None = None
+                     ) -> list[tuple[str, float, str, str]]:
     """Polyatomic ions of the interference database at a nominal mass.
 
     Plasma-based ions (ArO+, ArN+, N2+...) are always listed. Ions built from
@@ -428,9 +428,9 @@ def database_species(nominal: int, present: Optional[Sequence[str]] = None
     return out
 
 
-def candidate_species(nominal: int, table: Dict[str, List[Tuple[int, float, float]]],
-                      present: Optional[Sequence[str]],
-                      include_database: bool = True) -> List[Tuple[str, float, str, str]]:
+def candidate_species(nominal: int, table: dict[str, list[tuple[int, float, float]]],
+                      present: Sequence[str] | None,
+                      include_database: bool = True) -> list[tuple[str, float, str, str]]:
     """List every ion that can sit at a nominal mass, with its exact m/z.
 
     Atomic ions are listed for every element. Oxides and doubly charged ions
@@ -474,7 +474,7 @@ def is_blank_name(name: str) -> bool:
     return bool(BLANK_NAME.search(str(name or "")))
 
 
-def analysis_time(run_info: Optional[dict]) -> Optional[float]:
+def analysis_time(run_info: dict | None) -> float | None:
     """Return the run's analysis time from ``run.info`` as a timestamp, or None."""
     text = str((run_info or {}).get("AnalysisDateTime") or "")
     text = re.sub(r"(\.\d{6})\d+", r"\1", text).replace("Z", "+00:00")
@@ -484,7 +484,7 @@ def analysis_time(run_info: Optional[dict]) -> Optional[float]:
         return None
 
 
-def pick_blank(sample: str, run_infos: Dict[str, dict]) -> Optional[str]:
+def pick_blank(sample: str, run_infos: dict[str, dict]) -> str | None:
     """Choose the blank to compare a sample with: the blank run closest in time.
 
     Args:
@@ -506,7 +506,7 @@ def pick_blank(sample: str, run_infos: Dict[str, dict]) -> Optional[str]:
     return min(names, key=lambda n: abs((analysis_time(run_infos[n]) or 0.0) - t0))
 
 
-def default_elements() -> List[dict]:
+def default_elements() -> list[dict]:
     """Element data of the app's periodic table, read once."""
     global _ELEMENTS
     if _ELEMENTS is None:
@@ -515,9 +515,9 @@ def default_elements() -> List[dict]:
     return _ELEMENTS
 
 
-def identify_run(entry: Optional[dict], run_info: dict, elements: Optional[Sequence[dict]] = None,
-                 reference: Optional[dict] = None, blank_entry: Optional[dict] = None,
-                 blank_run_info: Optional[dict] = None) -> Optional[Identification]:
+def identify_run(entry: dict | None, run_info: dict, elements: Sequence[dict] | None = None,
+                 reference: dict | None = None, blank_entry: dict | None = None,
+                 blank_run_info: dict | None = None) -> Identification | None:
     """Identify the elements of one Nu run from its summed raw snapshots.
 
     Used by the Spectrum view.
@@ -569,7 +569,7 @@ def peak_centre(masses, spectrum, target, half_width=0.4, single_ion_area=None):
 
 
 def mass_offset(masses, spectrum, ident: Identification, table, single_ion_area=None,
-                min_ions: float = MIN_IONS) -> Optional[float]:
+                min_ions: float = MIN_IONS) -> float | None:
     """Measure the calibration offset of the resolved spectrum on clean peaks.
 
     A clean peak is an atomic isotope of an identified element that makes at
@@ -592,7 +592,7 @@ def mass_offset(masses, spectrum, ident: Identification, table, single_ion_area=
     return float(np.median(shifts))
 
 
-def position_match(centre: float, offset: float, candidates) -> List[Tuple[str, float, str, str]]:
+def position_match(centre: float, offset: float, candidates) -> list[tuple[str, float, str, str]]:
     """Rank candidate ions by distance between their m/z and the corrected centre.
 
     Returns:
@@ -603,7 +603,7 @@ def position_match(centre: float, offset: float, candidates) -> List[Tuple[str, 
                   key=lambda t: abs(t[1]))
 
 
-def check_isotope(symbol: str, isotope_mass: float, ident: Optional[Identification],
+def check_isotope(symbol: str, isotope_mass: float, ident: Identification | None,
                   elements: Sequence[dict], raw=None) -> dict:
     """Build the interference check of one isotope.
 
@@ -622,8 +622,8 @@ def check_isotope(symbol: str, isotope_mass: float, ident: Optional[Identificati
     """
     nominal = int(round(isotope_mass))
     label = f"{sup(nominal)}{symbol}"
-    rows: List[Tuple[str, str, object]] = []
-    markers: List[Tuple[float, str, str]] = []
+    rows: list[tuple[str, str, object]] = []
+    markers: list[tuple[float, str, str]] = []
     if ident is None:
         return {"rows": [("Interference check", "no spectrum to analyse", True)],
                 "verdict": "", "severity": "unknown", "markers": []}

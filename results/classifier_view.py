@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Shared reader API for rendering Particle Classifier output in viz nodes.
 
 Pure Python, **no Qt** -- importable and unit-testable headless from

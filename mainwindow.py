@@ -34,7 +34,7 @@ from loading.nu_tuning import read_nu_tuning
 from loading.nu_raw_spectrum import (
     read_nu_raw_spectrum, spectrum_masses, integration_window, integration_windows, peak_check,
 )
-import utils.interference_detection as interference_detection
+from utils import interference_detection
 from processing import detection_registry
 from calibration_methods import calibration_registry
 from widget.numeric_table import NumericTableWidgetItem
@@ -2578,7 +2578,7 @@ class MainWindow(QMainWindow):
                 self.process_folders(selected_paths)
 
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting folders: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting folders: {e!s}")
 
     def check_data_source_accessible(self, path):
         """Check if a data source path is still accessible.
@@ -2605,14 +2605,14 @@ class MainWindow(QMainWindow):
                     with open(path_obj, 'rb') as f:
                         f.read(1)
                     return True
-                except (PermissionError, OSError, IOError):
+                except (PermissionError, OSError):
                     _itk_log.exception("Handled exception in check_data_source_accessible")
                     return False
 
             return False
 
         except Exception as e:
-            self.logger.error(f"Error checking accessibility of {path}: {str(e)}")
+            self.logger.error(f"Error checking accessibility of {path}: {e!s}")
             return False
 
     def verify_all_data_sources(self, samples=None):
@@ -2730,8 +2730,8 @@ class MainWindow(QMainWindow):
                 self.handle_csv_import(file_paths)
 
         except Exception as e:
-            self.logger.error(f"Error selecting files: {str(e)}")
-            QMessageBox.critical(self, "Error", f"Error selecting files: {str(e)}")
+            self.logger.error(f"Error selecting files: {e!s}")
+            QMessageBox.critical(self, "Error", f"Error selecting files: {e!s}")
 
     def select_tofwerk_files(self):
         """Select TOFWERK .h5 files for processing."""
@@ -2751,7 +2751,7 @@ class MainWindow(QMainWindow):
                 self.process_tofwerk_files(h5_files)
 
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
 
     def process_folders(self, folder_paths):
         """Process selected NU folders."""
@@ -2818,8 +2818,8 @@ class MainWindow(QMainWindow):
 
                 except Exception as e:
                     QMessageBox.warning(self, "Warning",
-                                        f"Error loading folder: {Path(path).name}\n{str(e)}")
-                    self.logger.error(f"Error loading folder {Path(path).name}: {str(e)}")
+                                        f"Error loading folder: {Path(path).name}\n{e!s}")
+                    self.logger.error(f"Error loading folder {Path(path).name}: {e!s}")
                     continue
             if all_masses_from_folders:
                 unique_masses = sorted(list(set(all_masses_from_folders)))
@@ -2856,8 +2856,8 @@ class MainWindow(QMainWindow):
                 overlay.hide()
                 overlay.deleteLater()
             self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Error processing folders: {str(e)}")
-            self.logger.error(f"Error processing folders: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error processing folders: {e!s}")
+            self.logger.error(f"Error processing folders: {e!s}")
 
     def process_csv_files_with_isotopes(self, selected_isotopes):
         """Process CSV files with selected isotopes."""
@@ -2921,8 +2921,8 @@ class MainWindow(QMainWindow):
 
         except Exception as e:
             self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Error processing CSV files: {str(e)}")
-            self.logger.error(f"Error processing CSV files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error processing CSV files: {e!s}")
+            self.logger.error(f"Error processing CSV files: {e!s}")
 
     def process_tofwerk_files(self, h5_file_paths):
         """Process selected TOFWERK .h5 files."""
@@ -2984,8 +2984,8 @@ class MainWindow(QMainWindow):
 
                     except Exception as e:
                         QMessageBox.warning(self, "Warning",
-                                            f"Error loading TOFWERK file: {h5_file.name}\n{str(e)}")
-                        self.logger.error(f"Error loading TOFWERK file {h5_file.name}: {str(e)}")
+                                            f"Error loading TOFWERK file: {h5_file.name}\n{e!s}")
+                        self.logger.error(f"Error loading TOFWERK file {h5_file.name}: {e!s}")
                         continue
 
                 if all_masses_from_files:
@@ -3026,8 +3026,8 @@ class MainWindow(QMainWindow):
 
         except Exception as e:
             self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Error processing TOFWERK files: {str(e)}")
-            self.logger.error(f"Error processing TOFWERK files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error processing TOFWERK files: {e!s}")
+            self.logger.error(f"Error processing TOFWERK files: {e!s}")
 
     def handle_csv_import(self, file_paths):
         """Handle CSV file import with configuration."""
@@ -3067,8 +3067,8 @@ class MainWindow(QMainWindow):
             self.show_periodic_table_after_load()
 
         except Exception as e:
-            QMessageBox.critical(self, "CSV Import Error", f"Error importing CSV files: {str(e)}")
-            self.logger.error(f"Error importing CSV files: {str(e)}")
+            QMessageBox.critical(self, "CSV Import Error", f"Error importing CSV files: {e!s}")
+            self.logger.error(f"Error importing CSV files: {e!s}")
 
     def extract_masses_from_csv_config(self, config, append_mode=False):
         """Extract available masses from CSV configuration."""
@@ -3139,7 +3139,7 @@ class MainWindow(QMainWindow):
                                 self.sample_method_info[sample_name] = method_info
                     except Exception as e:
                         _itk_log.exception("Handled exception in handle_thread_finished")
-                        _itk_log.error(f"Could not load method info for {sample_name}: {str(e)}")
+                        _itk_log.error(f"Could not load method info for {sample_name}: {e!s}")
                     tuning = read_nu_tuning(folder_path)
                     if tuning:
                         self.sample_tuning_info[sample_name] = tuning
@@ -3156,7 +3156,7 @@ class MainWindow(QMainWindow):
                         'raw': analysis_datetime
                     }
                 except Exception as e:
-                    self.logger.error(f"Error parsing datetime: {str(e)}")
+                    self.logger.error(f"Error parsing datetime: {e!s}")
                     self.sample_analysis_dates[sample_name] = {
                         'date': analysis_datetime,
                         'time': '',
@@ -3187,7 +3187,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Processed data for {sample_name}")
 
         except Exception as e:
-            self.logger.error(f"Error processing data for {sample_name}: {str(e)}")
+            self.logger.error(f"Error processing data for {sample_name}: {e!s}")
 
     def handle_csv_finished(self, data, run_info, time_array, sample_name, datetime_str):
         """Handle completion of CSV file processing."""
@@ -3236,8 +3236,8 @@ class MainWindow(QMainWindow):
                 self.status_label.setText(f"All CSV files processed successfully ({processed_files} samples)")
 
         except Exception as e:
-            self.status_label.setText(f"Error processing CSV data for {sample_name}: {str(e)}")
-            self.logger.error(f"Error processing CSV data for {sample_name}: {str(e)}")
+            self.status_label.setText(f"Error processing CSV data for {sample_name}: {e!s}")
+            self.logger.error(f"Error processing CSV data for {sample_name}: {e!s}")
 
     def handle_new_elements_finished(self, new_data, run_info, time_array, sample_name, analysis_datetime=None):
         """Handle completion of new element processing."""
@@ -3263,7 +3263,7 @@ class MainWindow(QMainWindow):
                         'raw': analysis_datetime
                     }
                 except Exception as e:
-                    self.logger.error(f"Error parsing datetime: {str(e)}")
+                    self.logger.error(f"Error parsing datetime: {e!s}")
                     self.sample_analysis_dates[sample_name] = {
                         'date': analysis_datetime,
                         'time': '',
@@ -3289,7 +3289,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Added new elements to {sample_name}")
 
         except Exception as e:
-            self.logger.error(f"Error merging new elements for {sample_name}: {str(e)}")
+            self.logger.error(f"Error merging new elements for {sample_name}: {e!s}")
 
     def handle_error(self, error_message):
         """Handle errors from data processing threads."""
@@ -3615,10 +3615,10 @@ class MainWindow(QMainWindow):
             )
 
         except Exception as e:
-            error_msg = f"Error removing sample '{sample_name}': {str(e)}"
+            error_msg = f"Error removing sample '{sample_name}': {e!s}"
             self.status_label.setText(error_msg)
             QMessageBox.critical(self, "Removal Error", error_msg)
-            _itk_log.error(f"Error in remove_sample: {str(e)}")
+            _itk_log.error(f"Error in remove_sample: {e!s}")
 
     def remove_all_samples(self):
         """Remove all samples and reset application."""
@@ -3649,7 +3649,7 @@ class MainWindow(QMainWindow):
                                         "All samples have been removed and the application has been reset.")
 
             except Exception as e:
-                error_msg = f"Error removing all samples: {str(e)}"
+                error_msg = f"Error removing all samples: {e!s}"
                 self.status_label.setText(error_msg)
                 QMessageBox.critical(self, "Removal Error", error_msg)
 
@@ -4060,7 +4060,7 @@ class MainWindow(QMainWindow):
                                 return
 
                         except Exception as e:
-                            self.logger.error(f"Error processing sample {sample_name}: {str(e)}")
+                            self.logger.error(f"Error processing sample {sample_name}: {e!s}")
                             continue
 
             if not self.pending_csv_processing:
@@ -4102,7 +4102,7 @@ class MainWindow(QMainWindow):
             self._build_element_lookup_cache()
 
         except Exception as e:
-            self.logger.error(f"Error in handle_isotopes_selected: {str(e)}")
+            self.logger.error(f"Error in handle_isotopes_selected: {e!s}")
             self._set_progress(visible=False)
 
         if (newly_added or removed_isotopes) and not is_project_loading:
@@ -4292,7 +4292,7 @@ class MainWindow(QMainWindow):
                                 return
 
                         except Exception as e:
-                            self.logger.error(f"Error processing sample {sample_name}: {str(e)}")
+                            self.logger.error(f"Error processing sample {sample_name}: {e!s}")
                             continue
 
             if not self.pending_csv_processing:
@@ -4334,7 +4334,7 @@ class MainWindow(QMainWindow):
             self._build_element_lookup_cache()
 
         except Exception as e:
-            self.logger.error(f"Error in handle_isotopes_selection_from_calibration: {str(e)}")
+            self.logger.error(f"Error in handle_isotopes_selection_from_calibration: {e!s}")
             self._set_progress(visible=False)
 
         if (newly_added or removed_isotopes) and not is_project_loading:
@@ -4406,7 +4406,7 @@ class MainWindow(QMainWindow):
             return formatted_label
 
         except Exception as e:
-            self.logger.warning(f"Error formatting element label for {element_key}: {str(e)}")
+            self.logger.warning(f"Error formatting element label for {element_key}: {e!s}")
             return element_key
 
     def clear_element_caches(self):
@@ -7271,7 +7271,7 @@ class MainWindow(QMainWindow):
                                                 'SQL': sql,
                                             })
                                     except Exception as e:
-                                        self.logger.error(f"Error calculating limits for {element_key}: {str(e)}")
+                                        self.logger.error(f"Error calculating limits for {element_key}: {e!s}")
 
         self.update_calibration_display()
         self._mark_results_changed()
@@ -7532,7 +7532,7 @@ class MainWindow(QMainWindow):
                 })
 
             except Exception as e:
-                self.logger.error(f"Error calculating limits for {element_key}: {str(e)}")
+                self.logger.error(f"Error calculating limits for {element_key}: {e!s}")
                 continue
 
     # ----------------------------------------------------------------------------------------------------------
@@ -7607,7 +7607,7 @@ class MainWindow(QMainWindow):
             particles = self.sample_particle_data[self.current_sample]
             self._calculate_mass_data_optimized(particles, element_cache, self.current_sample)
 
-            self.status_label.setText(f"Recalculated particle masses with new mass fractions and molecular weights")
+            self.status_label.setText("Recalculated particle masses with new mass fractions and molecular weights")
 
         self._mark_results_changed()
         self.unsaved_changes = True
@@ -8826,7 +8826,7 @@ class MainWindow(QMainWindow):
         try:
             logging_manager.show_log_window(self)
         except Exception as e:
-            QMessageBox.warning(self, "Error", f"Could not open log window: {str(e)}")
+            QMessageBox.warning(self, "Error", f"Could not open log window: {e!s}")
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------utility functions--------------------------------------------

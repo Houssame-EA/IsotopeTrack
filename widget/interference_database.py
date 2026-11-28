@@ -32,7 +32,7 @@ PLASMA_SPECIES = frozenset({'Ar', 'O', 'N', 'H', 'C'})
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
 
-INTERFERENCE_DB: Dict[int, list] = {
+INTERFERENCE_DB: dict[int, list] = {
     24: [
         {'species': '¹²C₂⁺', 'type': 'polyatomic', 'severity': 'minor',
          'components': ['C', 'C'], 'exact_mass': 24.000, 'plasma_based': True},
@@ -515,7 +515,7 @@ def get_interferences_for_mass(nominal_mass: int) -> list:
 
 
 def get_particle_relevant_interferences(nominal_mass: int,
-                                         elements_in_particle: Set[str]) -> list:
+                                         elements_in_particle: set[str]) -> list:
     """Get interferences that are plausible for a specific particle based on
     which elements were co-detected.
 
@@ -556,8 +556,7 @@ def get_worst_severity(interferences: list) -> str:
     worst = 0
     for interf in interferences:
         sev = severity_order.get(interf.get('severity', 'minor'), 0)
-        if sev > worst:
-            worst = sev
+        worst = max(worst, sev)
 
     reverse_map = {3: 'critical', 2: 'major', 1: 'minor', 0: 'none'}
     return reverse_map[worst]
@@ -622,7 +621,7 @@ def get_best_isotope(element_data: dict,
                      available_masses: list = None,
                      abundance_weight: float = 1.0,
                      interference_weight: float = 50.0,
-                     min_abundance: float = 0.5) -> Optional[dict]:
+                     min_abundance: float = 0.5) -> dict | None:
     """
     Select the best isotope for an element based on abundance and
     interference scoring.

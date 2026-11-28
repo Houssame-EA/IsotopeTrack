@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests that Stop really stops the model and that quitting frees it.
 
 A small fake model server stands in for Ollama. It can hold the response

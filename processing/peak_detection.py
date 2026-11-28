@@ -752,8 +752,7 @@ class PeakDetection:
                 for j in range(start_idx, end_idx + 1):
                     if raw_signal[j] > threshold:
                         consecutive_count += 1
-                        if consecutive_count > max_consecutive:
-                            max_consecutive = consecutive_count
+                        max_consecutive = max(max_consecutive, consecutive_count)
                     else:
                         consecutive_count = 0
 
@@ -761,8 +760,7 @@ class PeakDetection:
                     max_height = 0.0
                     total_counts = 0.0
                     for j in range(start_idx, end_idx + 1):
-                        if raw_signal[j] > max_height:
-                            max_height = raw_signal[j]
+                        max_height = max(max_height, raw_signal[j])
                         if raw_signal[j] > integration_level:
                             total_counts += raw_signal[j] - integration_level
 
@@ -803,8 +801,7 @@ class PeakDetection:
                 for j in range(start_idx, end_idx + 1):
                     if raw_signal[j] > threshold_arr[j]:
                         consecutive_count += 1
-                        if consecutive_count > max_consecutive:
-                            max_consecutive = consecutive_count
+                        max_consecutive = max(max_consecutive, consecutive_count)
                     else:
                         consecutive_count = 0
 
@@ -812,8 +809,7 @@ class PeakDetection:
                     max_height = 0.0
                     total_counts = 0.0
                     for j in range(start_idx, end_idx + 1):
-                        if raw_signal[j] > max_height:
-                            max_height = raw_signal[j]
+                        max_height = max(max_height, raw_signal[j])
                         if raw_signal[j] > integration_level_arr[j]:
                             total_counts += raw_signal[j] - integration_level_arr[j]
 
@@ -1689,7 +1685,7 @@ class PeakDetection:
 
                     except (ValueError, KeyError, IndexError, ArithmeticError) as e:
                         _itk_log.exception("Handled exception in process_single_sample_safe")
-                        _itk_log.error(f"Error processing {element}-{isotope}: {str(e)}")
+                        _itk_log.error(f"Error processing {element}-{isotope}: {e!s}")
                         continue
 
             return {
@@ -1702,7 +1698,7 @@ class PeakDetection:
 
         except Exception as e:
             _itk_log.exception("Handled exception in process_single_sample_safe")
-            _itk_log.error(f"Error processing sample {sample_name}: {str(e)}")
+            _itk_log.error(f"Error processing sample {sample_name}: {e!s}")
             return None
 
     def process_single_sample(self, main_window, sample_name):
@@ -1863,7 +1859,7 @@ class PeakDetection:
 
         except Exception as e:
             _itk_log.exception("Handled exception in detect_particles_incremental")
-            _itk_log.error(f"Error in incremental detect_particles: {str(e)}")
+            _itk_log.error(f"Error in incremental detect_particles: {e!s}")
             import traceback
             traceback.print_exc()
             main_window.status_label.setText("Error during incremental detection")
@@ -1969,7 +1965,7 @@ class PeakDetection:
 
                     except (ValueError, KeyError, IndexError, ArithmeticError) as e:
                         _itk_log.exception("Handled exception in process_sample_incremental")
-                        _itk_log.error(f"Error processing {element}-{isotope}: {str(e)}")
+                        _itk_log.error(f"Error processing {element}-{isotope}: {e!s}")
                         continue
 
             for element, isotope, element_key in excluded_elements:
@@ -1994,7 +1990,7 @@ class PeakDetection:
 
         except Exception as e:
             _itk_log.exception("Handled exception in process_sample_incremental")
-            _itk_log.error(f"Error in incremental processing for {sample_name}: {str(e)}")
+            _itk_log.error(f"Error in incremental processing for {sample_name}: {e!s}")
             return None
 
     def merge_detection_results(self, main_window, sample_name, new_results, changed_elements):
@@ -2054,7 +2050,7 @@ class PeakDetection:
 
         except (KeyError, ValueError, IndexError) as e:
             _itk_log.exception("Handled exception in merge_detection_results")
-            _itk_log.error(f"Error merging results for {sample_name}: {str(e)}")
+            _itk_log.error(f"Error merging results for {sample_name}: {e!s}")
             import traceback
             traceback.print_exc()
 
@@ -2184,8 +2180,7 @@ class PeakDetection:
                         if element_key in thresholds:
                             background = thresholds[element_key].get('background', 0)
                     counts = np.sum(signal[cluster[0]:cluster[1] + 1] - background)
-                    if counts < 0:
-                        counts = 0
+                    counts = max(counts, 0)
 
                 all_ranges.append({
                     'start_time': start_time,
@@ -2351,7 +2346,7 @@ class PeakDetection:
                     except Exception as e:
                         _itk_log.exception("Handled exception in detect_particles")
        
-                        _itk_log.error(f"Error processing {sample_name}: {str(e)}")
+                        _itk_log.error(f"Error processing {sample_name}: {e!s}")
                         del e 
 
                 del future_to_sample
@@ -2388,7 +2383,7 @@ class PeakDetection:
 
         except Exception as e:
             _itk_log.exception("Handled exception in detect_particles")
-            _itk_log.error(f"Error in detect_particles: {str(e)}")
+            _itk_log.error(f"Error in detect_particles: {e!s}")
             main_window.status_label.setText("Error during iterative peak detection")
             main_window.progress_bar.setVisible(False)
         finally:

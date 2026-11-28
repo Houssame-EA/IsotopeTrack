@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for calibration_methods/calibration_registry.py.
 
 The registry centralises calibration method names that were previously

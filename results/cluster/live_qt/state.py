@@ -104,7 +104,7 @@ class Theme(dict):
 THEME = Theme()
 
 
-_HEX_RE = re.compile(r'^#?([0-9a-f]{6})$', re.I)
+_HEX_RE = re.compile(r'^#?([0-9a-f]{6})$', re.IGNORECASE)
 
 
 def hex_to_rgb(h):

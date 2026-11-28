@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Particle Classifier configuration dialog (Stage 3).
 
 Per-sample-first LHS/RHS UI per ``.claude/PARTICLE_CLASSIFIER_DESIGN.md`` §3:

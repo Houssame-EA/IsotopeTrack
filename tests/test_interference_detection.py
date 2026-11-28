@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for blind interference detection (utils/interference_detection.py).
 
 The module finds the elements of a spectrum without being told the sample

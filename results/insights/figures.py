@@ -646,7 +646,7 @@ def _estimate(ctx: FigureContext, s, num: str, den: str, natural, check: bool = 
             caption += (f" The largest difference, {na} against {nb}, is {gap:+.1%} "
                         f"(z = {z:.2f}, {ev.p_text(p)}).")
             if check:
-                ctx.checks.add(p < 0.05, f"the samples' pooled ratios "
+                ctx.checks.add(p < 0.05, "the samples' pooled ratios "
                                + ("differ" if p < 0.05 else "do not differ")
                                + f": {na} {fmt_pm(ea.value, ea.half)} against {nb} "
                                  f"{fmt_pm(eb.value, eb.half)} ({ev.p_text(p)})")
@@ -2001,7 +2001,7 @@ def _particle_type(s, ctx):
         (_panel("corr_matrix", f"Which elements move together in {name}",
                 isotopes=", ".join(f"{prefix}:{e}" for e in inside),
                 corr_method="spearman", log_values=True, **only),
-         f"Rank correlations inside this type only. Elements that rise together here belong to "
+         "Rank correlations inside this type only. Elements that rise together here belong to "
          "the same phase; inside a type, correlations are no longer driven by mixing different "
          "kinds of particles."),
     ]

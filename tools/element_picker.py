@@ -211,7 +211,7 @@ class ElementPicker(QWidget):
     def _step(self, delta):
         if not self._keys:
             return
-        i = self._current_index if self._current_index >= 0 else 0
+        i = max(self._current_index, 0)
         self._emit_index(max(0, min(i + delta, len(self._keys) - 1)))
 
     def _on_popup_selected(self, idx):

@@ -640,8 +640,7 @@ def _finalize_broken_panels(panels, cuts, cfg=None):
     """
     y_max = 0.0
     for _cx, _hw, top in _iter_bar_tops(panels[0]):
-        if top > y_max:
-            y_max = top
+        y_max = max(y_max, top)
     if y_max <= 0:
         try:
             rect = panels[0].getViewBox().childrenBoundingRect()
@@ -1670,9 +1669,9 @@ def _tag_element_color_item(item, raw_element_key, trace_name):
     """
     if item is None or not raw_element_key:
         return
-    setattr(item, '_color_identity_role', 'element')
-    setattr(item, '_raw_element_key', raw_element_key)
-    setattr(item, '_trace_name', trace_name)
+    item._color_identity_role = 'element'
+    item._raw_element_key = raw_element_key
+    item._trace_name = trace_name
 
 
 def _get_legend_sample_graphics_item(legend_sample_item):
@@ -6657,8 +6656,7 @@ class ElementBarChartDisplayDialog(QDialog):
                 if log_y:
                     heights = [np.log10(h + 1) for h in heights]
                 cur_max = max(heights) if heights else 0
-                if cur_max > global_max:
-                    global_max = cur_max
+                global_max = max(global_max, cur_max)
 
                 offsets = x + (visible_index - n_visible_samples / 2 + 0.5) * bar_w
                 visible_index += 1
@@ -6907,8 +6905,7 @@ class ElementBarChartDisplayDialog(QDialog):
                 if log_y:
                     heights = [np.log10(h + 1) for h in heights]
                 cur_max = max(heights) if heights else 0.0
-                if cur_max > global_max:
-                    global_max = cur_max
+                global_max = max(global_max, cur_max)
 
                 offsets = x + (visible_index - n_visible_elems / 2 + 0.5) * bar_w
                 visible_index += 1

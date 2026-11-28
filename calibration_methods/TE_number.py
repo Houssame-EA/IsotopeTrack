@@ -571,7 +571,7 @@ class NumberMethodWidget(QMainWindow):
                 self.handle_tofwerk_import(h5_files)
                     
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
             
     def handle_tofwerk_import(self, h5_file_paths):
         """
@@ -638,14 +638,14 @@ class NumberMethodWidget(QMainWindow):
                     _itk_log.exception("Handled exception in handle_tofwerk_import")
                     sample_name = h5_file.stem
                     self.folder_data[h5_path] = {
-                        'status': f'Error: {str(e)}',
+                        'status': f'Error: {e!s}',
                         'sample_name': sample_name,
                         'data_loaded': False,
                         'is_tofwerk': True
                     }
                     self.sample_name_to_folder[sample_name] = h5_path
                     
-                    _itk_log.error(f"Warning: Error loading {sample_name}: {str(e)}")
+                    _itk_log.error(f"Warning: Error loading {sample_name}: {e!s}")
                     continue
             
             progress.setValue(80)
@@ -678,7 +678,7 @@ class NumberMethodWidget(QMainWindow):
             QMessageBox.critical(
                 self,
                 "Import Error",
-                f"Error importing TOFWERK files: {str(e)}"
+                f"Error importing TOFWERK files: {e!s}"
             )
             self.folder_paths = []
             self.folder_data = {}
@@ -715,7 +715,7 @@ class NumberMethodWidget(QMainWindow):
                 self.handle_folder_import(selected_paths)
                     
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting folders: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting folders: {e!s}")
 
     def select_data_files(self):
         """
@@ -741,7 +741,7 @@ class NumberMethodWidget(QMainWindow):
                 self.handle_csv_import(file_paths)
                     
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting data files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting data files: {e!s}")
         
     
     def handle_folder_import(self, selected_paths):
@@ -814,13 +814,13 @@ class NumberMethodWidget(QMainWindow):
                     _itk_log.exception("Handled exception in handle_folder_import")
                     sample_name = Path(folder_path).name
                     self.folder_data[folder_path] = {
-                        'status': f'Error: {str(e)}',
+                        'status': f'Error: {e!s}',
                         'sample_name': sample_name,
                         'data_loaded': False
                     }
                     self.sample_name_to_folder[sample_name] = folder_path
                     
-                    _itk_log.error(f"Warning: Error loading {sample_name}: {str(e)}")
+                    _itk_log.error(f"Warning: Error loading {sample_name}: {e!s}")
                     continue
             
             progress.setValue(80)
@@ -853,7 +853,7 @@ class NumberMethodWidget(QMainWindow):
             QMessageBox.critical(
                 self,
                 "Import Error",
-                f"Error importing folders: {str(e)}"
+                f"Error importing folders: {e!s}"
             )
             self.folder_paths = []
             self.folder_data = {}
@@ -881,7 +881,7 @@ class NumberMethodWidget(QMainWindow):
                 self.show_periodic_table_after_csv_config()
             
         except Exception as e:
-            QMessageBox.critical(self, "CSV Import Error", f"Error importing CSV files: {str(e)}")
+            QMessageBox.critical(self, "CSV Import Error", f"Error importing CSV files: {e!s}")
 
     def extract_masses_from_csv_config(self, config):
         """
@@ -969,7 +969,7 @@ class NumberMethodWidget(QMainWindow):
             progress.close()
             
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error processing CSV files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error processing CSV files: {e!s}")
 
     def filter_csv_config_by_isotopes(self, config, selected_isotopes):
         """Filter CSV configuration to only include selected isotopes.
@@ -1047,7 +1047,7 @@ class NumberMethodWidget(QMainWindow):
                 
         except Exception as e:
             _itk_log.exception("Handled exception in handle_csv_finished")
-            _itk_log.error(f"Error processing CSV data for {sample_name}: {str(e)}")
+            _itk_log.error(f"Error processing CSV data for {sample_name}: {e!s}")
 
     def handle_csv_error(self, error_message):
         """
@@ -1083,7 +1083,7 @@ class NumberMethodWidget(QMainWindow):
             elif str(folder_path).lower().endswith('.h5'):
                 path_display = f"⚗️ {Path(folder_path).name}"
             else:
-                path_display = f"📁 {str(folder_path)}"
+                path_display = f"📁 {folder_path!s}"
                 
             path_item = QTableWidgetItem(path_display)
             path_item.setFlags(path_item.flags() & ~Qt.ItemIsEditable)
@@ -1262,7 +1262,7 @@ class NumberMethodWidget(QMainWindow):
                 self.element_selection_label.style().polish(self.element_selection_label)
                 
         except Exception as e:
-            QMessageBox.critical(self, "Selection Error", f"Error processing isotope selection: {str(e)}")
+            QMessageBox.critical(self, "Selection Error", f"Error processing isotope selection: {e!s}")
             
     def _update_periodic_table_selections(self):
         """
@@ -1387,7 +1387,7 @@ class NumberMethodWidget(QMainWindow):
                             self.all_masses = sorted(list(masses))
                         
                     except Exception as load_error:
-                        raise ValueError(f"Error loading TOFWERK data: {str(load_error)}")
+                        raise ValueError(f"Error loading TOFWERK data: {load_error!s}")
                 
                 else:
                     try:
@@ -1424,13 +1424,13 @@ class NumberMethodWidget(QMainWindow):
                             self.all_masses = sorted(list(masses))
                         
                     except Exception as load_error:
-                        raise ValueError(f"Error loading data from folder: {str(load_error)}")
+                        raise ValueError(f"Error loading data from folder: {load_error!s}")
                     
             except Exception as e:
-                error_msg = f"Error loading data for {sample_name}: {str(e)}"
+                error_msg = f"Error loading data for {sample_name}: {e!s}"
                 _itk_log.error(error_msg)
                 QMessageBox.warning(self, "Data Loading Error", error_msg)
-                self.folder_data[folder_path]['status'] = f'Error: {str(e)}'
+                self.folder_data[folder_path]['status'] = f'Error: {e!s}'
                 continue
         
         progress.setValue(len(self.folder_paths))
@@ -1803,7 +1803,7 @@ class NumberMethodWidget(QMainWindow):
                 
             except Exception as e:
                 QMessageBox.warning(self, "Detection Error", 
-                                  f"Error processing {sample_name}: {str(e)}")
+                                  f"Error processing {sample_name}: {e!s}")
                 continue
         
         progress.setValue(len(valid_samples))
@@ -2193,7 +2193,7 @@ class NumberMethodWidget(QMainWindow):
                 self.calibration_results_table.setItem(result_row, 2, QTableWidgetItem("Error"))
                 self.calibration_results_table.setItem(result_row, 3, QTableWidgetItem("Error"))
                 self.calibration_results_table.setItem(result_row, 4, QTableWidgetItem("Error"))
-                self.calibration_results_table.setItem(result_row, 5, QTableWidgetItem(f"Error: {str(e)}"))
+                self.calibration_results_table.setItem(result_row, 5, QTableWidgetItem(f"Error: {e!s}"))
         
         if transport_rates:
             mean_rate = np.mean(transport_rates)

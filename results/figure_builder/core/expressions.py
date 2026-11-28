@@ -231,7 +231,7 @@ class ParticleTable:
     def __len__(self) -> int:
         return len(self.particles)
 
-    def view(self, data_type: str | None) -> 'ParticleTable':
+    def view(self, data_type: str | None) -> ParticleTable:
         """The same particles read in another default quantity.
 
         Views share the column cache and variables with this table, so a

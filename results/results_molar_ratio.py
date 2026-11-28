@@ -767,8 +767,8 @@ def _draw_histogram_bars(plot_item, ratios, cfg, color, y_scale=1.0, bin_edges=N
                           brush=pg.mkBrush(co.red(), co.green(), co.blue(), alpha),
                           pen=pg.mkPen(color=pc, width=pw))
     if sample_key is not None:
-        setattr(bar, '_color_identity_role', 'sample')
-        setattr(bar, '_color_identity_key', sample_key)
+        bar._color_identity_role = 'sample'
+        bar._color_identity_key = sample_key
     plot_item.addItem(bar)
 
     # Optional count labels above each non-zero bin.
@@ -1036,7 +1036,7 @@ def _add_stats_text(plot_item, ratios, cfg):
     q1, q3 = np.percentile(vals, [25, 75])
 
     lines = [
-        f"Molar Ratio Statistics:",
+        "Molar Ratio Statistics:",
         f"Ratio: {num}/{den}",
         f"Particles: {n}",
         f"Mean: {mu:.3f} ± {sd:.3f}",

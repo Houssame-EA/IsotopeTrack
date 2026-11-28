@@ -402,15 +402,15 @@ def build_equation_text(config: dict, sample_name: str = None) -> str:
 
         lines = [
             f"{prefix}Exponential Law â€” Russell et al. (1978)\nRidley, W. I. (2005). Plumbo-isotopy: the measurement of lead isotopes by multi-collector inductively coupled mass spectrometry.",
-            f"",
+            "",
             f"  Instrumental mass fractionation: {ref_num}/{ref_den}",
             f"  R_T_std (certified) = {R_T_std:.6f}",
             f"  R_M_std (measured)  = {R_M_std:.6f}",
-            f"",
-            f"  p = ln(R_T_std / R_M_std) / ln(m_std_num / m_std_den)",
+            "",
+            "  p = ln(R_T_std / R_M_std) / ln(m_std_num / m_std_den)",
             f"    = ln({R_T_std:.6f} / {R_M_std:.6f}) / ln({m_std_num:.0f} / {m_std_den:.0f})",
             f"    = {p_val:.6f}",
-            f"",
+            "",
             f"  R_T({e1}/{e2}) = R_M({e1}/{e2}) Ã— ({m_i:.0f}/{m_j:.0f})^p",
             f"               = R_M Ã— {cf:.6f}",
         ]
@@ -2895,7 +2895,7 @@ class IsotopicRatioDisplayDialog(QDialog):
 
         y_base = f"Ratio {_format_ratio_text(e1, e2, lm)}"
         if method != 'None':
-            y_base += f" (corrected)"
+            y_base += " (corrected)"
         y_label = y_base
 
         return x_label, y_label
@@ -2950,10 +2950,10 @@ class IsotopicRatioDisplayDialog(QDialog):
             scatter = pg.ScatterPlotItem(
                 x=x, y=y, size=size, pen=pen, brush=brush)
             if is_single:
-                setattr(scatter, '_color_identity_role', 'single')
+                scatter._color_identity_role = 'single'
             elif sample_key is not None:
-                setattr(scatter, '_color_identity_role', 'sample')
-                setattr(scatter, '_color_identity_key', sample_key)
+                scatter._color_identity_role = 'sample'
+                scatter._color_identity_key = sample_key
             pi.addItem(scatter)
             return scatter, None, None
 

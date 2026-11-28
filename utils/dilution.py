@@ -26,7 +26,7 @@ def normalize_factor(value, minimum=1.0):
     except (TypeError, ValueError):
         _itk_log.exception("Handled exception in normalize_factor")
         return minimum
-    return result if result >= minimum else minimum
+    return max(result, minimum)
 
 
 def get_sample_dilution(window, sample_name):

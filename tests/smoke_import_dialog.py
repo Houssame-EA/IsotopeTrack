@@ -135,7 +135,7 @@ def main() -> int:
                              not dialog.exclusions.is_column_excluded(1, "Notes")))
 
         print("Row removal")
-        dialog.exclusions.set_rows_removed(0, range(0, 25), True, SCOPE_FILE)
+        dialog.exclusions.set_rows_removed(0, range(25), True, SCOPE_FILE)
         results.append(check("25 rows removed",
                              len(dialog.exclusions.excluded_rows(0)) == 25))
         results.append(check("rows still visible in preview",

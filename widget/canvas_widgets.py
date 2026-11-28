@@ -1433,9 +1433,7 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
         self.sample_config = {}
         for s in samples:
             included = False
-            if current_sum_replicates and s in self.current_replicate_samples:
-                included = True
-            elif not current_sum_replicates and s == current_selection:
+            if current_sum_replicates and s in self.current_replicate_samples or not current_sum_replicates and s == current_selection:
                 included = True
             self.sample_config[s] = included
 

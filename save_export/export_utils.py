@@ -655,7 +655,7 @@ def export_mass_fraction_info(main_window: MainWindow, file_handle, selected_sam
                                if periodic_table.element_exists(element)
                                else "")
 
-            notes = f"Sample-specific override" if not is_pure_element(mass_fraction) else "Pure element"
+            notes = "Sample-specific override" if not is_pure_element(mass_fraction) else "Pure element"
             mw_display = _fmt(molecular_weight, ".6f") if molecular_weight else element_density
             file_handle.write(
                 f"{sample_name},{element},{_fmt(mass_fraction, '.6f')},{mw_display},{compound_density},{element_density},{notes}\n")
@@ -1004,7 +1004,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
 
         except Exception as e:
             _itk_log.exception("Handled exception in export_summary_file_with_mass_fractions")
-            _itk_log.error(f"Error processing {sample_name} for summary: {str(e)}")
+            _itk_log.error(f"Error processing {sample_name} for summary: {e!s}")
             continue
 
     for row in total_particles_data:

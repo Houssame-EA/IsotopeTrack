@@ -770,10 +770,10 @@ class AnnotationManager(QObject):
         self.cfg = cfg
         self.cfg.setdefault('annotations', [])
         self._wrappers: dict[str, BaseAnnotation] = {}
-        self._selected_id: Optional[str] = None
+        self._selected_id: str | None = None
         self._plot_item = None
         self._connected_scene = None
-        self._insert_type: Optional[str] = None
+        self._insert_type: str | None = None
         self._scene_filter = None
 
         self.undo_stack = UndoStack()
@@ -929,7 +929,7 @@ class AnnotationManager(QObject):
         self.undo_stack.push(ModifyCommand(
             self, self._selected_id, before, new_data))
 
-    def select(self, ann_id: Optional[str]):
+    def select(self, ann_id: str | None):
         if ann_id == self._selected_id:
             return
         if self._selected_id and self._selected_id in self._wrappers:
@@ -939,7 +939,7 @@ class AnnotationManager(QObject):
             self._wrappers[ann_id].set_selected(True)
         self.sig_selection_changed.emit(self.get_selected_data())
 
-    def get_selected_data(self) -> Optional[dict]:
+    def get_selected_data(self) -> dict | None:
         if self._selected_id is None:
             return None
         for d in self.cfg.get('annotations', []):
@@ -1026,7 +1026,7 @@ SwatchColors = [
 
 
 def build_annotate_submenu(parent_menu,
-                           mgr: 'AnnotationManager',
+                           mgr: AnnotationManager,
                            data_x: float,
                            data_y: float,
                            smart_actions=None,
@@ -1192,7 +1192,7 @@ class FloatingInspector(QFrame):
     OFFSET_X = 14
     OFFSET_Y = 14
 
-    def __init__(self, mgr: 'AnnotationManager', parent: QWidget):
+    def __init__(self, mgr: AnnotationManager, parent: QWidget):
         super().__init__(parent)
         self.mgr = mgr
         self._plot_accessor: Callable = lambda: (None, None)
@@ -1237,7 +1237,7 @@ class FloatingInspector(QFrame):
         self._outer = QVBoxLayout(self)
         self._outer.setContentsMargins(0, 0, 0, 0)
         self._outer.setSpacing(0)
-        self._form: Optional[QWidget] = None
+        self._form: QWidget | None = None
 
         self.mgr.sig_selection_changed.connect(self._on_selection_changed)
 
@@ -1378,11 +1378,7 @@ class FloatingInspector(QFrame):
             self._add_text_editor(form_lay, data, key='text',
                                    placeholder="Label…")
             self._add_arrow_fields(form_lay, data)
-        elif t == 'vline':
-            self._add_text_editor(form_lay, data, key='label',
-                                   placeholder="Line label (optional)…")
-            self._add_style_row(form_lay, data)
-        elif t == 'hline':
+        elif t == 'vline' or t == 'hline':
             self._add_text_editor(form_lay, data, key='label',
                                    placeholder="Line label (optional)…")
             self._add_style_row(form_lay, data)
@@ -1595,7 +1591,7 @@ class AnnotationShelfButton(QPushButton):
     with each annotation (select, toggle visible, delete) and a "clear all".
     """
 
-    def __init__(self, mgr: 'AnnotationManager', parent=None):
+    def __init__(self, mgr: AnnotationManager, parent=None):
         super().__init__(parent)
         self.mgr = mgr
         self.setCursor(Qt.PointingHandCursor)
@@ -1637,7 +1633,7 @@ class AnnotationShelfButton(QPushButton):
         if t == 'vband':
             return f"▥ · [{d.get('x1', 0):.3g}, {d.get('x2', 0):.3g}]"
         if t == 'rect':
-            return f"▭ · box"
+            return "▭ · box"
         return str(t)
 
     def _show_menu(self):

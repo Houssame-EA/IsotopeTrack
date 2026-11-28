@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Shared pytest configuration for the IsotopeTrack test suite.
 
 This module makes the test suite runnable headlessly:

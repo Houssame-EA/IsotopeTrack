@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the AI assistant's particle table and spICP-ToF-MS analyses.
 
 Every analysis is checked against a synthetic stream where the answer is

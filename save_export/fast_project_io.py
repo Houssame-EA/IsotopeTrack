@@ -885,7 +885,7 @@ def _restore_metadata(mw: MainWindow, metadata):
     mw._formatted_label_cache = {}
     mw._element_data_cache = {}
 
-    if 'canvas_workflow' in metadata and metadata['canvas_workflow']:
+    if metadata.get('canvas_workflow'):
         mw._pending_canvas_workflow = metadata['canvas_workflow']
 
     sia_manager = getattr(mw, 'sia_manager', None)

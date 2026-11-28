@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Sliding light/dark switch for window headers.
 
 A rounded track with a sun on the left and a moon on the right; a knob

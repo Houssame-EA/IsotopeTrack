@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Equivalence tests for processing/detection_registry.py.
 
 The registry replaced the ``if/elif`` method dispatch that used to live in

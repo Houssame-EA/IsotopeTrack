@@ -67,11 +67,11 @@ def _fmt_alpha(v):
     """Return alpha as compact scientific notation, e.g. 1x10^-6."""
     if v == 0:
         return '0'
-    exp = int('{:.0e}'.format(v).split('e')[1])
+    exp = int(f'{v:.0e}'.split('e')[1])
     mant = v / (10 ** exp)
-    mant_s = '{:.4g}'.format(mant)
+    mant_s = f'{mant:.4g}'
     sup = str(exp).replace('-', '⁻').translate(_SUP)
-    return '{}×10{}'.format(mant_s, sup)
+    return f'{mant_s}×10{sup}'
 
 
 # ==============================================================================

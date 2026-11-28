@@ -49,7 +49,7 @@ class PeriodicTableInfo:
         """
         return element in self.elements.keys()
 
-    def get_mass_by_element(self, element: str) -> Optional[float]:
+    def get_mass_by_element(self, element: str) -> float | None:
         """
         Args:
             element: element symbol
@@ -58,7 +58,7 @@ class PeriodicTableInfo:
         """
         return self.elements.get(element, {}).get(_Col.MASS, None)
 
-    def get_density_by_element(self, element: str) -> Optional[float]:
+    def get_density_by_element(self, element: str) -> float | None:
         """
         Args:
             element: element symbol
@@ -68,7 +68,7 @@ class PeriodicTableInfo:
         """
         return self.elements.get(element, {}).get(_Col.DENSITY, None)
 
-    def get_element_by_symbol(self, element: str) -> Optional[dict]:
+    def get_element_by_symbol(self, element: str) -> dict | None:
         """
         Args:
             element: Element symbol

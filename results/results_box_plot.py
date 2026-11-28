@@ -863,11 +863,11 @@ def _tag_box_color_identity(item, cfg):
     if not ident:
         return
     key, role = ident
-    setattr(item, '_color_identity_role', role)
+    item._color_identity_role = role
     if role == 'sample':
-        setattr(item, '_color_identity_key', key)
+        item._color_identity_key = key
     else:
-        setattr(item, '_raw_element_key', key)
+        item._raw_element_key = key
 
 
 def _fit_tick_labels(labels, width_px, char_px=7.5):
@@ -2118,7 +2118,7 @@ class BoxPlotDisplayDialog(QDialog):
                 apply_font_to_pyqtgraph(pi, cfg)
 
             panels = _render_broken_or_plain(
-                self.pw, cuts, _draw, axis_factory=lambda: {},
+                self.pw, cuts, _draw, axis_factory=dict,
                 row=r, col=c, cfg=cfg)
             self._configure_plot_title(
                 panels[-1], self._title_key_for_element_plot(el),

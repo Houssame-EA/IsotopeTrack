@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for parameterised dimensionality reduction in results/cluster/tools.py.
 
 t-SNE's perplexity and UMAP's n_neighbors used to be hard-coded, which meant the

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the simple Particle Classifier: the group <-> definition
 conversion in tools/particle_classifier_rules.py and the features of
 tools/particle_classifier_simple_dialog.py that the classic editor also

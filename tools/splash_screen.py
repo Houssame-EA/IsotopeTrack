@@ -135,7 +135,7 @@ class Particle:
     current_opacity: float = 0.0
 
     @classmethod
-    def random(cls, center: QPointF, orbit_radius: float) -> "Particle":
+    def random(cls, center: QPointF, orbit_radius: float) -> Particle:
         return cls(
             center=center,
             orbit_radius=orbit_radius + random.uniform(-20, 20),
@@ -169,7 +169,7 @@ class SplashScreen(QWidget):
     finished = Signal()
 
     def __init__(self,
-                 logo_path: Optional[str] = None,
+                 logo_path: str | None = None,
                  app_name: str = "IsotopeTrack",
                  version: str = "Version 1.13.2:Beta"):
         super().__init__()
@@ -216,7 +216,7 @@ class SplashScreen(QWidget):
         cx = int(self.center.x())
         cy = int(self.center.y())
 
-        self.logo_label: Optional[QLabel] = None
+        self.logo_label: QLabel | None = None
         if self.logo_path:
             pixmap = QPixmap(self.logo_path)
             if not pixmap.isNull():
@@ -490,8 +490,8 @@ class SplashCoordinator(QObject):
     """Coordinates the splash screen with progressive main-window loading."""
 
     def __init__(self,
-                 logo_path: Optional[str] = None,
-                 main_window_class: Optional[type] = None,
+                 logo_path: str | None = None,
+                 main_window_class: type | None = None,
                  cli_parser: ArgumentParser = get_argument_parser()):
         super().__init__()
         self.splash = SplashScreen(logo_path=logo_path)

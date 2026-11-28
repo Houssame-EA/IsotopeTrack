@@ -114,10 +114,10 @@ def bump(new_version: str):
 
     print(f"\n Done! Version is now {new_version}")
     print("\nNext steps:")
-    print(f"  git add .")
+    print("  git add .")
     print(f"  git commit -m \"chore: bump version to {new_version}\"")
     print(f"  git tag v{new_version}")
-    print(f"  git push origin main --tags\n")
+    print("  git push origin main --tags\n")
 
 
 if __name__ == "__main__":

@@ -1595,7 +1595,7 @@ class PlotSettingsDialog(QDialog):
             self._save_persistent()
 
         except Exception as e:
-            QMessageBox.warning(self, "Error", f"Error applying settings: {str(e)}")
+            QMessageBox.warning(self, "Error", f"Error applying settings: {e!s}")
 
     def _reset_defaults(self):
         """Reset shared plot-format controls to their default values."""

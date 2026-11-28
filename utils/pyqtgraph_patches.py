@@ -23,7 +23,7 @@ class _NoOpHeaderItem:
 
     def setText(self, column, text):
         """Ignore the header text assignment; the header is hidden anyway."""
-        return None
+        return
 
 
 def apply_pyqtgraph_patches():
