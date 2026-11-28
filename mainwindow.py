@@ -6944,10 +6944,11 @@ class MainWindow(QMainWindow):
 
                                 if peak_data['x']:
                                     class HoverScatter(pg.ScatterPlotItem):
-                                        def __init__(self, parent_widget, hover_texts, *args, **kwargs):
+                                        def __init__(self, parent_widget, hover_texts, border_color, *args, **kwargs):
                                             super().__init__(*args, **kwargs)
                                             self.parent_widget = parent_widget
                                             self.hover_texts = hover_texts
+                                            self.border_color = border_color
                                             self.hover_label = None
 
                                         def hoverEvent(self, ev):
@@ -6977,7 +6978,7 @@ class MainWindow(QMainWindow):
                                                         <div style='
                                                             background: {_tp.bg_secondary};
                                                             padding: 8px 12px;
-                                                            border: 2px solid {primary_color};
+                                                            border: 2px solid {self.border_color};
                                                             border-radius: 6px;
                                                             font-family: "Segoe UI", Arial, sans-serif;
                                                             font-size: 10px;
@@ -6997,6 +6998,7 @@ class MainWindow(QMainWindow):
                                     scatter = HoverScatter(
                                         self.plot_widget,
                                         peak_data['info'],
+                                        primary_color,
                                         x=peak_data['x'],
                                         y=peak_data['y'],
                                         symbol='o',

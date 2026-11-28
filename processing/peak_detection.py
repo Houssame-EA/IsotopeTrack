@@ -6,7 +6,6 @@ import multiprocessing
 from PySide6.QtWidgets import QWidget, QLabel, QApplication
 from PySide6.QtCore import Qt
 import os
-from functools import lru_cache
 from scipy.stats import poisson
 from scipy.signal import find_peaks
 import logging
@@ -674,25 +673,11 @@ class PeakDetection:
 
     def __init__(self):
         """Initialize PeakDetection instance."""
-        self._cache_hits = 0
-        self._cache_misses = 0
         self.iter_eps = 1e-3
         self.default_max_iters = 4
         self.compound_poisson_lognormal     = CompoundPoissonLognormalOptimized()
         self.compound_poisson_lognormal_lut = CompoundPoissonLognormaltable()
         self.incremental_enabled = True
-
-    def clear_threshold_cache(self) -> None:
-        """Reset the lru_cache on ``_cached_threshold_calculation``.
-
-        Call this between detection runs (e.g. when samples or parameters
-        change) so stale (lambda, method, alpha, isotope) combinations do not
-        accumulate across the session.  With ``maxsize=512`` the cache is
-        bounded, but explicit clearing ensures deterministic memory use.
-        """
-        self._cached_threshold_calculation.cache_clear()
-        self._cache_hits   = 0
-        self._cache_misses = 0
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------performance-----------------------------------------------------------
@@ -1057,22 +1042,6 @@ class PeakDetection:
             float: Calculated threshold
         """
         return detection_registry.get(method).single_threshold(self, lambda_bkgd, alpha, sigma)
-
-    @lru_cache(maxsize=512)
-    def _cached_threshold_calculation(self, lambda_bkgd, method, alpha, isotope_key):
-        """
-        Cached threshold calculation for performance.
-
-        Args:
-            lambda_bkgd (float): Background level
-            method      (str):   Detection method
-            alpha       (float): Significance level
-            isotope_key (str):   Isotope identifier for caching
-
-        Returns:
-            float: Calculated threshold
-        """
-        return detection_registry.get(method).single_threshold(self, lambda_bkgd, alpha, 0.55)
 
     def calculate_thresholds_batch_safe(self, signals_dict, params_dict,
                                         method_groups=None, isotope_mapping=None):

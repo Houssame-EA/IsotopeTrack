@@ -29,6 +29,7 @@ def mw():
         w.time_array_by_sample[name] = np.arange(50_000, dtype=np.float64) * 1e-4
         w.sample_to_folder_map[name] = f"/data/{name}"
     yield w
+    w.unsaved_changes = False
     w.close()
 
 
