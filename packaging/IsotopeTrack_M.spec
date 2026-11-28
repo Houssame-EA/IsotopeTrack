@@ -379,6 +379,7 @@ a = Analysis(
         'save_export',
         'save_export.export_utils',
         'save_export.fast_project_io',
+        'save_export.zip_copy',
         'save_export.ionic_session',
         'save_export.project_manager',
         'save_export.autosave',
