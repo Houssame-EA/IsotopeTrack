@@ -1,0 +1,146 @@
+# IsotopeTrack architecture
+
+> This file describes how the code is organised today, the structure we are
+> moving towards, and the order of the move. Each step of the migration updates
+> the "Migration status" table at the end.
+
+IsotopeTrack is a PySide6 desktop application for single-particle ICP-ToF-MS
+data: it loads raw instrument data, detects particles, calibrates them into
+mass, moles and diameter, and analyses them in a node-based results canvas.
+
+## 1. The code today
+
+| Folder | What is in it |
+|---|---|
+| `Run.py`, `mainwindow.py` | Start-up and the main window. `MainWindow` (≈8,900 lines, 233 methods) also holds most of the data and much of the logic. |
+| `loading/` | Readers for Nu Vitesse and TOFWERK data, CSV import (`loading/csv/`), blanking, tuning, raw spectrum, single-ion distribution (SIA). |
+| `processing/` | Peak detection and the registry of detection methods. |
+| `calibration_methods/` | Transport efficiency (number, mass, input) and sensitivity (ionic) calibration windows and maths. |
+| `save_export/` | Project save/load (`.itproj`), autosave, CSV/Excel export, calibration storage. |
+| `results/` | The results canvas figures, clustering (`cluster/`), Insights (`insights/`), Figure Builder (`figure_builder/`), AI assistant (`ai/`). |
+| `widget/` | Reusable widgets, and the canvas itself (`canvas_widgets.py`). |
+| `tools/` | A mix: theme, logging, help and tutorial, particle classifier, mass-fraction calculator, update checker, dialogs. |
+| `utils/` | Small helpers: units, dilution, interferences, isobaric correction, number formatting. |
+| `tests/` | pytest suite (≈2,800 tests). |
+
+**What makes it hard to work on today**
+
+1. **One sample's data is spread over ~25 dictionaries on `MainWindow`**
+   (`data_by_sample`, `time_array_by_sample`, `sample_detected_peaks`,
+   `sample_particle_data`, `sample_run_info`, …). Removing a sample means
+   cleaning all of them.
+2. **The same information exists in several forms**: peaks per isotope,
+   particles built from them, filtered copies, mass fields stored inside each
+   particle, copies made by the canvas.
+3. **An isotope has several names**: `55.934942` (mass) in signals,
+   `"Fe-55.9349"` in parameters, `"56Fe"` in particles, plus display labels.
+4. **Interface, logic and data are mixed**: to change detection you must read
+   the main window, because its UI, logic and data live together there.
+
+## 2. Where we are going
+
+```
+IsotopeTrack/
+├─ core/                 no Qt: plain Python + numpy, fully testable
+│   ├─ model/            Project, Sample, Isotope, ParticleTable  (the data, one home)
+│   ├─ detection/        thresholds, peak finding, building particles
+│   ├─ calibration/      transport efficiency, sensitivity, mass / moles / diameter
+│   └─ io/               Nu, TOFWERK and CSV readers; project save and load
+├─ app/                  coordinates the work: "load these folders",
+│                        "detect sample X", "apply the saturation filter"
+├─ ui/                   display and user input only
+│   ├─ main_window.py    the shell: menus, sidebar, layout
+│   ├─ panels/           sample list, parameters, results tables, signal plot, spectrum
+│   └─ dialogs/          calibration, dilution, units, saturation, help, …
+├─ results/              canvas and figures, all on one shared base
+└─ tests/                mirrors the folders above
+```
+
+### The rules
+
+1. **Dependencies go one way: `ui` → `app` → `core`.** `core` never imports Qt
+   or anything from `app`/`ui`. A widget may call `app`; `app` never imports a
+   widget.
+2. **Every piece of data has one owner.** A sample's signals, peaks, particles
+   and info live in its `Sample` object. Removing a sample is dropping one
+   object.
+3. **One name per isotope everywhere** (`"56Fe"`), through `Isotope`. Masses and
+   display labels are properties of the isotope, not separate keys.
+4. **Derived values are computed, not copied.** Mass, moles and diameter come
+   from the particle table and the calibration. They are recomputed when the
+   calibration changes, never stored inside each particle.
+5. **Sharing is read-only.** The canvas and figures read views (masks) of a
+   sample's particle table. They never modify it.
+
+### The data model
+
+```
+Project
+ ├─ isotopes      {"56Fe": Isotope(mass, element, label)}
+ ├─ calibration   transport efficiency, sensitivity
+ └─ samples       {"2709a_1": Sample}
+
+Sample
+ ├─ info          run info, method, tuning, analysis date, dwell time, dilution, source folder
+ ├─ signals       time + {isotope → signal}, unselected isotopes kept in reserve
+ ├─ detection     {isotope → parameters + peaks}
+ └─ particles     ParticleTable: one row per particle, sparse per-isotope columns
+```
+
+## 3. Where does X go?
+
+| I want to… | Put it in |
+|---|---|
+| Read a new instrument format | `core/io/` (reader) + register it in `app/samples.py` |
+| Add a detection method | `core/detection/`, registered in the detection registry |
+| Add a calibration method | `core/calibration/` (maths) + `ui/dialogs/` (window) |
+| Add a figure to the canvas | `results/`, as a subclass of the shared figure base |
+| Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly |
+| Change what is saved in a project | `core/io/project.py`, and keep old projects loading |
+
+## 4. Conventions
+
+- **Branches**: work on a feature branch (`improvementV<N>`), never directly on
+  `dev` or `main`. Release flow: feature branch → `dev` → `main`.
+- **Docstrings** on every public class and function (Google style: `Args:`,
+  `Returns:`).
+- **Tests**: every change keeps the suite green
+  (`python -m pytest -q -p no:cacheprovider`). New logic in `core/` comes with
+  tests; `core/` needs no display to test.
+- **Style**: `ruff check .` (settings to be added to the repository).
+- **Files** stay under ~1,000 lines; a file that grows past that is split.
+- **Errors**: always log them (`_itk_log.exception(...)`), never hide them.
+  New code catches the specific exception when you know it; the existing
+  `except Exception` blocks are narrowed gradually, as their files are touched.
+
+## 5. Migration plan and status
+
+Each step keeps the app working, is tested, and is committed on its own.
+
+| # | Step | Status |
+|---|---|---|
+| 0 | Safety net: test baseline, ruff baseline, memory and save-time logs | ✅ Done |
+| 1 | `Sample` object grouping today's per-sample dictionaries (first pointing at the existing data, nothing moves) | ⏳ Next |
+| 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | — |
+| 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | — |
+| 4 | One isotope key everywhere | — |
+| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | — |
+| 6 | Remove the old dictionaries and the compatibility layer | — |
+
+### Where today's files are expected to go
+
+| Today | Target |
+|---|---|
+| `mainwindow.py` | split into `ui/main_window.py`, `ui/panels/*`, `app/*` (see step 2) |
+| `loading/*_loading.py`, `loading/nu_*.py`, `loading/csv/` (non-UI parts) | `core/io/` |
+| `loading/csv/dialog.py`, `loading/SIA_manager.py` (window part) | `ui/dialogs/` |
+| `processing/` | `core/detection/` |
+| `calibration_methods/` (maths) / (windows) | `core/calibration/` / `ui/dialogs/` |
+| `save_export/fast_project_io.py`, `isotope_reserve.py`, `zip_copy.py`, stores | `core/io/` |
+| `save_export/project_manager.py`, `autosave.py`, `export_utils.py` | `app/project.py`, `app/export.py` |
+| `utils/dilution.py`, `unit.py`, `interference_detection.py`, `isobaric_correction.py` | `core/` (by topic) |
+| `widget/` | `ui/widgets/`; `canvas_widgets.py` → `results/canvas/` |
+| `tools/theme.py`, `logging_utils.py`, `window_glass.py`, … | `ui/` (shell and look) or `app/` (logging) |
+| `tools/particle_classifier_*` | `results/classifier/` |
+| `tools/help_dialogs.py`, `tutorial.py`, `guide_content.py`, `welcome.py` | `ui/help/` |
+| `results/` | stays; figures move onto the shared base in step 5 |
