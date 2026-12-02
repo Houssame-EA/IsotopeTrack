@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 _TOKEN_RE = re.compile(r'([A-Z][a-z]?|\(|\))(\d*(?:\.\d+)?)')
 
 
-def parse_formula_to_counts(formula: Optional[str]) -> dict:
+def parse_formula_to_counts(formula: str | None) -> dict:
     """Parse a chemical formula string into {element: integer_count}.
 
     Handles parenthesized groups such as Ca(OH)2 → {'Ca': 1, 'O': 2, 'H': 2}.

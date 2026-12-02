@@ -90,7 +90,7 @@ class DataProcessThread(QThread):
             path = Path(folder_path)
             data_format = DataProcessThread.detect_data_format(folder_path)
             
-            _itk_log.debug(f"\n=== DEBUG: get_masses_only ===")
+            _itk_log.debug("\n=== DEBUG: get_masses_only ===")
             _itk_log.debug(f"Path: {path}")
             _itk_log.debug(f"Data format detected: {data_format}")
             
@@ -105,7 +105,7 @@ class DataProcessThread(QThread):
                 return masses
             
             elif data_format == "tofwerk":
-                _itk_log.debug(f"Processing TOFWERK file...")
+                _itk_log.debug("Processing TOFWERK file...")
                 
                 if path.is_file():
                     h5_file = path
@@ -118,10 +118,10 @@ class DataProcessThread(QThread):
                     h5_file = h5_files[0]
                     _itk_log.debug(f"Using first .h5 file in directory: {h5_file}")
                 
-                _itk_log.debug(f"Reading TOFWERK file...")
+                _itk_log.debug("Reading TOFWERK file...")
                 data, info, dwell_time = loading.tofwerk_loading.read_tofwerk_file(h5_file)
                 
-                _itk_log.debug(f"\n--- TOFWERK FILE STRUCTURE ---")
+                _itk_log.debug("\n--- TOFWERK FILE STRUCTURE ---")
                 _itk_log.debug(f"Data shape: {data.shape}")
                 _itk_log.debug(f"Data dtype: {data.dtype}")
                 if hasattr(data.dtype, 'names') and data.dtype.names:
@@ -134,22 +134,22 @@ class DataProcessThread(QThread):
                 
                 _itk_log.debug(f"\nDwell time: {dwell_time}")
                 
-                _itk_log.debug(f"\nFirst 5 entries of info:")
+                _itk_log.debug("\nFirst 5 entries of info:")
                 for i in range(min(5, len(info))):
                     _itk_log.debug(f"  Entry {i}: {info[i]}")
                 
                 if 'mass' in info.dtype.names:
                     masses = info['mass']
-                    _itk_log.debug(f"\nFound 'mass' field in info")
+                    _itk_log.debug("\nFound 'mass' field in info")
                     _itk_log.debug(f"Mass values (first 10): {masses[:10]}")
                     _itk_log.debug(f"Mass range: {np.min(masses):.4f} to {np.max(masses):.4f}")
                 else:
-                    _itk_log.debug(f"\nNo 'mass' field found, trying to extract from labels...")
+                    _itk_log.debug("\nNo 'mass' field found, trying to extract from labels...")
                     _itk_log.debug(f"Label field sample: {info['label'][:5]}")
                     try:
                         masses = np.array([float(label.decode() if isinstance(label, bytes) else label) 
                                          for label in info['label']])
-                        _itk_log.debug(f"Successfully extracted masses from labels")
+                        _itk_log.debug("Successfully extracted masses from labels")
                         _itk_log.debug(f"Mass values (first 10): {masses[:10]}")
                         _itk_log.debug(f"Mass range: {np.min(masses):.4f} to {np.max(masses):.4f}")
                     except (ValueError, KeyError, TypeError, AttributeError) as e:
@@ -158,12 +158,12 @@ class DataProcessThread(QThread):
                         return None
                 
                 _itk_log.debug(f"Total masses found: {len(masses)}")
-                _itk_log.debug(f"=== END DEBUG ===\n")
+                _itk_log.debug("=== END DEBUG ===\n")
                 return masses
                 
         except Exception as e:
             _itk_log.exception("Handled exception in get_masses_only")
-            _itk_log.error(f"Error getting masses: {str(e)}")
+            _itk_log.error(f"Error getting masses: {e!s}")
             import traceback
             traceback.print_exc()
             return None
@@ -282,7 +282,7 @@ class DataProcessThread(QThread):
         """
         path = Path(self.folder_path)
         
-        _itk_log.debug(f"\n=== DEBUG: process_tofwerk_data ===")
+        _itk_log.debug("\n=== DEBUG: process_tofwerk_data ===")
         _itk_log.debug(f"Processing path: {path}")
         _itk_log.debug(f"Selected masses: {self.selected_masses}")
         
@@ -301,12 +301,12 @@ class DataProcessThread(QThread):
         def _read_progress(frac):
             self.progress.emit(int(20 + frac * 40))
 
-        _itk_log.debug(f"Reading TOFWERK data...")
+        _itk_log.debug("Reading TOFWERK data...")
         data, info, dwell_time = loading.tofwerk_loading.read_tofwerk_file(
             h5_file, progress_callback=_read_progress
         )
         
-        _itk_log.debug(f"\n--- TOFWERK DATA PROCESSING ---")
+        _itk_log.debug("\n--- TOFWERK DATA PROCESSING ---")
         _itk_log.debug(f"Data shape: {data.shape}")
         _itk_log.debug(f"Data dtype: {data.dtype}")
         if hasattr(data.dtype, 'names') and data.dtype.names:
@@ -320,13 +320,13 @@ class DataProcessThread(QThread):
         
         if 'mass' in info.dtype.names:
             masses = info['mass']
-            _itk_log.debug(f"Using 'mass' field from info")
+            _itk_log.debug("Using 'mass' field from info")
         else:
-            _itk_log.debug(f"No 'mass' field, extracting from labels...")
+            _itk_log.debug("No 'mass' field, extracting from labels...")
             try:
                 masses = np.array([float(label.decode() if isinstance(label, bytes) else label) 
                                  for label in info['label']])
-                _itk_log.debug(f"Successfully extracted masses from labels")
+                _itk_log.debug("Successfully extracted masses from labels")
             except Exception as e:
                 _itk_log.error(f"Failed to extract masses from labels: {e}")
                 raise ValueError("Could not extract masses from TOFWERK data")
@@ -344,7 +344,7 @@ class DataProcessThread(QThread):
         self.progress.emit(75)
         
         selected_data_dict = {}
-        _itk_log.debug(f"\nExtracting data for selected masses...")
+        _itk_log.debug("\nExtracting data for selected masses...")
         
         for target_mass in self.selected_masses:
             if target_mass in mass_mapping:
@@ -361,13 +361,13 @@ class DataProcessThread(QThread):
                     _itk_log.debug(f"Data shape for this mass: {selected_data_dict[target_mass].shape}")
                     _itk_log.debug(f"Data sample (first 5 values): {selected_data_dict[target_mass][:5]}")
                 else:
-                    _itk_log.warning(f"Fallback: using array indexing")
+                    _itk_log.warning("Fallback: using array indexing")
                     if len(data.shape) > 1 and data.shape[1] > mass_idx:
                         selected_data_dict[target_mass] = data[:, mass_idx].copy()
                         _itk_log.debug(f"Data shape for this mass: {selected_data_dict[target_mass].shape}")
                     else:
                         selected_data_dict[target_mass] = data.copy()
-                        _itk_log.debug(f"Using entire data array (single mass?)")
+                        _itk_log.debug("Using entire data array (single mass?)")
         
         _itk_log.debug(f"Successfully extracted data for {len(selected_data_dict)} masses")
         n_timepoints = len(data)
@@ -387,7 +387,7 @@ class DataProcessThread(QThread):
         
         analysis_datetime = "Unknown"
         
-        _itk_log.debug(f"=== END DEBUG ===\n")
+        _itk_log.debug("=== END DEBUG ===\n")
         return selected_data_dict, run_info, time_array, analysis_datetime
 
     def run(self):
@@ -415,9 +415,9 @@ class DataProcessThread(QThread):
 
         except Exception as e:
             _itk_log.exception("Handled exception in run")
-            _itk_log.error(f"Error processing {self.sample_name}: {str(e)}")
+            _itk_log.error(f"Error processing {self.sample_name}: {e!s}")
             import traceback
             traceback.print_exc()
-            self.error.emit(f"Processing error: {str(e)}")
+            self.error.emit(f"Processing error: {e!s}")
         finally:
             self.cleanup()

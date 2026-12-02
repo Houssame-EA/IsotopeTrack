@@ -81,7 +81,7 @@ class MassFractionService:
 
     def get_molecular_weight(self,
                              element_key: str,
-                             sample_name: Optional[str] = None) -> Optional[float]:
+                             sample_name: str | None = None) -> float | None:
         """Get molecular weight for element compound.
 
         Returns:
@@ -103,7 +103,7 @@ class MassFractionService:
 
     def get_element_density(self,
                             element_key: str,
-                            sample_name: Optional[str] = None) -> Optional[float]:
+                            sample_name: str | None = None) -> float | None:
         """Get density for element compound.
 
         Returns:

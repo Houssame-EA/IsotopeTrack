@@ -2380,7 +2380,7 @@ class SingleIonDistributionManager(QObject):
             return
 
         try:
-            import pyqtgraph.exporters as exporters
+            from pyqtgraph import exporters
 
             if path.lower().endswith('.png'):
                 exporter = exporters.ImageExporter(pw.getPlotItem())

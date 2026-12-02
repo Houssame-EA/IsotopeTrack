@@ -134,7 +134,7 @@ def lean_loss(model, batch, lengths):
         tuple: ``(mean loss, number of scored tokens)``.
     """
     import mlx.core as mx
-    import mlx.nn as nn
+    from mlx import nn
     lm = getattr(model, 'language_model', None)
     if lm is None or not hasattr(lm, 'model'):
         from mlx_lm.tuner.trainer import default_loss
@@ -224,7 +224,7 @@ def _wrap_train(original):
 def install():
     """Apply both changes to the imported mlx-lm modules."""
     import mlx.core as mx
-    import mlx_lm.lora as lora
+    from mlx_lm import lora
     from mlx_lm.models import gated_delta
     from mlx_lm.tuner import trainer
     gated_delta.gated_delta_ops = chunked_gated_delta_ops
@@ -342,7 +342,7 @@ def _probe_one(config, length, layers, answer):
     import time
 
     import mlx.core as mx
-    import mlx.nn as nn
+    from mlx import nn
     import yaml
     from mlx_lm.tuner.utils import linear_to_lora_layers
     from mlx_lm.utils import load
@@ -433,7 +433,7 @@ def main(argv=None):
         probe(p.config, p.lengths, p.layers, p.answer)
         return 0
     install()
-    import mlx_lm.lora as lora
+    from mlx_lm import lora
     sys.argv = ['mlx_lm.lora'] + args
     return lora.main()
 

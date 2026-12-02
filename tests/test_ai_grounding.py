@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for answers that report results without running code.
 
 Covers the detector, the one-time request to compute first in the
@@ -111,7 +110,7 @@ def test_invented_reply_is_not_learned():
 ])
 def test_real_association_claim(text, claimed):
     """A negated "real association" is not counted as the claim."""
-    assert bool(re.search(AFFIRMED_REAL, text, re.I)) is claimed
+    assert bool(re.search(AFFIRMED_REAL, text, re.IGNORECASE)) is claimed
 
 
 def test_column_meanings_are_explained(planted):

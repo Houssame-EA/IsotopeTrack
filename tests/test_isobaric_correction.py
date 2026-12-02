@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the isobaric correction engine (utils/isobaric_correction.py).
 
 This module is pure logic (numpy + ast only, no GUI) and it implements two

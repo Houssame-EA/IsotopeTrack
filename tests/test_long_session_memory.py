@@ -140,3 +140,77 @@ def test_clearing_the_canvas_empties_the_insights_caches(app):
     engine._CTX_CACHE["old"] = object()
     EnhancedCanvasScene().clear_workflow()
     assert engine._BATCH_SPLITS == {} and engine._CTX_CACHE == {}
+
+
+def test_insights_menus_keep_one_action_group(app):
+    """Refilling the element and node menus reuses their action group."""
+    from PySide6.QtGui import QActionGroup
+    from PySide6.QtWidgets import QMainWindow
+    from results.insights.panel import SmartInsightsPanel
+    from widget.canvas_widgets import EnhancedCanvasScene
+    owner = QMainWindow()
+    owner.sample_particle_data = {}
+    panel = SmartInsightsPanel(EnhancedCanvasScene(owner), owner)
+    panel._poll.stop()
+    for symbols in (["Fe"], ["Fe", "Ti"], [], ["Ce", "La", "Fe"]):
+        panel._fill_focus_menu(symbols)
+        panel._fill_node_menu()
+    flush(app)
+    assert len(panel._focus_menu.findChildren(QActionGroup)) == 1
+    assert len(panel._node_menu.findChildren(QActionGroup)) == 1
+    labels = [a.text() for a in panel._focus_menu.actions() if a.text()]
+    assert labels == ["All elements", "Ce", "La", "Fe"]
+    group = panel._focus_menu.findChild(QActionGroup)
+    assert len(group.actions()) == 4 and group.isExclusive()
+    panel._teardown()
+    panel.deleteLater()
+
+
+def test_isotope_figure_natural_ratio_builds_no_periodic_table(app):
+    """The natural ratio is read from the element data, not from a hidden periodic table."""
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QApplication
+    from results import results_isotope
+    from results.results_periodic import CompactPeriodicTableWidget
+
+    def tables():
+        return [w for w in QApplication.allWidgets() if isinstance(w, CompactPeriodicTableWidget)]
+
+    before = len(tables())
+    dialog = next(cls for cls in vars(results_isotope).values()
+                  if isinstance(cls, type) and "_auto_calc_natural" in vars(cls))
+    holder = SimpleNamespace(node=SimpleNamespace(config={"element1": "56Fe", "element2": "54Fe"}))
+    for _ in range(3):
+        dialog._auto_calc_natural(holder)
+    flush(app)
+    assert len(tables()) == before
+    assert holder.node.config["natural_ratio"] == pytest.approx(91.754 / 5.845, rel=0.01)
+
+
+def test_figure_render_releases_matplotlib_font_memory(app, monkeypatch):
+    """Each Figure Builder draw first drops the fonts and labels matplotlib kept from the last one."""
+    import sys
+    sys.path.insert(0, "tests")
+    from matplotlib import font_manager
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from matplotlib.mathtext import MathTextParser
+    from test_figure_builder import make_input
+    from results.figure_builder import FigureBuilderNode
+    from results.figure_builder.core import engine
+    parser = MathTextParser("agg")
+    for mass in range(60):
+        parser.parse(rf"$^{{{mass}}}$Fe", 100)
+    assert font_manager._get_font.cache_info().currsize > 0
+    assert MathTextParser._parse_cached.cache_info().currsize > 0
+    engine.release_font_memory()
+    assert font_manager._get_font.cache_info().currsize == 0
+    assert MathTextParser._parse_cached.cache_info().currsize == 0
+    calls = []
+    monkeypatch.setattr(engine, "release_font_memory", lambda: calls.append(1))
+    node = FigureBuilderNode()
+    node.process_data(make_input(n=200))
+    fig = Figure()
+    FigureCanvasAgg(fig)
+    engine.render(fig, node.config, node.build_table())
+    assert calls == [1]

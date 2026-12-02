@@ -21,19 +21,7 @@ MAX_REPEATS = 2
 """Times the model may send code it already ran before the exploration ends."""
 KEEP_FULL_TURNS = 2
 
-ELEMENT_NAMES = dict(pair.split(':') for pair in (
-    'H:hydrogen He:helium Li:lithium Be:beryllium B:boron C:carbon N:nitrogen O:oxygen F:fluorine '
-    'Ne:neon Na:sodium Mg:magnesium Al:aluminium Si:silicon P:phosphorus S:sulfur Cl:chlorine Ar:argon '
-    'K:potassium Ca:calcium Sc:scandium Ti:titanium V:vanadium Cr:chromium Mn:manganese Fe:iron '
-    'Co:cobalt Ni:nickel Cu:copper Zn:zinc Ga:gallium Ge:germanium As:arsenic Se:selenium Br:bromine '
-    'Kr:krypton Rb:rubidium Sr:strontium Y:yttrium Zr:zirconium Nb:niobium Mo:molybdenum '
-    'Tc:technetium Ru:ruthenium Rh:rhodium Pd:palladium Ag:silver Cd:cadmium In:indium Sn:tin '
-    'Sb:antimony Te:tellurium I:iodine Xe:xenon Cs:caesium Ba:barium La:lanthanum Ce:cerium '
-    'Pr:praseodymium Nd:neodymium Pm:promethium Sm:samarium Eu:europium Gd:gadolinium Tb:terbium '
-    'Dy:dysprosium Ho:holmium Er:erbium Tm:thulium Yb:ytterbium Lu:lutetium Hf:hafnium Ta:tantalum '
-    'W:tungsten Re:rhenium Os:osmium Ir:iridium Pt:platinum Au:gold Hg:mercury Tl:thallium Pb:lead '
-    'Bi:bismuth Po:polonium At:astatine Rn:radon Fr:francium Ra:radium Ac:actinium Th:thorium '
-    'Pa:protactinium U:uranium Np:neptunium Pu:plutonium Am:americium').split())
+ELEMENT_NAMES = dict(pair.split(':') for pair in ['H:hydrogen', 'He:helium', 'Li:lithium', 'Be:beryllium', 'B:boron', 'C:carbon', 'N:nitrogen', 'O:oxygen', 'F:fluorine', 'Ne:neon', 'Na:sodium', 'Mg:magnesium', 'Al:aluminium', 'Si:silicon', 'P:phosphorus', 'S:sulfur', 'Cl:chlorine', 'Ar:argon', 'K:potassium', 'Ca:calcium', 'Sc:scandium', 'Ti:titanium', 'V:vanadium', 'Cr:chromium', 'Mn:manganese', 'Fe:iron', 'Co:cobalt', 'Ni:nickel', 'Cu:copper', 'Zn:zinc', 'Ga:gallium', 'Ge:germanium', 'As:arsenic', 'Se:selenium', 'Br:bromine', 'Kr:krypton', 'Rb:rubidium', 'Sr:strontium', 'Y:yttrium', 'Zr:zirconium', 'Nb:niobium', 'Mo:molybdenum', 'Tc:technetium', 'Ru:ruthenium', 'Rh:rhodium', 'Pd:palladium', 'Ag:silver', 'Cd:cadmium', 'In:indium', 'Sn:tin', 'Sb:antimony', 'Te:tellurium', 'I:iodine', 'Xe:xenon', 'Cs:caesium', 'Ba:barium', 'La:lanthanum', 'Ce:cerium', 'Pr:praseodymium', 'Nd:neodymium', 'Pm:promethium', 'Sm:samarium', 'Eu:europium', 'Gd:gadolinium', 'Tb:terbium', 'Dy:dysprosium', 'Ho:holmium', 'Er:erbium', 'Tm:thulium', 'Yb:ytterbium', 'Lu:lutetium', 'Hf:hafnium', 'Ta:tantalum', 'W:tungsten', 'Re:rhenium', 'Os:osmium', 'Ir:iridium', 'Pt:platinum', 'Au:gold', 'Hg:mercury', 'Tl:thallium', 'Pb:lead', 'Bi:bismuth', 'Po:polonium', 'At:astatine', 'Rn:radon', 'Fr:francium', 'Ra:radium', 'Ac:actinium', 'Th:thorium', 'Pa:protactinium', 'U:uranium', 'Np:neptunium', 'Pu:plutonium', 'Am:americium'])
 """English element names by symbol, for questions that name an element in words."""
 ELEMENT_NAME_VARIANTS = {'aluminum': 'Al', 'cesium': 'Cs', 'sulphur': 'S', 'wolfram': 'W'}
 WORD_SYMBOLS = frozenset({'I', 'In', 'As', 'At', 'Be', 'He', 'No', 'Am'})
@@ -877,7 +865,7 @@ def samples_named(ds, question):
     found = []
     for smp in ds.samples:
         parts = [re.escape(x) for x in re.split(r'[_\s-]+', str(smp)) if x]
-        if parts and re.search(r'(?<![A-Za-z\d])' + r'[_\s-]?'.join(parts) + r'(?![A-Za-z\d])', text, re.I):
+        if parts and re.search(r'(?<![A-Za-z\d])' + r'[_\s-]?'.join(parts) + r'(?![A-Za-z\d])', text, re.IGNORECASE):
             found.append(smp)
     return found
 

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the exploration helpers and the small assistant fixes.
 
 Covers the automatic first look, fixing failed code without using a turn,

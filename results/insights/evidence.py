@@ -441,7 +441,9 @@ def ratio_peaks(ratios) -> dict | None:
 
     Returns:
         ``two`` (bool), ``centres`` (the ratio at each centre, lower first),
-        ``shares`` and ``separation``; ``None`` with too few particles.
+        ``shares``, ``separation`` and ``split``, the ratio between the two
+        centres where a particle is as likely to belong to either; ``None``
+        with too few particles.
     """
     v = np.asarray(ratios, dtype=float)
     v = np.log10(v[np.isfinite(v) & (v > 0)])
@@ -485,8 +487,14 @@ def ratio_peaks(ratios) -> dict | None:
     separation = float(np.sqrt(2) * abs(mu[1] - mu[0]) / np.sqrt(sd[0] ** 2 + sd[1] ** 2))
     found = bool(bic_two < bic_one - 10 and separation > TWO_PEAKS_SEPARATION
                  and w.min() >= TWO_PEAKS_SHARE)
+    grid = np.linspace(mu[0], mu[1], 400)
+    gap = ((np.log(w[0]) + log_normal(grid, mu[0], sd[0]))
+           - (np.log(w[1]) + log_normal(grid, mu[1], sd[1])))
+    cross = np.flatnonzero(np.diff(np.sign(gap)) != 0)
+    valley = float(grid[cross[0]]) if cross.size else float((mu[0] + mu[1]) / 2)
     return {"two": found, "centres": (float(10 ** mu[0]), float(10 ** mu[1])),
-            "shares": (float(w[0]), float(w[1])), "separation": separation}
+            "shares": (float(w[0]), float(w[1])), "separation": separation,
+            "split": float(10 ** valley)}
 
 
 def slope_bounds(table, x_expr: str, y_expr: str, rule: str = "") -> tuple[float, float, int] | None:

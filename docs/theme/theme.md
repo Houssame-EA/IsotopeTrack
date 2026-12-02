@@ -67,7 +67,6 @@ The saved setting can be ``'light'``, ``'dark'``, or ``'system'``
 | `calibration_panel_qss` | `(p: Palette, glass: bool=False) → str` |  |
 | `sample_table_qss` | `(p: Palette, glass: bool=False) → str` |  |
 | `parameters_table_qss` | `(p: Palette) → str` |  |
-| `info_button_qss` | `(p: Palette) → str` |  |
 | `theme_toggle_button_qss` | `(p: Palette) → str` |  |
 | `sidebar_toggle_button_qss` | `(p: Palette) → str` |  |
 | `primary_button_qss` | `(p: Palette) → str` | Used by batch_edit_button, show_all_signals_button, detect_button. |

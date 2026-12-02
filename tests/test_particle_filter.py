@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the particle-filtering logic in tools/particle_filter.py.
 
 These functions decide which detected particles pass a user's filter (by

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the core expression engine in tools/particle_classifier_expr.py.
 
 These functions decide which particles a classifier definition matches, and

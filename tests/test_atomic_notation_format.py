@@ -1,5 +1,4 @@
-﻿# -*- coding: utf-8 -*-
-import pathlib
+﻿import pathlib
 import sys
 import unittest
 

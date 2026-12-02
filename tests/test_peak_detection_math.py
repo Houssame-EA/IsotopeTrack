@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the statistical core in processing/peak_detection.py.
 
 These cover the mathematical primitives that the Compound Poisson Log-Normal

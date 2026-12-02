@@ -24,7 +24,7 @@ from PySide6.QtGui import QColor, QCursor
 from matplotlib.figure import Figure
 from matplotlib.patches import Ellipse, Patch
 from matplotlib.lines import Line2D
-import matplotlib.cm as cm
+from matplotlib import cm
 import matplotlib.colors as mcolors
 import numpy as np
 import math

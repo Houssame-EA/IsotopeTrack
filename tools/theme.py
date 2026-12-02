@@ -933,21 +933,6 @@ def parameters_table_qss(p: Palette) -> str:
     """
 
 
-def info_button_qss(p: Palette) -> str:
-    return f"""
-        QPushButton {{
-            background-color: transparent;
-            border: 1px solid transparent;
-            border-radius: 14px;
-            padding: 4px;
-        }}
-        QPushButton:hover {{
-            background-color: {p.bg_hover};
-            border: 1px solid {p.accent};
-        }}
-    """
-
-
 def theme_toggle_button_qss(p: Palette) -> str:
     return f"""
         QPushButton {{

@@ -34,7 +34,7 @@ from loading.nu_tuning import read_nu_tuning
 from loading.nu_raw_spectrum import (
     read_nu_raw_spectrum, spectrum_masses, integration_window, integration_windows, peak_check,
 )
-import utils.interference_detection as interference_detection
+from utils import interference_detection
 from processing import detection_registry
 from calibration_methods import calibration_registry
 from widget.numeric_table import NumericTableWidgetItem
@@ -42,7 +42,6 @@ from widget.results_table_view import ResultsTableView
 from widget.calibration_info import CalibrationInfoDialog
 from loading.data_thread import DataProcessThread
 from loading import nu_blanking
-from tools.Info_table import InfoTooltip
 from processing.peak_detection import PeakDetection
 from tools.info_file import FileInfoMenu
 from widget.batch_parameters import BatchElementParametersDialog
@@ -68,7 +67,6 @@ from tools.theme import (
     calibration_panel_qss,
     sample_table_qss,
     parameters_table_qss,
-    info_button_qss,
     theme_toggle_button_qss,
     sidebar_toggle_button_qss,
     primary_button_qss,
@@ -1386,10 +1384,6 @@ class MainWindow(QMainWindow):
                 "Switch to Light Mode" if theme.is_dark else "Switch to Dark Mode"
             )
 
-        if hasattr(self, 'info_button'):
-            self.info_button.setIcon(qta.icon('fa6s.circle-info', color=p.accent))
-            self.info_button.setStyleSheet(info_button_qss(p))
-
         if hasattr(self, '_view_btn_time') and hasattr(self, '_view_btn_mz'):
             if hasattr(self, '_view_switch'):
                 self._view_switch.setStyleSheet(view_switch_qss(p))
@@ -1532,14 +1526,6 @@ class MainWindow(QMainWindow):
         self._view_btn_mz.clicked.connect(lambda: self.switch_plot_view('mz'))
         self._view_btn_spectrum.clicked.connect(lambda: self.switch_plot_view('spectrum'))
         header.addWidget(self._view_switch, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        self.info_button = QPushButton()
-        self.info_button.setIcon(qta.icon('fa6s.circle-info', color=theme.palette.accent))
-        self.info_button.setFixedSize(28, 28)
-        self.info_button.setToolTip("Sample information")
-        self.info_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.info_button.clicked.connect(self.toggle_info)
-        header.addWidget(self.info_button)
 
         self.theme_toggle_button = ThemeSwitch()
         self.theme_toggle_button.set_palette(theme.palette)
@@ -2078,49 +2064,6 @@ class MainWindow(QMainWindow):
                 _itk_log.exception("Handled exception in on_animation_finished")
             self.animation_group = None
 
-    def toggle_info(self):
-        """Toggle visibility of sample information tooltip."""
-        if not hasattr(self, 'info_tooltip'):
-            self.info_tooltip = InfoTooltip(self)
-            self.info_tooltip.set_trigger_widget(self.info_button)
-
-        if self.info_tooltip.isVisible():
-            self.info_tooltip.hide()
-        else:
-            active_samples = len(self.data_by_sample) if hasattr(self, 'data_by_sample') else 0
-            total_elements = sum(
-                len(isotopes) for isotopes in self.selected_isotopes.values()) if self.selected_isotopes else 0
-            accuracy = self.calculate_accuracy()
-
-            analysis_date_info = None
-            if self.current_sample and self.current_sample in self.sample_analysis_dates:
-                analysis_date_info = self.sample_analysis_dates[self.current_sample]
-
-            self.info_tooltip.update_stats(
-                active_samples,
-                total_elements,
-                accuracy,
-                analysis_date_info
-            )
-
-            self.info_tooltip.update_sample_content(
-                self.current_sample,
-                self.selected_isotopes,
-                getattr(self, 'detected_peaks', {}),
-                getattr(self, 'multi_element_particles', []),
-                periodic_table_info=self.periodic_table_info
-            )
-
-            button_pos = self.info_button.mapToGlobal(self.info_button.rect().topLeft())
-            tooltip_pos = QPoint(button_pos.x() - self.info_tooltip.width() - 10, button_pos.y())
-            self.info_tooltip.move(tooltip_pos)
-            self.info_tooltip.show()
-
-    def hide_info_tooltip(self, event):
-        """Hide the information tooltip."""
-        if hasattr(self, 'info_tooltip'):
-            self.info_tooltip.hide()
-
     def toggle_fullscreen(self):
         """Toggle fullscreen mode."""
         if self.isFullScreen():
@@ -2635,7 +2578,7 @@ class MainWindow(QMainWindow):
                 self.process_folders(selected_paths)
 
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting folders: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting folders: {e!s}")
 
     def check_data_source_accessible(self, path):
         """Check if a data source path is still accessible.
@@ -2662,14 +2605,14 @@ class MainWindow(QMainWindow):
                     with open(path_obj, 'rb') as f:
                         f.read(1)
                     return True
-                except (PermissionError, OSError, IOError):
+                except (PermissionError, OSError):
                     _itk_log.exception("Handled exception in check_data_source_accessible")
                     return False
 
             return False
 
         except Exception as e:
-            self.logger.error(f"Error checking accessibility of {path}: {str(e)}")
+            self.logger.error(f"Error checking accessibility of {path}: {e!s}")
             return False
 
     def verify_all_data_sources(self, samples=None):
@@ -2787,8 +2730,8 @@ class MainWindow(QMainWindow):
                 self.handle_csv_import(file_paths)
 
         except Exception as e:
-            self.logger.error(f"Error selecting files: {str(e)}")
-            QMessageBox.critical(self, "Error", f"Error selecting files: {str(e)}")
+            self.logger.error(f"Error selecting files: {e!s}")
+            QMessageBox.critical(self, "Error", f"Error selecting files: {e!s}")
 
     def select_tofwerk_files(self):
         """Select TOFWERK .h5 files for processing."""
@@ -2808,7 +2751,7 @@ class MainWindow(QMainWindow):
                 self.process_tofwerk_files(h5_files)
 
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
 
     def process_folders(self, folder_paths):
         """Process selected NU folders."""
@@ -2875,8 +2818,8 @@ class MainWindow(QMainWindow):
 
                 except Exception as e:
                     QMessageBox.warning(self, "Warning",
-                                        f"Error loading folder: {Path(path).name}\n{str(e)}")
-                    self.logger.error(f"Error loading folder {Path(path).name}: {str(e)}")
+                                        f"Error loading folder: {Path(path).name}\n{e!s}")
+                    self.logger.error(f"Error loading folder {Path(path).name}: {e!s}")
                     continue
             if all_masses_from_folders:
                 unique_masses = sorted(list(set(all_masses_from_folders)))
@@ -2913,8 +2856,8 @@ class MainWindow(QMainWindow):
                 overlay.hide()
                 overlay.deleteLater()
             self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Error processing folders: {str(e)}")
-            self.logger.error(f"Error processing folders: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error processing folders: {e!s}")
+            self.logger.error(f"Error processing folders: {e!s}")
 
     def process_csv_files_with_isotopes(self, selected_isotopes):
         """Process CSV files with selected isotopes."""
@@ -2978,8 +2921,8 @@ class MainWindow(QMainWindow):
 
         except Exception as e:
             self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Error processing CSV files: {str(e)}")
-            self.logger.error(f"Error processing CSV files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error processing CSV files: {e!s}")
+            self.logger.error(f"Error processing CSV files: {e!s}")
 
     def process_tofwerk_files(self, h5_file_paths):
         """Process selected TOFWERK .h5 files."""
@@ -3041,8 +2984,8 @@ class MainWindow(QMainWindow):
 
                     except Exception as e:
                         QMessageBox.warning(self, "Warning",
-                                            f"Error loading TOFWERK file: {h5_file.name}\n{str(e)}")
-                        self.logger.error(f"Error loading TOFWERK file {h5_file.name}: {str(e)}")
+                                            f"Error loading TOFWERK file: {h5_file.name}\n{e!s}")
+                        self.logger.error(f"Error loading TOFWERK file {h5_file.name}: {e!s}")
                         continue
 
                 if all_masses_from_files:
@@ -3083,8 +3026,8 @@ class MainWindow(QMainWindow):
 
         except Exception as e:
             self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Error processing TOFWERK files: {str(e)}")
-            self.logger.error(f"Error processing TOFWERK files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error processing TOFWERK files: {e!s}")
+            self.logger.error(f"Error processing TOFWERK files: {e!s}")
 
     def handle_csv_import(self, file_paths):
         """Handle CSV file import with configuration."""
@@ -3124,8 +3067,8 @@ class MainWindow(QMainWindow):
             self.show_periodic_table_after_load()
 
         except Exception as e:
-            QMessageBox.critical(self, "CSV Import Error", f"Error importing CSV files: {str(e)}")
-            self.logger.error(f"Error importing CSV files: {str(e)}")
+            QMessageBox.critical(self, "CSV Import Error", f"Error importing CSV files: {e!s}")
+            self.logger.error(f"Error importing CSV files: {e!s}")
 
     def extract_masses_from_csv_config(self, config, append_mode=False):
         """Extract available masses from CSV configuration."""
@@ -3196,7 +3139,7 @@ class MainWindow(QMainWindow):
                                 self.sample_method_info[sample_name] = method_info
                     except Exception as e:
                         _itk_log.exception("Handled exception in handle_thread_finished")
-                        _itk_log.error(f"Could not load method info for {sample_name}: {str(e)}")
+                        _itk_log.error(f"Could not load method info for {sample_name}: {e!s}")
                     tuning = read_nu_tuning(folder_path)
                     if tuning:
                         self.sample_tuning_info[sample_name] = tuning
@@ -3213,7 +3156,7 @@ class MainWindow(QMainWindow):
                         'raw': analysis_datetime
                     }
                 except Exception as e:
-                    self.logger.error(f"Error parsing datetime: {str(e)}")
+                    self.logger.error(f"Error parsing datetime: {e!s}")
                     self.sample_analysis_dates[sample_name] = {
                         'date': analysis_datetime,
                         'time': '',
@@ -3244,7 +3187,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Processed data for {sample_name}")
 
         except Exception as e:
-            self.logger.error(f"Error processing data for {sample_name}: {str(e)}")
+            self.logger.error(f"Error processing data for {sample_name}: {e!s}")
 
     def handle_csv_finished(self, data, run_info, time_array, sample_name, datetime_str):
         """Handle completion of CSV file processing."""
@@ -3293,8 +3236,8 @@ class MainWindow(QMainWindow):
                 self.status_label.setText(f"All CSV files processed successfully ({processed_files} samples)")
 
         except Exception as e:
-            self.status_label.setText(f"Error processing CSV data for {sample_name}: {str(e)}")
-            self.logger.error(f"Error processing CSV data for {sample_name}: {str(e)}")
+            self.status_label.setText(f"Error processing CSV data for {sample_name}: {e!s}")
+            self.logger.error(f"Error processing CSV data for {sample_name}: {e!s}")
 
     def handle_new_elements_finished(self, new_data, run_info, time_array, sample_name, analysis_datetime=None):
         """Handle completion of new element processing."""
@@ -3320,7 +3263,7 @@ class MainWindow(QMainWindow):
                         'raw': analysis_datetime
                     }
                 except Exception as e:
-                    self.logger.error(f"Error parsing datetime: {str(e)}")
+                    self.logger.error(f"Error parsing datetime: {e!s}")
                     self.sample_analysis_dates[sample_name] = {
                         'date': analysis_datetime,
                         'time': '',
@@ -3346,7 +3289,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Added new elements to {sample_name}")
 
         except Exception as e:
-            self.logger.error(f"Error merging new elements for {sample_name}: {str(e)}")
+            self.logger.error(f"Error merging new elements for {sample_name}: {e!s}")
 
     def handle_error(self, error_message):
         """Handle errors from data processing threads."""
@@ -3465,32 +3408,6 @@ class MainWindow(QMainWindow):
                         self.parameters_table.selectRow(0)
                         self.parameters_table_clicked(0, 0)
 
-            if hasattr(self, 'info_tooltip') and self.info_tooltip.isVisible():
-                active_samples = len(self.data_by_sample)
-                total_elements = (sum(len(isotopes)
-                                      for isotopes in self.selected_isotopes.values())
-                                  if self.selected_isotopes else 0)
-                accuracy = self.calculate_accuracy()
-
-                analysis_date_info = None
-                if sample_name in self.sample_analysis_dates:
-                    analysis_date_info = self.sample_analysis_dates[sample_name]
-
-                self.info_tooltip.update_stats(
-                    active_samples,
-                    total_elements,
-                    accuracy,
-                    analysis_date_info
-                )
-
-                self.info_tooltip.update_sample_content(
-                    sample_name,
-                    self.selected_isotopes,
-                    self.detected_peaks,
-                    getattr(self, 'multi_element_particles', []),
-                    periodic_table_info=self.periodic_table_info
-                )
-
         self._refresh_spectrum_view()
 
     def update_sample_table(self):
@@ -3534,6 +3451,7 @@ class MainWindow(QMainWindow):
                 self,
                 self._tuning_for(sample_name),
                 self._sample_blanking_for(sample_name),
+                self.sample_analysis_dates.get(sample_name),
             ))
 
             menu.addSeparator()
@@ -3697,10 +3615,10 @@ class MainWindow(QMainWindow):
             )
 
         except Exception as e:
-            error_msg = f"Error removing sample '{sample_name}': {str(e)}"
+            error_msg = f"Error removing sample '{sample_name}': {e!s}"
             self.status_label.setText(error_msg)
             QMessageBox.critical(self, "Removal Error", error_msg)
-            _itk_log.error(f"Error in remove_sample: {str(e)}")
+            _itk_log.error(f"Error in remove_sample: {e!s}")
 
     def remove_all_samples(self):
         """Remove all samples and reset application."""
@@ -3731,7 +3649,7 @@ class MainWindow(QMainWindow):
                                         "All samples have been removed and the application has been reset.")
 
             except Exception as e:
-                error_msg = f"Error removing all samples: {str(e)}"
+                error_msg = f"Error removing all samples: {e!s}"
                 self.status_label.setText(error_msg)
                 QMessageBox.critical(self, "Removal Error", error_msg)
 
@@ -4142,7 +4060,7 @@ class MainWindow(QMainWindow):
                                 return
 
                         except Exception as e:
-                            self.logger.error(f"Error processing sample {sample_name}: {str(e)}")
+                            self.logger.error(f"Error processing sample {sample_name}: {e!s}")
                             continue
 
             if not self.pending_csv_processing:
@@ -4184,7 +4102,7 @@ class MainWindow(QMainWindow):
             self._build_element_lookup_cache()
 
         except Exception as e:
-            self.logger.error(f"Error in handle_isotopes_selected: {str(e)}")
+            self.logger.error(f"Error in handle_isotopes_selected: {e!s}")
             self._set_progress(visible=False)
 
         if (newly_added or removed_isotopes) and not is_project_loading:
@@ -4374,7 +4292,7 @@ class MainWindow(QMainWindow):
                                 return
 
                         except Exception as e:
-                            self.logger.error(f"Error processing sample {sample_name}: {str(e)}")
+                            self.logger.error(f"Error processing sample {sample_name}: {e!s}")
                             continue
 
             if not self.pending_csv_processing:
@@ -4416,7 +4334,7 @@ class MainWindow(QMainWindow):
             self._build_element_lookup_cache()
 
         except Exception as e:
-            self.logger.error(f"Error in handle_isotopes_selection_from_calibration: {str(e)}")
+            self.logger.error(f"Error in handle_isotopes_selection_from_calibration: {e!s}")
             self._set_progress(visible=False)
 
         if (newly_added or removed_isotopes) and not is_project_loading:
@@ -4488,7 +4406,7 @@ class MainWindow(QMainWindow):
             return formatted_label
 
         except Exception as e:
-            self.logger.warning(f"Error formatting element label for {element_key}: {str(e)}")
+            self.logger.warning(f"Error formatting element label for {element_key}: {e!s}")
             return element_key
 
     def clear_element_caches(self):
@@ -7026,10 +6944,11 @@ class MainWindow(QMainWindow):
 
                                 if peak_data['x']:
                                     class HoverScatter(pg.ScatterPlotItem):
-                                        def __init__(self, parent_widget, hover_texts, *args, **kwargs):
+                                        def __init__(self, parent_widget, hover_texts, border_color, *args, **kwargs):
                                             super().__init__(*args, **kwargs)
                                             self.parent_widget = parent_widget
                                             self.hover_texts = hover_texts
+                                            self.border_color = border_color
                                             self.hover_label = None
 
                                         def hoverEvent(self, ev):
@@ -7059,7 +6978,7 @@ class MainWindow(QMainWindow):
                                                         <div style='
                                                             background: {_tp.bg_secondary};
                                                             padding: 8px 12px;
-                                                            border: 2px solid {primary_color};
+                                                            border: 2px solid {self.border_color};
                                                             border-radius: 6px;
                                                             font-family: "Segoe UI", Arial, sans-serif;
                                                             font-size: 10px;
@@ -7079,6 +6998,7 @@ class MainWindow(QMainWindow):
                                     scatter = HoverScatter(
                                         self.plot_widget,
                                         peak_data['info'],
+                                        primary_color,
                                         x=peak_data['x'],
                                         y=peak_data['y'],
                                         symbol='o',
@@ -7351,7 +7271,7 @@ class MainWindow(QMainWindow):
                                                 'SQL': sql,
                                             })
                                     except Exception as e:
-                                        self.logger.error(f"Error calculating limits for {element_key}: {str(e)}")
+                                        self.logger.error(f"Error calculating limits for {element_key}: {e!s}")
 
         self.update_calibration_display()
         self._mark_results_changed()
@@ -7612,7 +7532,7 @@ class MainWindow(QMainWindow):
                 })
 
             except Exception as e:
-                self.logger.error(f"Error calculating limits for {element_key}: {str(e)}")
+                self.logger.error(f"Error calculating limits for {element_key}: {e!s}")
                 continue
 
     # ----------------------------------------------------------------------------------------------------------
@@ -7687,7 +7607,7 @@ class MainWindow(QMainWindow):
             particles = self.sample_particle_data[self.current_sample]
             self._calculate_mass_data_optimized(particles, element_cache, self.current_sample)
 
-            self.status_label.setText(f"Recalculated particle masses with new mass fractions and molecular weights")
+            self.status_label.setText("Recalculated particle masses with new mass fractions and molecular weights")
 
         self._mark_results_changed()
         self.unsaved_changes = True
@@ -8906,7 +8826,7 @@ class MainWindow(QMainWindow):
         try:
             logging_manager.show_log_window(self)
         except Exception as e:
-            QMessageBox.warning(self, "Error", f"Could not open log window: {str(e)}")
+            QMessageBox.warning(self, "Error", f"Could not open log window: {e!s}")
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------utility functions--------------------------------------------
@@ -8974,32 +8894,6 @@ class MainWindow(QMainWindow):
     def get_snr_color(self, snr):
         """Get color code based on signal-to-noise ratio."""
         return self.peak_detector.get_snr_color(snr)
-
-    def calculate_accuracy(self):
-        """Calculate suspected percentage using SNR criteria.
-
-        Returns:
-            float: Suspected percentage (0-100)
-        """
-        if not hasattr(self, 'detected_peaks') or not self.detected_peaks:
-            return 0
-
-        total_peaks = 0
-        strong_peaks = 0
-
-        for (element, isotope), peaks in self.detected_peaks.items():
-            peak_count = len(peaks)
-            total_peaks += peak_count
-
-            strong_peaks += sum(1 for p in peaks if p.get('SNR', 0) >= 2.5)
-
-        if total_peaks == 0:
-            return 0
-
-        strong_percentage = (strong_peaks / total_peaks * 100)
-        Suspected_percentage = 100 - strong_percentage
-
-        return round(Suspected_percentage, 1)
 
     def clear_all_displays(self):
         """Clear all display elements when no samples available."""

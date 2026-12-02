@@ -188,22 +188,52 @@ def test_ratio_peaks_tells_two_populations_from_one(name, two):
 
 
 def test_correlation_story_names_two_ratio_populations():
-    """Two branches are a caution: lines at both ratios, a histogram marking them, no single fit."""
+    """Two branches: each population coloured and fitted on its own, no wedge, no ratio lines."""
     t = powder()
     spec = F.figure_for(card('correlation', ('28Si', '56Fe'), '28Si vs 56Fe'), context(t))
-    scatter = next(p for p in spec['panels'] if p['kind'] == 'scatter')
-    low, high = (float(v) for v in scatter['ratio_lines'].split(','))
-    assert low == pytest.approx(3.2, rel=0.15) and high == pytest.approx(20, rel=0.15)
-    assert scatter['fit_range'] and not scatter['show_fit']
+    scatters = [p for p in spec['panels'] if p['kind'] == 'scatter' and p.get('group_by') == 'rules']
+    assert len(scatters) == 4
+    cloud = next(p for p in scatters if p['x'] == '56Fe' or p['x'].endswith(':56Fe'))
+    assert cloud['show_fit'] and cloud['show_rho'] and not cloud.get('fit_range')
+    assert not cloud.get('ratio_lines')
+    low, high = cloud['rules']
+    assert '< ' in low['when'] and '>= ' in high['when']
+    split = float(low['when'].rsplit('< ', 1)[1])
+    assert 3.2 < split < 20
+    assert low['color'] != high['color']
     hist = next(p for p in spec['panels'] if p['kind'] == 'histogram')
-    assert hist['vlines'] == scatter['ratio_lines'] and hist['hist_percent']
+    assert hist['group_by'] == 'sample' and float(hist['vlines']) == pytest.approx(split)
     legend = spec['panels'][-1]['text']
     assert '✗ The 28Si/56Fe ratio falls into two populations, near 3.' in legend
-    assert 'Measured over all particles: the slope lies between' in legend
-    assert 'each population follows its own dashed line' in legend
+    assert 'Measured within each population:' in legend
+    assert 'shaded wedge' not in legend
     fig = Figure()
     FigureCanvasAgg(fig)
     assert render(fig, spec, t).errors == {}
+
+
+def test_one_sample_colours_the_ratio_histogram_by_population():
+    """With one sample, the histogram itself is split into the two coloured populations."""
+    t = powder(n=(0, 4000), clay=(0.22, 0.22))
+    ctx = F.FigureContext({'counts', 'mass'}, {}, {}, False, 1, table=t)
+    spec = F.figure_for(card('correlation', ('28Si', '56Fe'), '28Si vs 56Fe'), ctx)
+    hist = next(p for p in spec['panels'] if p['kind'] == 'histogram')
+    assert hist['group_by'] == 'rules' and hist['mark_stats'] == 'median' and hist['mark_labels']
+    cloud = next(p for p in spec['panels'] if p['kind'] == 'scatter')
+    assert cloud['rules'] == hist['rules']
+    fig = Figure()
+    FigureCanvasAgg(fig)
+    assert render(fig, spec, t).errors == {}
+
+
+def test_ratio_peaks_split_sits_between_the_two_centres():
+    """The split falls in the valley between the two peaks, nearer the smaller, narrower one."""
+    rng = np.random.default_rng(3)
+    data = np.r_[10 ** rng.normal(0.5, 0.12, 2500), 10 ** rng.normal(1.3, 0.15, 700)]
+    found = ev.ratio_peaks(data)
+    lo, hi = found['centres']
+    assert lo < found['split'] < hi
+    assert 10 ** 0.8 < found['split'] < 10 ** 1.1
 
 
 def test_correlation_story_of_one_population_passes_and_shows_the_counting_band():
@@ -432,3 +462,48 @@ def test_network_story_keeps_to_its_own_elements():
     assert all(p['isotopes'] == '56Fe, 28Si, 27Al' for p, _c in story)
     assert story[0][0]['net_method'] == 'spearman'
 
+
+
+def test_distribution_story_compares_groups_instead_of_repeating_the_histogram():
+    """Several samples: the third panel is a violin per group, then the share near the limit."""
+    t = powder()
+    limits = {('mass', '56Fe'): {'ASB': 0.05, 'Js': 0.05}}
+    ctx = F.FigureContext({'counts', 'mass'}, limits, {}, True, 2, table=t)
+    spec = F.figure_for(card('distribution_spread', ('56Fe',), '56Fe'), ctx)
+    kinds = [p['kind'] for p in spec['panels'] if p['kind'] != 'text']
+    assert kinds.count('histogram') == 1
+    violin = next(p for p in spec['panels'] if p['kind'] == 'violin')
+    assert violin['group_by'] == 'sample' and violin['log_y'] and violin['test'] == 'welch'
+    bar = next(p for p in spec['panels'] if p['kind'] == 'bar')
+    assert bar['agg'] == 'detect_pct' and bar['value'].endswith('< 0.1')
+    fig = Figure()
+    FigureCanvasAgg(fig)
+    assert render(fig, spec, t).errors == {}
+
+
+def test_distribution_without_a_calibrated_limit_has_no_near_limit_bar():
+    """The share near the limit is only drawn when the limit comes from a calibration."""
+    t = powder()
+    ctx = F.FigureContext({'counts', 'mass'}, {}, {('mass', '56Fe'): 0.02}, True, 2, table=t)
+    spec = F.figure_for(card('distribution_spread', ('56Fe',), '56Fe'), ctx)
+    assert not [p for p in spec['panels'] if p['kind'] == 'bar']
+    assert [p for p in spec['panels'] if p['kind'] == 'violin']
+
+
+def test_scatter_writes_each_groups_median_and_fit_numbers():
+    """median_lines writes one median per group; show_rho writes slope, ρ and n per fit."""
+    t = powder()
+    ax, _hd, _rep = one(t, kind='scatter', x='mass:56Fe', y='mass:28Si', log_x=True, log_y=True,
+                        group_by='sample', median_lines=True, show_fit=True, show_rho=True)
+    texts = [x.get_text() for x in ax.texts]
+    assert sum(x.startswith('median ') for x in texts) == 2
+    assert sum(x.startswith('slope ') and 'ρ = ' in x and 'n = ' in x for x in texts) == 2
+
+
+def test_violin_on_log_axis_names_the_limit_in_its_own_units():
+    """A violin drawn in log10 space still writes the detection limit as the real value."""
+    t = powder()
+    ax, _hd, _rep = one(t, kind='violin', value='mass:56Fe', group_by='sample', log_y=True,
+                        dl_value='0.05', dl_label='MDL', marks_in_legend=True)
+    texts = [x.get_text() for x in ax.get_legend().get_texts()]
+    assert 'MDL (0.05)' in texts

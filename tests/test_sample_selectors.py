@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the Single Sample and Multi-Sample selector dialogs and nodes.
 
 Covers particle counts per sample, Shift-click range selection, grouping

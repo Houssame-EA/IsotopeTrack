@@ -1147,9 +1147,7 @@ class IonicCalibrationWindow(QMainWindow):
                     if unit != current_unit:
                         if unit == 'ppm' and current_unit == 'ppb':
                             concentration_value *= 1000
-                        elif unit == 'ppb' and current_unit == 'ppm':
-                            concentration_value /= 1000
-                        elif unit == 'ppt' and current_unit == 'ppb':
+                        elif unit == 'ppb' and current_unit == 'ppm' or unit == 'ppt' and current_unit == 'ppb':
                             concentration_value /= 1000
                         elif unit == 'ppb' and current_unit == 'ppt':
                             concentration_value *= 1000
@@ -1821,7 +1819,7 @@ class IonicCalibrationWindow(QMainWindow):
             QMessageBox.information(self, "Success", f"Results exported to {file_path}")
 
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to export results: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Failed to export results: {e!s}")
 
     def export_sensitivity_results(self):
         """
@@ -1873,7 +1871,7 @@ class IonicCalibrationWindow(QMainWindow):
             QMessageBox.information(self, "Success", f"Sensitivity settings exported to {file_path}")
             
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to export sensitivity settings: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Failed to export sensitivity settings: {e!s}")
         
     # ------------------------------------------------------------------ #
     # Time-domain exclusion helpers for count_vs_time_widget
@@ -1999,8 +1997,8 @@ class IonicCalibrationWindow(QMainWindow):
             
         except Exception as e:
             _itk_log.exception("Handled exception in update_time_plot")
-            _itk_log.error(f"Error updating time plot: {str(e)}")
-            self.statusBar.showMessage(f"Error updating plot: {str(e)}", 3000)
+            _itk_log.error(f"Error updating time plot: {e!s}")
+            self.statusBar.showMessage(f"Error updating plot: {e!s}", 3000)
 
     def show_periodic_table(self):
         """
@@ -2265,7 +2263,7 @@ class IonicCalibrationWindow(QMainWindow):
             self.save_action.setEnabled(False)
             
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to save session: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Failed to save session: {e!s}")
 
     def load_session(self):
         """
@@ -2352,7 +2350,7 @@ class IonicCalibrationWindow(QMainWindow):
             self.save_action.setEnabled(False)
                 
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to load session: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Failed to load session: {e!s}")
                 
     def _go_prev_isotope(self):
         """Navigate to the previous isotope in the combo box."""
@@ -2796,9 +2794,7 @@ class IonicCalibrationWindow(QMainWindow):
         if hasattr(self.periodic_table, 'update_available_masses'):
             masses_to_update = []
             if self.all_masses is not None:
-                if isinstance(self.all_masses, np.ndarray) and self.all_masses.size > 0:
-                    masses_to_update = self.all_masses
-                elif isinstance(self.all_masses, list) and len(self.all_masses) > 0:
+                if isinstance(self.all_masses, np.ndarray) and self.all_masses.size > 0 or isinstance(self.all_masses, list) and len(self.all_masses) > 0:
                     masses_to_update = self.all_masses
             self.periodic_table.update_available_masses(masses_to_update)
                 
@@ -2901,7 +2897,7 @@ class IonicCalibrationWindow(QMainWindow):
                     self.count_vs_time_widget.setTitle("Count vs Time - Invalid column selection")
             except Exception as e:
                 _itk_log.exception("Handled exception in plot_count_vs_time")
-                _itk_log.error(f"Error plotting count vs time: {str(e)}")
+                _itk_log.error(f"Error plotting count vs time: {e!s}")
                 self.count_vs_time_widget.setTitle("Count vs Time - Error in plotting")
         else:
             self.count_vs_time_widget.setTitle("Count vs Time - No cell selected")
@@ -2988,7 +2984,7 @@ class IonicCalibrationWindow(QMainWindow):
                         
                 except Exception as e:
                     QMessageBox.warning(self, "Error", 
-                        f"Invalid concentration for {folder}, {isotope_key}: {str(e)}")
+                        f"Invalid concentration for {folder}, {isotope_key}: {e!s}")
                     progress.cancel()
                     return
         
@@ -3054,7 +3050,7 @@ class IonicCalibrationWindow(QMainWindow):
             self.calibration_results = self.perform_calibration(concentrations, progress)
         except Exception as e:
             QMessageBox.critical(self, "Calculation Error", 
-                                 f"Failed to calculate calibration: {str(e)}")
+                                 f"Failed to calculate calibration: {e!s}")
             progress.cancel()
             return
         
@@ -4012,7 +4008,7 @@ class IonicCalibrationWindow(QMainWindow):
                 self.handle_tofwerk_import(h5_files)
                     
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
             
     def handle_tofwerk_import(self, h5_file_paths):
         """
@@ -4084,7 +4080,7 @@ class IonicCalibrationWindow(QMainWindow):
                     
                 except Exception as e:
                     QMessageBox.warning(self, "Warning", 
-                        f"Error loading TOFWERK file: {h5_file.name}\n{str(e)}")
+                        f"Error loading TOFWERK file: {h5_file.name}\n{e!s}")
                     continue
             
             if self.all_masses:
@@ -4110,7 +4106,7 @@ class IonicCalibrationWindow(QMainWindow):
         except Exception as e:
             if 'progress' in locals():
                 progress.close()
-            QMessageBox.critical(self, "TOFWERK Import Error", f"Failed to process files: {str(e)}")
+            QMessageBox.critical(self, "TOFWERK Import Error", f"Failed to process files: {e!s}")
 
     def select_nu_folders(self):
         """
@@ -4149,7 +4145,7 @@ class IonicCalibrationWindow(QMainWindow):
                 self.handle_folder_import(selected_paths)
                     
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting folders: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting folders: {e!s}")
 
     def select_data_files(self):
         """
@@ -4182,7 +4178,7 @@ class IonicCalibrationWindow(QMainWindow):
                 self.handle_csv_import(file_paths)
                     
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting data files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting data files: {e!s}")
                     
     def handle_csv_import(self, selected_paths):
         """
@@ -4267,7 +4263,7 @@ class IonicCalibrationWindow(QMainWindow):
         except Exception as e:
             if 'progress' in locals():
                 progress.close()
-            QMessageBox.critical(self, "CSV Import Error", f"Failed to process files: {str(e)}")
+            QMessageBox.critical(self, "CSV Import Error", f"Failed to process files: {e!s}")
 
     def handle_folder_import(self, selected_paths):
         """
@@ -4342,8 +4338,8 @@ class IonicCalibrationWindow(QMainWindow):
                         mass_differences = np.abs(masses - reference_masses)
                         if np.any(mass_differences > mass_tolerance):
                             mismatch_msg = (
-                                f"Mass value mismatch between calibration folders.\n"
-                                f"  • Folders do not share identical mass ranges."
+                                "Mass value mismatch between calibration folders.\n"
+                                "  • Folders do not share identical mass ranges."
                             )
 
                 if mismatch_msg is not None:
@@ -4388,7 +4384,7 @@ class IonicCalibrationWindow(QMainWindow):
                 QMessageBox.warning(
                     self,
                     "Folder Validation Error",
-                    f"Error validating folder {folder}:\n{str(e)}\n\nThis folder will be skipped."
+                    f"Error validating folder {folder}:\n{e!s}\n\nThis folder will be skipped."
                 )
                 progress = QProgressDialog("Processing selected folders...", "Cancel", 0, 100, self)
                 progress.setAttribute(Qt.WA_DeleteOnClose)
@@ -4478,7 +4474,7 @@ class IonicCalibrationWindow(QMainWindow):
                             self.all_masses.update(masses)
                             continue
                     except Exception as e:
-                        QMessageBox.warning(self, "Error", f"Failed to load TOFWERK file {path.name}: {str(e)}")
+                        QMessageBox.warning(self, "Error", f"Failed to load TOFWERK file {path.name}: {e!s}")
                         continue
                 
                 masses, signals, run_info = loading.vitesse_loading.read_nu_directory(folder_path)
@@ -4486,7 +4482,7 @@ class IonicCalibrationWindow(QMainWindow):
                 self.all_masses.update(masses)
                 
             except Exception as e:
-                QMessageBox.warning(self, "Error", f"Failed to load data from {folder_path}: {str(e)}")
+                QMessageBox.warning(self, "Error", f"Failed to load data from {folder_path}: {e!s}")
                 
         self.all_masses = list(self.all_masses)
 
@@ -4513,7 +4509,7 @@ class IonicCalibrationWindow(QMainWindow):
                     self.save_session()
                     return True
                 except Exception as e:
-                    QMessageBox.critical(self, "Error", f"Failed to save changes: {str(e)}")
+                    QMessageBox.critical(self, "Error", f"Failed to save changes: {e!s}")
                     return False
             elif reply == QMessageBox.StandardButton.Cancel:
                 return False

@@ -288,8 +288,7 @@ def symbol_of(label: str) -> str:
     """Element symbol of an isotope label or symbol: ``56Fe`` / ``Fe56`` / ``Fe`` → ``Fe``."""
     text = str(label or '').strip()
     for prefix in ('mass:', 'moles:', 'pmass:', 'pmoles:', 'counts:', 'd:', 'pd:'):
-        if text.startswith(prefix):
-            text = text[len(prefix):]
+        text = text.removeprefix(prefix)
     m = re.match(r'^\d*\s*([A-Z][a-z]?)\s*-?\s*\d*$', text)
     if not m or m.group(1) not in ATOMIC_WEIGHTS:
         raise ValueError(f"'{label}' is not a single element")

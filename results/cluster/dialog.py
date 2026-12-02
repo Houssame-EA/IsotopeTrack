@@ -392,8 +392,7 @@ def _dunn_sym_score(data, labels, max_points=2000, random_state=0):
         d_sym = np.sqrt(np.sum((member[:, None, :] - refl[None, :, :]) ** 2,
                                axis=2))
         diam = np.max(d_sym)
-        if diam > max_diam:
-            max_diam = diam
+        max_diam = max(max_diam, diam)
     if max_diam <= 0:
         return 0.0
     min_sep = np.inf
@@ -403,8 +402,7 @@ def _dunn_sym_score(data, labels, max_points=2000, random_state=0):
             mj = data[labels == uniq[j]]
             d = np.sqrt(np.sum((mi[:, None, :] - mj[None, :, :]) ** 2, axis=2))
             sep = np.min(d)
-            if sep < min_sep:
-                min_sep = sep
+            min_sep = min(min_sep, sep)
     if not np.isfinite(min_sep):
         return 0.0
     return float(min_sep / max_diam)

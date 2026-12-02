@@ -354,15 +354,37 @@ class SummaryBar(QWidget):
             layout.addWidget(item, 1)
 
 
+def _fmt_analysis_date(info):
+    """Date and time of the analysis as one string, or '' when unknown.
+
+    Args:
+        info (dict | str | None): Entry of ``sample_analysis_dates``
+            (``date``, ``time``, ``raw``) or a plain date string.
+
+    Returns:
+        str: Text such as ``2026-11-20  14:32:05``.
+    """
+    if not info:
+        return ""
+    if isinstance(info, str):
+        return "" if info == "Unknown" else info
+    date = str(info.get("date") or "").strip()
+    time = str(info.get("time") or "").strip()
+    if not date or date == "Unknown":
+        return ""
+    return f"{date}  {time}" if time else date
+
+
 # ── Dialog ────────────────────────────────────────────────────────────────────
 
 class FileInfoDialog(QDialog):
     """Dialog for displaying detailed file information."""
 
     def __init__(self, sample_name, run_info, method_info, time_array, masses, parent=None,
-                 tuning_info=None, blanking=None):
+                 tuning_info=None, blanking=None, analysis_date=None):
         super().__init__(parent)
         self.sample_name = sample_name
+        self.analysis_date = analysis_date
         self.blanking = blanking
         self.run_info = run_info
         self.method_info = method_info
@@ -375,9 +397,16 @@ class FileInfoDialog(QDialog):
         self.resize(820, 720)
         self.setup_ui()
         theme.themeChanged.connect(self._rebuild)
-        self.destroyed.connect(
-            lambda *_: theme.themeChanged.disconnect(self._rebuild)
-        )
+        self.finished.connect(self._disconnect_theme)
+
+    def _disconnect_theme(self, *_):
+        """Stop following theme changes once the dialog is closed, while the
+        dialog still exists, so the theme never calls into a deleted window.
+        """
+        try:
+            theme.themeChanged.disconnect(self._rebuild)
+        except (RuntimeError, TypeError):
+            pass
 
     def _rebuild(self, *_):
         """Re-create the entire UI so every sub-widget picks up the new
@@ -432,7 +461,7 @@ class FileInfoDialog(QDialog):
         root.setSpacing(0)
 
         title_bar = QWidget()
-        title_bar.setFixedHeight(52)
+        title_bar.setFixedHeight(60)
         title_bar.setStyleSheet(f"""
             background: {ip.header_bg};
             border-bottom: 1px solid {ip.header_divider};
@@ -452,9 +481,23 @@ class FileInfoDialog(QDialog):
         )
         sample_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
+        sample_box = QVBoxLayout()
+        sample_box.setSpacing(1)
+        sample_box.setAlignment(Qt.AlignVCenter)
+        sample_box.addWidget(sample_lbl)
+        date_text = _fmt_analysis_date(self.analysis_date)
+        if date_text:
+            date_lbl = QLabel(f"Analysed {date_text}")
+            date_lbl.setStyleSheet(
+                f"color: {ip.header_text}; font-size: 12px; font-weight: 500; "
+                f"background: transparent;"
+            )
+            date_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            sample_box.addWidget(date_lbl)
+
         tb_layout.addWidget(title_lbl)
         tb_layout.addStretch()
-        tb_layout.addWidget(sample_lbl)
+        tb_layout.addLayout(sample_box)
         root.addWidget(title_bar)
 
         self._summary_placeholder = None
@@ -745,18 +788,20 @@ class FileInfoDialog(QDialog):
 class FileInfoMenu:
     @staticmethod
     def create_menu(sample_name, run_info, method_info, time_array, masses, parent=None,
-                    tuning_info=None, blanking=None):
+                    tuning_info=None, blanking=None, analysis_date=None):
         menu = QMenu(parent)
         action = menu.addAction("Show Method Information")
         action.triggered.connect(lambda: FileInfoMenu.show_file_info(
-            sample_name, run_info, method_info, time_array, masses, parent, tuning_info, blanking
+            sample_name, run_info, method_info, time_array, masses, parent, tuning_info, blanking,
+            analysis_date
         ))
         return menu
 
     @staticmethod
     def show_file_info(sample_name, run_info, method_info, time_array, masses, parent=None,
-                       tuning_info=None, blanking=None):
+                       tuning_info=None, blanking=None, analysis_date=None):
         dialog = FileInfoDialog(sample_name, run_info, method_info, time_array, masses, parent,
-                                tuning_info=tuning_info, blanking=blanking)
+                                tuning_info=tuning_info, blanking=blanking,
+                                analysis_date=analysis_date)
         dialog.exec()
         release_window(dialog)

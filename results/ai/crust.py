@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Upper continental crust composition, used to compare element ratios with crustal values.
 
 Values are mass fractions in ppm (ug/g) from Rudnick & Gao, "Composition of

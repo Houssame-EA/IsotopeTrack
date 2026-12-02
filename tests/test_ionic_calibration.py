@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the calibration fits in calibration_methods/te_common.py.
 
 The app fits three calibration models per isotope — force-through-zero, ordinary

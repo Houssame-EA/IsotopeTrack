@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the thinking-mode option of the AI assistant.
 
 Thinking is off unless the user ticks it in the settings. A small fake

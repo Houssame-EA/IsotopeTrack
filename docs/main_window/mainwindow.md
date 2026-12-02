@@ -107,8 +107,6 @@ scrolling page the frame grew a little every time the view was switched.
 | `_apply_pending_grip_width` | `(self)` | Apply the most recent width requested during a grip drag. |
 | `_sidebar_grip_release` | `(self, event)` | End a sidebar resize drag and remember the chosen width. |
 | `on_animation_finished` | `(self)` | Clean up after sidebar animation completes. |
-| `toggle_info` | `(self)` | Toggle visibility of sample information tooltip. |
-| `hide_info_tooltip` | `(self, event)` | Hide the information tooltip. |
 | `toggle_fullscreen` | `(self)` | Toggle fullscreen mode. |
 | `exit_fullscreen` | `(self)` | Exit fullscreen mode. |
 | `keyPressEvent` | `(self, event)` | Handle keyboard events. |
@@ -286,7 +284,6 @@ scrolling page the frame grew a little every time the view was switched.
 | `show_log_window` | `(self)` | Open the application log viewer window. |
 | `eventFilter` | `(self, obj, event)` | Handle keyboard navigation for tables. |
 | `get_snr_color` | `(self, snr)` | Get color code based on signal-to-noise ratio. |
-| `calculate_accuracy` | `(self)` | Calculate suspected percentage using SNR criteria. |
 | `clear_all_displays` | `(self)` | Clear all display elements when no samples available. |
 
 ## Functions

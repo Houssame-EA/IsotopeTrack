@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the Stage 4 particle-relabeling engine
 (tools/particle_classifier_relabel.py) and its wiring into
 ParticleClassifierNode.get_output_data.

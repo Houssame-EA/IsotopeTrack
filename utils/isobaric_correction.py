@@ -128,7 +128,7 @@ class IsobaricCorrection:
 
 def equation_text_for(analyte_label: str,
                       analyte_mass: float,
-                      terms: List["IsobaricCorrection"]) -> str:
+                      terms: list[IsobaricCorrection]) -> str:
     """Full multi-term equation text for one analyte channel.
 
     Args:
@@ -143,7 +143,7 @@ def equation_text_for(analyte_label: str,
     return f"corrected({analyte_label}) = max( raw({_nominal(analyte_mass)}) {body}, 0 )"
 
 
-def term_to_dict(c: "IsobaricCorrection") -> dict:
+def term_to_dict(c: IsobaricCorrection) -> dict:
     """Serialize one term for the overrides file."""
     return {
         'sign': c.sign,
@@ -157,7 +157,7 @@ def term_to_dict(c: "IsobaricCorrection") -> dict:
 
 
 def term_from_dict(analyte_symbol: str, analyte_mass: float,
-                   analyte_label: str, d: dict) -> "IsobaricCorrection":
+                   analyte_label: str, d: dict) -> IsobaricCorrection:
     """Deserialize one term from the overrides file."""
     a_label = d.get('a_label', '')
     return IsobaricCorrection(
@@ -179,7 +179,7 @@ def term_from_dict(analyte_symbol: str, analyte_mass: float,
 
 _CHANNEL_NAME_RE = re.compile(r'^(?:[A-Za-z]{1,3})(\d{1,3})$')
 
-_ALLOWED_FUNCTIONS: Dict[str, Callable] = {
+_ALLOWED_FUNCTIONS: dict[str, Callable] = {
     'log': np.log,
     'log10': np.log10,
     'sqrt': np.sqrt,
@@ -225,7 +225,7 @@ class EquationCorrection:
         return f"corrected({self.analyte_label}) = max( {self.expression}, 0 )"
 
 
-def _channel_nominal_from_name(name: str) -> Optional[int]:
+def _channel_nominal_from_name(name: str) -> int | None:
     """Nominal mass encoded in a channel token, or None if not a channel token.
 
     Args:
@@ -239,7 +239,7 @@ def _channel_nominal_from_name(name: str) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
-def _walk_expression(expr: str) -> Tuple[ast.Expression, List[str]]:
+def _walk_expression(expr: str) -> tuple[ast.Expression, list[str]]:
     """Parse an expression and verify every node is whitelisted.
 
     Args:
@@ -256,7 +256,7 @@ def _walk_expression(expr: str) -> Tuple[ast.Expression, List[str]]:
     except SyntaxError as e:
         raise ValueError(f"syntax error: {e.msg}")
 
-    channels: List[str] = []
+    channels: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.Expression, ast.Constant)):
             if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float)):
@@ -288,8 +288,8 @@ def _walk_expression(expr: str) -> Tuple[ast.Expression, List[str]]:
 
 
 def validate_expression(expr: str,
-                        available_nominals: Optional[set] = None
-                        ) -> Tuple[bool, str, List[int]]:
+                        available_nominals: set | None = None
+                        ) -> tuple[bool, str, list[int]]:
     """Check an equation expression for syntax and channel availability.
 
     Args:
@@ -319,7 +319,7 @@ def validate_expression(expr: str,
     return True, "", nominals
 
 
-def _eval_node(node, env: Dict[str, np.ndarray]):
+def _eval_node(node, env: dict[str, np.ndarray]):
     """Recursively evaluate a whitelisted AST node against the channel env.
 
     Args:
@@ -356,9 +356,9 @@ def _eval_node(node, env: Dict[str, np.ndarray]):
 
 
 def evaluate_equation(eq: EquationCorrection,
-                      sample_data: Dict[float, np.ndarray],
+                      sample_data: dict[float, np.ndarray],
                       find_closest_isotope: Callable[[float], float],
-                      clamp: bool = True) -> Optional[np.ndarray]:
+                      clamp: bool = True) -> np.ndarray | None:
     """Evaluate a free-text equation for one sample.
 
     Args:
@@ -376,7 +376,7 @@ def evaluate_equation(eq: EquationCorrection,
     if analyte_key is None or analyte_key not in sample_data:
         return None
 
-    env: Dict[str, np.ndarray] = {
+    env: dict[str, np.ndarray] = {
         'raw': np.asarray(sample_data[analyte_key], dtype=float)}
     for name in names:
         nominal = _channel_nominal_from_name(name)
@@ -394,7 +394,7 @@ def evaluate_equation(eq: EquationCorrection,
     return result
 
 
-def expression_from_terms(terms: List[IsobaricCorrection]) -> str:
+def expression_from_terms(terms: list[IsobaricCorrection]) -> str:
     """Render a list of term objects as an editable expression string.
 
     Args:
@@ -421,7 +421,7 @@ def expression_from_terms(terms: List[IsobaricCorrection]) -> str:
     return " ".join(parts)
 
 
-def _isotopes(element_data: dict) -> List[dict]:
+def _isotopes(element_data: dict) -> list[dict]:
     """Return the list of isotope dicts for an element, or an empty list if unavailable."""
     if not element_data:
         return []
@@ -437,7 +437,7 @@ def _abundance_at(element_data: dict, mass: float, tol: float = 0.3) -> float:
     return 0.0
 
 
-def _isotope_dict_at(element_data: dict, mass: float) -> Optional[dict]:
+def _isotope_dict_at(element_data: dict, mass: float) -> dict | None:
     """Return the isotope dict whose nominal mass matches *mass*, or None if not found."""
     target = _nominal(mass)
     for iso in _isotopes(element_data):
@@ -450,7 +450,7 @@ def _isotope_dict_at(element_data: dict, mass: float) -> Optional[dict]:
 def correction_factor(interferent_symbol: str,
                       overlap_mass: float,
                       monitor_mass: float,
-                      get_element_by_symbol: Callable[[str], Optional[dict]]
+                      get_element_by_symbol: Callable[[str], dict | None]
                       ) -> float:
     """R = abundance(interferent @ overlap) / abundance(interferent @ monitor).
 
@@ -485,11 +485,11 @@ def apply_to_signal(analyte_signal: np.ndarray,
     return corrected
 
 
-def correct_sample_channels(sample_data: Dict[float, np.ndarray],
-                            corrections: List[IsobaricCorrection],
+def correct_sample_channels(sample_data: dict[float, np.ndarray],
+                            corrections: list[IsobaricCorrection],
                             find_closest_isotope: Callable[[float], float],
                             clamp: bool = True
-                            ) -> Dict[float, np.ndarray]:
+                            ) -> dict[float, np.ndarray]:
     """Return corrected copies of the analyte channels for one sample.
 
     `sample_data` is the mass-keyed channel dict (like data_by_sample[sample]).
@@ -510,7 +510,7 @@ def correct_sample_channels(sample_data: Dict[float, np.ndarray],
     equations = [c for c in corrections if isinstance(c, EquationCorrection)]
     term_list = [c for c in corrections if not isinstance(c, EquationCorrection)]
 
-    by_analyte: Dict[float, list] = {}
+    by_analyte: dict[float, list] = {}
     for corr in term_list:
         if not corr.enabled or corr.factor <= 0.0:
             continue
@@ -528,7 +528,7 @@ def correct_sample_channels(sample_data: Dict[float, np.ndarray],
         by_analyte.setdefault(analyte_key, []).append(
             (a_key, corr.factor, corr.sign, corr.op, b_key))
 
-    out: Dict[float, np.ndarray] = {}
+    out: dict[float, np.ndarray] = {}
     for analyte_key, terms in by_analyte.items():
         corrected = np.asarray(sample_data[analyte_key], dtype=float).copy()
         for a_key, factor, sign, op, b_key in terms:
@@ -569,7 +569,7 @@ def correct_sample_channels(sample_data: Dict[float, np.ndarray],
 # Reference interference table (ICP-MS empirical correction equations)
 # ---------------------------------------------------------------------------
 
-_TABLE_CACHE: Optional[List[dict]] = None
+_TABLE_CACHE: list[dict] | None = None
 
 
 def _find_table_path() -> str:
@@ -619,7 +619,7 @@ _OVERRIDES_PATH = _user_overrides_path()
 # User overrides (persisted custom R factors / monitor choices)
 # ---------------------------------------------------------------------------
 
-def load_overrides(path: str = _OVERRIDES_PATH) -> Dict[str, dict]:
+def load_overrides(path: str = _OVERRIDES_PATH) -> dict[str, dict]:
     """Load persisted user overrides.
 
     Maps override_key -> {'factor': float, 'monitor_label': str,
@@ -637,7 +637,7 @@ def load_overrides(path: str = _OVERRIDES_PATH) -> Dict[str, dict]:
         return {}
 
 
-def save_overrides(overrides: Dict[str, dict], path: str = _OVERRIDES_PATH) -> None:
+def save_overrides(overrides: dict[str, dict], path: str = _OVERRIDES_PATH) -> None:
     """Persist user overrides to disk (atomic-ish write)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
@@ -648,8 +648,8 @@ def save_overrides(overrides: Dict[str, dict], path: str = _OVERRIDES_PATH) -> N
 
 def monitor_candidates(interferent_symbol: str,
                        analyte_mass: float,
-                       get_element_by_symbol: Callable[[str], Optional[dict]],
-                       ) -> List[dict]:
+                       get_element_by_symbol: Callable[[str], dict | None],
+                       ) -> list[dict]:
     """All isotopes of the interfering element usable as a monitor.
 
     Excludes the isotope sitting on the analyte mass itself. Sorted by
@@ -673,7 +673,7 @@ def monitor_candidates(interferent_symbol: str,
     return out
 
 
-def load_table_corrections(path: str = _TABLE_PATH) -> List[dict]:
+def load_table_corrections(path: str = _TABLE_PATH) -> list[dict]:
     """Load the empirical interference correction table from a JSON file.
 
     The table is cached after the first load so repeated calls are free.
@@ -703,8 +703,8 @@ def load_table_corrections(path: str = _TABLE_PATH) -> List[dict]:
 
 
 def lookup_table_entry(analyte_nominal: int,
-                       element_symbol: Optional[str] = None,
-                       path: str = _TABLE_PATH) -> Optional[dict]:
+                       element_symbol: str | None = None,
+                       path: str = _TABLE_PATH) -> dict | None:
     """Return the table record for *analyte_nominal* mass, or None.
 
     Matches by nominal (integer) mass. When *element_symbol* is given, only
@@ -729,11 +729,11 @@ def lookup_table_entry(analyte_nominal: int,
     return None
 
 
-def build_table_corrections(selected_isotopes: Dict[str, List[float]],
-                             available_masses: Optional[List[float]] = None,
+def build_table_corrections(selected_isotopes: dict[str, list[float]],
+                             available_masses: list[float] | None = None,
                              path: str = _TABLE_PATH,
-                             overrides: Optional[Dict[str, dict]] = None,
-                             ) -> List[IsobaricCorrection]:
+                             overrides: dict[str, dict] | None = None,
+                             ) -> list[IsobaricCorrection]:
     """Build IsobaricCorrection objects from the empirical reference table.
 
     For every selected isotope that has an entry in the interference table, one
@@ -833,7 +833,7 @@ def build_table_corrections(selected_isotopes: Dict[str, List[float]],
 
 def default_table_terms(analyte_symbol: str,
                         analyte_mass: float,
-                        path: str = _TABLE_PATH) -> List[IsobaricCorrection]:
+                        path: str = _TABLE_PATH) -> list[IsobaricCorrection]:
     """The pristine table terms for one analyte (used by 'Reset to default').
 
     Args:

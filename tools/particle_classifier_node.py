@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Particle Classifier canvas node.
 
 Stage 2 (canvas registration, hard-blocked connectivity restrictions, node

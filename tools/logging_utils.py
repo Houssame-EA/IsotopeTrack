@@ -249,7 +249,7 @@ class _LogSignaller(QObject):
 class EnhancedQtLogHandler(logging.Handler):
     """Routes Python log records to the GUI log window via Qt signals."""
 
-    def __init__(self, log_window: "EnhancedLogWindow | None" = None):
+    def __init__(self, log_window: EnhancedLogWindow | None = None):
         super().__init__()
         self._signaller  = _LogSignaller()
         self._log_window = log_window
@@ -1225,8 +1225,7 @@ class EnhancedLogWindow(QDialog):
         if not fname:
             return
         with open(fname, "w", encoding="utf-8") as fh:
-            for e in self._entries:
-                fh.write(json.dumps(e, default=str) + "\n")
+            fh.writelines(json.dumps(e, default=str) + "\n" for e in self._entries)
 
     # ------------------------------------------------------------------
     #  Close → hide (preserves every log entry across show/hide cycles)
@@ -1281,6 +1280,19 @@ class UserActionLogger:
         self._logger        = logger
         self._session_start = datetime.now()
         self._action_count  = 0
+        self._listeners     = []
+
+    def add_listener(self, listener) -> None:
+        """Call *listener(action_type, description)* after every logged action.
+
+        Adding the same listener again has no effect. A listener that raises
+        is logged and does not stop the others.
+
+        Args:
+            listener (callable): Function taking the action type and description.
+        """
+        if listener not in self._listeners:
+            self._listeners.append(listener)
 
     # -- generic -----------------------------------------------------------
 
@@ -1305,6 +1317,11 @@ class UserActionLogger:
         )
         record.context = ctx
         self._logger.handle(record)
+        for listener in list(self._listeners):
+            try:
+                listener(action_type, description)
+            except Exception:
+                _itk_log.exception("User action listener failed")
 
     # -- convenience wrappers ──────────────────────────────────────────
 

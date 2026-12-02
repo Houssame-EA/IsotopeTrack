@@ -70,8 +70,9 @@ def test_si_mg_split_by_al_is_found():
     w, wo = card.facts["medians"]
     assert w == pytest.approx(1.95, rel=0.1) and wo == pytest.approx(4.36, rel=0.1)
     panel = card.config["panels"][0]
-    assert panel["show_missing"] and panel["poisson_band"] == 2.0
-    assert panel["color_by"] == "log10(27Al)" and panel["y"] == "28Si / 24Mg"
+    assert panel["median_lines"] and panel["y"] == "28Si / 24Mg"
+    assert not panel.get("color_by") and not panel.get("poisson_band")
+    assert [r["name"] for r in panel["rules"]] == ["Without 27Al", "With 27Al"]
 
 
 def test_one_phase_gives_no_split():
@@ -113,8 +114,8 @@ def test_explained_figure_draws_and_reports_checks():
     assert render_problems(spec, table) == []
 
 
-def test_scatter_keeps_particles_without_a_colour_value_in_grey():
-    """With show_missing, particles lacking the colour element are drawn, not dropped."""
+def test_scatter_draws_both_populations_with_their_median_lines():
+    """Every particle is drawn, in two colours, and each population's median is written."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
     from results.figure_builder.core.engine import render
@@ -123,16 +124,15 @@ def test_scatter_keeps_particles_without_a_colour_value_in_grey():
     table = table_for({"type": "sample_data", "sample_name": "P", "particle_data": parts},
                       "Counts")
     spec = disc._figure_spec("Counts", **disc.ratio_split_panel("28Si", "24Mg", "27Al"))
-    counts = []
-    for show in (False, True):
-        spec["panels"][0]["show_missing"] = show
-        fig = Figure()
-        FigureCanvasAgg(fig)
-        rep = render(fig, spec, table)
-        assert not rep.errors
-        counts.append(rep.counts[spec["panels"][0]["id"]])
-    with_al = sum("27Al" in p["elements"] for p in parts)
-    assert counts[0] == with_al and counts[1] == len(parts)
+    fig = Figure()
+    FigureCanvasAgg(fig)
+    rep = render(fig, spec, table)
+    assert not rep.errors
+    assert rep.counts[spec["panels"][0]["id"]] == len(parts)
+    ax = rep.artists[spec["panels"][0]["id"]]["ax"]
+    labels = [t.get_text() for t in ax.texts if t.get_text().startswith("median ")]
+    assert len(labels) == 2
+    assert ax.get_legend() is not None and len(ax.get_legend().get_texts()) == 2
 
 
 def test_short_last_row_is_centred():

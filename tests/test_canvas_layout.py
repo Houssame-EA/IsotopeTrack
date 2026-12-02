@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the automatic canvas layout: Arrange, its undo, and where Insights puts new branches."""
 import itertools
 

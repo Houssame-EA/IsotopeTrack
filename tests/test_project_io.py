@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Round-trip tests for the project I/O core in save_export/.
 
 Saving a project converts the per-particle data into a compact columnar form

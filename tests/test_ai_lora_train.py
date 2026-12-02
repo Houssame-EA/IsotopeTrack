@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the memory-safe LoRA launcher of Qwen3.5-family models.
 
 Skipped where MLX is not installed. The chunked gated-delta loop must give
@@ -11,7 +10,7 @@ import pytest
 
 mx = pytest.importorskip("mlx.core")
 pytest.importorskip("mlx_lm")
-import mlx.nn as nn
+from mlx import nn
 from mlx.utils import tree_flatten
 from mlx_lm.models import gated_delta as gd
 from mlx_lm.models import qwen3_5 as Q

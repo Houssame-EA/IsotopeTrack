@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Shared pytest configuration for the IsotopeTrack test suite.
 
 This module makes the test suite runnable headlessly:
@@ -41,3 +40,30 @@ def _base_units(monkeypatch):
     import utils.unit as unit_mod
     monkeypatch.setattr(unit_mod, "save_units", lambda u: None)
     monkeypatch.setattr(unit_mod.units, "_current", unit_mod.ExportUnits())
+
+
+_SESSION_EXIT_STATUS = [0]
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Remember the session's exit status for :func:`pytest_unconfigure`."""
+    _SESSION_EXIT_STATUS[0] = int(exitstatus)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure(config):
+    """End the test process as soon as pytest is done, with its exit status.
+
+    Tests leave windows, dialogs and canvas scenes behind. At a normal
+    interpreter exit Python destroys them after Qt has shut down, in no
+    particular order, and Qt crashes ("shared QObject was deleted
+    directly", a segmentation fault). Every result is already reported at
+    this point, so the process stops here instead. Set
+    ``ITK_TEST_NORMAL_EXIT=1`` to keep the normal exit, for example to
+    look for the objects that are left behind.
+    """
+    if os.environ.get("ITK_TEST_NORMAL_EXIT"):
+        return
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(_SESSION_EXIT_STATUS[0])

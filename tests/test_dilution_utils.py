@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for utils/dilution.py.
 
 Dilution factors scale every per-volume concentration the app reports, so the

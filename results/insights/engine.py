@@ -1216,7 +1216,7 @@ class AnalysisContext:
                 break
         return [k for k in _DATA_KEY_LABELS if k in seen]
 
-    def subset(self, mask: np.ndarray, label: str = "") -> "AnalysisContext":
+    def subset(self, mask: np.ndarray, label: str = "") -> AnalysisContext:
         """Return a context over the particles where *mask* is true.
 
         Columns are sliced rather than rebuilt from the particle dicts, and
@@ -1452,7 +1452,7 @@ def _say(progress, message: str) -> None:
         progress(message)
 
 
-def _focus_correlation_card(ctx, pairs, significant, adjusted) -> "Suggestion":
+def _focus_correlation_card(ctx, pairs, significant, adjusted) -> Suggestion:
     """One card listing the focused element's correlation with every element tested."""
     rows = []
     for k, (a, b, res) in enumerate(pairs):

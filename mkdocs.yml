@@ -223,7 +223,6 @@ nav:
     - "tutorial.py": widgets_ui/tutorial.md
     - "element_picker.py": widgets_ui/element-picker.md
     - "parameters_table.py": widgets_ui/parameters-table.md
-    - "Info_table.py": widgets_ui/info-table.md
     - "info_file.py": widgets_ui/info-file.md
     - "signal_selector_dialog.py": widgets_ui/signal-selector-dialog.md
 - Tools & Utilities:

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Simple Particle Classifier dialog, in the shared application look.
 
 Everything the classic editor does, laid out to read like a sentence:

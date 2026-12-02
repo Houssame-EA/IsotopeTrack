@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for composition-aware ground truth in results/cluster/tools.py.
 
 Ground truth used to be defined by elemental combination alone, so two alloy

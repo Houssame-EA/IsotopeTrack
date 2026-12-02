@@ -1433,9 +1433,7 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
         self.sample_config = {}
         for s in samples:
             included = False
-            if current_sum_replicates and s in self.current_replicate_samples:
-                included = True
-            elif not current_sum_replicates and s == current_selection:
+            if current_sum_replicates and s in self.current_replicate_samples or not current_sum_replicates and s == current_selection:
                 included = True
             self.sample_config[s] = included
 
@@ -6303,6 +6301,11 @@ class CanvasResultsDialog(QDialog):
         _app_theme.themeChanged.connect(self._apply_chrome_theme)
         self._build()
         self._apply_chrome_theme()
+        try:
+            from tools.memory_probe import watch_canvas
+            watch_canvas(self)
+        except Exception:
+            _itk_log.exception("Could not start the canvas memory readings")
         ual = _ual()
         if ual:
             ual.log_action('NEW_WINDOW', 'Opened Workflow Builder canvas',

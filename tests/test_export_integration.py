@@ -270,7 +270,7 @@ def test_exported_files_are_utf8_not_the_ansi_code_page(main_window, tmp_path):
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )
     raw = path.read_bytes()
-    assert "µL/s".encode("utf-8") in raw
+    assert "µL/s".encode() in raw
     assert raw.decode("utf-8")
 
 

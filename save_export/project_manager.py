@@ -155,7 +155,7 @@ class ProjectManager:
                 return self._set_icon_linux(file_path)
         except Exception as e:
             _itk_log.exception("Handled exception in _set_file_icon_cross_platform")
-            _itk_log.error(f"Error setting file icon: {str(e)}")
+            _itk_log.error(f"Error setting file icon: {e!s}")
             return False
     
     def _set_icon_macos(self, file_path):
@@ -191,7 +191,7 @@ class ProjectManager:
             use framework "AppKit"
             
             set sourcePath to "{self.icon_path}"
-            set destPath to "{str(file_path)}"
+            set destPath to "{file_path!s}"
             
             set sourceImage to current application's NSImage's alloc()'s initWithContentsOfFile:sourcePath
             if sourceImage is not missing value then
@@ -214,7 +214,7 @@ class ProjectManager:
             
         except Exception as e:
             _itk_log.exception("Handled exception in _set_icon_macos")
-            _itk_log.error(f"macOS icon setting error: {str(e)}")
+            _itk_log.error(f"macOS icon setting error: {e!s}")
             return False
     
     def _set_icon_windows(self, file_path):
@@ -253,7 +253,7 @@ class ProjectManager:
             
         except Exception as e:
             _itk_log.exception("Handled exception in _set_icon_windows")
-            _itk_log.error(f"Windows icon setting error: {str(e)}")
+            _itk_log.error(f"Windows icon setting error: {e!s}")
             return False
     
     def _set_icon_linux(self, file_path):
@@ -285,7 +285,7 @@ Terminal=false
             
         except Exception as e:
             _itk_log.exception("Handled exception in _set_icon_linux")
-            _itk_log.error(f"Linux icon setting error: {str(e)}")
+            _itk_log.error(f"Linux icon setting error: {e!s}")
             return False
     
     def save_project(self, on_complete=None, blocking=False, save_as=False):
@@ -451,7 +451,7 @@ Terminal=false
             _itk_log.exception("Handled exception in _save_blocking")
             QMessageBox.critical(
                 self.main_window if _alive(self.main_window) else None, "Save Error",
-                f"Error saving project: {str(e)}"
+                f"Error saving project: {e!s}"
             )
             if on_complete:
                 on_complete(False)
@@ -524,7 +524,7 @@ Terminal=false
             QMessageBox.critical(
                 self.main_window if _alive(self.main_window) else None,
                 "Load Error",
-                f"Error loading project: {str(e)}"
+                f"Error loading project: {e!s}"
             )
             return False
         
@@ -1030,7 +1030,7 @@ Terminal=false
             QMessageBox.warning(
                 self.main_window,
                 "Canvas Import Error",
-                f"Could not import canvas components: {str(e)}\n"
+                f"Could not import canvas components: {e!s}\n"
                 "Canvas workflow will not be restored."
             )
             return
@@ -1365,5 +1365,5 @@ Terminal=false
             }
         except Exception as e:
             _itk_log.exception("Handled exception in get_project_info")
-            _itk_log.error(f"Error reading project info: {str(e)}")
+            _itk_log.error(f"Error reading project info: {e!s}")
             return None

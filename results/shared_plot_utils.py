@@ -2832,7 +2832,7 @@ def build_element_matrix(particles: list, data_key: str,
         for elem in all_elements:
             v = d.get(elem, 0)
             if data_key == 'elements':
-                row.append(v if v > 0 else 0)
+                row.append(max(0, v))
             else:
                 row.append(v if (v > 0 and not np.isnan(v)) else 0)
         rows.append(row)
@@ -3380,7 +3380,7 @@ def export_csv(data, parent, default_name: str = 'data',
     path, _ = QFileDialog.getSaveFileName(
         parent, "Export Data",
         f"{default_name}.{ext}",
-        f"CSV Files (*.csv *.tsv);;All Files (*)"
+        "CSV Files (*.csv *.tsv);;All Files (*)"
     )
     if not path:
         return

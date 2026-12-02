@@ -105,7 +105,7 @@ class Evidence:
 
 def _short(member: str, group_name: str) -> str:
     """Replicate label without its group name, e.g. ``"r2"`` for ``"Influent_r2"``."""
-    rest = member[len(group_name):] if member.startswith(group_name) else member
+    rest = member.removeprefix(group_name)
     return rest.strip("_- ") or member
 
 

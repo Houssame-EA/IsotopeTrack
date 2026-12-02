@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the memory checks: reading the RAM, sizing models, recommending one and warning.
 
 The rules are checked on the models benchmarked for the lab: on 32 GB the

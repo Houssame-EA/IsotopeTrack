@@ -38,12 +38,37 @@ from results.figure_builder.core.styles import (
 from results.figure_builder.core import textstyle
 
 __all__ = [
-    'CBAR_LOCATIONS', 'CODE_EXAMPLE', 'CORRECTIONS', 'DRAWERS', 'FIGURE_DEFAULTS', 'GROUP_MODES', 'Group',
-    'OTHER_COLOR', 'PAIRWISE_TESTS', 'PALETTE', 'PALETTES', 'PANEL_DEFAULTS', 'PANEL_KINDS',
-    'RenderReport', 'STAT_TESTS', 'STYLE_PRESETS', 'TEMPLATES', 'apply_style_preset',
-    'apply_template', 'candidate_groups', 'correct', 'default_spec', 'make_panel',
-    'new_panel_id', 'normalise_spec', 'p_text', 'panel_letter', 'render', 'resolve_groups',
-    'run_tests', 'strip_spec',
+    'CBAR_LOCATIONS',
+    'CODE_EXAMPLE',
+    'CORRECTIONS',
+    'DRAWERS',
+    'FIGURE_DEFAULTS',
+    'GROUP_MODES',
+    'OTHER_COLOR',
+    'PAIRWISE_TESTS',
+    'PALETTE',
+    'PALETTES',
+    'PANEL_DEFAULTS',
+    'PANEL_KINDS',
+    'STAT_TESTS',
+    'STYLE_PRESETS',
+    'TEMPLATES',
+    'Group',
+    'RenderReport',
+    'apply_style_preset',
+    'apply_template',
+    'candidate_groups',
+    'correct',
+    'default_spec',
+    'make_panel',
+    'new_panel_id',
+    'normalise_spec',
+    'p_text',
+    'panel_letter',
+    'render',
+    'resolve_groups',
+    'run_tests',
+    'strip_spec',
 ]
 
 
@@ -135,6 +160,26 @@ def ensure_ternary_projection():
         return False
 
 
+def release_font_memory() -> None:
+    """Free the glyphs matplotlib piles up in the fonts it keeps open.
+
+    matplotlib keeps each font open for the whole session, and a font keeps
+    every glyph it loaded for a formatted label such as an isotope name.
+    Only the last 50 distinct labels are remembered, so a figure with more
+    of them loads their glyphs again at every redraw, a few kilobytes per
+    label that are never given back. Dropping the remembered labels and the
+    open fonts frees all of it; the fonts are opened again on the next draw.
+    """
+    try:
+        from matplotlib import font_manager
+        from matplotlib.mathtext import MathTextParser
+        MathTextParser._parse_cached.cache_clear()
+        font_manager._get_font.cache_clear()
+    except Exception:
+        logging.getLogger("IsotopeTrack.results.figure_builder").debug(
+            "matplotlib font memory was not released", exc_info=True)
+
+
 def render(fig, spec: dict, table: ParticleTable) -> RenderReport:
     """Draw ``spec`` onto ``fig`` (which is cleared first).
 
@@ -149,6 +194,7 @@ def render(fig, spec: dict, table: ParticleTable) -> RenderReport:
     """
     import matplotlib
     from matplotlib.patches import Rectangle
+    release_font_memory()
     spec = normalise_spec(spec)
     figcfg = spec['figure']
     report = RenderReport()

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Groups and rules for the simple Particle Classifier dialog.
 
 A *group* is what the simple dialog shows in its Groups list: a name, a

@@ -36,7 +36,7 @@ class FileExclusions:
         """Return True when nothing has been removed from this file."""
         return not self.columns and not self.rows
 
-    def copy(self) -> "FileExclusions":
+    def copy(self) -> FileExclusions:
         """Return an independent copy of this file's removals."""
         return FileExclusions(columns=set(self.columns), rows=set(self.rows))
 

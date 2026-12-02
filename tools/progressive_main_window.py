@@ -69,7 +69,7 @@ class ProgressiveMainWindow(QObject):
 
             except Exception as e:
                 _itk_log.exception("Handled exception in process_next_step")
-                self.progress_updated.emit(100, f"Error: {str(e)}")
+                self.progress_updated.emit(100, f"Error: {e!s}")
                 self.loading_complete.emit()
         else:
             self.loading_complete.emit()
@@ -134,14 +134,14 @@ class ProgressiveMainWindow(QObject):
         self.log_status(f"Arguments : {arguments}")
 
         if arguments.project_file:
-            self.log_status(f"Project loading via CLI")
+            self.log_status("Project loading via CLI")
             self.main_window.load_project(filepath=str(arguments.project_file))
             return
 
         loaded_files = False
 
         if arguments.nu_files:
-            self.log_status(f"Nu data loading via CLI")
+            self.log_status("Nu data loading via CLI")
             self.main_window.process_folders(
                 [str(path) for path in arguments.nu_files
                  if path.exists() and path.is_dir()]
@@ -151,7 +151,7 @@ class ProgressiveMainWindow(QObject):
         if arguments.tofwerk_files:
             has_h5_extention = lambda path: ".h5" == path.suffix.lower()
 
-            self.log_status(f"TOFWERK (.H5) data loading via CLI")
+            self.log_status("TOFWERK (.H5) data loading via CLI")
             self.main_window.process_tofwerk_files(
                 [str(path) for path in arguments.tofwerk_files
                  if path.exists() and has_h5_extention(path)]

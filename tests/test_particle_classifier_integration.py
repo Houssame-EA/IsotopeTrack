@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Cross-module integration tests for the Particle Classifier that unit
 tests structurally miss: the real ProjectManager save/load round-trip
 (the exact place the "forgot to add the attribute to the whitelist" bug
