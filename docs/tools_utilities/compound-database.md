@@ -27,11 +27,11 @@ Service that manages the loading and querying of compound data
 | `_dicts_to_compound` | `(dicts: list[dict]) → list[Compound]` | Maps multiples rows to compounds. |
 | `__len__` | `(self)` |  |
 | `search_compounds_by_formula` | `(self, formula: str, max_count: int=50) → list[Compound]` | Searches for the `max_count` (default 50) shortest compounds |
-| `get_searchable_model` | `(self, base_formula: Optional[str]=None, parent: QObject \| Any=None) →` | Gives a searchable model for Qt Views. |
+| `get_searchable_model` | `(self, base_formula: str \| None=None, parent: QObject \| Any=None) → Co` | Gives a searchable model for Qt Views. |
 | `_mp_url_from_material_id` | `(material_id: str) → str` | Creates a url from the `material_id` |
 | `total_row_count` | `(self) → int` | Total loaded row count without the periodic table elements |
 | `row_count` | `(self) → int` | Total loaded row count with the periodic table but with only |
-| `get_first_compound_by_formula` | `(self, formula: str) → Optional[Compound]` | Gives the first compound associated with the formula. |
+| `get_first_compound_by_formula` | `(self, formula: str) → Compound \| None` | Gives the first compound associated with the formula. |
 
 ### `CompoundDatabaseModel` *(extends `QAbstractListModel`)*
 
@@ -43,8 +43,8 @@ of the base formula.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, database: CompoundDatabase, base_formula: Optional[str]=None, p` |  |
+| `__init__` | `(self, database: CompoundDatabase, base_formula: str \| None=None, pare` |  |
 | `rowCount` | `(self, /, parent=QModelIndex())` | Returns the amount of compounds from the last search. |
 | `data` | `(self, index, /, role=DataColumn.DISPLAY_TEXT)` | Returns data based on the index row and the role. |
 | `search` | `(self, text: str)` | Updates the model results with the passed `text` and base formula. |
-| `get_first_compound` | `(self) → Optional[Compound]` | Returns the first `Compound` based on the last research. |
+| `get_first_compound` | `(self) → Compound \| None` | Returns the first `Compound` based on the last research. |

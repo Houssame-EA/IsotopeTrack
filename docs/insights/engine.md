@@ -188,7 +188,7 @@ Attributes:
 | `frequent_elements` | `(self, min_frac: float=0.04, min_abs: int=5) → list[str]` | Select the elements detected often enough to be worth testing. |
 | `matrix_for` | `(self, data_key: str) → tuple[dict[str, np.ndarray], dict[str, np.ndar` | Return the matrix and detection mask for one measurement. |
 | `available_data_keys` | `(self, sample_size: int=400) → list[str]` | List the measurements these particles actually carry. |
-| `subset` | `(self, mask: np.ndarray, label: str='') → 'AnalysisContext'` | Return a context over the particles where *mask* is true. |
+| `subset` | `(self, mask: np.ndarray, label: str='') → AnalysisContext` | Return a context over the particles where *mask* is true. |
 | `group_mask` | `(self, group: ReplicateGroup) → np.ndarray` | Mark the particles belonging to the samples of *group*. |
 | `particle_mask_for` | `(self, elements) → np.ndarray` | Mark the particles carrying at least one of *elements*. |
 
@@ -267,7 +267,7 @@ Signals:
 | `build_context` | `(scene, parent_window, scope: AnalysisScope \| None=None) → AnalysisCon` | Resolve, gather and build a context in one call. |
 | `invalidate_context_cache` | `() → None` | Drop every cached context and batch split. |
 | `_say` | `(progress, message: str) → None` | Report progress if the caller supplied a callback. |
-| `_focus_correlation_card` | `(ctx, pairs, significant, adjusted) → 'Suggestion'` | One card listing the focused element's correlation with every element tested. |
+| `_focus_correlation_card` | `(ctx, pairs, significant, adjusted) → Suggestion` | One card listing the focused element's correlation with every element tested. |
 | `_analyse_correlation` | `(ctx: AnalysisContext, progress=None) → list[Suggestion]` | Find element pairs that vary together. |
 | `_analyse_isotope` | `(ctx: AnalysisContext, progress=None) → list[Suggestion]` | Examine isotope ratios within one material. |
 | `_scan_bimodality` | `(ctx: AnalysisContext, progress=None) → list[Suggestion]` | Look for elements whose measurements fall into two separate populations. |

@@ -76,6 +76,7 @@ Dialog for displaying detailed file information.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, sample_name, run_info, method_info, time_array, masses, parent=` |  |
+| `_disconnect_theme` | `(self, *_)` | Stop following theme changes once the dialog is closed, while the |
 | `_rebuild` | `(self, *_)` | Re-create the entire UI so every sub-widget picks up the new |
 | `setup_ui` | `(self)` |  |
 | `_insert_card` | `(self, card)` | Insert card before the trailing stretch. |
@@ -100,3 +101,4 @@ Dialog for displaying detailed file information.
 |----------|-----------|-------------|
 | `info_palette` | `() → InfoPalette` | Build the card-UI palette from the current global theme. |
 | `_fmt_value` | `(value)` | Format a tuning value for display. |
+| `_fmt_analysis_date` | `(info)` | Date and time of the analysis as one string, or '' when unknown. |

@@ -105,7 +105,7 @@ that two replicates of one material are never reported as different samples.
 | `interference_pair` | `(ctx, a: str, b: str) → bool` | Return whether one of two masses behaves like an interference from the other. |
 | `analyse_stoichiometry` | `(ctx, progress=None) → list` | Find element pairs held at a fixed ratio, the mark of one defined phase. |
 | `ratio_split_rules` | `(c: str) → dict` | Grouping rules splitting particles by whether they carry *c*. |
-| `ratio_split_panel` | `(a: str, b: str, c: str) → dict` | The scatter that shows a ratio split: a/b against b, coloured by c, grey without c. |
+| `ratio_split_panel` | `(a: str, b: str, c: str) → dict` | The scatter that shows a ratio split: a/b against b, with and without c in two colours. |
 | `analyse_ratio_split` | `(ctx, progress=None) → list` | Find element ratios that take two values depending on whether a third element is present. |
 | `analyse_cooccurrence` | `(ctx, progress=None) → list` | Find elements that turn up together, or avoid each other, more than chance allows. |
 | `analyse_rare` | `(ctx, progress=None) → list` | Point out elements found in only a handful of particles. |

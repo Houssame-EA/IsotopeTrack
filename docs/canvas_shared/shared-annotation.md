@@ -228,8 +228,8 @@ Flow:
 | `add_new` | `(self, ann_type: str, x: float, y: float)` |  |
 | `remove_selected` | `(self)` |  |
 | `update_selected` | `(self, new_data: dict)` |  |
-| `select` | `(self, ann_id: Optional[str])` |  |
-| `get_selected_data` | `(self) → Optional[dict]` |  |
+| `select` | `(self, ann_id: str \| None)` |  |
+| `get_selected_data` | `(self) → dict \| None` |  |
 | `get_all_data` | `(self) → list` |  |
 | `_raw_add` | `(self, data)` |  |
 | `_raw_insert` | `(self, index, data)` |  |
@@ -274,7 +274,7 @@ Lifecycle:
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, mgr: 'AnnotationManager', parent: QWidget)` |  |
+| `__init__` | `(self, mgr: AnnotationManager, parent: QWidget)` |  |
 | `set_plot_accessor` | `(self, fn: Callable)` | fn() → (plot_widget, plot_item).  Both may be None. |
 | `attach` | `(self, plot_item)` | Called after each host-dialog _refresh to rebind positioning signals. |
 | `_on_selection_changed` | `(self, data)` |  |
@@ -299,7 +299,7 @@ with each annotation (select, toggle visible, delete) and a "clear all".
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, mgr: 'AnnotationManager', parent=None)` |  |
+| `__init__` | `(self, mgr: AnnotationManager, parent=None)` |  |
 | `_refresh` | `(self)` |  |
 | `_summarize` | `(self, d: dict) → str` |  |
 | `_show_menu` | `(self)` |  |
@@ -312,6 +312,6 @@ with each annotation (select, toggle visible, delete) and a "clear all".
 | `_new_id` | `() → str` |  |
 | `_default_data` | `(ann_type: str, x: float=0.0, y: float=0.0) → dict` | Return a default data dict for a new annotation of the given type. |
 | `make_annotation` | `(data: dict) → BaseAnnotation` |  |
-| `build_annotate_submenu` | `(parent_menu, mgr: 'AnnotationManager', data_x: float, data_y: float, ` | Insert annotation items at the top of `parent_menu`, with coordinates |
+| `build_annotate_submenu` | `(parent_menu, mgr: AnnotationManager, data_x: float, data_y: float, sm` | Insert annotation items at the top of `parent_menu`, with coordinates |
 | `_anchor_for` | `(data: dict, viewbox) → tuple[float, float]` | Return (data_x, data_y) near which the floating inspector should sit. |
 | `install_annotation_shortcuts` | `(widget: QWidget, mgr: AnnotationManager)` | Install Del / Ctrl+Z / Ctrl+Shift+Z / Esc shortcuts on a dialog. |

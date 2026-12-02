@@ -28,7 +28,7 @@ Routes Python log records to the GUI log window via Qt signals.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, log_window: 'EnhancedLogWindow \| None'=None)` |  |
+| `__init__` | `(self, log_window: EnhancedLogWindow \| None=None)` |  |
 | `emit` | `(self, record: logging.LogRecord) → None` |  |
 
 ### `JsonlFileHandler` *(extends `logging.Handler`)*
@@ -126,6 +126,7 @@ Tracks user interactions and analysis workflow steps.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, logger: logging.Logger)` |  |
+| `add_listener` | `(self, listener) → None` | Call *listener(action_type, description)* after every logged action. |
 | `log_action` | `(self, action_type: str, description: str, context: dict \| None=None) ` |  |
 | `log_click` | `(self, widget_name: str, widget_type: str='', extra: dict \| None=None)` |  |
 | `log_menu_action` | `(self, menu: str, action: str) → None` |  |

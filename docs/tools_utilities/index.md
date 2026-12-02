@@ -42,7 +42,7 @@ Interactive user-guide framework.
 ### [`logging_utils.py`](logging-utils.md)
 
 
-**10** classes &nbsp;·&nbsp; **9** functions &nbsp;·&nbsp; **61** methods
+**10** classes &nbsp;·&nbsp; **9** functions &nbsp;·&nbsp; **62** methods
 
 ### [`mass_fraction_calculator.py`](mass-fraction-calculator.md)
 Mass-fraction calculator dialog is the widget that handles mass fraction
@@ -83,6 +83,11 @@ This module contains the formula editor, a `QLineEdit` that can have
 The functions of this module are there to help with formula manipulations
 
 **0** classes &nbsp;·&nbsp; **10** functions &nbsp;·&nbsp; **0** methods
+
+### [`memory_probe.py`](memory-probe.md)
+Memory readings of the app, written to the log after canvas actions.
+
+**1** classes &nbsp;·&nbsp; **13** functions &nbsp;·&nbsp; **0** methods
 
 ### [`particle_classifier_dialog.py`](particle-classifier-dialog.md)
 Particle Classifier configuration dialog (Stage 3).

@@ -27,12 +27,12 @@ Plain-language explanations of each kind of finding.
 ### [`figures.py`](figures.md)
 Figures that tell the story behind a finding.
 
-**1** classes &nbsp;·&nbsp; **97** functions &nbsp;·&nbsp; **0** methods
+**1** classes &nbsp;·&nbsp; **100** functions &nbsp;·&nbsp; **0** methods
 
 ### [`panel.py`](panel.md)
 The Insights side panel of the results canvas.
 
-**6** classes &nbsp;·&nbsp; **26** functions &nbsp;·&nbsp; **75** methods
+**6** classes &nbsp;·&nbsp; **27** functions &nbsp;·&nbsp; **75** methods
 
 ### [`replicates.py`](replicates.md)
 Work out which samples are replicates of one another.

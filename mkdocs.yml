@@ -121,6 +121,7 @@ nav:
     - "isotope_reserve.py": project_io/isotope-reserve.md
     - "project_manager.py": project_io/project-manager.md
     - "te_store.py": project_io/te-store.md
+    - "zip_copy.py": project_io/zip-copy.md
     - "unit.py": project_io/unit.md
 - Peak Detection:
     - Overview: peak_detection/index.md
@@ -243,6 +244,7 @@ nav:
     - "compound_database.py": tools_utilities/compound-database.md
     - "formula_editor.py": tools_utilities/formula-editor.md
     - "formula_utils.py": tools_utilities/formula-utils.md
+    - "memory_probe.py": tools_utilities/memory-probe.md
     - "particle_classifier_dialog.py": tools_utilities/particle-classifier-dialog.md
     - "particle_classifier_expr.py": tools_utilities/particle-classifier-expr.md
     - "particle_classifier_node.py": tools_utilities/particle-classifier-node.md

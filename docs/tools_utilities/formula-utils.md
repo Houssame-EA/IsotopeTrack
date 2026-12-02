@@ -16,7 +16,7 @@ and stoichiometry.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `parse_formula_to_counts` | `(formula: Optional[str]) → dict` | Parse a chemical formula string into {element: integer_count}. |
+| `parse_formula_to_counts` | `(formula: str \| None) → dict` | Parse a chemical formula string into {element: integer_count}. |
 | `_safe_int` | `(s: str, *, default: int=1) → int` | Convert a numeric string to a positive int, rounding floats. |
 | `_element_order_in_formula` | `(formula: str) → list[str]` | Return elements in the order they first appear in *formula*. |
 | `reduce_counts` | `(counts: dict) → dict` | Divide all counts by their GCD to get the empirical formula. |

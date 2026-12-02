@@ -192,6 +192,7 @@ instantiating this directly.
 | `describe_scope` | `(scope: AnalysisScope) → tuple[str, str]` | Two plain sentences describing what Insights searches. |
 | `_load_filter` | `() → str \| None` | Read the plot type the user last chose to show, or ``None`` for all. |
 | `_save_filter` | `(node_type: str \| None) → None` | Remember which plot type the user chose to show. |
+| `_exclusive_group` | `(menu)` | The exclusive action group of *menu*, made once and reused on every refill. |
 | `_discard` | `(widget: QWidget)` | Take a widget off the screen now and delete it once Qt is idle. |
 | `log_click` | `(description: str, context: dict \| None=None)` | Record a click in Insights in the user-action log. |
 | `element_symbols` | `(particles) → list[str]` | Element symbols detected in *particles*, lightest first. |

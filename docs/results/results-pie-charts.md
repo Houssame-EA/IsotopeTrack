@@ -90,7 +90,7 @@ Matplotlib FigureCanvasQTAgg wrapped in a QWidget.
 | `render` | `(self, subplots: list[dict])` | subplots â€“ list of dicts: |
 | `reset_label_positions` | `(self, key: str \| None=None)` | Clear saved drag positions â€" all subplots or one. |
 | `export_figure` | `(self, parent=None)` |  |
-| `subplot_at` | `(self, canvas_pos) → 'dict \| None'` | Return the subplot dict for the axes under canvas_pos, or None. |
+| `subplot_at` | `(self, canvas_pos) → dict \| None` | Return the subplot dict for the axes under canvas_pos, or None. |
 | `export_one_subplot` | `(self, sp: dict, parent=None)` | Export one pie subplot as a standalone figure with format/DPI choice. |
 | `_fwd_ctx` | `(self, pos)` |  |
 | `_persist_positions` | `(self, _event)` |  |

@@ -43,6 +43,7 @@ Figure Builder node fed by a selector holding the finding's samples.
 | `ZOOM_PAD` | `0.3` |
 | `SAME_RATIO` | `1.5` |
 | `CIRCULAR_SHARE` | `0.5` |
+| `POPULATION_COLORS` | `('#2563eb', '#7c3aed')` |
 | `MATRIX_ELEMENTS` | `8` |
 | `LINKED` | `0.5` |
 | `DESIGNS` | `{'interference': _interference, 'isotope': _isotope_pair,…` |
@@ -150,7 +151,10 @@ Attributes:
 | `_ratio_split` | `(s, ctx)` |  |
 | `_where_most` | `(ctx: FigureContext, x: str, y: str, rule: str, x_label: str, y_label:` | The panel showing where most particles of an X–Y cloud sit, with its caption. |
 | `_size_is_circular` | `(ctx: FigureContext, xa: str, xb: str, rule: str) → float \| None` | Median share of the particle amount that two plotted elements make up, when it is large. |
+| `_populations` | `(ratio: str, both: str, a: str, b: str, peaks: dict) → dict` | Grouping rules splitting particles at the valley between two ratio peaks. |
+| `_population_fits` | `(ctx: FigureContext, xa: str, xb: str, ratio: str, both: str, peaks: d` | Measured sentence giving each population's own slope and rank correlation. |
 | `_correlation` | `(s, ctx)` |  |
+| `_two_populations` | `(ctx, a, b, xa, xb, name, both, ratio, peaks, rho_p, fits, peaks_text,` | The correlation story when the ratio falls into two populations. |
 | `_company` | `(ctx: FigureContext, focus, limit: int=MATRIX_ELEMENTS) → str` | The elements most often found in the particles carrying the *focus* elements. |
 | `_cooccurrence` | `(s, ctx)` |  |
 | `_rare` | `(s, ctx)` |  |

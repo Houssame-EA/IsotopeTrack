@@ -106,7 +106,6 @@ Peak splitting methods:
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self)` | Initialize PeakDetection instance. |
-| `clear_threshold_cache` | `(self) → None` | Reset the lru_cache on ``_cached_threshold_calculation``. |
 | `optimize_data_types` | `(self, signal)` | Optimize signal data types to reduce memory usage. |
 | `prepare_signals_for_processing` | `(self, signals_dict)` | Prepare all signals for processing by optimizing data types. |
 | `_find_particles_numba` | `(raw_signal, threshold, region_level, min_continuous_points, integrati` | JIT-compiled particle detection with configurable integration baseline. |
@@ -116,7 +115,6 @@ Peak splitting methods:
 | `_rolling_background` | `(self, signal, threshold, window_size)` | Calculates a dynamic rolling background excluding peaks above threshold. |
 | `_calculate_array_threshold` | `(self, lambda_bkgd_array, method, alpha, sigma=0.55)` | Fast threshold calculation for moving window arrays. |
 | `_calculate_single_threshold` | `(self, lambda_bkgd, method, alpha, sigma=0.55)` | Calculate threshold for a single background value. |
-| `_cached_threshold_calculation` | `(self, lambda_bkgd, method, alpha, isotope_key)` | Cached threshold calculation for performance. |
 | `calculate_thresholds_batch_safe` | `(self, signals_dict, params_dict, method_groups=None, isotope_mapping=` | Safe batch threshold calculation with iterative refinement and window size support. |
 | `calculate_thresholds_batch` | `(self, signals_dict, params_dict, method_groups=None)` | Wrapper for safe batch threshold processing. |
 | `_compute_integration_level` | `(lambda_bkgd, threshold, integration_method)` | Compute the integration baseline level based on the chosen method. |

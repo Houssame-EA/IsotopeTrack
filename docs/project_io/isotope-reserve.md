@@ -42,6 +42,9 @@ reserve forward without touching the raw data.
 | `__init__` | `(self, project_path)` | Open the project archive and read its reserve index. |
 | `masses_for` | `(self, sample_name, folder_path)` | Return the reserve masses usable for a sample, or an empty list. |
 | `read_payload` | `(self, sample_name, mass)` | Return the ``.npy`` bytes of one stored channel. |
+| `copy_channel` | `(self, zf, sample_name, mass)` | Copy one stored channel into *zf* as it is, still compressed. |
+| `has_entry` | `(self, name)` | Whether the open project holds entry *name*. |
+| `copy_entry` | `(self, zf, name)` | Copy any entry of the open project into *zf* as it is, still compressed. |
 | `read_entry` | `(self, name)` | Return the bytes of any entry of the open project. |
 | `close` | `(self)` | Close the underlying archive. |
 

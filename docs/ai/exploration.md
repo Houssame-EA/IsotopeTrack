@@ -17,7 +17,7 @@ and the final summary is written from this record rather than from memory.
 | `MAX_FAILED_TURNS` | `2` |
 | `MAX_REPEATS` | `2` |
 | `KEEP_FULL_TURNS` | `2` |
-| `ELEMENT_NAMES` | `dict((pair.split(':') for pair in 'H:hydrogen He:helium L…` |
+| `ELEMENT_NAMES` | `dict((pair.split(':') for pair in ['H:hydrogen', 'He:heli…` |
 | `ELEMENT_NAME_VARIANTS` | `{'aluminum': 'Al', 'cesium': 'Cs', 'sulphur': 'S', 'wolfr…` |
 | `WORD_SYMBOLS` | `frozenset({'I', 'In', 'As', 'At', 'Be', 'He', 'No', 'Am'})` |
 | `TYPED_NUMBER_RE` | `re.compile('(?<![\\w.%])\\d+\\.\\d+\|(?<![\\w.%])\\d+(?:\\…` |
