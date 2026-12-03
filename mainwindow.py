@@ -3539,55 +3539,9 @@ class MainWindow(QMainWindow):
         try:
             was_current_sample = (sample_name == self.current_sample)
 
-            data_structures_to_clean = [
-                ('sample_to_folder_map', self.sample_to_folder_map),
-                ('data_by_sample', self.data_by_sample),
-                ('time_array_by_sample', self.time_array_by_sample),
-                ('sample_parameters', self.sample_parameters),
-                ('sample_detected_peaks', self.sample_detected_peaks),
-                ('sample_dwell_times', self.sample_dwell_times),
-                ('sample_results_data', self.sample_results_data),
-                ('sample_particle_data', self.sample_particle_data),
-                ('sample_analysis_dates', self.sample_analysis_dates),
-                ('element_thresholds', self.element_thresholds),
-                ('sample_run_info', self.sample_run_info),
-                ('sample_method_info', self.sample_method_info),
-                ('sample_tuning_info', self.sample_tuning_info),
-                ('sample_raw_spectrum', self.sample_raw_spectrum),
-                ('_interference_by_sample', self._interference_by_sample),
-                ('session_reserve', self.session_reserve),
-                ('saturation_filtered_peaks', self.saturation_filtered_peaks),
-                ('saturation_filtered_multi', self.saturation_filtered_multi),
-                ('saturation_windows', self.saturation_windows),
-                ('saturation_excluded_time_s', self.saturation_excluded_time_s)
-            ]
-
-            removed_count = 0
-            for structure_name, structure in data_structures_to_clean:
-                if sample_name in structure:
-                    del structure[sample_name]
-                    removed_count += 1
-
-            if hasattr(self, 'element_limits') and sample_name in self.element_limits:
-                del self.element_limits[sample_name]
-                removed_count += 1
-
+            removed = self.samples.remove(sample_name)
+            removed_count = removed.filled_count() if removed is not None else 0
             self.clear_element_caches()
-
-            if hasattr(self, 'detection_states'):
-                self.detection_states.pop(sample_name, None)
-                removed_count += 1
-            self._view_fitted_samples.discard(sample_name)
-            if hasattr(self, 'sample_status'):
-                self.sample_status.pop(sample_name, None)
-                removed_count += 1
-            if hasattr(self, 'needs_initial_detection'):
-                self.needs_initial_detection.discard(sample_name)
-            for store in (self._isobaric_raw_backup, self.sample_dilutions,
-                          self._exclusion_regions_by_sample):
-                store.pop(sample_name, None)
-            self._raw_spectrum_missing.discard(sample_name)
-            self._raw_spectrum_on_request.discard(sample_name)
 
             self.update_sample_table()
 

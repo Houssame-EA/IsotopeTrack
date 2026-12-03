@@ -69,3 +69,39 @@ def test_two_windows_keep_their_own_samples(make_window):
     a.sample_dilutions["S1"] = 3.0
     assert "S1" not in b.sample_dilutions
     assert a.samples is not b.samples
+
+
+def _fill_every_field(w, name):
+    from core.model import SampleFlagView
+    for legacy in LEGACY_FIELDS:
+        view = getattr(w, legacy)
+        if isinstance(view, SampleFlagView):
+            view.add(name)
+        else:
+            view[name] = {"value": legacy}
+
+
+def test_remove_sample_drops_all_32_fields_and_keeps_the_others(make_window, monkeypatch):
+    import mainwindow
+    w = make_window()
+    _fill_every_field(w, "S1")
+    _fill_every_field(w, "S2")
+    monkeypatch.setattr(mainwindow.QMessageBox, "question",
+                        staticmethod(lambda *a, **k: mainwindow.QMessageBox.StandardButton.Yes))
+    monkeypatch.setattr(mainwindow.QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    w.remove_sample("S1")
+    left = [legacy for legacy in LEGACY_FIELDS if "S1" in getattr(w, legacy)]
+    assert left == []
+    assert "S1" not in w.samples
+    assert all("S2" in getattr(w, legacy) for legacy in LEGACY_FIELDS)
+    assert "32 data structures" in w.status_label.text()
+
+
+def test_filled_count_counts_values_and_flags_that_are_on():
+    from core.model import Sample
+    s = Sample("S1")
+    assert s.filled_count() == 0
+    s.info.dilution = 2.0
+    s.signals.view_fitted = True
+    s.detection.needs_initial_detection = False
+    assert s.filled_count() == 2

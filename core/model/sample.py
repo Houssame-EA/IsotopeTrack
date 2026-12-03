@@ -183,6 +183,20 @@ class Sample:
         """
         return (self.info, self.signals, self.detection, self.particles)
 
+    def filled_count(self):
+        """How many fields of the sample hold something.
+
+        Returns:
+            int: Fields with a value, plus flags that are on.
+        """
+        count = 0
+        for part in self.parts():
+            for f in fields(part):
+                value = getattr(part, f.name)
+                if (value is True) if f.default is False else (value is not UNSET):
+                    count += 1
+        return count
+
     def is_empty(self):
         """Whether no field of the sample holds anything.
 
