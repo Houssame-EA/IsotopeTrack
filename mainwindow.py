@@ -3874,6 +3874,7 @@ class MainWindow(QMainWindow):
                                 del self.element_thresholds[sample_name][threshold_key]
 
                 self._on_isotopes_removed(removed_isotopes)
+                self._rebuild_all_particle_data()
 
             raw_needed = {}
             if newly_added and not self.pending_csv_processing:
@@ -4104,6 +4105,7 @@ class MainWindow(QMainWindow):
                                 del self.element_thresholds[sample_name][threshold_key]
 
                 self._on_isotopes_removed(removed_isotopes)
+                self._rebuild_all_particle_data()
 
             raw_needed = {}
             if newly_added and not self.pending_csv_processing:
@@ -5764,6 +5766,22 @@ class MainWindow(QMainWindow):
         self.summary_label.setText(summary_html)
 
     @log_user_action('CLICK', 'Opened results dialog')
+    def _rebuild_all_particle_data(self):
+        """Rebuild every sample's multi-element particles from its detected peaks.
+
+        Called after isotopes are removed from the selection: their peaks are
+        gone, but the multi-element particles were built while they were still
+        selected and would otherwise keep showing them, since detection skips
+        when no parameter changed.
+        """
+        self._set_status("Rebuilding particles...")
+        for sname in list(self.sample_detected_peaks.keys()):
+            self.rebuild_particle_data(sname)
+        try:
+            self.update_multi_element_table()
+        except Exception:
+            _itk_log.exception("Handled exception in _rebuild_all_particle_data")
+
     def rebuild_particle_data(self, sample_name=None):
         """Rebuild the multi-element particle list of a sample from the
         current per-isotope detection results.
