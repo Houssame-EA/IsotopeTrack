@@ -65,7 +65,7 @@ except Exception:
     _get_system_font_families = lambda: FONT_FAMILIES[:]
     _CUSTOM_PLOT_AVAILABLE = False
 from results.utils_sort import (
-    sort_elements_by_mass, sort_element_dict_by_mass, element_alphabetical_key,
+    sort_elements_by_mass, sort_element_dict_by_mass, element_alphabetical_key, sort_isotopes_by_mass,
 )
 
 _AXIS_NAMES = ('left', 'bottom', 'right', 'top')
@@ -3947,7 +3947,7 @@ class HistogramDecompositionDialog(QDialog):
         """
         dlg = HistogramFormatSettingsDialog(
             self._cfg, False, [], self,
-            available_elements=sorted(self._element_data.keys()))
+            available_elements=sort_isotopes_by_mass(self._element_data.keys()))
         dlg.setWindowTitle("Histogram plot format settings")
         result = dlg.exec()
         release_window(dlg)
@@ -3966,7 +3966,7 @@ class HistogramDecompositionDialog(QDialog):
         """
         dlg = HistogramSettingsDialog(
             self._cfg, False, [], self,
-            available_elements=sorted(self._element_data.keys()),
+            available_elements=sort_isotopes_by_mass(self._element_data.keys()),
             lock_data_type=True,
             data_type_lock_message=(
                 "Data type inherited from parent for decomposed histograms. "

@@ -94,3 +94,10 @@ def test_panel_draws_without_changing_its_settings(overrides):
     assert not report.errors
     assert spec['panels'][0].get('cbar_loc') == before
     assert report.stats
+
+
+def test_quick_charts_start_from_the_most_frequent_isotope():
+    from results.figure_builder.core.recipes import by_frequency
+    table = make_table(positions=1, replicates=1)
+    assert by_frequency(table, ['107Ag', '197Au']) == ['197Au', '107Ag']
+    assert recipe_panel('histogram', table)['value'].endswith('197Au')

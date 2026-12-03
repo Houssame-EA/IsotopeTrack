@@ -52,6 +52,23 @@ def _has(table, prefix, label) -> bool:
         return False
 
 
+def by_frequency(table, labels) -> list[str]:
+    """*labels* ordered from the isotope found in most particles to the one in fewest.
+
+    Ties keep the table's order, so a table without particles keeps it whole.
+    """
+    import numpy as np
+    if not len(table):
+        return list(labels)
+    found = {}
+    for label in labels:
+        try:
+            found[label] = int(np.count_nonzero(np.nan_to_num(table.column(label)) > 0))
+        except Exception:
+            found[label] = 0
+    return sorted(labels, key=lambda label: -found[label])
+
+
 def recipe_panel(key: str, table, **overrides) -> dict:
     """A new panel recreating the named node figure for ``table``'s isotopes.
 
@@ -63,6 +80,8 @@ def recipe_panel(key: str, table, **overrides) -> dict:
     labels = list(getattr(table, 'labels', []) or [])
     if not labels:
         labels = ['Isotope']
+    else:
+        labels = by_frequency(table, labels)
     first = labels[0]
     second = labels[1] if len(labels) > 1 else first
     third = labels[2] if len(labels) > 2 else second

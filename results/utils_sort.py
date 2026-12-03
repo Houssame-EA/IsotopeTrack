@@ -48,3 +48,19 @@ def element_alphabetical_key(label):
     match = re.match(r'^\d*([A-Za-z][A-Za-z]?)', text)
     symbol = match.group(1) if match else text
     return symbol.casefold()
+
+
+def isotope_mass_key(label):
+    """Sort key putting isotope labels from the lowest mass to the highest.
+
+    Reads the mass number wherever it is written (``107Ag``, ``Ag107``,
+    ``Ag-107``); labels without one go last, by name.
+    """
+    text = str(label)
+    match = re.search(r'(\d+)', text)
+    return (0, int(match.group(1)), text.casefold()) if match else (1, 0, text.casefold())
+
+
+def sort_isotopes_by_mass(labels):
+    """Isotope labels from the lowest mass to the highest (see :func:`isotope_mass_key`)."""
+    return sorted(labels, key=isotope_mass_key)

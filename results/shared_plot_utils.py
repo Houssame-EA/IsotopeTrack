@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QObject, QEvent, QTimer
 import pyqtgraph as pg
 from utils.unit import units as app_units
+from results.utils_sort import sort_isotopes_by_mass
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.results.shared_plot_utils")
 
@@ -2823,7 +2824,7 @@ def build_element_matrix(particles: list, data_key: str,
         all_elements.update(_comp(p).keys())
     if not all_elements:
         return None
-    all_elements = sorted(all_elements)
+    all_elements = sort_isotopes_by_mass(all_elements)
 
     rows = []
     for p in particles:
