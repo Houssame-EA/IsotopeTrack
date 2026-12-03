@@ -47,6 +47,8 @@ from tools.info_file import FileInfoMenu
 from core.model import install_legacy_attributes
 from app.saturation import SaturationFilter, install_window_attributes as install_saturation_attributes
 from ui.dialogs import saturation as saturation_ui
+from app.isobaric import IsobaricCorrector, install_window_attributes as install_isobaric_attributes
+from ui.dialogs import isobaric as isobaric_ui
 from widget.batch_parameters import BatchElementParametersDialog
 from save_export.project_manager import ProjectManager
 from widget.canvas_widgets import CanvasResultsDialog
@@ -201,6 +203,7 @@ class PlotStack(QStackedWidget):
 
 @install_legacy_attributes
 @install_saturation_attributes
+@install_isobaric_attributes
 class MainWindow(QMainWindow):
     def __init__(self):
         """Initialize the MainWindow for IsotopeTrack application."""
@@ -271,7 +274,7 @@ class MainWindow(QMainWindow):
         self.current_data_source_type = None
         self._pending_csv_append_mode = False
         self._isobaric_raw_backup = {}
-        self.isobaric_applied = False
+        self.isobaric_corrector = IsobaricCorrector(self)
         self.data_by_sample = {}
         self._exclusion_regions_by_sample = {}
         self.element_limits = {}
@@ -581,25 +584,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------UI creation - main layout --------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
     def open_isobaric_correction(self):
-        """Open the isobaric correction dialog, reusing a single instance.
-
-        The dialog is created once and kept on self._isobaric_dialog, then
-        refreshed on every subsequent open. Recreating it each time crashes
-        on close: Python garbage-collects the dialog inside the menu-action
-        handler and the pyqtgraph PlotWidget's QGraphicsScene teardown
-        double-frees under PySide6 (segfault in Shiboken::Object::destroy).
-        """
-        if not self.selected_isotopes or not self.data_by_sample:
-            QMessageBox.warning(self, "Isobaric Correction", "Load data and select elements first.")
-            return
-        from widget.isobaric_correction_dialog import IsobaricCorrectionDialog
-        dlg = getattr(self, '_isobaric_dialog', None)
-        if dlg is None:
-            dlg = IsobaricCorrectionDialog(self)
-            self._isobaric_dialog = dlg
-        else:
-            dlg.reload()
-        dlg.exec()
+        """Open the isobaric correction dialog (see :mod:`ui.dialogs.isobaric`)."""
+        isobaric_ui.open_dialog(self)
 
     def create_central_widget(self):
         """Create and configure the central widget with main UI layout."""
@@ -704,135 +690,49 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(content_widget, stretch=1)
 
     def compute_isobaric_corrections(self):
-        """Derive every applicable correction from self.selected_isotopes.
+        """Corrections that apply to the selected isotopes; see :meth:`app.isobaric.IsobaricCorrector.corrections`.
 
-        Overlaps come from the reference table
-        (data/interference_corrections.json) — the known list of isobaric
-        interferences — with any persisted user overrides (custom R factor or
-        monitor isotope) applied on top. A correction is 'enabled' only when
-        its monitor channel is among the measured data channels.
+        Returns:
+            list: Correction objects.
         """
-        if not getattr(self, 'selected_isotopes', None):
-            return []
-        all_channels = sorted({
-            m
-            for sd in getattr(self, 'data_by_sample', {}).values()
-            for m in sd.keys()
-        })
-        return isobaric.build_table_corrections(
-            self.selected_isotopes,
-            available_masses=all_channels or None,
-            overrides=isobaric.load_overrides(),
-        )
+        return self.isobaric_corrector.corrections()
 
     def preview_isobaric_correction(self, sample_name=None, corrections=None):
-        """Return per-channel before/after for the in/out plot. No mutation.
- 
-        Returns a dict keyed by analyte mass:
-            { analyte_mass: {'raw': ndarray, 'corrected': ndarray,
-                             'equation': str, 'label': str} }
-        Empty dict means nothing to preview (no overlap, or monitor missing).
+        """Raw and corrected signals of one sample, without changing anything.
+
+        See :meth:`app.isobaric.IsobaricCorrector.preview`.
+
+        Args:
+            sample_name (str | None): Sample; the current one when None.
+            corrections (list | None): Corrections to use; all applicable when None.
+
+        Returns:
+            dict: ``{analyte_mass: {'raw', 'corrected', 'equation', 'label'}}``.
         """
-        sample_name = sample_name or getattr(self, 'current_sample', None)
-        if sample_name is None or sample_name not in self.data_by_sample:
-            return {}
+        return self.isobaric_corrector.preview(sample_name, corrections)
 
-        if corrections is None:
-            corrections = self.compute_isobaric_corrections()
-        corrections = [c for c in corrections if c.enabled]
-        if not corrections:
-            return {}
-
-        sample_data = self.data_by_sample[sample_name]
-        corrected_channels = isobaric.correct_sample_channels(
-            sample_data, corrections, self.find_closest_isotope)
-
-        eqs_by_channel = {}
-        labels_by_channel = {}
-        for c in corrections:
-            akey = self.find_closest_isotope(c.analyte_mass)
-            eqs_by_channel.setdefault(akey, []).append(c.equation_text())
-            labels_by_channel[akey] = c.analyte_label
-
-        preview = {}
-        for akey, corrected in corrected_channels.items():
-            preview[akey] = {
-                'raw': np.asarray(sample_data[akey], dtype=float),
-                'corrected': corrected,
-                'equation': "\n".join(eqs_by_channel.get(akey, [])),
-                'label': labels_by_channel.get(akey, str(akey)),
-            }
-        return preview
-
-    # ---- APPLY: commit the correction (corrected signal becomes the data) ----
     def apply_isobaric_correction(self, sample_names=None, corrections=None):
-        """Overwrite the working signal with the corrected signal.
- 
-        Raw channels are stashed in self._isobaric_raw_backup so revert works.
-        Applies to all loaded samples by default so every sample is consistent.
-        Returns the number of channels changed.
+        """Replace the working signals with the corrected ones.
+
+        See :meth:`app.isobaric.IsobaricCorrector.apply`.
+
+        Args:
+            sample_names (list | None): Samples to correct; all when None.
+            corrections (list | None): Corrections to use; all applicable when None.
+
+        Returns:
+            int: Number of channels changed.
         """
-        if corrections is None:
-            corrections = self.compute_isobaric_corrections()
-        corrections = [c for c in corrections if c.enabled]
-        if not corrections:
-            return 0
-
-        if sample_names is None:
-            sample_names = list(self.data_by_sample.keys())
-
-        if not hasattr(self, '_isobaric_raw_backup'):
-            self._isobaric_raw_backup = {}
-
-        changed = 0
-        for sname in sample_names:
-            sample_data = self.data_by_sample.get(sname)
-            if not sample_data:
-                continue
-            corrected_channels = isobaric.correct_sample_channels(
-                sample_data, corrections, self.find_closest_isotope)
-            if not corrected_channels:
-                continue
-
-            backup = self._isobaric_raw_backup.setdefault(sname, {})
-            for akey, corrected in corrected_channels.items():
-                if akey not in backup:  # keep the ORIGINAL raw
-                    backup[akey] = np.asarray(sample_data[akey], dtype=float).copy()
-                sample_data[akey] = corrected
-                changed += 1
-
-            if sname == getattr(self, 'current_sample', None):
-                self.data = sample_data
-
-        if changed:
-            self.isobaric_applied = True
-            if self._invalidate_particle_detection(sample_names):
-                self.status_label.setText(
-                    "Isobaric correction applied — previous peak detection "
-                    "results were cleared. Run Detect Peaks again.")
+        changed, cleared = self.isobaric_corrector.apply(sample_names, corrections)
+        if cleared:
+            self.status_label.setText(
+                "Isobaric correction applied — previous peak detection "
+                "results were cleared. Run Detect Peaks again.")
         return changed
 
-    # ---- REVERT: undo an apply, restore raw ----
     def revert_isobaric_correction(self):
-        """Restore the raw signal everywhere a correction was applied.
-
-        Stale particle-detection results (computed on the corrected signal)
-        are cleared as well, so the plot and result tables never show peaks
-        that no longer match the visible signal.
-        """
-        backup = getattr(self, '_isobaric_raw_backup', {})
-        reverted_samples = list(backup.keys())
-        for sname, channels in backup.items():
-            sample_data = self.data_by_sample.get(sname)
-            if not sample_data:
-                continue
-            for akey, raw in channels.items():
-                sample_data[akey] = raw
-            if sname == getattr(self, 'current_sample', None):
-                self.data = sample_data
-        self._isobaric_raw_backup = {}
-        self.isobaric_applied = False
-        if reverted_samples and self._invalidate_particle_detection(reverted_samples):
+        """Restore the raw signals; see :meth:`app.isobaric.IsobaricCorrector.revert`."""
+        if self.isobaric_corrector.revert():
             self.status_label.setText(
                 "Isobaric correction reverted — previous peak detection "
                 "results were cleared. Run Detect Peaks again.")

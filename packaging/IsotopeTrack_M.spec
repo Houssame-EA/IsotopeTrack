@@ -390,6 +390,8 @@ a = Analysis(
         'ui',
         'ui.dialogs',
         'ui.dialogs.saturation',
+        'app.isobaric',
+        'ui.dialogs.isobaric',
         'save_export.ionic_session',
         'save_export.project_manager',
         'save_export.autosave',
