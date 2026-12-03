@@ -70,6 +70,7 @@ from widget import canvas_layout as _layout
 from utils.unit import units
 from results.shared_plot_utils import release_window
 import logging
+from collections.abc import Mapping
 _itk_log = logging.getLogger("IsotopeTrack.widget.canvas_widgets")
 
 # ── user-action logging ──────────────────────────────────────────────────────
@@ -1194,7 +1195,7 @@ def sample_particle_counts(parent_window, samples, batch_particle_data=None):
             counts[s] = counts.get(s, 0) + 1
         return {s: counts.get(s, 0) for s in samples}
     spd = getattr(parent_window, 'sample_particle_data', None)
-    if not isinstance(spd, dict) or not spd:
+    if not isinstance(spd, Mapping) or not spd:
         return {}
     return {s: len(spd.get(s) or []) for s in samples}
 

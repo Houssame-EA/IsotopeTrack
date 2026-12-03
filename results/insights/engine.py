@@ -45,6 +45,7 @@ from results.insights.replicates import (
 )
 from utils.unit import units
 import logging
+from collections.abc import Mapping
 _itk_log = logging.getLogger("IsotopeTrack.results.insights")
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -827,7 +828,7 @@ def _raw_pool(scene, parent_window) -> dict[str, list[dict]]:
                 return pool
 
     pool = getattr(parent_window, "sample_particle_data", None)
-    return pool if isinstance(pool, dict) else {}
+    return pool if isinstance(pool, Mapping) else {}
 
 
 @dataclass(frozen=True)

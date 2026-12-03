@@ -44,6 +44,7 @@ from loading.data_thread import DataProcessThread
 from loading import nu_blanking
 from processing.peak_detection import PeakDetection
 from tools.info_file import FileInfoMenu
+from core.model import install_legacy_attributes
 from widget.batch_parameters import BatchElementParametersDialog
 from save_export.project_manager import ProjectManager
 from widget.canvas_widgets import CanvasResultsDialog
@@ -196,6 +197,7 @@ class PlotStack(QStackedWidget):
         return QSize(640, 500)
 
 
+@install_legacy_attributes
 class MainWindow(QMainWindow):
     def __init__(self):
         """Initialize the MainWindow for IsotopeTrack application."""

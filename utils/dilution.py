@@ -7,6 +7,7 @@ can be unit-tested without a GUI.
 """
 import re
 import logging
+from collections.abc import Mapping
 _itk_log = logging.getLogger("IsotopeTrack.utils.dilution")
 
 
@@ -41,7 +42,7 @@ def get_sample_dilution(window, sample_name):
         float: Stored dilution factor, defaulting to 1.0 when unset.
     """
     store = getattr(window, 'sample_dilutions', None)
-    if not isinstance(store, dict):
+    if not isinstance(store, Mapping):
         return 1.0
     return normalize_factor(store.get(sample_name, 1.0))
 
@@ -105,7 +106,7 @@ def detect_dilution_for_sample(window, sample_name):
     """
     source = None
     folder_map = getattr(window, 'sample_to_folder_map', None)
-    if isinstance(folder_map, dict):
+    if isinstance(folder_map, Mapping):
         source = folder_map.get(sample_name)
     if source:
         try:

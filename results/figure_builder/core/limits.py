@@ -8,6 +8,7 @@ them, for any sample, not only the one selected when calibrating.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 
 _log = logging.getLogger(__name__)
 
@@ -104,9 +105,9 @@ def detection_limits(parent_window, samples, labels) -> dict[str, dict[str, dict
     import numpy as np
     thresholds = getattr(parent_window, "element_thresholds", None)
     stored_limits = getattr(parent_window, "element_limits", None)
-    if not isinstance(thresholds, dict) or not labels:
+    if not isinstance(thresholds, Mapping) or not labels:
         return {}
-    stored_limits = stored_limits if isinstance(stored_limits, dict) else {}
+    stored_limits = stored_limits if isinstance(stored_limits, Mapping) else {}
     keys = isotope_keys(parent_window, labels)
     factors = _conversion_factors(parent_window)
     table = getattr(parent_window, "periodic_table_info", None)
