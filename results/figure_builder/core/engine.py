@@ -97,6 +97,8 @@ def _inner_rect(rect, fig_w, fig_h, panel):
         ml, mb = 0.75, 0.62
         mr = 0.75 if has_y2 else 0.2
         cbar_loc = panel.get('cbar_loc') or 'right'
+        if kind == 'ordered_map' and cbar_loc == 'right':
+            cbar_loc = 'bottom'
         mt = 0.4 if has_title else 0.18
         if has_cbar:
             if cbar_loc == 'right':
@@ -124,6 +126,11 @@ def _inner_rect(rect, fig_w, fig_h, panel):
             mr += 0.75
         if kind == 'composition':
             mb += 0.15
+        if kind == 'ordered_map':
+            ml += 0.2
+            mb += 0.35
+            mr += 1.3
+            mt += 0.15
         if kind == 'lollipop' and not panel.get('lolli_vertical'):
             ml += 0.3
         if kind == 'pairs':
@@ -279,7 +286,7 @@ def _show_units(fig) -> None:
                 put(shown)
 
 
-NO_FACET = {'text', 'code', 'pairs', 'spectrum'}
+NO_FACET = {'text', 'code', 'pairs', 'spectrum', 'ordered_map'}
 """Panel kinds that cannot be split into one small plot per group."""
 
 SHARED_LIMIT_KINDS = {'scatter', 'line', 'density', 'hexbin', 'contour', 'histogram', 'box', 'violin',

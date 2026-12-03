@@ -40,6 +40,7 @@ from PySide6.QtCore import QThread, Signal
 
 from results.insights import discovery as _disc
 from results.insights import robustness as _robustness
+from results.insights import series as _series
 from results.insights.replicates import (
     ReplicateGroup, describe_grouping, resolve_groups, user_group_map,
 )
@@ -76,6 +77,7 @@ _CAT_META: dict[str, dict] = {
     "size":         {"icon": "⤢", "label": "Size trend"},
     "isotope_groups": {"icon": "⚛", "label": "Isotope ratio between groups"},
     "types":        {"icon": "◈", "label": "Particle types"},
+    "series":       {"icon": "▤", "label": "Series"},
 }
 
 NODE_TYPE_META: dict[str, str] = {
@@ -2351,6 +2353,7 @@ _REGISTRY = (
     ("replicate", _disc.analyse_replicates, "across",
      {"concentration_comparison", "box_plot", "figure_builder"}),
     ("time", _disc.analyse_time, "across", {"figure_builder"}),
+    ("series", _series.analyse_series, "across", {"figure_builder"}),
     ("stoichiometry", _disc.analyse_stoichiometry, "within",
      {"molar_ratio_plot", "correlation_plot"}),
     ("ratio_split", _disc.analyse_ratio_split, "within", {"figure_builder"}),
@@ -2428,6 +2431,18 @@ is a different element or a different unit. Everything else repeats itself.
 
 _DEFAULT_CARD_LIMIT = 1
 
+WARNING_CATEGORIES = frozenset({"quality", "time"})
+"""Findings about whether the data can be trusted."""
+
+WARNING_KEYS = frozenset({"replicate_flag"})
+"""Explain keys of other findings that question the data."""
+
+
+def is_warning(s) -> bool:
+    """Whether a card warns about the data, and so is never cut by a card limit."""
+    return s.category in WARNING_CATEGORIES or s.explain_key in WARNING_KEYS
+
+
 FOCUSED_CARD_LIMIT = 12
 """Cards allowed per node type when the panel shows a single node type."""
 
@@ -2441,7 +2456,10 @@ def _dedupe_suggestions(suggestions: list[Suggestion], per_type_limit: int | Non
 
     Two cards are treated as the same idea when they would build the same node
     over the same elements, samples and unit. Beyond that, each node type is
-    capped so that one prolific analysis cannot crowd out the rest.
+    capped so that one prolific analysis cannot crowd out the rest. Two things
+    are shown on top of the caps: every warning about the data (see
+    :func:`is_warning`), and the best card of any kind of finding the caps
+    left out altogether.
 
     Args:
         suggestions: Suggestions from one or more analysers.
@@ -2452,26 +2470,35 @@ def _dedupe_suggestions(suggestions: list[Suggestion], per_type_limit: int | Non
         The surviving suggestions, most confident first.
     """
     seen: set[tuple] = set()
-    counts: dict[str, int] = {}
-    out: list[Suggestion] = []
-
+    unique: list[Suggestion] = []
     for s in sorted(suggestions, key=lambda x: -x.confidence):
         signature = (s.node_type, tuple(sorted(s.elements)), tuple(s.samples),
                      s.config.get("data_type_display", ""), s.category,
                      "" if s.elements else s.title)
         loose = (s.node_type, tuple(sorted(s.elements)), tuple(s.samples),
                  s.config.get("data_type_display", ""))
-        if signature in seen or (s.elements and loose in seen):
-            continue
-        limit = (per_type_limit if per_type_limit is not None
-                 else _NODE_TYPE_CARD_LIMITS.get(s.node_type, _DEFAULT_CARD_LIMIT))
-        if counts.get(s.node_type, 0) >= limit:
+        if signature in seen or (s.elements and loose in seen and not is_warning(s)):
             continue
         seen.add(signature)
         seen.add(loose)
-        counts[s.node_type] = counts.get(s.node_type, 0) + 1
-        out.append(s)
-    return out
+        unique.append(s)
+
+    kept: set[int] = set()
+    counts: dict[str, int] = {}
+    for s in unique:
+        limit = (per_type_limit if per_type_limit is not None
+                 else _NODE_TYPE_CARD_LIMITS.get(s.node_type, _DEFAULT_CARD_LIMIT))
+        if is_warning(s):
+            kept.add(id(s))
+        elif counts.get(s.node_type, 0) < limit:
+            kept.add(id(s))
+            counts[s.node_type] = counts.get(s.node_type, 0) + 1
+    shown = {s.category for s in unique if id(s) in kept}
+    for s in unique:
+        if s.category not in shown:
+            shown.add(s.category)
+            kept.add(id(s))
+    return [s for s in unique if id(s) in kept]
 
 
 MIN_WITHIN_GROUP_PARTICLES = 20

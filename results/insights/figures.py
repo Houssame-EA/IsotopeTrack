@@ -1701,6 +1701,33 @@ def _size_trend(s, ctx):
     return story
 
 
+def _series(s, ctx):
+    order = (getattr(s, "facts", None) or {}).get("order") or []
+    along = (f" The order, read from the number in the sample names, is {' → '.join(order)}."
+             if order else "")
+    return [
+        (_panel("ordered_map", "How the particles change along the series", isotopes="",
+                xtick_rotation=45),
+         "Top: particles in every replicate. Middle: how many isotopes the particles carry. "
+         "Bottom: for every isotope, the share of particles containing it relative to its own "
+         "highest share, with rows ordered from early to late along the series; the box marks "
+         "the highest position, a dot a position with too few particles. The column q tests "
+         "whether the share differs between positions, where replicates allow it." + along),
+    ]
+
+
+def series_layout(caption: str) -> tuple[list[list[float]], list[float], float, float]:
+    """Place the one large panel of a series figure above its legend.
+
+    Returns:
+        ``(panel_rects, caption_rect, width, height)`` as :func:`story_layout`.
+    """
+    width, plot_height = 11.0, 10.5
+    height = plot_height + caption_height(caption, width)
+    top = plot_height / height
+    return [[0.0, 0.0, 1.0, top]], [0.0, top, 1.0, 1.0 - top], width, height
+
+
 def _time(s, ctx):
     lead = ""
     for p in s.config.get("panels") or []:
@@ -2061,6 +2088,7 @@ DESIGNS = {
     "distribution_two": _distribution,
     "distribution_spread": _distribution,
     "size": _size_trend,
+    "series": _series,
     "time_rate": _time,
     "time_signal": _time,
     "composition": _composition,
@@ -2647,7 +2675,8 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
     ctx.checks = ev.Checks()
     if design is _correlation and len(s.elements) < 2:
         design = _matrix
-    elif design not in (_composition, _time, _size_trend, _network, _matrix) and not s.elements:
+    elif design not in (_composition, _time, _size_trend, _network, _matrix, _series) \
+            and not s.elements:
         return None
     try:
         if design in ISOTOPE_DESIGNS:
@@ -2660,7 +2689,7 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
     story = [(panel, caption) for panel, caption in story if panel][:MAX_PANELS]
     if not story:
         return None
-    names = group_names(ctx) if design not in (_types_overview, _particle_type) else []
+    names = (group_names(ctx) if design not in (_types_overview, _particle_type, _series) else [])
     if names:
         rows = by_groups(story, names, ctx)
         views = [r for r in rows if r[2] == "split"][:GROUP_ROW_VIEWS]
@@ -2676,6 +2705,8 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
     legend = legend_text(s, body, notes, ctx.checks)
     if names:
         rects, caption_rect, width, height = rows_layout(rows, len(names), legend)
+    elif design is _series:
+        rects, caption_rect, width, height = series_layout(legend)
     else:
         rects, caption_rect, width, height = story_layout(len(story), legend)
     spec = default_spec()

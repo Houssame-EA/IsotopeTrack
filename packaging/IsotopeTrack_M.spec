@@ -352,6 +352,7 @@ a = Analysis(
         'results.figure_builder.charts.matrices',
         'results.figure_builder.charts.more',
         'results.figure_builder.charts.network',
+        'results.figure_builder.charts.ordered',
         'results.figure_builder.charts.overlays',
         'results.figure_builder.charts.special',
         'results.figure_builder.charts.xy',

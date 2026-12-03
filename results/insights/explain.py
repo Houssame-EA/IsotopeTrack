@@ -335,6 +335,24 @@ EXPLANATIONS: dict[str, Explanation] = {
             "in net counts and, from the calibration, the MDL in mass and SDL in size."
         ),
     ),
+    "series": Explanation(
+        found=(
+            "The sample or replicate group names differ in one number, which is read as their "
+            "order. The share of particles containing each isotope was followed along it; a "
+            "change of at least 10 points, for an isotope reaching 5 % somewhere, is reported. "
+            "With replicates the difference is also tested (Kruskal-Wallis, "
+            "Benjamini-Hochberg corrected)."
+        ),
+        meaning=(
+            "The particles are not the same all along the series: some isotopes sit mainly at "
+            "one end or in one part of it."
+        ),
+        check=(
+            "Make sure the numbers really are an order: names such as Site 1, Site 2 may only "
+            "be labels, and another order can be typed in the Figure Builder panel. A share "
+            "also depends on the detection limits and dilution of each sample."
+        ),
+    ),
     "time_rate": Explanation(
         found=(
             "Particle arrivals were counted in 20 equal time bins and tested against a steady "

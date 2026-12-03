@@ -34,7 +34,7 @@ from results.shared_plot_utils import release_window
 
 XYISH = {'scatter', 'line', 'density', 'histogram', 'box', 'violin', 'bar', 'hexbin', 'contour',
          'strip'}
-RENAMEABLE = {'corr_matrix', 'heatmap', 'cooccurrence', 'composition', 'pairs', 'bar', 'pie',
+RENAMEABLE = {'corr_matrix', 'heatmap', 'cooccurrence', 'composition', 'pairs', 'bar', 'pie', 'ordered_map',
               'combinations'}
 
 TEXT_FIELDS = {
@@ -684,7 +684,8 @@ def _panel_menu(win, menu, panel, fx, fy):
     if kind in ('bar', 'combinations', 'composition'):
         _add(menu, 'Horizontal', lambda: (panel.update(horizontal=not panel.get('horizontal')),
                                          win.after_edit(True)), checked=panel.get('horizontal'))
-    if kind not in ('text', 'code', 'box', 'violin', 'density', 'corr_matrix', 'heatmap', 'cooccurrence'):
+    if kind not in ('text', 'code', 'box', 'violin', 'density', 'corr_matrix', 'heatmap', 'cooccurrence',
+                    'ordered_map'):
         leg = _submenu(menu, 'Legend')
         _legend_menu(win, leg, panel)
     if kind in RENAMEABLE:

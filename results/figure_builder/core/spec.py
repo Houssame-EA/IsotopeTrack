@@ -57,6 +57,7 @@ PANEL_KINDS = {
     'corr_matrix': 'Correlation matrix',
     'heatmap': 'Heatmap',
     'cooccurrence': 'Co-occurrence matrix',
+    'ordered_map': 'Ordered map (changes along a series of samples)',
     'ternary': 'Ternary',
     'text': 'Text / annotation',
     'code': 'Python code',
@@ -369,6 +370,13 @@ PANEL_DEFAULTS = {
     'spec_units': '',
     'spec_normalise': False,
     'caption': False,
+    'omap_order': '',
+    'omap_merge': True,
+    'omap_min_share': 1.0,
+    'omap_min_n': 10,
+    'omap_counts': True,
+    'omap_mix': True,
+    'omap_test': True,
     'code': '',
 }
 

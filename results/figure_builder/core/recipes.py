@@ -25,6 +25,7 @@ RECIPES: dict[str, str] = {
     'concentration': 'Concentration node — values per sample with geometric mean',
     'network': 'Network node — correlation network',
     'clustering': 'Clustering node — PCA projection by class',
+    'ordered_map': 'Ordered map — changes along a series of samples',
 }
 """Recipe key → menu label."""
 
@@ -118,6 +119,8 @@ def recipe_panel(key: str, table, **overrides) -> dict:
     elif key == 'clustering':
         p = dict(kind='pca', isotopes=some, group_by='class' if getattr(table, 'class_order', None) else by,
                  pca_transform='clr')
+    elif key == 'ordered_map':
+        p = dict(kind='ordered_map', isotopes='', xtick_rotation=45)
     else:
         raise KeyError(key)
     p.setdefault('title', title)
