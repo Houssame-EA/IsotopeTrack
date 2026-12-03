@@ -72,3 +72,88 @@ def test_corrector_holds_its_window_weakly(window):
     corrector = window.isobaric_corrector
     assert corrector._window is window
     assert not any(obj is window for obj in gc.get_referents(vars(corrector)))
+
+
+def _raw(window):
+    return {s: np.array(window.data_by_sample[s][CD], dtype=float) for s in ("A", "B")}
+
+
+def test_apply_to_one_sample_leaves_the_others_raw(window):
+    raw = _raw(window)
+    window.sample_detected_peaks["B"] = {("Cd", CD): [{"left_idx": 1, "right_idx": 2}]}
+    assert window.apply_isobaric_correction(sample_names=["A"]) == 1
+    assert np.all(window.data_by_sample["A"][CD] < raw["A"])
+    assert np.array_equal(window.data_by_sample["B"][CD], raw["B"])
+    assert window.isobaric_corrector.applied_samples() == ["A"]
+    assert "B" in window.sample_detected_peaks
+
+
+def test_revert_one_sample_keeps_the_other_corrected(window):
+    raw = _raw(window)
+    window.apply_isobaric_correction()
+    corrected_b = np.array(window.data_by_sample["B"][CD], copy=True)
+    window.revert_isobaric_correction(["A"])
+    assert np.array_equal(window.data_by_sample["A"][CD], raw["A"])
+    assert np.array_equal(window.data_by_sample["B"][CD], corrected_b)
+    assert window.isobaric_corrector.applied_samples() == ["B"]
+    assert window.isobaric_applied
+    window.revert_isobaric_correction(["B"])
+    assert not window.isobaric_applied
+    assert np.array_equal(window.data_by_sample["B"][CD], raw["B"])
+
+
+def test_reverting_an_uncorrected_sample_does_nothing(window):
+    window.apply_isobaric_correction(sample_names=["A"])
+    window.sample_detected_peaks["B"] = {("Cd", CD): []}
+    window.revert_isobaric_correction(["B"])
+    assert window.isobaric_corrector.applied_samples() == ["A"]
+    assert "B" in window.sample_detected_peaks
+
+
+@pytest.fixture
+def dialog(window):
+    from widget.isobaric_correction_dialog import IsobaricCorrectionDialog
+    dlg = IsobaricCorrectionDialog(window)
+    window._isobaric_dialog = dlg
+    yield dlg
+    dlg.hide()
+
+
+def test_dialog_this_sample_applies_and_reverts_only_the_preview_sample(window, dialog):
+    raw = _raw(window)
+    assert dialog.scope_combo.currentIndex() == 0
+    assert dialog.scope_combo.itemText(0) == "This sample (A)"
+    dialog._on_apply()
+    assert window.isobaric_corrector.applied_samples() == ["A"]
+    assert np.array_equal(window.data_by_sample["B"][CD], raw["B"])
+    assert dialog.revert_btn.isEnabled()
+    dialog.sample_combo.setCurrentText("B")
+    assert dialog.scope_combo.itemText(0) == "This sample (B)"
+    assert not dialog.revert_btn.isEnabled()
+    dialog._on_apply()
+    assert sorted(window.isobaric_corrector.applied_samples()) == ["A", "B"]
+    dialog._on_revert()
+    assert window.isobaric_corrector.applied_samples() == ["A"]
+    assert np.array_equal(window.data_by_sample["B"][CD], raw["B"])
+
+
+def test_dialog_reapply_on_one_sample_does_not_touch_the_other(window, dialog):
+    raw = _raw(window)
+    dialog.scope_combo.setCurrentIndex(1)
+    dialog._on_apply()
+    corrected_b = np.array(window.data_by_sample["B"][CD], copy=True)
+    dialog.scope_combo.setCurrentIndex(0)
+    dialog._on_apply()
+    assert np.array_equal(window.data_by_sample["B"][CD], corrected_b)
+    assert np.array_equal(window._isobaric_raw_backup["A"][CD], raw["A"])
+
+
+def test_dialog_all_samples_applies_and_reverts_everywhere(window, dialog):
+    raw = _raw(window)
+    dialog.scope_combo.setCurrentIndex(1)
+    dialog._on_apply()
+    assert sorted(window.isobaric_corrector.applied_samples()) == ["A", "B"]
+    dialog._on_revert()
+    assert not window.isobaric_applied
+    for s in ("A", "B"):
+        assert np.array_equal(window.data_by_sample[s][CD], raw[s])

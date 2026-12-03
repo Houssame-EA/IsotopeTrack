@@ -23,8 +23,8 @@ class IsobaricCorrector:
     window's ``_isobaric_raw_backup`` (the samples' ``signals.isobaric_backup``)
     so that a revert restores it exactly.
 
-    Attributes:
-        applied (bool): Whether corrected signals are currently in place.
+    A correction can be applied to some samples only; :meth:`applied_samples`
+    lists the samples that currently hold corrected signals.
     """
 
     def __init__(self, window):
@@ -34,12 +34,27 @@ class IsobaricCorrector:
             window: The main window whose samples are corrected.
         """
         self._window_ref = weakref.ref(window)
-        self.applied = False
 
     @property
     def _window(self):
         """The main window, held weakly so the corrector never keeps a closed window alive."""
         return self._window_ref()
+
+    def applied_samples(self):
+        """Samples that currently hold corrected signals.
+
+        Returns:
+            list[str]: Sample names, in backup order.
+        """
+        w = self._window
+        if w is None:
+            return []
+        return [s for s, channels in w._isobaric_raw_backup.items() if channels]
+
+    @property
+    def applied(self):
+        """bool: Whether any sample currently holds corrected signals."""
+        return bool(self.applied_samples())
 
     def corrections(self):
         """Every correction that applies to the selected isotopes.
@@ -109,8 +124,8 @@ class IsobaricCorrector:
 
         The original raw channel is kept the first time a channel is
         corrected, so revert restores it. All loaded samples are corrected by
-        default, so every sample stays consistent. Detection results computed
-        on the previous signals are cleared.
+        default. Detection results computed on the previous signals of the
+        corrected samples are cleared.
 
         Args:
             sample_names (list | None): Samples to correct; all when None.
@@ -148,24 +163,30 @@ class IsobaricCorrector:
                 w.data = sample_data
         cleared = False
         if changed:
-            self.applied = True
             cleared = w._invalidate_particle_detection(sample_names)
         return changed, cleared
 
-    def revert(self):
-        """Restore the raw signals everywhere a correction was applied.
+    def revert(self, sample_names=None):
+        """Restore the raw signals of the samples where a correction was applied.
 
         Detection results computed on the corrected signals are cleared too,
         so the plot and the result tables never show peaks that no longer
         match the visible signal.
+
+        Args:
+            sample_names (list | None): Samples to restore; every corrected
+                sample when None. Samples without a correction are skipped.
 
         Returns:
             bool: Whether earlier detection results were cleared.
         """
         w = self._window
         backup = w._isobaric_raw_backup
-        reverted_samples = list(backup.keys())
-        for sname, channels in backup.items():
+        if sample_names is None:
+            sample_names = list(backup.keys())
+        reverted_samples = [s for s in sample_names if s in backup]
+        for sname in reverted_samples:
+            channels = backup.pop(sname)
             sample_data = w.data_by_sample.get(sname)
             if not sample_data:
                 continue
@@ -173,8 +194,6 @@ class IsobaricCorrector:
                 sample_data[akey] = raw
             if sname == getattr(w, 'current_sample', None):
                 w.data = sample_data
-        w._isobaric_raw_backup = {}
-        self.applied = False
         return bool(reverted_samples) and w._invalidate_particle_detection(reverted_samples)
 
 
@@ -190,8 +209,5 @@ def install_window_attributes(cls):
     def fget(obj):
         return obj.isobaric_corrector.applied
 
-    def fset(obj, value):
-        obj.isobaric_corrector.applied = bool(value)
-
-    cls.isobaric_applied = property(fget, fset, doc="``isobaric_corrector.applied``.")
+    cls.isobaric_applied = property(fget, doc="``isobaric_corrector.applied``.")
     return cls

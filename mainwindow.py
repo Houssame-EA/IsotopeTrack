@@ -730,9 +730,13 @@ class MainWindow(QMainWindow):
                 "results were cleared. Run Detect Peaks again.")
         return changed
 
-    def revert_isobaric_correction(self):
-        """Restore the raw signals; see :meth:`app.isobaric.IsobaricCorrector.revert`."""
-        if self.isobaric_corrector.revert():
+    def revert_isobaric_correction(self, sample_names=None):
+        """Restore the raw signals; see :meth:`app.isobaric.IsobaricCorrector.revert`.
+
+        Args:
+            sample_names (list | None): Samples to restore; every corrected sample when None.
+        """
+        if self.isobaric_corrector.revert(sample_names):
             self.status_label.setText(
                 "Isobaric correction reverted — previous peak detection "
                 "results were cleared. Run Detect Peaks again.")
