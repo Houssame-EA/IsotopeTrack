@@ -126,8 +126,22 @@ class FactorAxis(pg.AxisItem):
         return out
 
 
-class ReferencePlot(pg.PlotWidget):
+def _figure_base():
+    """The app's editable figure widget, or a plain one when it cannot be loaded."""
+    try:
+        from results.results_bar_charts import EnhancedGraphicsLayoutWidget
+        return EnhancedGraphicsLayoutWidget
+    except ImportError:
+        return pg.GraphicsLayoutWidget
+
+
+class ReferencePlot(_figure_base()):
     """Every sample's measured reference ratio, with the certified and the mean value.
+
+    It is the app's figure widget: double-click the title, an axis, the
+    background or the points to edit them, as in the other figures. Those
+    edits are kept in :attr:`config`, saved with the setup, and not in the
+    node's own figure.
 
     The left axis is the measured ratio, the right axis the factor K it gives
     for the node's ratio. Samples are in run order when their analysis times
@@ -135,17 +149,27 @@ class ReferencePlot(pg.PlotWidget):
     only when it is close to them; its value is always in the key.
     """
 
-    def __init__(self, parent=None):
+    def __init__(self, config=None, parent=None):
         self.key_text = ""
+        self.config = dict(config or {})
         self._setup = {}
         self._ratio = ("", "")
         self._factor_axis = FactorAxis(self._factor)
-        super().__init__(parent, axisItems={"right": self._factor_axis})
-        self.setMinimumHeight(230)
-        self.showAxis("right")
-        self.getPlotItem().setMenuEnabled(False)
-        self.setMouseEnabled(x=False, y=False)
-        self.hideButtons()
+        super().__init__(parent)
+        self.item = self.addPlot(axisItems={"right": self._factor_axis})
+        self.setMinimumHeight(260)
+        self.item.showAxis("right")
+        self.item.setMenuEnabled(False)
+        self.item.setMouseEnabled(x=False, y=False)
+        self.item.hideButtons()
+
+    def _owner_node(self):
+        """Keep inline edits in this figure's own settings."""
+        return self
+
+    def getPlotItem(self):
+        """The one plot of the figure, for the shared editors and exporters."""
+        return self.item
 
     def _factor(self, measured):
         num, den = self._ratio
@@ -156,7 +180,7 @@ class ReferencePlot(pg.PlotWidget):
     def show_setup(self, setup: dict, samples, times, ratio, palette):
         """Draw the samples of *setup* in the colours of *palette*."""
         self._setup, self._ratio = setup, ratio
-        item = self.getPlotItem()
+        item = self.item
         item.clear()
         self.setBackground(palette.bg_secondary)
         ink = pg.mkPen(palette.text_secondary)
@@ -215,6 +239,24 @@ class ReferencePlot(pg.PlotWidget):
             pad = max((hi - lo) * 0.15, abs(hi) * 0.002)
             item.setXRange(-0.5, len(order) - 0.5, padding=0)
             item.setYRange(lo - pad, hi + pad, padding=0)
+        if self.config.get("font_family") or self.config.get("font_size"):
+            from results.shared_plot_utils import apply_font_to_pyqtgraph
+            apply_font_to_pyqtgraph(item, self.config)
+        if hasattr(self, "reapply_inline_overrides"):
+            self.reapply_inline_overrides()
+
+    def table(self, setup: dict, samples) -> list[dict]:
+        """The plotted values as rows, for the CSV export."""
+        num, den = self._ratio
+        rows = []
+        for name in samples:
+            entry = (setup.get("resolved") or {}).get(name) or {}
+            measured = entry.get("measured")
+            k = self._factor(measured) if measured is not None else None
+            rows.append({"sample": name, "reference used": entry.get("text", ""),
+                         "measured": measured, f"K {num}/{den}": k,
+                         "corrected": name not in set(setup.get("skip") or [])})
+        return rows
 
 
 class MassBiasSetupWidget(QWidget):
@@ -337,12 +379,20 @@ class MassBiasSetupWidget(QWidget):
         self.table.setMaximumHeight(240)
         outer.addWidget(self.table)
 
-        self.plot = ReferencePlot()
+        self.plot = ReferencePlot(self._setup.get("plot"))
         outer.addWidget(self.plot, 1)
+        bottom = QHBoxLayout()
         self.key = QLabel()
         self.key.setTextFormat(Qt.RichText)
         self.key.setWordWrap(True)
-        outer.addWidget(self.key)
+        bottom.addWidget(self.key, 1)
+        self._figure_buttons = []
+        for text, slot in (("Copy", self._copy_figure), ("Export figure", self._export_figure)):
+            button = QPushButton(text)
+            button.clicked.connect(slot)
+            bottom.addWidget(button)
+            self._figure_buttons.append(button)
+        outer.addLayout(bottom)
 
         self.note = QLabel()
         self.note.setWordWrap(True)
@@ -361,6 +411,18 @@ class MassBiasSetupWidget(QWidget):
         """Tick or untick every sample that can be corrected."""
         self._skip = set() if on else set(self._samples)
         self._refresh()
+
+    def _export_figure(self):
+        """Export the figure, or its values as CSV, with the app's export dialog."""
+        from results.shared_plot_utils import download_pyqtgraph_figure
+        setup = self.setup()
+        download_pyqtgraph_figure(self.plot, self, "mass_bias_reference",
+                                  csv_data=self.plot.table(setup, self._samples))
+
+    def _copy_figure(self):
+        """Copy the figure to the clipboard."""
+        from results.shared_plot_utils import copy_figure_to_clipboard
+        copy_figure_to_clipboard(self.plot)
 
     def _on_tick_redraw(self):
         """Redraw the mean line once a sample is ticked in or out."""
@@ -392,6 +454,7 @@ class MassBiasSetupWidget(QWidget):
                           if self.standards.item(i).checkState() == Qt.Checked],
             "skip": sorted(self._skip),
             "groups": {g: list(m) for g, m in self._groups.items()},
+            "plot": dict(self.plot.config) if hasattr(self, "plot") else self._setup.get("plot", {}),
         })
         out["resolved"] = mb.resolve(out, self._samples, self._means, self._times)
         return out
@@ -417,8 +480,8 @@ class MassBiasSetupWidget(QWidget):
         """Plot every sample's measured reference, or hide the plot when nothing is corrected."""
         from tools.theme import theme
         shown = on and mode_draws(setup)
-        self.plot.setVisible(shown)
-        self.key.setVisible(shown)
+        for widget in [self.plot, self.key] + self._figure_buttons:
+            widget.setVisible(shown)
         if shown:
             self.plot.show_setup(setup, self._samples, self._times, self._ratio, theme.palette)
             self.key.setText(self.plot.key_text)

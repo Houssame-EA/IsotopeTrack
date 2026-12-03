@@ -203,6 +203,7 @@ PANEL_DEFAULTS = {
     'bandwidth': 0.0,
     'strip_values': False,
     'bar_swap': False,
+    'bar_rep_dots': False,
     'sort_items': 'none',
     'pie_labels': 'pct',
     'pie_label_pos': 'inside',
@@ -374,9 +375,6 @@ PANEL_DEFAULTS = {
     'omap_merge': True,
     'omap_min_share': 1.0,
     'omap_min_n': 10,
-    'omap_counts': True,
-    'omap_mix': True,
-    'omap_test': True,
     'code': '',
 }
 

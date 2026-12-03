@@ -23,7 +23,7 @@ from results.shared_plot_utils import (
     format_element_label, format_combination_label, Renderer, per_ml_active,
     per_ml_factor, conc_meta_available, single_sample_name, format_per_ml,
     pick_color_hex, seed_suggested_element_colors, release_window)
-from results.utils_sort import sort_elements_by_mass
+from results.utils_sort import sort_elements_by_mass, sort_isotopes_by_mass
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
 import logging
@@ -1361,7 +1361,7 @@ class PieChartPlotNode(QObject):
         particles = self.input_data.get('particle_data')
         if not particles:
             return None
-        all_elems = sorted({e for p in particles for e in p.get(data_key, {})})
+        all_elems = sort_isotopes_by_mass({e for p in particles for e in p.get(data_key, {})})
         if not all_elems:
             return None
         mat = []
@@ -1378,7 +1378,7 @@ class PieChartPlotNode(QObject):
         names     = self.input_data.get('sample_names', [])
         if not particles:
             return None
-        all_elems = sorted({e for p in particles for e in p.get(data_key, {})})
+        all_elems = sort_isotopes_by_mass({e for p in particles for e in p.get(data_key, {})})
         if not all_elems:
             return None
         sd = {n: [] for n in names}

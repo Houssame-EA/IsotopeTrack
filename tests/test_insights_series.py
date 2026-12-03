@@ -46,7 +46,7 @@ def test_a_changing_series_is_proposed_with_its_replicates():
     assert card.facts["order"] == ["Stage1", "Stage2", "Stage3", "Stage4"]
     assert len(card.samples) == 12 and card.sample_groups["Stage2_3"] == "Stage2"
     assert card.confidence > 0.8
-    assert card.config["panels"][0]["kind"] == "ordered_map"
+    assert [p["kind"] for p in card.config["panels"]] == ["bar", "bar", "ordered_map"]
 
 
 def test_a_flat_series_stays_quiet():
@@ -65,7 +65,7 @@ def test_without_replicates_the_card_says_it_cannot_test():
     assert card.confidence < 0.8
 
 
-def test_the_figure_is_one_map_with_its_legend():
+def test_the_figure_is_three_panels_with_their_legend():
     data = pool([0.1, 0.3, 0.6, 0.9])
     ctx = context(data)
     [card] = analyse_series(ctx)
@@ -75,7 +75,7 @@ def test_the_figure_is_one_map_with_its_legend():
     table = ParticleTable(parts, "counts", ["56Fe", "107Ag"], card.facts["order"])
     spec = F.figure_for(card, F.context_from(parts, card.elements, multi_sample=True, groups=4,
                                              table=table))
-    assert [p["kind"] for p in spec["panels"]] == ["ordered_map", "text"]
+    assert [p["kind"] for p in spec["panels"]] == ["bar", "bar", "ordered_map", "text"]
     assert render_problems(spec, table) == []
 
 

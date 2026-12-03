@@ -24,11 +24,7 @@ def sort_elements_by_mass(elements):
     Returns:
         list: Sorted list of element name strings ordered by mass number (ascending)
     """
-    def get_sort_key(element):
-        mass, _ = extract_mass_and_element(element)
-        return mass
-             
-    return sorted(elements, key=get_sort_key)
+    return sorted(elements, key=isotope_mass_key)
 
 def sort_element_dict_by_mass(element_dict):
     if not element_dict:
@@ -50,14 +46,18 @@ def element_alphabetical_key(label):
     return symbol.casefold()
 
 
+_SUPERSCRIPTS = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹', '0123456789')
+"""Superscript digits read as ordinary ones."""
+
+
 def isotope_mass_key(label):
     """Sort key putting isotope labels from the lowest mass to the highest.
 
     Reads the mass number wherever it is written (``107Ag``, ``Ag107``,
-    ``Ag-107``); labels without one go last, by name.
+    ``Ag-107``, ``¹⁰⁷Ag``); labels without one go last, by name.
     """
     text = str(label)
-    match = re.search(r'(\d+)', text)
+    match = re.search(r'(\d+)', text.translate(_SUPERSCRIPTS))
     return (0, int(match.group(1)), text.casefold()) if match else (1, 0, text.casefold())
 
 

@@ -1134,7 +1134,7 @@ class IsotopicRatioDisplayDialog(QDialog):
         if self._cached_elements:
             return self._cached_elements
         sel = (self.node.input_data or {}).get('selected_isotopes', [])
-        return [iso['label'] for iso in sel]
+        return sort_isotopes_by_mass(iso['label'] for iso in sel)
 
     def _all_isotope_labels(self) -> list:
         return get_all_isotope_labels(self.parent_window)
@@ -1693,11 +1693,11 @@ class IsotopicRatioDisplayDialog(QDialog):
                     if isinstance(sd, dict) and 'element_data' in sd:
                         cols = sd['element_data'].columns
                         elems.update(c for c in cols if not c.startswith('_'))
-                self._cached_elements = sorted(elems)
+                self._cached_elements = sort_isotopes_by_mass(elems)
             elif 'element_data' in plot_data:
-                self._cached_elements = [
+                self._cached_elements = sort_isotopes_by_mass(
                     c for c in plot_data['element_data'].columns
-                    if not c.startswith('_')]
+                    if not c.startswith('_'))
         except Exception:
             _itk_log.exception("Handled exception in _refresh")
             self._cached_elements = []
@@ -2724,7 +2724,7 @@ class IsotopicRatioPlotNode(QObject):
         if not self.input_data:
             return []
         sel = self.input_data.get('selected_isotopes', [])
-        return [iso['label'] for iso in sel]
+        return sort_isotopes_by_mass(iso['label'] for iso in sel)
 
     def extract_plot_data(self):
         if not self.input_data:

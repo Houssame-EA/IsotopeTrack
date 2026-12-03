@@ -115,7 +115,7 @@ def readout(win, hit, fx, fy) -> str:
             text = f'{r} × {c}\n{plain(matrix.get("label", "value"))} = {_fmt(vals[i, j])}'
             if 'n' in matrix:
                 text += f'\nparticles = {int(matrix["n"][i, j])}'
-                p = matrix['p'][i, j]
+                p = matrix['p'][i, j] if matrix.get('p') is not None else np.nan
                 if np.isfinite(p):
                     text += f' · p = {p:.3g}'
             return text

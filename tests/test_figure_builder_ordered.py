@@ -63,15 +63,18 @@ def test_summary_follows_the_trend_along_the_series():
     data = ordered_summary(make_panel(kind='ordered_map'), make_table())
     assert data['positions'] == ['Pos1', 'Pos2', 'Pos3', 'Pos4']
     assert data['items'] == ['197Au', '107Ag']
-    assert [len(s) for s in data['replicate_n']] == [3, 3, 3, 3]
-    assert np.all(data['q'] < 0.05)
-    assert np.allclose(data['mix'].sum(axis=1), 100)
+    assert data['share'][1, -1] > data['share'][1, 0]
+    assert data['particles'] == 4 * 3 * 200
 
 
-def test_without_replicates_there_is_no_test():
-    data = ordered_summary(make_panel(kind='ordered_map'), make_table(replicates=1))
-    assert len(data['positions']) == 4
-    assert np.all(np.isnan(data['q']))
+def test_the_map_is_one_axis_with_its_colour_bar():
+    table = make_table()
+    spec = normalise_spec({'panels': [recipe_panel('ordered_map', table, rect=[0, 0, 1, 1])]})
+    fig = Figure(figsize=(8, 6))
+    FigureCanvasAgg(fig)
+    report = engine.render(fig, spec, table)
+    assert not report.errors
+    assert len(fig.axes) == 1 and len(fig.axes[0].child_axes) == 1
 
 
 def test_one_position_is_refused():
@@ -80,7 +83,7 @@ def test_one_position_is_refused():
 
 
 @pytest.mark.parametrize('overrides', [
-    {}, {'omap_counts': False, 'omap_mix': False}, {'omap_test': False, 'title': 'Series'},
+    {}, {'title': 'Series'},
     {'cbar_loc': 'top', 'omap_order': 'Pos3, Pos1'}, {'isotopes': '107Ag', 'omap_merge': False},
 ])
 def test_panel_draws_without_changing_its_settings(overrides):
@@ -101,3 +104,50 @@ def test_quick_charts_start_from_the_most_frequent_isotope():
     table = make_table(positions=1, replicates=1)
     assert by_frequency(table, ['107Ag', '197Au']) == ['197Au', '107Ag']
     assert recipe_panel('histogram', table)['value'].endswith('197Au')
+
+
+def test_bar_replicate_dots_show_each_replicate_and_their_median():
+    table = make_table(replicates=3, n=200)
+    spec = normalise_spec({'panels': [make_panel(kind='bar', rect=[0, 0, 1, 1], value='n_elements',
+                                                 agg='count', group_by='sample',
+                                                 bar_rep_dots=True)]})
+    fig = Figure(figsize=(8, 5))
+    FigureCanvasAgg(fig)
+    report = engine.render(fig, spec, table)
+    assert not report.errors
+    ax = fig.axes[0]
+    dots = [line for line in ax.lines if line.get_marker() == 'o']
+    assert len(dots) == 12
+    heights = sorted({round(p.get_height()) for p in ax.patches})
+    assert heights == [200]
+
+
+@pytest.mark.parametrize('angle, ha', [(45, 'right'), (0, 'center'), (90, 'center'), (-30, 'left')])
+def test_map_x_labels_follow_the_chosen_angle(angle, ha):
+    from results.figure_builder.ui.editor import FIELDS
+    assert any(f[2] == 'xtick_rotation' and 'ordered_map' in f[5] for f in FIELDS)
+    table = make_table()
+    spec = normalise_spec({'panels': [recipe_panel('ordered_map', table, rect=[0, 0, 1, 1],
+                                                   xtick_rotation=angle)]})
+    fig = Figure(figsize=(8, 6))
+    FigureCanvasAgg(fig)
+    engine.render(fig, spec, table)
+    label = fig.axes[0].get_xticklabels()[0]
+    assert label.get_rotation() % 360 == angle % 360 and label.get_ha() == ha
+
+
+def test_hovering_the_map_reads_a_cell_without_a_p_value():
+    from types import SimpleNamespace
+
+    from results.figure_builder.ui import direct
+    table = make_table()
+    spec = normalise_spec({'panels': [recipe_panel('ordered_map', table, rect=[0, 0, 1, 1])]})
+    fig = Figure(figsize=(8, 6))
+    FigureCanvasAgg(fig)
+    report = engine.render(fig, spec, table)
+    ax = report.artists[spec['panels'][0]['id']]['ax']
+    fx, fy = fig.transFigure.inverted().transform(ax.transData.transform((0, 0)))
+    win = SimpleNamespace(last_fig=fig, last_report=report)
+    hit = SimpleNamespace(element='plot', panel_id=spec['panels'][0]['id'])
+    text = direct.readout(win, hit, fx, 1.0 - fy)
+    assert 'Pos1' in text and 'particles =' in text and 'p =' not in text

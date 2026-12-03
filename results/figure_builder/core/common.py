@@ -1318,7 +1318,6 @@ def place_colorbar(fig, panel, handles_):
     ax = handles_.get('ax')
     if cb is None or ax is None:
         return
-    panel = handles_.get('cbar_panel') or panel
     canvas = fig.canvas
     if not hasattr(canvas, 'get_renderer'):
         from matplotlib.backends.backend_agg import FigureCanvasAgg

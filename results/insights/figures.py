@@ -1702,30 +1702,23 @@ def _size_trend(s, ctx):
 
 
 def _series(s, ctx):
+    from results.insights.series import series_panels
     order = (getattr(s, "facts", None) or {}).get("order") or []
     along = (f" The order, read from the number in the sample names, is {' → '.join(order)}."
              if order else "")
-    return [
-        (_panel("ordered_map", "How the particles change along the series", isotopes="",
-                xtick_rotation=45),
-         "Top: particles in every replicate. Middle: how many isotopes the particles carry. "
-         "Bottom: for every isotope, the share of particles containing it relative to its own "
-         "highest share, with rows ordered from early to late along the series; the box marks "
-         "the highest position, a dot a position with too few particles. The column q tests "
-         "whether the share differs between positions, where replicates allow it." + along),
-    ]
+    story = series_panels(order)
+    panel, caption = story[0]
+    return [(dict(panel), caption + along)] + [(dict(p), c) for p, c in story[1:]]
 
 
 def series_layout(caption: str) -> tuple[list[list[float]], list[float], float, float]:
-    """Place the one large panel of a series figure above its legend.
+    """Place the series page's two bar charts and its map above the legend.
 
     Returns:
         ``(panel_rects, caption_rect, width, height)`` as :func:`story_layout`.
     """
-    width, plot_height = 11.0, 10.5
-    height = plot_height + caption_height(caption, width)
-    top = plot_height / height
-    return [[0.0, 0.0, 1.0, top]], [0.0, top, 1.0, 1.0 - top], width, height
+    from results.insights.series import PAGE, page_rects
+    return page_rects(caption_height(caption, PAGE[0]))
 
 
 def _time(s, ctx):

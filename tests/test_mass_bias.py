@@ -125,3 +125,16 @@ def test_settings_tab_shows_every_sample(qapp):
 def qapp():
     from PySide6.QtWidgets import QApplication
     return QApplication.instance() or QApplication([])
+
+
+def test_figure_keeps_its_own_edits_and_exports_its_values(qapp):
+    from results.mass_bias_widget import MassBiasSetupWidget
+    w = MassBiasSetupWidget(setup(plot={"font_size": 13}), ["205Tl", "203Tl"], SAMPLES,
+                            means=MEANS, times=TIMES, ratio=("208Pb", "206Pb"))
+    assert w.plot._owner_node() is w.plot
+    w.plot.config["inline_axis_text"] = {"left": {"text": "Tl ratio"}}
+    assert w.setup()["plot"]["inline_axis_text"]["left"]["text"] == "Tl ratio"
+    rows = w.plot.table(w.setup(), SAMPLES)
+    assert [r["sample"] for r in rows] == SAMPLES
+    assert rows[2]["reference used"] == "spike" and rows[2]["K 208Pb/206Pb"] > 1
+    w.deleteLater()

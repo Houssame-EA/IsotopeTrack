@@ -50,6 +50,7 @@ DEFAULTS = {
     "skip": [],
     "resolved": {},
     "groups": {},
+    "plot": {},
 }
 """A setup with nothing chosen yet."""
 

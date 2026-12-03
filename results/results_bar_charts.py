@@ -3233,7 +3233,7 @@ class HistogramDisplayDialog(QDialog):
             for p in data.get('particle_data', []):
                 elems.update(label for label, _val in
                             cv.composition_items_for_role(p, dk, role, scope))
-            return sorted(elems)
+            return sort_isotopes_by_mass(elems)
         except Exception:
             _itk_log.exception("Handled exception in _get_available_elements")
             return []
