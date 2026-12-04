@@ -4454,9 +4454,59 @@ SingleMultipleElementPlotNodeItem = _make_viz_icon_node(
     ("#3B82F6", "#1D4ED8"), "fa6s.layer-group", "Single/Multi",
     SingleMultipleElementDisplayDialog, multi_figure=True)
 
-ClusteringPlotNodeItem = _make_viz_icon_node(
+_ClusteringIconItem = _make_viz_icon_node(
     ("#0EA5E9", "#0369A1"), "fa6s.circle-nodes", "Clustering",
     ClusteringDisplayDialog, multi_figure=True)
+
+
+class ClusteringPlotNodeItem(_ClusteringIconItem):
+    """The Clustering icon, which also sends its clusters to the nodes it feeds.
+
+    Its output (see :mod:`results.cluster.output`) changes when a clustering
+    finishes, when another algorithm or naming is chosen, and when its input
+    changes; each time it is pushed to every connected node, and a node fed
+    by a clustering that no longer matches its input is cleared. Pushes are
+    collapsed to one per event-loop turn and skipped while a project's links
+    are being restored, as for the Particle Classifier.
+    """
+
+    def __init__(self, wf, pw=None):
+        super().__init__(wf, pw)
+        self._push_timer = QTimer()
+        self._push_timer.setSingleShot(True)
+        self._push_timer.setInterval(0)
+        self._push_timer.timeout.connect(self._push_downstream)
+        wf.configuration_changed.connect(self._schedule_downstream_push)
+        wf.output_changed.connect(self._schedule_downstream_push)
+
+    def _schedule_downstream_push(self):
+        """Queue one push for the end of this event-loop turn."""
+        s = self.scene()
+        if s is None or getattr(s, '_suppress_data_flow', False):
+            return
+        self._push_timer.start()
+
+    def _push_downstream(self):
+        """Send the current clusters to every node this one feeds."""
+        self._push_timer.stop()
+        s = self.scene()
+        if not s:
+            return
+        try:
+            result = self.workflow_node.get_output_data()
+        except Exception:
+            _itk_log.exception("Handled exception in ClusteringPlotNodeItem._push_downstream")
+            return
+        for lk in list(s.workflow_links):
+            if lk.source_node is not self.workflow_node:
+                continue
+            try:
+                if result is None and hasattr(s, '_clear_node_data'):
+                    s._clear_node_data(lk.sink_node)
+                elif result is not None and hasattr(lk.sink_node, "process_data"):
+                    lk.sink_node.process_data(result)
+            except Exception:
+                _itk_log.exception("Handled exception in ClusteringPlotNodeItem._push_downstream")
 
 CorrelationMatrixNodeItem = _make_viz_icon_node(
     ("#F43F5E", "#BE123C"), "fa6s.table-cells", "Corr. Matrix",
