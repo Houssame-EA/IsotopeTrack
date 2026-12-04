@@ -5678,6 +5678,13 @@ class ClusteringDisplayDialog(QDialog):
                     # into interpreter teardown and crash the GC on exit.
                     w.terminate()
                     w.wait(2000)
+        lt = getattr(self, '_live_tab', None)
+        backend = getattr(lt, 'backend', None) if lt is not None else None
+        if backend is not None:
+            try:
+                backend.stop()
+            except Exception:
+                _itk_log.exception("Handled exception stopping the live tab")
         super().closeEvent(event)
 
     def _live_k_supported(self):
