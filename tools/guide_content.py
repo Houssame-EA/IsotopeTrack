@@ -2055,10 +2055,13 @@ SECTION_CALIBRATION = dict(
                     title="Apply / Revert / Close",
                     rect=(0.735, 0.860, 0.198, 0.040),
                     body="""
-                    <p><b>Apply</b> overwrites the working signal with the
-                    corrected one (particle detection is invalidated and
-                    must be re-run); <b>Revert</b> restores the raw signal
-                    everywhere a correction was applied.</p>
+                    <p><b>Apply to</b> chooses the samples both buttons act
+                    on: <b>This sample</b> (the preview sample) or <b>All
+                    samples</b>. <b>Apply</b> overwrites their working signal
+                    with the corrected one; applying again first reverts
+                    those samples, so corrections never stack. Only their
+                    particle detection is invalidated and must be re-run.
+                    <b>Revert</b> restores their raw signal.</p>
                     """),
             ],
         ),
@@ -2102,8 +2105,13 @@ SECTION_RESULTS = dict(
                     Element Bar Chart, Box Plot, Correlation, Pie Chart,
                     Composition, Heatmap, Molar Ratio, Isotopic Ratio,
                     Ternary Plot, Single/Multiple, Clustering, Correlation
-                    Matrix, Concentration, Network and Dashboard. An
+                    Matrix, Concentration, Network and Figure Builder. An
                     <b>AI Analytics</b> category follows below.</p>
+                    <p><b>Clustering</b> also has an output: each cluster
+                    then acts as a sample for every node connected to it,
+                    with the particles' real samples as its replicates.
+                    <b>Isotopic Ratio</b> holds the mass-bias correction
+                    used for isotope ratios across the canvas.</p>
                     """),
                 dict(
                     id="canvas",
@@ -2144,6 +2152,17 @@ SECTION_RESULTS = dict(
                     never against each other. <b>+ Add</b> builds the plot
                     with a selector holding only the finding's samples and
                     elements.</p>
+                    <p><b>Node:</b> searches one numbered node instead of
+                    everything, including a <b>Clustering</b> node: its
+                    clusters are then the groups. On clusters, Insights
+                    skips the data-quality checks (search a sample node or
+                    All for those), never clusters the clusters again, and
+                    does not test composition differences between clusters,
+                    since the clustering was built from them. A <b>How the
+                    clusters were made</b> card shows the node's own map,
+                    dendrogram, cluster make-up and size. <b>Add explained
+                    figure</b> draws every cluster in the same panels, one
+                    colour each, and ends with one box per cluster.</p>
                     """),
                 dict(
                     id="clear_close",
