@@ -70,6 +70,7 @@ from widget import canvas_layout as _layout
 from utils.unit import units
 from results.shared_plot_utils import release_window
 import logging
+from collections.abc import Mapping
 _itk_log = logging.getLogger("IsotopeTrack.widget.canvas_widgets")
 
 # ── user-action logging ──────────────────────────────────────────────────────
@@ -1194,7 +1195,7 @@ def sample_particle_counts(parent_window, samples, batch_particle_data=None):
             counts[s] = counts.get(s, 0) + 1
         return {s: counts.get(s, 0) for s in samples}
     spd = getattr(parent_window, 'sample_particle_data', None)
-    if not isinstance(spd, dict) or not spd:
+    if not isinstance(spd, Mapping) or not spd:
         return {}
     return {s: len(spd.get(s) or []) for s in samples}
 
@@ -4453,9 +4454,64 @@ SingleMultipleElementPlotNodeItem = _make_viz_icon_node(
     ("#3B82F6", "#1D4ED8"), "fa6s.layer-group", "Single/Multi",
     SingleMultipleElementDisplayDialog, multi_figure=True)
 
-ClusteringPlotNodeItem = _make_viz_icon_node(
+_ClusteringIconItem = _make_viz_icon_node(
     ("#0EA5E9", "#0369A1"), "fa6s.circle-nodes", "Clustering",
     ClusteringDisplayDialog, multi_figure=True)
+
+
+class ClusteringPlotNodeItem(_ClusteringIconItem):
+    """The Clustering icon, which also sends its clusters to the nodes it feeds.
+
+    Its output (see :mod:`results.cluster.output`) changes when a clustering
+    finishes, when another algorithm or naming is chosen, and when its input
+    changes; each time it is pushed to every connected node, and a node fed
+    by a clustering that no longer matches its input is cleared. Pushes are
+    collapsed to one per event-loop turn and skipped while a project's links
+    are being restored, as for the Particle Classifier.
+    """
+
+    def __init__(self, wf, pw=None):
+        super().__init__(wf, pw)
+        self._push_timer = QTimer()
+        self._push_timer.setSingleShot(True)
+        self._push_timer.setInterval(0)
+        self._push_timer.timeout.connect(self._push_downstream)
+        wf.configuration_changed.connect(self._schedule_downstream_push)
+        wf.output_changed.connect(self._schedule_downstream_push)
+
+    def _schedule_downstream_push(self):
+        """Queue one push for the end of this event-loop turn."""
+        s = self.scene()
+        if s is None or getattr(s, '_suppress_data_flow', False):
+            return
+        self._push_timer.start()
+
+    def paint(self, painter, option, widget=None):
+        """Draw the icon with the number Insights lists its clusters by."""
+        super().paint(painter, option, widget)
+        self.paint_number_badge(painter, getattr(self.workflow_node, "insights_number", 0))
+
+    def _push_downstream(self):
+        """Send the current clusters to every node this one feeds."""
+        self._push_timer.stop()
+        s = self.scene()
+        if not s:
+            return
+        try:
+            result = self.workflow_node.get_output_data()
+        except Exception:
+            _itk_log.exception("Handled exception in ClusteringPlotNodeItem._push_downstream")
+            return
+        for lk in list(s.workflow_links):
+            if lk.source_node is not self.workflow_node:
+                continue
+            try:
+                if result is None and hasattr(s, '_clear_node_data'):
+                    s._clear_node_data(lk.sink_node)
+                elif result is not None and hasattr(lk.sink_node, "process_data"):
+                    lk.sink_node.process_data(result)
+            except Exception:
+                _itk_log.exception("Handled exception in ClusteringPlotNodeItem._push_downstream")
 
 CorrelationMatrixNodeItem = _make_viz_icon_node(
     ("#F43F5E", "#BE123C"), "fa6s.table-cells", "Corr. Matrix",
@@ -5070,9 +5126,11 @@ class EnhancedCanvasScene(QGraphicsScene):
         the figure window it keeps hidden for quick reopening (see
         :func:`results.shared_plot_utils.release_node_figures`). The node's
         settings are all that undo needs; the data is sent to it again when
-        it is restored (see :meth:`undo`). Only what arrived through a link
-        and the windows built from it are dropped, never a node's own
-        settings.
+        it is restored (see :meth:`undo`). Only what arrived through a link,
+        the windows built from it and what was computed from it are dropped,
+        never a node's own settings: a Clustering node also loses its saved
+        clustering, so an undone one has to be run again, and the Insights
+        caches are emptied.
 
         Args:
             node: The workflow node just removed from the canvas.
@@ -5089,6 +5147,23 @@ class EnhancedCanvasScene(QGraphicsScene):
                      'batch_mean_signal'):
             if getattr(node, name, None) is not None:
                 setattr(node, name, None)
+        dialog = getattr(node, '_active_dialog', None)
+        if dialog is not None:
+            try:
+                from results.shared_plot_utils import _tear_down
+                _tear_down(dialog)
+            except Exception:
+                _itk_log.exception("Handled exception closing a deleted node's window")
+            node._active_dialog = None
+        if getattr(node, 'saved_cluster_state', None) is not None:
+            node.saved_cluster_state = None
+        if getattr(node, '_insights_pool', None) is not None:
+            node._insights_pool = None
+        try:
+            from results.insights.engine import invalidate_context_cache
+            invalidate_context_cache()
+        except Exception:
+            _itk_log.exception("Handled exception releasing the Insights caches")
 
     def remove_and_reconnect_temp(self, ni):
         """Right-click "Remove and Reconnect" on a Temp Node: delete it and
@@ -5330,7 +5405,7 @@ class EnhancedCanvasScene(QGraphicsScene):
             if isinstance(i, (NodeItem, LinkItem)):
                 i.setSelected(True)
 
-    NUMBERED_NODE_TYPES = ("sample_selector", "multiple_sample_selector")
+    NUMBERED_NODE_TYPES = ("sample_selector", "multiple_sample_selector", "clustering_plot")
     """Node types given a number that Insights lists their findings by."""
 
     def _assign_insights_number(self, wf_node):

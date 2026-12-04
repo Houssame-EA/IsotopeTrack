@@ -25,12 +25,13 @@ from results.insights import discovery as _disc
 from results.insights import evidence as _evidence
 from results.insights import figures as _figures
 from results.insights.explain import explanation_for
+from results.cluster.output import UNCLASSIFIED
 from results.insights.engine import (
     _ANALYSERS, _FONT, FOCUSED_CARD_LIMIT, MAX_SELECTOR_NODES, NODE_TYPE_META, AnalysisScope,
     Suggestion, checked_samples, find_selector, numbered_selectors,
     _AnalysisWorker, _dedupe_suggestions, _find_batch_node, _itk_log, analysers_for,
     category_keys, gather_scope_data, invalidate_context_cache, keep_elements, node_type_keys,
-    resolve_scope, shows_in, FILTER_CATEGORIES,
+    resolve_scope, shows_in, FILTER_CATEGORIES, CLUSTER_TYPES, cluster_of, cluster_pool,
 )
 from tools.theme import theme as _theme
 from utils.unit import units as app_units
@@ -238,10 +239,10 @@ def _place_branch(scene, nodes, source=None) -> None:
         pass
 
 
-def _raw_pool_for(scene, parent_window) -> dict:
-    """Every loaded particle by sample, as the engine reads it."""
+def _raw_pool_for(scene, parent_window, scope=None) -> dict:
+    """Every loaded particle by sample, as the engine reads it for *scope*."""
     from results.insights.engine import _raw_pool
-    return _raw_pool(scene, parent_window)
+    return _raw_pool(scene, parent_window, scope)
 
 
 def _isotope_entries(parent_window, scene, labels) -> list[dict]:
@@ -299,9 +300,11 @@ def _isotope_entries(parent_window, scene, labels) -> list[dict]:
 
 SECTIONS: tuple[tuple[str, frozenset], ...] = (
     ("Data quality", frozenset({"quality", "time"})),
+    ("Clusters", frozenset({"clusters"})),
     ("Interferences", frozenset({"interference"})),
     ("Isotope ratios", frozenset({"isotope", "isotope_groups"})),
     ("Differences between groups", frozenset({"comparison", "signature"})),
+    ("Series of samples", frozenset({"series"})),
     ("Replicates", frozenset({"replicate"})),
     ("Fixed ratios and co-occurrence", frozenset({"stoichiometry", "ratio_split",
                                                   "cooccurrence"})),
@@ -860,6 +863,14 @@ def describe_scope(scope: AnalysisScope) -> tuple[str, str]:
                 if scope.labels else "every element")
     first = (f"{n} sample{'s' if n != 1 else ''} and {scope.total_particles:,} particles, "
              f"{elements}")
+    if scope.clusters:
+        clusters = {g.name for g in scope.groups} - {UNCLASSIFIED}
+        first = (f"{len(clusters)} cluster{'s' if len(clusters) != 1 else ''} and "
+                 f"{scope.total_particles:,} particles from the Clustering node "
+                 f"{scope.node_number}; each cluster's real samples are its replicates.")
+        return first, ("Composition differences between clusters are not tested, since the "
+                       "clustering was built from them, and nothing is clustered again. Data "
+                       "quality is checked on the samples (Node: a sample node or All).")
     if scope.origin == "node":
         first += f", from node {scope.node_number}."
     elif scope.origin == "canvas":
@@ -1427,10 +1438,20 @@ class SmartInsightsPanel(QWidget):
         self._set_filter(node_type)
 
     def _node_entries(self) -> tuple:
-        """``(number, title, checked samples)`` of every numbered selector node on the canvas."""
-        return tuple((n.insights_number, "Multi-Sample" if n.node_type == "multiple_sample_selector"
-                      else "Single Sample", len(checked_samples(n)))
-                     for n in numbered_selectors(self._scene))
+        """``(number, title, size)`` of every numbered node on the canvas.
+
+        *size* is the checked samples of a selector, or the clusters of a
+        Clustering node (0 before it has clustered its input).
+        """
+        out = []
+        for n in numbered_selectors(self._scene):
+            if n.node_type in CLUSTER_TYPES:
+                names = {cluster_of(k) for k in cluster_pool(n)} - {UNCLASSIFIED}
+                out.append((n.insights_number, "Clustering", len(names)))
+            else:
+                out.append((n.insights_number, "Multi-Sample" if n.node_type == "multiple_sample_selector"
+                            else "Single Sample", len(checked_samples(n))))
+        return tuple(out)
 
     def _sync_nodes(self) -> bool:
         """Follow the numbered nodes on the canvas; return whether the searched node changed.
@@ -1471,8 +1492,9 @@ class SmartInsightsPanel(QWidget):
         if self._node_list:
             self._node_menu.addSeparator()
         for number, title, n in self._node_list:
-            action = self._node_menu.addAction(
-                f"{number} · {title} ({n} sample{'s' if n != 1 else ''} checked)")
+            what = (f"{n} cluster{'s' if n != 1 else ''}" if title == "Clustering"
+                    else f"{n} sample{'s' if n != 1 else ''} checked")
+            action = self._node_menu.addAction(f"{number} · {title} ({what})")
             action.setCheckable(True)
             action.setChecked(number == self._node_number)
             group.addAction(action)
@@ -1632,6 +1654,8 @@ class SmartInsightsPanel(QWidget):
             scope = self._resolve()
         if not scope.sample_names:
             self._sample_lbl.setText(
+                f"Node {scope.node_number} has no clustering of its input yet."
+                if scope.clusters else
                 f"Node {scope.node_number} has no loaded sample checked yet."
                 if scope.origin == "node" else "No samples loaded yet.")
             self._group_lbl.setText("")
@@ -1836,6 +1860,9 @@ class SmartInsightsPanel(QWidget):
             A short message for the empty list.
         """
         scope = self._scope
+        if scope is not None and scope.clusters and not scope.sample_names:
+            return (f"Run a clustering in node {scope.node_number}, or choose another node, to "
+                    "start.")
         if scope is not None and scope.origin == "node" and not scope.sample_names:
             return (f"Check a sample in node {scope.node_number}, or choose another node, to "
                     "start.")
@@ -1911,7 +1938,7 @@ class SmartInsightsPanel(QWidget):
         direct = self._direct_node(s)
         units = node_units(self._scope) if direct is not None else selection_units(s, self._scope)
         samples = [m for _label, members in units for m in members]
-        pool = _raw_pool_for(self._scene, self._pw)
+        pool = _raw_pool_for(self._scene, self._pw, self._scope)
         if direct is not None and self._scope.labels:
             pool = {name: keep_elements(pool.get(name, ()), self._scope.labels) for name in samples}
         particles = [p for name in samples for p in pool.get(name, ())]
@@ -1930,6 +1957,9 @@ class SmartInsightsPanel(QWidget):
             detection_limits(self._pw, samples, labels),
             multi_sample=len(units) > 1, groups=len(units), table=table,
             mass_bias=mass_bias_reference(self._scene))
+        if self._scope is not None and self._scope.clusters:
+            ctx.clusters = True
+            ctx.focus = list(dict.fromkeys(cluster_of(m) for m in s.samples))
         spec = _figures.figure_for(s, ctx)
         if spec is None:
             self._flash_status("No figure is available for this finding")

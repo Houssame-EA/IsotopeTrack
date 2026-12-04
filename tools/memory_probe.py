@@ -260,3 +260,161 @@ def watch_canvas(canvas_dialog):
     except Exception:
         _itk_log.debug("Could not follow canvas actions", exc_info=True)
     schedule("canvas opened")
+
+
+SAMPLE_CATEGORIES = ("signals", "unselected isotopes", "spectrum", "peaks", "particles", "other")
+"""Categories of a sample's memory, in the order they are reported."""
+
+_FIELD_CATEGORY = {
+    ("signals", "time"): "signals",
+    ("signals", "channels"): "signals",
+    ("signals", "session_reserve"): "unselected isotopes",
+    ("signals", "reserve_masses"): "unselected isotopes",
+    ("signals", "raw_spectrum"): "spectrum",
+    ("signals", "isobaric_backup"): "signals",
+    ("detection", "peaks"): "peaks",
+    ("detection", "saturation_filtered_peaks"): "peaks",
+    ("detection", "saturation_filtered_multi"): "peaks",
+    ("particles", "particles"): "particles",
+    ("particles", "results"): "particles",
+}
+
+SAMPLE_LIMIT = 200
+"""Items measured in a large list or dict; the rest are estimated from them."""
+
+
+def estimate_size(obj, seen=None, sample_limit=SAMPLE_LIMIT):
+    """Approximate bytes held by *obj* and what it contains.
+
+    Arrays count their data exactly: a view (an array loaded from a project
+    is one) counts its header plus, once, the buffer that holds its data. In a list, tuple, set or dict with more
+    than *sample_limit* items, only that many are measured and the result is
+    scaled to the full length, so millions of particles are measured in a
+    moment. Objects reached twice are counted once.
+
+    Args:
+        obj: Object to measure.
+        seen (set | None): Ids already counted.
+        sample_limit (int): Items measured per container.
+
+    Returns:
+        int: Approximate size in bytes.
+    """
+    import numpy as np
+    seen = set() if seen is None else seen
+    if id(obj) in seen:
+        return 0
+    seen.add(id(obj))
+    if isinstance(obj, np.ndarray):
+        return _array_size(obj, seen)
+    size = sys.getsizeof(obj)
+    if isinstance(obj, dict) or (hasattr(obj, "items") and hasattr(obj, "keys") and not isinstance(obj, type)):
+        items = list(obj.items())
+        part = items[:sample_limit]
+        inner = sum(estimate_size(k, seen, sample_limit) + estimate_size(v, seen, sample_limit)
+                    for k, v in part)
+        return size + (inner * len(items) // len(part) if part else 0)
+    if isinstance(obj, (list, tuple, set, frozenset)):
+        items = list(obj)
+        part = items[:sample_limit]
+        inner = sum(estimate_size(x, seen, sample_limit) for x in part)
+        return size + (inner * len(items) // len(part) if part else 0)
+    return size
+
+
+def _array_size(arr, seen):
+    """Bytes of an array: its own header, plus the buffer holding its data once.
+
+    numpy counts an array's data in ``sys.getsizeof`` only when the array owns
+    it. A view's data lives in its base, followed here down to the object that
+    owns the memory: another array, a ``bytes`` or ``bytearray``, a
+    ``memoryview`` or a memory map.
+    """
+    import mmap
+
+    import numpy as np
+    if arr.base is None:
+        return sys.getsizeof(arr)
+    owner = arr.base
+    while isinstance(owner, np.ndarray) and owner.base is not None:
+        owner = owner.base
+    size = sys.getsizeof(arr)
+    if id(owner) in seen:
+        return size
+    seen.add(id(owner))
+    if isinstance(owner, np.ndarray):
+        return size + sys.getsizeof(owner)
+    if isinstance(owner, memoryview):
+        return size + owner.nbytes
+    if isinstance(owner, mmap.mmap):
+        return size + len(owner)
+    return size + sys.getsizeof(owner)
+
+
+def sample_memory(store):
+    """Memory of every sample, split into :data:`SAMPLE_CATEGORIES`.
+
+    Args:
+        store: A :class:`core.model.SampleStore`.
+
+    Returns:
+        dict[str, dict[str, int]]: ``{sample: {category: bytes}}``.
+    """
+    from dataclasses import fields
+
+    from core.model import UNSET
+    out = {}
+    for name in store:
+        sample = store[name]
+        seen = set()
+        sizes = dict.fromkeys(SAMPLE_CATEGORIES, 0)
+        for part_name, part in (("info", sample.info), ("signals", sample.signals),
+                                ("detection", sample.detection), ("particles", sample.particles)):
+            for f in fields(part):
+                value = getattr(part, f.name)
+                if value is UNSET or isinstance(value, bool):
+                    continue
+                category = _FIELD_CATEGORY.get((part_name, f.name), "other")
+                sizes[category] += estimate_size(value, seen)
+        out[name] = sizes
+    return out
+
+
+def report_samples(main_window, reason=""):
+    """Write the memory of the samples to the log, compared with the whole app.
+
+    Two lines: the total per category with what the rest of the app uses, and
+    the largest samples.
+
+    Args:
+        main_window: Main window with a ``samples`` store.
+        reason (str): What triggered the reading.
+
+    Returns:
+        list[str]: The lines written.
+    """
+    store = getattr(main_window, "samples", None)
+    if store is None:
+        return []
+    per_sample = sample_memory(store)
+    totals = dict.fromkeys(SAMPLE_CATEGORIES, 0)
+    for sizes in per_sample.values():
+        for k, v in sizes.items():
+            totals[k] += v
+    all_samples = sum(totals.values())
+    app = process_memory_mb()
+    mb = 1e6
+    parts = ", ".join(f"{k} {v / mb:,.0f} MB" for k, v in totals.items() if v)
+    rest = f", rest of the app {app - all_samples / mb:,.0f} MB" if app is not None else ""
+    app_txt = f"app {app:,.0f} MB" if app is not None else "app unknown"
+    first = (f"Sample memory: {app_txt} | {len(per_sample)} samples {all_samples / mb:,.0f} MB "
+             f"({parts}){rest} [{reason}]")
+    biggest = sorted(per_sample.items(), key=lambda kv: -sum(kv[1].values()))[:5]
+    top = "; ".join(
+        f"{name} {sum(s.values()) / mb:,.0f} MB ("
+        + ", ".join(f"{k} {v / mb:,.0f}" for k, v in s.items() if v >= mb / 2) + ")"
+        for name, s in biggest)
+    second = f"Largest samples: {top}" if top else "Largest samples: none"
+    _itk_log.info(first)
+    _itk_log.info(second)
+    return [first, second]

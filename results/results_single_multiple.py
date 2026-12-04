@@ -22,6 +22,7 @@ import pandas as pd
 from collections import defaultdict
 
 from results.shared_plot_utils import copy_figure_to_clipboard
+from results.utils_sort import sort_isotopes_by_mass
 from results.shared_plot_utils import (
     make_font_properties, apply_font_to_matplotlib, declutter_pie_labels,
     FontSettingsGroup, LegendGroup, ExportSettingsGroup,
@@ -428,8 +429,8 @@ class SingleMultipleElementHelper:
                 all_multi.add(SingleMultipleElementHelper.format_clean(c, label_mode, cfg))
 
         names = list(results_dict.keys())
-        s_part = pd.DataFrame(0.0, index=sorted(all_single), columns=names)
-        s_pct = pd.DataFrame(0.0, index=sorted(all_single), columns=names)
+        s_part = pd.DataFrame(0.0, index=sort_isotopes_by_mass(all_single), columns=names)
+        s_pct = pd.DataFrame(0.0, index=sort_isotopes_by_mass(all_single), columns=names)
 
         def _basis_for(sample_result):
             return normalize_quantity_basis(

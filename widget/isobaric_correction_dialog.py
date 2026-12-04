@@ -73,6 +73,7 @@ class IsobaricCorrectionDialog(QDialog):
         self._all_channels: set = set()
         self._updating_editor = False
         self._build_ui()
+        self._update_scope_text()
         self._load_entries()
         self._update_button_states()
 
@@ -106,6 +107,7 @@ class IsobaricCorrectionDialog(QDialog):
         if cur in samples:
             self.sample_combo.setCurrentText(cur)
         self.sample_combo.currentTextChanged.connect(self._on_row_selected)
+        self.sample_combo.currentTextChanged.connect(self._on_preview_sample_changed)
         sample_row.addWidget(self.sample_combo)
         sample_row.addStretch()
         root.addLayout(sample_row)
@@ -178,6 +180,11 @@ class IsobaricCorrectionDialog(QDialog):
         self.status_label = QLabel("")
         btn_row.addWidget(self.status_label)
         btn_row.addStretch()
+        btn_row.addWidget(QLabel("Apply to:"))
+        self.scope_combo = QComboBox()
+        self.scope_combo.addItems(["This sample", "All samples"])
+        self.scope_combo.currentIndexChanged.connect(self._on_scope_changed)
+        btn_row.addWidget(self.scope_combo)
         self.apply_btn = QPushButton("Apply")
         self.apply_btn.clicked.connect(self._on_apply)
         self.revert_btn = QPushButton("Revert")
@@ -207,6 +214,7 @@ class IsobaricCorrectionDialog(QDialog):
         if cur in samples:
             self.sample_combo.setCurrentText(cur)
         self.sample_combo.blockSignals(False)
+        self._update_scope_text()
         self.status_label.setText("")
         self._load_entries()
         self._update_button_states()
@@ -487,65 +495,118 @@ class IsobaricCorrectionDialog(QDialog):
         self._refresh_equations(entry)
         self._refresh_preview(entry)
 
-    def _on_apply(self):
-        """Apply every enabled equation to the working data.
+    def _preview_sample(self):
+        """The sample shown in the preview selector, or the current sample."""
+        return self.sample_combo.currentText() or getattr(self.mw, 'current_sample', None)
 
-        If a correction has already been applied it is reverted first to
-        avoid double-subtraction. Passes the effective corrections to
-        MainWindow.apply_isobaric_correction so every sample is updated
-        consistently. Falls back to the no-argument call if the main window
-        does not yet accept the corrections kwarg.
+    def _target_samples(self):
+        """Samples that Apply and Revert act on, from the "Apply to" choice.
+
+        Returns:
+            list[str]: The preview sample alone, or every loaded sample.
         """
-        if getattr(self.mw, 'isobaric_applied', False):
-            self.mw.revert_isobaric_correction()
+        if self.scope_combo.currentIndex() == 1:
+            return list(getattr(self.mw, 'data_by_sample', {}).keys())
+        sample = self._preview_sample()
+        return [sample] if sample else []
+
+    def _corrected_targets(self):
+        """Target samples that currently hold corrected signals."""
+        corrected = set(self.mw.isobaric_corrector.applied_samples())
+        return [s for s in self._target_samples() if s in corrected]
+
+    def _update_scope_text(self):
+        """Show the preview sample's name in the "This sample" choice."""
+        sample = self._preview_sample()
+        self.scope_combo.setItemText(
+            0, f"This sample ({sample})" if sample else "This sample")
+
+    def _on_preview_sample_changed(self, _text=""):
+        """Follow a new preview sample in the "Apply to" choice and the buttons."""
+        self._update_scope_text()
+        self.status_label.setText("")
+        self._update_button_states()
+
+    def _on_scope_changed(self, _index=0):
+        """Refresh the buttons and status for the new "Apply to" choice."""
+        self.status_label.setText("")
+        self._update_button_states()
+
+    def _scope_name(self, samples):
+        """Short description of *samples* for status messages."""
+        if self.scope_combo.currentIndex() == 1:
+            return "all samples"
+        return samples[0] if samples else "no sample"
+
+    def _on_apply(self):
+        """Apply every enabled equation to the samples chosen in "Apply to".
+
+        Samples among them that are already corrected are reverted first to
+        avoid double-subtraction; other samples are left as they are.
+        """
+        targets = self._target_samples()
+        if not targets:
+            return
         try:
+            already = self._corrected_targets()
+            if already:
+                self.mw.revert_isobaric_correction(already)
             effective = self._effective_corrections()
-            changed = self.mw.apply_isobaric_correction(corrections=effective)
-        except TypeError:
-            _itk_log.exception("Handled exception in _on_apply")
-            changed = self.mw.apply_isobaric_correction()
+            changed = self.mw.apply_isobaric_correction(
+                sample_names=targets, corrections=effective)
         except Exception as e:
             QMessageBox.critical(self, "Isobaric Correction", f"Apply failed:\n{e}")
             return
         self.status_label.setText(
-            f"Applied — {changed} channel(s) corrected." if changed
-            else "Nothing to apply (no enabled corrections).")
+            f"Applied to {self._scope_name(targets)} — {changed} channel(s) corrected."
+            if changed else "Nothing to apply (no enabled corrections).")
         self._refresh_main_plot()
         self._on_row_selected()
         self._update_button_states()
 
     def _on_revert(self):
-        """Revert all applied corrections and restore the original raw signal.
+        """Restore the raw signal of the samples chosen in "Apply to".
 
         Delegates to MainWindow.revert_isobaric_correction, then refreshes
         the main plot and the preview so the user sees the raw data again.
         """
+        targets = self._corrected_targets()
+        if not targets:
+            return
         try:
-            self.mw.revert_isobaric_correction()
+            self.mw.revert_isobaric_correction(targets)
         except Exception as e:
             QMessageBox.critical(self, "Isobaric Correction", f"Revert failed:\n{e}")
             return
-        self.status_label.setText("Reverted — raw signal restored.")
+        self.status_label.setText(
+            f"Reverted {self._scope_name(targets)} — raw signal restored.")
         self._refresh_main_plot()
         self._on_row_selected()
         self._update_button_states()
 
     def _update_button_states(self):
-        """Sync button enabled states with the current correction status.
+        """Sync button enabled states with the correction status of the chosen samples.
 
         Apply is enabled when at least one equation is ready; Revert is
-        enabled only when a correction has already been applied. Also sets a
+        enabled only when one of the chosen samples is corrected. Also sets a
         default status message when no explicit action message is present.
         """
-        applied = bool(getattr(self.mw, 'isobaric_applied', False))
+        corrected = self._corrected_targets()
+        all_corrected = self.mw.isobaric_corrector.applied_samples()
         has_enabled = any(e['enabled'] for e in self._entries)
-        self.apply_btn.setEnabled(has_enabled)
-        self.revert_btn.setEnabled(applied)
+        self.apply_btn.setEnabled(has_enabled and bool(self._target_samples()))
+        self.revert_btn.setEnabled(bool(corrected))
         self.reset_btn.setEnabled(bool(self._entries))
         if not self.status_label.text():
-            self.status_label.setText(
-                "Applied." if applied else
-                ("Ready to apply." if has_enabled else "No correctable overlaps."))
+            names = (", ".join(all_corrected) if len(all_corrected) <= 3
+                     else f"{len(all_corrected)} samples")
+            if corrected:
+                text = f"Corrected: {names}."
+            elif all_corrected:
+                text = f"Not corrected here. Corrected: {names}."
+            else:
+                text = "Ready to apply." if has_enabled else "No correctable overlaps."
+            self.status_label.setText(text)
 
     def _refresh_main_plot(self):
         """Redraw the main window's current trace so the applied correction is visible."""

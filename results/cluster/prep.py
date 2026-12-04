@@ -363,7 +363,7 @@ def reduction_kwargs(dim_reduction, params, n_samples, n_features,
     return {}
 
 
-def apply_reduction(dim_reduction, m, params=None, default_random_state=42):
+def apply_reduction(dim_reduction, m, params=None, default_random_state=42, keep=None):
     """Reduce ``m`` with ``dim_reduction`` under ``params``.
 
     The single place the clustering matrix is reduced, shared by the ② Cluster
@@ -380,6 +380,9 @@ def apply_reduction(dim_reduction, m, params=None, default_random_state=42):
         m (np.ndarray): The scaled matrix.
         params (dict or None): Reduction parameters; None means spec defaults.
         default_random_state (int): Seed used when ``params`` names none.
+        keep (dict or None): When given, a fitted PCA is stored in it under
+            ``'model'`` so its loadings and explained variance can be shown
+            without fitting it again.
 
     Returns:
         np.ndarray: The reduced matrix, or ``m`` when no reduction applies.
@@ -393,11 +396,16 @@ def apply_reduction(dim_reduction, m, params=None, default_random_state=42):
     if dim_reduction == 'PCA':
         from sklearn.decomposition import PCA
         try:
-            return PCA(**supported_kwargs(PCA, kw)).fit_transform(m)
+            pca = PCA(**supported_kwargs(PCA, kw))
+            out = pca.fit_transform(m)
         except Exception:
             _log.exception("PCA fell back to the default solver")
             kw['svd_solver'] = 'auto'
-            return PCA(**supported_kwargs(PCA, kw)).fit_transform(m)
+            pca = PCA(**supported_kwargs(PCA, kw))
+            out = pca.fit_transform(m)
+        if keep is not None:
+            keep['model'] = pca
+        return out
 
     if dim_reduction == 't-SNE':
         from sklearn.manifold import TSNE

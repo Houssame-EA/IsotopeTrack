@@ -434,6 +434,15 @@ def _archive_part_sizes(zf):
     return parts
 
 
+def _report_sample_memory(mw, reason):
+    """Log the samples' memory; never lets a measuring error reach the save or load."""
+    try:
+        from tools.memory_probe import report_samples
+        report_samples(mw, reason)
+    except Exception:
+        logger.exception("Could not measure the samples' memory")
+
+
 class _SaveTimer:
     """Time spent in each stage of a project save, written to the log.
 
@@ -678,6 +687,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
         _progress(100, f"Saved in {elapsed:.1f}s")
         logger.info(f"Project saved (v2) in {elapsed:.1f}s: {filepath}")
         timer.report(filepath, include_reserve)
+        _report_sample_memory(mw, "project saved")
         logger.info("Save sizes: " + ", ".join(
             f"{part} {size / 1e6:.1f} MB ({count})"
             for part, (size, count) in sorted(part_sizes.items(), key=lambda kv: -kv[1][0])))
@@ -809,6 +819,7 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
     elapsed = time.time() - t0
     _progress(100, f"Loaded in {elapsed:.1f}s")
     logger.info(f"Project loaded (v2) in {elapsed:.1f}s: {filepath}")
+    _report_sample_memory(mw, "project loaded")
     return True
 
 

@@ -40,11 +40,13 @@ from PySide6.QtCore import QThread, Signal
 
 from results.insights import discovery as _disc
 from results.insights import robustness as _robustness
+from results.insights import series as _series
 from results.insights.replicates import (
     ReplicateGroup, describe_grouping, resolve_groups, user_group_map,
 )
 from utils.unit import units
 import logging
+from collections.abc import Mapping
 _itk_log = logging.getLogger("IsotopeTrack.results.insights")
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -75,6 +77,8 @@ _CAT_META: dict[str, dict] = {
     "size":         {"icon": "⤢", "label": "Size trend"},
     "isotope_groups": {"icon": "⚛", "label": "Isotope ratio between groups"},
     "types":        {"icon": "◈", "label": "Particle types"},
+    "series":       {"icon": "▤", "label": "Series"},
+    "clusters":     {"icon": "◎", "label": "How the clusters were made"},
 }
 
 NODE_TYPE_META: dict[str, str] = {
@@ -800,7 +804,7 @@ def _split_batch(batch: list) -> dict[str, list[dict]]:
     return pool
 
 
-def _raw_pool(scene, parent_window) -> dict[str, list[dict]]:
+def _raw_pool(scene, parent_window, scope=None) -> dict[str, list[dict]]:
     """Collect every loaded particle, grouped by sample, with all elements intact.
 
     This is the unfiltered source the whole panel reads from, deliberately
@@ -815,10 +819,15 @@ def _raw_pool(scene, parent_window) -> dict[str, list[dict]]:
     Args:
         scene: The canvas scene, searched for a batch node.
         parent_window: Main window exposing ``sample_particle_data``.
+        scope: The scope searched; a Clustering node's scope reads that
+            node's clusters instead (see :func:`cluster_pool`).
 
     Returns:
         Sample name to its particle dicts. Empty if nothing is loaded.
     """
+    if scope is not None and getattr(scope, "clusters", False):
+        node = find_selector(scene, scope.node_number)
+        return cluster_pool(node) if node is not None else {}
     for node in getattr(scene, "workflow_nodes", []):
         batch = getattr(node, "batch_particle_data", None)
         if batch:
@@ -827,7 +836,7 @@ def _raw_pool(scene, parent_window) -> dict[str, list[dict]]:
                 return pool
 
     pool = getattr(parent_window, "sample_particle_data", None)
-    return pool if isinstance(pool, dict) else {}
+    return pool if isinstance(pool, Mapping) else {}
 
 
 @dataclass(frozen=True)
@@ -856,6 +865,10 @@ class AnalysisScope:
         node_number: The number of the selector node searched, or 0 when the
             search is not tied to one node.
         labels: The isotopes that node sends on; empty means every element.
+        clusters: Whether the node searched is a Clustering node, whose
+            samples are ``cluster · real sample`` (see :func:`cluster_pool`).
+        clustering: For a Clustering node, how it made its clusters, as
+            ``(name, value)`` pairs (see :func:`clustering_summary`).
     """
 
     sample_names: tuple[str, ...]
@@ -866,6 +879,8 @@ class AnalysisScope:
     selectors: int = 0
     node_number: int = 0
     labels: tuple[str, ...] = ()
+    clusters: bool = False
+    clustering: tuple = ()
 
     @property
     def key(self) -> str:
@@ -925,6 +940,92 @@ MAX_SELECTOR_NODES = 10
 SELECTOR_TYPES = ("sample_selector", "multiple_sample_selector")
 """Node types whose checked samples set what Insights searches."""
 
+CLUSTER_TYPES = ("clustering_plot",)
+"""Node types whose clusters Insights can search like samples."""
+
+CLUSTER_SEP = " · "
+"""Between a cluster and a real sample in the name of one Insights sample."""
+
+
+def cluster_nodes(scene) -> list:
+    """The Clustering nodes on the canvas, in the order they were added."""
+    return [n for n in getattr(scene, "workflow_nodes", None) or []
+            if getattr(n, "node_type", "") in CLUSTER_TYPES]
+
+
+def cluster_pool(node) -> dict[str, list[dict]]:
+    """What a Clustering node sends on, split into one Insights sample per cluster and real sample.
+
+    A sample is named ``cluster · real sample``; the clusters are the groups
+    and the real samples their replicates, so the replicate checks work in
+    every cluster. The split is kept until the clustering, its input or its
+    settings change, so the same lists come back on every call.
+
+    Returns:
+        ``{name: particles}``, empty before a clustering matches the input.
+    """
+    cfg = getattr(node, "config", None) or {}
+    key = (id(getattr(node, "saved_cluster_state", None)), id(getattr(node, "input_data", None)),
+           cfg.get("output_algorithm"), cfg.get("output_names"),
+           cfg.get("output_unclassified", True))
+    cached = getattr(node, "_insights_pool", None)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    try:
+        out = node.get_output_data() or {}
+    except Exception:
+        _itk_log.exception("[Insights] could not read the clusters")
+        out = {}
+    order = {name: i for i, name in enumerate(out.get("sample_names") or [])}
+    pool: dict[str, list[dict]] = {}
+    for p in out.get("particle_data") or []:
+        cluster = p.get("cluster") or p.get("source_sample", "")
+        pool.setdefault(f"{cluster}{CLUSTER_SEP}{p.get('original_sample', '')}", []).append(p)
+    pool = dict(sorted(pool.items(), key=lambda kv: (order.get(kv[0].split(CLUSTER_SEP)[0], 1e9),
+                                                     kv[0])))
+    node._insights_pool = (key, pool)
+    return pool
+
+
+def clustering_summary(node) -> tuple:
+    """How a Clustering node made the clusters it sends on, as ``(name, value)`` pairs.
+
+    Read from what the node saved when it ran; nothing is computed again.
+
+    Returns:
+        Pairs for ``algorithm``, ``clusters``, ``particles``, ``scaling``,
+        ``method`` (the reduction, or ``"None"``), ``dims`` (columns the
+        clustering ran on), ``components`` and ``inputs`` (a PCA's kept
+        components and the columns it had), ``variance`` and ``tree``;
+        empty before a clustering.
+    """
+    from results.cluster.output import result_for
+    state = getattr(node, "saved_cluster_state", None) or {}
+    cfg = getattr(node, "config", None) or {}
+    found = result_for(state, cfg.get("output_algorithm", ""))
+    if found is None:
+        return ()
+    algorithm, labels = found
+    labels = np.asarray(labels).astype(int)
+    reduction = state.get("reduction") or {}
+    matrix = state.get("data_matrix")
+    dims = int(np.shape(matrix)[1]) if matrix is not None and np.ndim(matrix) == 2 else 0
+    return (("algorithm", str(algorithm)),
+            ("clusters", len({int(v) for v in labels if v >= 0})),
+            ("particles", len(labels)),
+            ("scaling", str(cfg.get("scaling", "CLR"))),
+            ("method", str(reduction.get("method") or "None")),
+            ("dims", dims),
+            ("components", reduction.get("components")),
+            ("inputs", reduction.get("inputs")),
+            ("variance", tuple(reduction.get("variance") or ())),
+            ("tree", bool(state.get("tree")) and algorithm == "Hierarchical"))
+
+
+def cluster_of(name: str) -> str:
+    """The cluster of an Insights sample named ``cluster · real sample``."""
+    return str(name).split(CLUSTER_SEP)[0]
+
 
 def selector_nodes(scene) -> list:
     """The Single and Multi-Sample nodes on the canvas, in the order they were added."""
@@ -966,13 +1067,14 @@ def node_number(node) -> int:
 
 
 def numbered_selectors(scene) -> list:
-    """The numbered Single and Multi-Sample nodes, in number order."""
-    return sorted((n for n in selector_nodes(scene) if node_number(n) > 0), key=node_number)
+    """The numbered Single and Multi-Sample nodes and Clustering nodes, in number order."""
+    return sorted((n for n in selector_nodes(scene) + cluster_nodes(scene) if node_number(n) > 0),
+                  key=node_number)
 
 
 def find_selector(scene, number: int):
-    """The selector node carrying *number*, or ``None``."""
-    for node in selector_nodes(scene):
+    """The selector or Clustering node carrying *number*, or ``None``."""
+    for node in selector_nodes(scene) + cluster_nodes(scene):
         if number and node_number(node) == number:
             return node
     return None
@@ -1043,6 +1145,14 @@ def resolve_scope(scene, parent_window, number: int = 0, every: bool = False) ->
     origin = "batch" if _find_batch_node(scene) is not None and pool else "all"
     names = [n for n in _dedupe(pool.keys()) if pool.get(n)]
     node = find_selector(scene, number)
+    if node is not None and getattr(node, "node_type", "") in CLUSTER_TYPES:
+        pool = cluster_pool(node)
+        names = list(pool)
+        groups = tuple(resolve_groups(names, {n: cluster_of(n) for n in names}))
+        return AnalysisScope(tuple(names), "node", tuple(len(pool[n]) for n in names),
+                             tuple(id(pool[n]) for n in names), groups,
+                             len(selector_nodes(scene)), number, (), True,
+                             clustering_summary(node))
     if node is not None:
         wanted = set(checked_samples(node))
         names = [n for n in names if n in wanted]
@@ -1339,7 +1449,7 @@ def gather_scope_data(
         A ``(particles, sample_idx)`` pair, where *sample_idx* gives each
         particle's index into ``scope.sample_names``.
     """
-    pool = _raw_pool(scene, parent_window)
+    pool = _raw_pool(scene, parent_window, scope)
     particles: list[dict] = []
     idx_parts: list[np.ndarray] = []
     for i, name in enumerate(scope.sample_names):
@@ -2340,7 +2450,58 @@ def _analyse_anomaly(ctx: AnalysisContext, progress=None) -> list[Suggestion]:
     return _analyse_outlier(ctx, progress) + _analyse_joint_outlier(ctx, progress)
 
 
+def _analyse_clusters(ctx: AnalysisContext, progress=None) -> list[Suggestion]:
+    """Describe how the Clustering node searched made its clusters, with its own map and tree.
+
+    Only for a Clustering node's scope. A PCA that kept every component
+    only turns the data, so its clusters are those of no PCA; the card says
+    so.
+    """
+    info = dict(ctx.scope.clustering) if ctx.scope.clusters else {}
+    if not info:
+        return []
+    algorithm, method = info["algorithm"], info["method"]
+    k, n, scaling = info["clusters"], info["particles"], info["scaling"]
+    variance = info.get("variance") or ()
+    axes = ", ".join(f"PC{i + 1} {v * 100:.0f}%" for i, v in enumerate(variance[:2]))
+    title = (f"How the clusters were made: {algorithm} on {method}" if method != "None"
+             else f"How the clusters were made: {algorithm} on the {scaling} values")
+    reasoning = f"{k} clusters from {n:,} particles, their values scaled by {scaling}"
+    kept, inputs = info.get("components"), info.get("inputs")
+    if method == "PCA":
+        reasoning += (f", then a PCA keeping {kept} of {inputs} components" if kept and inputs
+                      else ", then a PCA") + (f" ({axes})." if axes else ".")
+        if kept and inputs and kept >= inputs:
+            reasoning += (" Keeping every component only turns the data round, so the clusters "
+                          "are the same as without PCA. Keep 2, 3 or 0.95 of the variance in "
+                          "the Clustering node for the PCA to change them.")
+    elif method != "None":
+        reasoning += f", then a {method} map in {info['dims']} dimensions."
+    else:
+        reasoning += (". It ran without PCA, t-SNE or UMAP, so it has no map of its own; "
+                      "choose one in the Clustering node to see one.")
+    if info.get("tree"):
+        reasoning += " The figure draws the dendrogram of the hierarchical fit."
+    from results.cluster.output import UNCLASSIFIED
+    spec = (_disc._figure_spec("Counts", kind="pca", title=f"Map of the clustering ({method})",
+                               group_by="sample", hidden_groups=[UNCLASSIFIED], marker_size=8,
+                               alpha=0.6)
+            if method != "None" else
+            _disc._figure_spec("Counts", kind="bar", title="Particles in each cluster",
+                               value="n_elements", agg="count", group_by="sample",
+                               bar_rep_dots=True, legend=False))
+    details = [("Algorithm", algorithm), ("Clusters", str(k)), ("Particles", f"{n:,}"),
+               ("Scaling", scaling), ("Reduction", method),
+               ("Dendrogram", "yes" if info.get("tree") else "no")]
+    if kept and inputs:
+        details.append(("Components kept", f"{kept} of {inputs}"))
+    return [Suggestion(title=title, reasoning=reasoning, category="clusters", confidence=0.99,
+                       node_type="figure_builder", config=spec, elements=(),
+                       explain_key="clusters", details=details)]
+
+
 _REGISTRY = (
+    ("clusters", _analyse_clusters, "across", {"figure_builder"}),
     ("interference", _disc.analyse_interference, "within", {"interference", "correlation_plot"}),
     ("isotope", _analyse_isotope, "within", {"isotopic_ratio_plot"}),
     ("isotope_groups", _disc.analyse_isotope_groups, "across", {"isotopic_ratio_plot"}),
@@ -2350,6 +2511,7 @@ _REGISTRY = (
     ("replicate", _disc.analyse_replicates, "across",
      {"concentration_comparison", "box_plot", "figure_builder"}),
     ("time", _disc.analyse_time, "across", {"figure_builder"}),
+    ("series", _series.analyse_series, "across", {"figure_builder"}),
     ("stoichiometry", _disc.analyse_stoichiometry, "within",
      {"molar_ratio_plot", "correlation_plot"}),
     ("ratio_split", _disc.analyse_ratio_split, "within", {"figure_builder"}),
@@ -2427,8 +2589,30 @@ is a different element or a different unit. Everything else repeats itself.
 
 _DEFAULT_CARD_LIMIT = 1
 
+WARNING_CATEGORIES = frozenset({"quality", "time"})
+"""Findings about whether the data can be trusted."""
+
+WARNING_KEYS = frozenset({"replicate_flag"})
+"""Explain keys of other findings that question the data."""
+
+
+def is_warning(s) -> bool:
+    """Whether a card warns about the data, and so is never cut by a card limit."""
+    return s.category in WARNING_CATEGORIES or s.explain_key in WARNING_KEYS
+
+
 FOCUSED_CARD_LIMIT = 12
 """Cards allowed per node type when the panel shows a single node type."""
+
+CLUSTER_SKIPPED = frozenset({"quality", "time", "types", "comparison", "signature"})
+"""Detectors that are not run on the clusters of a Clustering node.
+
+The data quality checks (detection limit, arrival in bursts) belong to the
+samples and are searched there, from a sample node or All. Particle types
+would cluster the clusters a second time. Comparing how much of an element,
+or which elements, each cluster holds tests what the clustering was built
+from, so it always finds a difference.
+"""
 
 _MULTI_SAMPLE_CATEGORIES = ("comparison", "signature")
 """Detectors that need at least two groups in scope to say anything."""
@@ -2440,7 +2624,10 @@ def _dedupe_suggestions(suggestions: list[Suggestion], per_type_limit: int | Non
 
     Two cards are treated as the same idea when they would build the same node
     over the same elements, samples and unit. Beyond that, each node type is
-    capped so that one prolific analysis cannot crowd out the rest.
+    capped so that one prolific analysis cannot crowd out the rest. Two things
+    are shown on top of the caps: every warning about the data (see
+    :func:`is_warning`), and the best card of any kind of finding the caps
+    left out altogether.
 
     Args:
         suggestions: Suggestions from one or more analysers.
@@ -2451,26 +2638,35 @@ def _dedupe_suggestions(suggestions: list[Suggestion], per_type_limit: int | Non
         The surviving suggestions, most confident first.
     """
     seen: set[tuple] = set()
-    counts: dict[str, int] = {}
-    out: list[Suggestion] = []
-
+    unique: list[Suggestion] = []
     for s in sorted(suggestions, key=lambda x: -x.confidence):
         signature = (s.node_type, tuple(sorted(s.elements)), tuple(s.samples),
                      s.config.get("data_type_display", ""), s.category,
                      "" if s.elements else s.title)
         loose = (s.node_type, tuple(sorted(s.elements)), tuple(s.samples),
                  s.config.get("data_type_display", ""))
-        if signature in seen or (s.elements and loose in seen):
-            continue
-        limit = (per_type_limit if per_type_limit is not None
-                 else _NODE_TYPE_CARD_LIMITS.get(s.node_type, _DEFAULT_CARD_LIMIT))
-        if counts.get(s.node_type, 0) >= limit:
+        if signature in seen or (s.elements and loose in seen and not is_warning(s)):
             continue
         seen.add(signature)
         seen.add(loose)
-        counts[s.node_type] = counts.get(s.node_type, 0) + 1
-        out.append(s)
-    return out
+        unique.append(s)
+
+    kept: set[int] = set()
+    counts: dict[str, int] = {}
+    for s in unique:
+        limit = (per_type_limit if per_type_limit is not None
+                 else _NODE_TYPE_CARD_LIMITS.get(s.node_type, _DEFAULT_CARD_LIMIT))
+        if is_warning(s):
+            kept.add(id(s))
+        elif counts.get(s.node_type, 0) < limit:
+            kept.add(id(s))
+            counts[s.node_type] = counts.get(s.node_type, 0) + 1
+    shown = {s.category for s in unique if id(s) in kept}
+    for s in unique:
+        if s.category not in shown:
+            shown.add(s.category)
+            kept.add(id(s))
+    return [s for s in unique if id(s) in kept]
 
 
 MIN_WITHIN_GROUP_PARTICLES = 20
@@ -2529,9 +2725,14 @@ def _run_detector(ctx: AnalysisContext, analyser: InsightCategory, progress=None
     coincidence (:func:`results.insights.robustness.attach`), which can lower
     its ranking score.
 
+    Detectors in :data:`CLUSTER_SKIPPED` find nothing in the clusters of a
+    Clustering node.
+
     Returns:
         The detector's suggestions, each carrying its samples.
     """
+    if ctx.scope.clusters and analyser.key in CLUSTER_SKIPPED:
+        return []
     if analyser.kind != "within":
         return _robustness.attach(ctx, _about_focus(ctx, list(analyser.run(ctx, progress))))
     units = _within_units(ctx)

@@ -808,6 +808,8 @@ except ImportError:
         dr_params_str, non_default_dr_params, DR_PARAM_SPECS, KEEP_ALL,
     )
 
+from results.cluster.output import reduction_info, tree_info
+
 try:
     from tools.theme import theme as _app_theme
 except Exception: 
@@ -3396,6 +3398,8 @@ class ClusteringDisplayDialog(QDialog):
         self._som_obj = None
         self._fit_estimators = {}
         self._som_neuron_labels = None
+        self._reduction_info = None
+        self._tree_info = None
 
         self._pal = _current_plot_palette()
         self._dark = self._pal['dark']
@@ -3489,6 +3493,18 @@ class ClusteringDisplayDialog(QDialog):
             }}
             QCheckBox {{ color: {p['text']}; background: transparent; }}
             QCheckBox:disabled {{ color: {p['text_muted']}; }}
+            QCheckBox::indicator {{
+                width: 14px; height: 14px; border-radius: 3px;
+            }}
+            QCheckBox::indicator:unchecked {{
+                border: 1px solid {p['border_str']}; background: {p['surface']};
+            }}
+            QCheckBox::indicator:checked {{
+                border: 1px solid {p['accent']}; background: {p['accent']};
+            }}
+            QCheckBox::indicator:disabled {{
+                border: 1px solid {p['border']}; background: transparent;
+            }}
             QSlider::groove:horizontal {{
                 height: 4px; border-radius: 2px;
                 background: {p['border_str']};
@@ -4043,8 +4059,29 @@ class ClusteringDisplayDialog(QDialog):
         hl = QHBoxLayout()
         hl.addWidget(QLabel("Algorithm:"))
         self.ov_algo = QComboBox()
+        self.ov_algo.setToolTip("The clusters shown here are also the ones sent to connected nodes.")
         self.ov_algo.currentTextChanged.connect(self._draw_overview)
+        self.ov_algo.currentTextChanged.connect(lambda _t: self._send_on())
         hl.addWidget(self.ov_algo)
+
+        hl.addSpacing(12)
+        hl.addWidget(QLabel("Cluster names:"))
+        from results.cluster.output import NAME_MODES
+        self.ov_names = QComboBox()
+        for key, text in NAME_MODES.items():
+            self.ov_names.addItem(text, key)
+        self.ov_names.setCurrentIndex(max(0, self.ov_names.findData(
+            self.node.config.get('output_names', 'composition'))))
+        self.ov_names.setToolTip("How the clusters are named in connected nodes.")
+        self.ov_names.currentIndexChanged.connect(self._on_output_names_changed)
+        hl.addWidget(self.ov_names)
+        self.ov_unclassified = QCheckBox("Send unclassified")
+        self.ov_unclassified.setChecked(bool(self.node.config.get('output_unclassified', True)))
+        self.ov_unclassified.setToolTip(
+            "Send the particles the clustering left out (filtered, too rare, noise)\n"
+            "to connected nodes as an 'Unclassified' sample.")
+        self.ov_unclassified.toggled.connect(self._on_output_unclassified_changed)
+        hl.addWidget(self.ov_unclassified)
 
         hl.addSpacing(12)
         hl.addWidget(QLabel("View:"))
@@ -4458,9 +4495,12 @@ class ClusteringDisplayDialog(QDialog):
             matrix = _apply_robust_zscore(matrix)
 
         dr = cfg.get('dim_reduction', 'None')
-        matrix = apply_reduction(dr, matrix, cfg.get('dim_reduction_params'))
+        fitted = {}
+        matrix = apply_reduction(dr, matrix, cfg.get('dim_reduction_params'), keep=fitted)
 
         cfg['_matrix_mode'] = dr if dr != 'UMAP' or _UMAP_OK else 'None'
+        self._reduction_info = reduction_info(cfg['_matrix_mode'], fitted.get('model'),
+                                              filtered_elements)
         return matrix
 
 
@@ -5447,9 +5487,18 @@ class ClusteringDisplayDialog(QDialog):
         saved with the project and restored when the dialog is reopened,
         without re-running the analysis.
 
+        The map and tree sent on with the clusters are read from this run's
+        own reduction and hierarchical fit (see
+        :mod:`results.cluster.output`), and kept as they are when a later
+        bootstrap saves the state again without a new clustering.
+
         Args:
             sel_k (int): K used for the final clustering, when known.
         """
+        if sel_k is not None:
+            self._tree_info = tree_info((self._fit_estimators.get('Hierarchical')
+                                         if 'Hierarchical' in (self.final_results or {}) else None),
+                                        self.node.config.get('hier_linkage', 'ward'))
         try:
             self.node.saved_cluster_state = {
                 'final_results': self.final_results,
@@ -5474,9 +5523,33 @@ class ClusteringDisplayDialog(QDialog):
                 'som_obj': self._som_obj,
                 'som_neuron_labels': self._som_neuron_labels,
                 'sel_k': sel_k,
+                'reduction': getattr(self, '_reduction_info', None),
+                'tree': getattr(self, '_tree_info', None),
             }
         except Exception:
             _itk_log.exception("Handled exception in _persist_results_to_node")
+            return
+        self._send_on()
+
+    def _send_on(self):
+        """Record the algorithm shown as the one sent on, and tell connected nodes."""
+        algo = self.ov_algo.currentText() if hasattr(self, 'ov_algo') else ''
+        if algo:
+            self.node.config['output_algorithm'] = algo
+        try:
+            self.node.output_changed.emit()
+        except Exception:
+            _itk_log.exception("Handled exception in _send_on")
+
+    def _on_output_unclassified_changed(self, checked):
+        """Send the unclassified particles on, or leave them out."""
+        self.node.config['output_unclassified'] = bool(checked)
+        self._send_on()
+
+    def _on_output_names_changed(self, _index=None):
+        """Rename the clusters sent on."""
+        self.node.config['output_names'] = self.ov_names.currentData()
+        self._send_on()
 
     def _restore_saved_results(self):
         """Restore a previously saved clustering state from the workflow
@@ -5508,6 +5581,8 @@ class ClusteringDisplayDialog(QDialog):
             self._particle_indices = st.get('particle_indices')
             self._som_obj = st.get('som_obj')
             self._som_neuron_labels = st.get('som_neuron_labels')
+            self._reduction_info = st.get('reduction')
+            self._tree_info = st.get('tree')
 
             data = self._data_matrix_cache
             if data is None:
@@ -5523,7 +5598,10 @@ class ClusteringDisplayDialog(QDialog):
             self.ov_algo.clear()
             for a in self.characterisation:
                 self.ov_algo.addItem(a)
-            if self.optimal_algo and self.optimal_algo in self.characterisation:
+            chosen = self.node.config.get('output_algorithm', '')
+            if chosen in self.characterisation:
+                self.ov_algo.setCurrentText(chosen)
+            elif self.optimal_algo and self.optimal_algo in self.characterisation:
                 self.ov_algo.setCurrentText(self.optimal_algo)
             self.ov_algo.blockSignals(False)
             self._refresh_overview_elem_btn()
@@ -5678,6 +5756,13 @@ class ClusteringDisplayDialog(QDialog):
                     # into interpreter teardown and crash the GC on exit.
                     w.terminate()
                     w.wait(2000)
+        lt = getattr(self, '_live_tab', None)
+        backend = getattr(lt, 'backend', None) if lt is not None else None
+        if backend is not None:
+            try:
+                backend.stop()
+            except Exception:
+                _itk_log.exception("Handled exception stopping the live tab")
         super().closeEvent(event)
 
     def _live_k_supported(self):
@@ -6360,10 +6445,15 @@ class ClusteringPlotNode(QObject):
 
     position_changed = Signal(object)
     configuration_changed = Signal()
+    output_changed = Signal()
+    """Emitted when the clusters sent to connected nodes change."""
 
     DEFAULT_CONFIG = {
         'data_type_display': 'Counts',
         'scaling': 'CLR',
+        'output_algorithm': '',
+        'output_names': 'composition',
+        'output_unclassified': True,
         'dim_reduction': 'None',
         'dim_reduction_params': {},
         'filter_zeros': True,
@@ -6433,9 +6523,9 @@ class ClusteringPlotNode(QObject):
         self.parent_window = parent_window
         self.position = None
         self._has_input = True
-        self._has_output = False
+        self._has_output = True
         self.input_channels = ["input"]
-        self.output_channels = []
+        self.output_channels = ["output"]
         from results.shared_plot_utils import deep_copy_config
         self.config = deep_copy_config(self.DEFAULT_CONFIG)
         self.input_data = None
@@ -6457,3 +6547,16 @@ class ClusteringPlotNode(QObject):
         input_data = units.convert_input(input_data)
         self.input_data = input_data
         self.configuration_changed.emit()
+
+    def get_output_data(self):
+        """The particles with each cluster as a sample (see :mod:`results.cluster.output`).
+
+        ``None`` until a clustering has been run on the current input.
+        """
+        from results.cluster.output import cluster_output
+        try:
+            return cluster_output(self.input_data, getattr(self, 'saved_cluster_state', None),
+                                  self.config)
+        except Exception:
+            _itk_log.exception("Handled exception in ClusteringPlotNode.get_output_data")
+            return None

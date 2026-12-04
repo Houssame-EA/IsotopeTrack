@@ -23,7 +23,7 @@ from results.shared_plot_utils import (
     format_element_label, format_combination_label, Renderer, per_ml_active,
     per_ml_factor, conc_meta_available, single_sample_name, format_per_ml,
     pick_color_hex, seed_suggested_element_colors, release_window)
-from results.utils_sort import sort_elements_by_mass
+from results.utils_sort import sort_elements_by_mass, sort_isotopes_by_mass
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
 import logging
@@ -286,11 +286,11 @@ class MplPieCanvas(QWidget):
     """
     Matplotlib FigureCanvasQTAgg wrapped in a QWidget.
 
-    â€¢ Renders one or more pie / donut subplots in a grid.
-    â€¢ Every label annotation is individually draggable.
-    â€¢ Drag positions are saved back to cfg['label_positions'][key][label]
-      on mouse-button release â€" they persist across redraws.
-    â€¢ Right-click is forwarded to the parent dialog via a callback so the
+    • Renders one or more pie / donut subplots in a grid.
+    • Every label annotation is individually draggable.
+    • Drag positions are saved back to cfg['label_positions'][key][label]
+      on mouse-button release — they persist across redraws.
+    • Right-click is forwarded to the parent dialog via a callback so the
       existing context-menu code works unchanged.
     """
 
@@ -328,7 +328,7 @@ class MplPieCanvas(QWidget):
         self._ctx_cb = fn
 
     def render(self, subplots: list[dict]):
-        """subplots â€“ list of dicts:
+        """subplots – list of dicts:
             labels : list[str]
             sizes  : list[float]   (percentages, â‰ˆ sum 100)
             texts  : list[str]     (annotation text per wedge)
@@ -374,7 +374,7 @@ class MplPieCanvas(QWidget):
         self.canvas.draw()
 
     def reset_label_positions(self, key: str | None = None):
-        """Clear saved drag positions â€" all subplots or one.
+        """Clear saved drag positions — all subplots or one.
         Args:
             key (str | None): Dictionary or storage key.
         """
@@ -1361,7 +1361,7 @@ class PieChartPlotNode(QObject):
         particles = self.input_data.get('particle_data')
         if not particles:
             return None
-        all_elems = sorted({e for p in particles for e in p.get(data_key, {})})
+        all_elems = sort_isotopes_by_mass({e for p in particles for e in p.get(data_key, {})})
         if not all_elems:
             return None
         mat = []
@@ -1378,7 +1378,7 @@ class PieChartPlotNode(QObject):
         names     = self.input_data.get('sample_names', [])
         if not particles:
             return None
-        all_elems = sorted({e for p in particles for e in p.get(data_key, {})})
+        all_elems = sort_isotopes_by_mass({e for p in particles for e in p.get(data_key, {})})
         if not all_elems:
             return None
         sd = {n: [] for n in names}

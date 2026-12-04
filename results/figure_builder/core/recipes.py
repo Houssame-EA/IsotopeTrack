@@ -25,6 +25,7 @@ RECIPES: dict[str, str] = {
     'concentration': 'Concentration node — values per sample with geometric mean',
     'network': 'Network node — correlation network',
     'clustering': 'Clustering node — PCA projection by class',
+    'ordered_map': 'Ordered map — changes along a series of samples',
 }
 """Recipe key → menu label."""
 
@@ -51,6 +52,23 @@ def _has(table, prefix, label) -> bool:
         return False
 
 
+def by_frequency(table, labels) -> list[str]:
+    """*labels* ordered from the isotope found in most particles to the one in fewest.
+
+    Ties keep the table's order, so a table without particles keeps it whole.
+    """
+    import numpy as np
+    if not len(table):
+        return list(labels)
+    found = {}
+    for label in labels:
+        try:
+            found[label] = int(np.count_nonzero(np.nan_to_num(table.column(label)) > 0))
+        except Exception:
+            found[label] = 0
+    return sorted(labels, key=lambda label: -found[label])
+
+
 def recipe_panel(key: str, table, **overrides) -> dict:
     """A new panel recreating the named node figure for ``table``'s isotopes.
 
@@ -62,6 +80,8 @@ def recipe_panel(key: str, table, **overrides) -> dict:
     labels = list(getattr(table, 'labels', []) or [])
     if not labels:
         labels = ['Isotope']
+    else:
+        labels = by_frequency(table, labels)
     first = labels[0]
     second = labels[1] if len(labels) > 1 else first
     third = labels[2] if len(labels) > 2 else second
@@ -116,8 +136,11 @@ def recipe_panel(key: str, table, **overrides) -> dict:
     elif key == 'network':
         p = dict(kind='network', isotopes=some, net_r_min=0.3, min_n=10, node_size='sum')
     elif key == 'clustering':
-        p = dict(kind='pca', isotopes=some, group_by='class' if getattr(table, 'class_order', None) else by,
-                 pca_transform='clr')
+        p = dict(kind='pca', isotopes=some, pca_transform='clr',
+                 group_by=('sample' if getattr(table, 'cluster_source', None)
+                           else 'class' if getattr(table, 'class_order', None) else by))
+    elif key == 'ordered_map':
+        p = dict(kind='ordered_map', isotopes='', xtick_rotation=45)
     else:
         raise KeyError(key)
     p.setdefault('title', title)

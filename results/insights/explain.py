@@ -33,6 +33,22 @@ class Explanation:
 
 
 EXPLANATIONS: dict[str, Explanation] = {
+    "clusters": Explanation(
+        found=(
+            "Read from the Clustering node as it ran: the algorithm whose clusters it sends "
+            "on, the scaling, and the reduction the clustering ran in. Nothing is clustered or "
+            "projected again."
+        ),
+        meaning=(
+            "The map is the space the clusters were found in. Clusters that overlap on it can "
+            "still be apart in the components it does not show."
+        ),
+        check=(
+            "A PCA keeping every component gives the same clusters as no PCA; keep fewer "
+            "components for the reduction to matter. Run the quality scores or the bootstrap "
+            "in the Clustering node before trusting the number of clusters."
+        ),
+    ),
     "interference": Explanation(
         found=(
             "For each measured mass m, the masses m+16 (oxide, MO⁺), m+17 (hydroxide, MOH⁺), "
@@ -333,6 +349,24 @@ EXPLANATIONS: dict[str, Explanation] = {
         check=(
             "Compare the lowest values with the detection limits shown in the figure: the LOD "
             "in net counts and, from the calibration, the MDL in mass and SDL in size."
+        ),
+    ),
+    "series": Explanation(
+        found=(
+            "The sample or replicate group names differ in one number, which is read as their "
+            "order. The share of particles containing each isotope was followed along it; a "
+            "change of at least 10 points, for an isotope reaching 5 % somewhere, is reported. "
+            "With replicates the difference is also tested (Kruskal-Wallis, "
+            "Benjamini-Hochberg corrected)."
+        ),
+        meaning=(
+            "The particles are not the same all along the series: some isotopes sit mainly at "
+            "one end or in one part of it."
+        ),
+        check=(
+            "Make sure the numbers really are an order: names such as Site 1, Site 2 may only "
+            "be labels, and another order can be typed in the Figure Builder panel. A share "
+            "also depends on the detection limits and dilution of each sample."
         ),
     ),
     "time_rate": Explanation(
