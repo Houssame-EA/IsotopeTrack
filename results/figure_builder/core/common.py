@@ -260,7 +260,7 @@ def legend_kwargs(panel, n_items: int, default_loc: str | None = None) -> dict:
     framed = bool(panel.get('legend_frame', True)) and loc not in ('outside right', 'below', 'above', 'ternary')
     kw = {'frameon': framed, 'fontsize': panel.get('legend_size') or 'small', 'ncol': cols}
     if framed:
-        kw.update(framealpha=0.88, facecolor='white', edgecolor='#d0d5dd', fancybox=True,
+        kw.update(framealpha=0.88, facecolor=panel.get('panel_bg') or 'white', edgecolor='#d0d5dd', fancybox=True,
                   borderpad=0.5, handletextpad=0.5)
     if panel.get('legend_title'):
         kw['title'] = panel['legend_title']

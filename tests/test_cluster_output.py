@@ -3,7 +3,9 @@
 import numpy as np
 import pytest
 
-from results.cluster.output import UNCLASSIFIED, cluster_output, matches
+from results.cluster.output import (
+    UNCLASSIFIED, cluster_output, cluster_views, matches, reduction_info, tree_info,
+)
 
 
 def particle(sample, elements, original=None):
@@ -109,6 +111,95 @@ def test_the_node_has_an_output_and_pushes_it_to_connected_nodes(qapp):
     item._push_downstream()
     assert cleared == [sink]
 
+
+
+def test_deleting_the_node_frees_its_clustering_and_window(qapp):
+    from PySide6.QtWidgets import QDialog
+
+    from results.cluster.dialog import ClusteringPlotNode
+    from widget.canvas_widgets import EnhancedCanvasScene
+
+    node = ClusteringPlotNode()
+    node.input_data = data()
+    node.saved_cluster_state = state()
+    node._insights_pool = (("key",), {"Cluster 1 · A": []})
+    window = QDialog()
+    node._active_dialog = window
+    EnhancedCanvasScene._release_node_data(node)
+    assert node.input_data is None
+    assert node.saved_cluster_state is None
+    assert node._insights_pool is None
+    assert node._active_dialog is None and not window.isVisible()
+    assert node.get_output_data() is None
+
+
+def test_the_map_is_the_pca_the_clustering_ran_in():
+    from sklearn.decomposition import PCA
+
+    from results.cluster.prep import apply_reduction
+
+    rng = np.random.default_rng(0)
+    scaled = rng.normal(size=(4, 3))
+    fitted = {}
+    coords = apply_reduction("PCA", scaled, {"n_components": 2}, keep=fitted)
+    assert isinstance(fitted["model"], PCA)
+    info = reduction_info("PCA", fitted["model"], ["27Al", "56Fe", "63Cu"])
+    assert info["features"] == ["27Al", "56Fe", "63Cu"] and len(info["loadings"]) == 2
+    assert info["variance"] == pytest.approx(list(fitted["model"].explained_variance_ratio_))
+    st = dict(state(), data_matrix=coords, reduction=info)
+    out = cluster_output(data(), st, {})
+    shown = out["cluster_source"]["map"]
+    assert shown["method"] == "PCA"
+    assert np.array_equal(shown["coords"], coords) and list(shown["rows"]) == [0, 1, 2, 4]
+
+
+def test_no_map_without_a_reduction_and_no_loadings_for_ilr_columns():
+    assert reduction_info("None") is None and reduction_info(None) is None
+    assert reduction_info("t-SNE") == {"method": "t-SNE", "variance": None, "loadings": None,
+                                      "features": None, "components": None, "inputs": None}
+
+    class Model:
+        explained_variance_ratio_ = np.array([0.7, 0.3])
+        components_ = np.ones((2, 2))
+
+    info = reduction_info("PCA", Model(), ["27Al", "56Fe", "63Cu"])
+    assert info["loadings"] is None and info["variance"] == [0.7, 0.3]
+    out = cluster_output(data(), dict(state(), data_matrix=np.ones((4, 5))), {})
+    assert out["cluster_source"]["map"] is None
+
+
+def test_the_tree_is_the_hierarchical_fit_and_only_for_its_clusters():
+    from sklearn.cluster import AgglomerativeClustering
+
+    rng = np.random.default_rng(1)
+    x = np.vstack([rng.normal(0, 0.1, (5, 2)), rng.normal(5, 0.1, (5, 2))])
+    est = AgglomerativeClustering(n_clusters=2, compute_distances=True).fit(x)
+    tree = tree_info(est, "ward")
+    assert tree["linkage"] == "ward" and tree["n_leaves"] == 10
+    assert len(tree["merges"]) == 9
+    assert tree_info(None) is None
+    rows = np.arange(10)
+    names = {0: "Cluster 1", 1: "Cluster 2"}
+    st = {"tree": tree}
+    views = cluster_views(st, "Hierarchical", rows, names)
+    assert set(views["tree"]["leaf_names"]) == {"Cluster 1", "Cluster 2"}
+    assert cluster_views(st, "K-Means", rows, names)["tree"] is None
+
+
+def test_the_unclassified_particles_can_be_left_out_and_the_map_follows():
+    coords = np.arange(8, dtype=float).reshape(4, 2)
+    info = {"method": "PCA", "variance": None, "loadings": None, "features": None}
+    st = dict(state(), data_matrix=coords, reduction=info)
+    cfg = {"output_algorithm": "Hierarchical", "output_unclassified": False}
+    out = cluster_output(data(), st, cfg)
+    assert UNCLASSIFIED not in out["sample_names"]
+    assert [p["cluster"] for p in out["particle_data"]] == [out["sample_names"][0]] * 3
+    shown = out["cluster_source"]["map"]
+    assert list(shown["rows"]) == [0, 1, 2]
+    assert np.array_equal(shown["coords"], coords[:3])
+    kept = cluster_output(data(), st, dict(cfg, output_unclassified=True))
+    assert kept["sample_names"][-1] == UNCLASSIFIED and len(kept["particle_data"]) == 5
+    assert list(kept["cluster_source"]["map"]["rows"]) == [0, 1, 2, 4]
 
 @pytest.fixture
 def qapp():

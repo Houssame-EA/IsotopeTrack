@@ -136,8 +136,9 @@ def recipe_panel(key: str, table, **overrides) -> dict:
     elif key == 'network':
         p = dict(kind='network', isotopes=some, net_r_min=0.3, min_n=10, node_size='sum')
     elif key == 'clustering':
-        p = dict(kind='pca', isotopes=some, group_by='class' if getattr(table, 'class_order', None) else by,
-                 pca_transform='clr')
+        p = dict(kind='pca', isotopes=some, pca_transform='clr',
+                 group_by=('sample' if getattr(table, 'cluster_source', None)
+                           else 'class' if getattr(table, 'class_order', None) else by))
     elif key == 'ordered_map':
         p = dict(kind='ordered_map', isotopes='', xtick_rotation=45)
     else:

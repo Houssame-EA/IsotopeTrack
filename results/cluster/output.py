@@ -109,20 +109,125 @@ def cluster_names(particles: list, rows: np.ndarray, labels: np.ndarray, mode: s
     return names
 
 
+MAP_METHODS = ("PCA", "t-SNE", "UMAP")
+"""Reductions whose coordinates the clustering ran in, and so can be drawn as its map."""
+
+MAP_DIMS = 3
+"""Coordinates kept for the map: enough for a 2-D or a 3-D view."""
+
+
+def reduction_info(method: str | None, model=None, features: list | None = None) -> dict | None:
+    """What the clustering's own reduction can show, recorded when it ran.
+
+    Args:
+        method: The reduction the clustering ran in (``cfg['_matrix_mode']``).
+        model: The fitted PCA, when the reduction was a PCA.
+        features: Names of the columns the PCA was fitted on.
+
+    Returns:
+        ``{"method", "variance", "loadings", "features", "components",
+        "inputs"}``, all but the method only for a PCA: its explained
+        variance, its loadings when each column is one isotope, and how many
+        components it kept of how many columns; ``None`` when the clustering
+        ran without a reduction.
+    """
+    if method not in MAP_METHODS:
+        return None
+    info = {"method": method, "variance": None, "loadings": None, "features": None,
+            "components": None, "inputs": None}
+    if method == "PCA" and model is not None:
+        if getattr(model, "n_components_", None) is not None:
+            info["components"] = int(model.n_components_)
+        if getattr(model, "n_features_in_", None) is not None:
+            info["inputs"] = int(model.n_features_in_)
+        ratio = getattr(model, "explained_variance_ratio_", None)
+        comps = getattr(model, "components_", None)
+        if ratio is not None:
+            info["variance"] = [float(v) for v in np.asarray(ratio)[:MAP_DIMS]]
+        if comps is not None and features and np.asarray(comps).shape[1] == len(features):
+            info["loadings"] = np.asarray(comps, float)[:MAP_DIMS].tolist()
+            info["features"] = list(features)
+    return info
+
+
+def tree_info(estimator, linkage: str = "ward") -> dict | None:
+    """The top of the tree a hierarchical clustering built, read from its fit.
+
+    Args:
+        estimator: The fitted ``AgglomerativeClustering``, or None.
+        linkage: Its linkage method.
+
+    Returns:
+        ``{"merges", "n_leaves", "leaf_labels", "linkage"}`` in scipy's
+        ``[a, b, height, size]`` form, at most
+        :data:`results.cluster.detail.MAX_DENDRO_LEAVES` leaves, or ``None``
+        when the estimator kept no merge heights.
+    """
+    if estimator is None:
+        return None
+    from results.cluster.detail import _linkage_from_estimator
+    merges, n_leaves, leaf_labels = _linkage_from_estimator(estimator)
+    if merges is None:
+        return None
+    return {"merges": merges, "n_leaves": int(n_leaves),
+            "leaf_labels": [int(v) for v in leaf_labels], "linkage": str(linkage)}
+
+
+def cluster_views(state: dict, algorithm: str, rows: np.ndarray, names: dict,
+                  kept: np.ndarray | None = None, position: np.ndarray | None = None) -> dict:
+    """The map and the tree of the clustering, as the node computed them.
+
+    Nothing is fitted here: the map is the reduction the clustering itself
+    ran in, and the tree is the hierarchical fit's own, given only when the
+    clusters sent on are that fit's.
+
+    Args:
+        state: The node's ``saved_cluster_state``.
+        algorithm: The algorithm whose clusters are sent on.
+        rows: Index of each clustered particle among the node's input particles.
+        names: Cluster name of each label.
+        kept: Which input particles are sent on; None means all.
+        position: Index of each input particle among those sent on.
+
+    Returns:
+        ``{"map": ..., "tree": ...}``; either is ``None`` when the clustering
+        has none. The map holds ``coords`` and ``rows``, the index of each
+        point among the particles sent on, beside :func:`reduction_info`'s
+        fields; points of particles left out are dropped.
+    """
+    views = {"map": None, "tree": None}
+    info = state.get("reduction")
+    matrix = state.get("data_matrix")
+    if info and matrix is not None:
+        matrix = np.asarray(matrix)
+        if matrix.ndim == 2 and len(matrix) == len(rows) and matrix.shape[1] >= 2:
+            shown = (np.ones(len(rows), dtype=bool) if kept is None
+                     else kept[np.asarray(rows, dtype=int)])
+            sent = rows[shown] if position is None else position[rows[shown]]
+            views["map"] = dict(info, coords=matrix[shown, :MAP_DIMS], rows=sent)
+    tree = state.get("tree")
+    if tree and algorithm == "Hierarchical":
+        views["tree"] = dict(tree, leaf_names=[names.get(int(v), UNCLASSIFIED)
+                                               for v in tree.get("leaf_labels", [])])
+    return views
+
+
 def cluster_output(input_data: dict | None, state: dict | None, config: dict | None) -> dict | None:
     """The data the Clustering node sends on, or ``None`` before a clustering matches its input.
 
     Args:
         input_data: What the node received.
         state: Its ``saved_cluster_state``.
-        config: Its settings: ``output_algorithm`` and ``output_names``.
+        config: Its settings: ``output_algorithm``, ``output_names`` and
+            ``output_unclassified`` (False leaves the unclassified particles out).
 
     Returns:
         A ``multiple_sample_data`` dict whose samples are the clusters, plus
-        ``Unclassified``. Particles are copies; the input is not changed.
+        ``Unclassified`` unless it is left out. Particles are copies; the input is not changed.
         Concentrations per mL are left out, since a cluster mixes samples
         with different volumes and dilutions. ``cluster_source`` records
-        the algorithm, the number of clusters and their names.
+        the algorithm, the number of clusters, their names, and the map and
+        tree of :func:`cluster_views`.
     """
     config = config or {}
     particles = (input_data or {}).get("particle_data") or []
@@ -136,8 +241,14 @@ def cluster_output(input_data: dict | None, state: dict | None, config: dict | N
         return None
     names = cluster_names(particles, rows, labels, config.get("output_names", "composition"))
     given = {int(r): names.get(int(lab), UNCLASSIFIED) for r, lab in zip(rows, labels)}
+    send_unclassified = config.get("output_unclassified", True)
+    kept = np.array([send_unclassified or given.get(i, UNCLASSIFIED) != UNCLASSIFIED
+                     for i in range(len(particles))], dtype=bool)
+    position = np.cumsum(kept) - 1
     out_particles = []
     for i, p in enumerate(particles):
+        if not kept[i]:
+            continue
         q = dict(p)
         name = given.get(i, UNCLASSIFIED)
         q["cluster_sample"] = p.get("source_sample", "Sample")
@@ -159,6 +270,8 @@ def cluster_output(input_data: dict | None, state: dict | None, config: dict | N
         "filtered_particles": len(out_particles),
         "sum_replicates": True,
         "concentration_meta": {},
-        "cluster_source": {"algorithm": algorithm, "clusters": len(names), "names": order},
+        "cluster_source": dict({"algorithm": algorithm, "clusters": len(names), "names": order},
+                               **cluster_views(state, algorithm, rows, names,
+                                               kept, position)),
     })
     return out

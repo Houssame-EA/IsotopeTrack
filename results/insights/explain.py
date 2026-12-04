@@ -33,6 +33,22 @@ class Explanation:
 
 
 EXPLANATIONS: dict[str, Explanation] = {
+    "clusters": Explanation(
+        found=(
+            "Read from the Clustering node as it ran: the algorithm whose clusters it sends "
+            "on, the scaling, and the reduction the clustering ran in. Nothing is clustered or "
+            "projected again."
+        ),
+        meaning=(
+            "The map is the space the clusters were found in. Clusters that overlap on it can "
+            "still be apart in the components it does not show."
+        ),
+        check=(
+            "A PCA keeping every component gives the same clusters as no PCA; keep fewer "
+            "components for the reduction to matter. Run the quality scores or the bootstrap "
+            "in the Clustering node before trusting the number of clusters."
+        ),
+    ),
     "interference": Explanation(
         found=(
             "For each measured mass m, the masses m+16 (oxide, MO⁺), m+17 (hydroxide, MOH⁺), "

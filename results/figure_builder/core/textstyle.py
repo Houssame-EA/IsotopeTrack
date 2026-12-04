@@ -43,6 +43,7 @@ KIND_ELEMENTS = {
     'heatmap': ['title', 'x_label', 'y_label', 'ticks', 'cbar_label', 'cells'],
     'cooccurrence': ['title', 'ticks', 'cbar_label', 'cells'],
     'ordered_map': ['title', 'x_label', 'ticks', 'cbar_label'],
+    'cluster_tree': ['title', 'x_label', 'y_label', 'ticks', 'legend'],
     'combinations': ['title', 'x_label', 'y_label', 'ticks', 'legend', 'cells'],
     'composition': ['title', 'x_label', 'y_label', 'ticks', 'legend', 'cells'],
     'pairs': ['title', 'x_label', 'y_label', 'ticks', 'legend'],

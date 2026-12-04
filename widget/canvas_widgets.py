@@ -4486,6 +4486,11 @@ class ClusteringPlotNodeItem(_ClusteringIconItem):
             return
         self._push_timer.start()
 
+    def paint(self, painter, option, widget=None):
+        """Draw the icon with the number Insights lists its clusters by."""
+        super().paint(painter, option, widget)
+        self.paint_number_badge(painter, getattr(self.workflow_node, "insights_number", 0))
+
     def _push_downstream(self):
         """Send the current clusters to every node this one feeds."""
         self._push_timer.stop()
@@ -5121,9 +5126,11 @@ class EnhancedCanvasScene(QGraphicsScene):
         the figure window it keeps hidden for quick reopening (see
         :func:`results.shared_plot_utils.release_node_figures`). The node's
         settings are all that undo needs; the data is sent to it again when
-        it is restored (see :meth:`undo`). Only what arrived through a link
-        and the windows built from it are dropped, never a node's own
-        settings.
+        it is restored (see :meth:`undo`). Only what arrived through a link,
+        the windows built from it and what was computed from it are dropped,
+        never a node's own settings: a Clustering node also loses its saved
+        clustering, so an undone one has to be run again, and the Insights
+        caches are emptied.
 
         Args:
             node: The workflow node just removed from the canvas.
@@ -5140,6 +5147,23 @@ class EnhancedCanvasScene(QGraphicsScene):
                      'batch_mean_signal'):
             if getattr(node, name, None) is not None:
                 setattr(node, name, None)
+        dialog = getattr(node, '_active_dialog', None)
+        if dialog is not None:
+            try:
+                from results.shared_plot_utils import _tear_down
+                _tear_down(dialog)
+            except Exception:
+                _itk_log.exception("Handled exception closing a deleted node's window")
+            node._active_dialog = None
+        if getattr(node, 'saved_cluster_state', None) is not None:
+            node.saved_cluster_state = None
+        if getattr(node, '_insights_pool', None) is not None:
+            node._insights_pool = None
+        try:
+            from results.insights.engine import invalidate_context_cache
+            invalidate_context_cache()
+        except Exception:
+            _itk_log.exception("Handled exception releasing the Insights caches")
 
     def remove_and_reconnect_temp(self, ni):
         """Right-click "Remove and Reconnect" on a Temp Node: delete it and
@@ -5381,7 +5405,7 @@ class EnhancedCanvasScene(QGraphicsScene):
             if isinstance(i, (NodeItem, LinkItem)):
                 i.setSelected(True)
 
-    NUMBERED_NODE_TYPES = ("sample_selector", "multiple_sample_selector")
+    NUMBERED_NODE_TYPES = ("sample_selector", "multiple_sample_selector", "clustering_plot")
     """Node types given a number that Insights lists their findings by."""
 
     def _assign_insights_number(self, wf_node):

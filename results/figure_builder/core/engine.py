@@ -281,7 +281,7 @@ def _show_units(fig) -> None:
                 put(shown)
 
 
-NO_FACET = {'text', 'code', 'pairs', 'spectrum', 'ordered_map'}
+NO_FACET = {'text', 'code', 'pairs', 'spectrum', 'ordered_map', 'cluster_tree'}
 """Panel kinds that cannot be split into one small plot per group."""
 
 SHARED_LIMIT_KINDS = {'scatter', 'line', 'density', 'hexbin', 'contour', 'histogram', 'box', 'violin',

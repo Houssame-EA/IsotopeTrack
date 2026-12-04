@@ -163,6 +163,8 @@ class ParticleTable:
         variables: User-defined variables, name to expression.
         factors: Per-particle mass-bias factor columns installed by
             :func:`results.figure_builder.core.massbias.prepare`, name to array.
+        cluster_source: What a Clustering node sent with its clusters (its
+            map and tree, see :mod:`results.cluster.output`), or None.
     """
 
     particles: list
@@ -173,6 +175,7 @@ class ParticleTable:
     class_colors: dict = field(default_factory=dict)
     variables: dict = field(default_factory=dict)
     factors: dict = field(default_factory=dict)
+    cluster_source: dict | None = None
     _cache: dict = field(default_factory=dict, repr=False)
     _busy: set = field(default_factory=set, repr=False)
 
@@ -222,6 +225,8 @@ class ParticleTable:
         table.concentration_meta = dict(meta) if isinstance(meta, dict) else {}
         means = input_data.get('mean_signal')
         table.mean_signal = dict(means) if isinstance(means, dict) else {}
+        src = input_data.get('cluster_source')
+        table.cluster_source = src if isinstance(src, dict) else None
         return table
 
     def has_per_ml(self) -> bool:

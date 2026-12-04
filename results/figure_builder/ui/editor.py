@@ -105,7 +105,7 @@ TESTABLE = {'histogram', 'box', 'violin', 'bar', 'strip', 'ridgeline'}
 GROUPING = {'scatter', 'line', 'histogram', 'box', 'violin', 'bar', 'pie', 'ternary', 'code',
             'strip', 'ridgeline', 'contour', 'hexbin', 'ecdf', 'timeline', 'estimate'} | ITEMS
 ALL = set(E.PANEL_KINDS)
-STORED = {'text', 'spectrum'}
+STORED = {'text', 'spectrum', 'cluster_tree'}
 """Kinds drawn from what the panel itself stores, not from the particles."""
 MARKED = {'scatter', 'ternary', 'line', 'pairs', 'strip', 'timeline', 'lollipop'}
 LEGENDED = ALL - {'ordered_map', 'text', 'code', 'box', 'violin', 'density', 'hexbin', 'strip', 'ridgeline'} - MATRIX
@@ -336,6 +336,8 @@ FIELDS = [
      (0, 1, 0.05)),
     ('Style', 'Chart options', 'tern_mean', 'Mark the mean composition', 'check', {'ternary'}, None),
     ('Style', 'Chart options', 'pca_loadings', 'Draw isotope arrows (loadings)', 'check', {'pca'}, None),
+    ('Style', 'Chart options', 'tree_cut', 'Show where the tree is cut into clusters', 'check',
+     {'cluster_tree'}, None),
     ('Style', 'Chart options', 'edge_pos_color', 'Positive links', 'color', {'network'}, None),
     ('Style', 'Chart options', 'edge_neg_color', 'Negative links', 'color', {'network'}, None),
     ('Style', 'Chart options', 'log_color', 'Log colour scale', 'check', {'heatmap', 'hexbin'}, None),

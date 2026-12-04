@@ -110,6 +110,7 @@ ELEMENTS = {
     "distribution_two": ("56Fe",), "distribution_spread": ("56Fe",), "size": (),
     "series": (), "time_rate": (), "time_signal": (), "composition": ("56Fe", "48Ti", "140Ce"),
     "network": ("56Fe", "48Ti", "140Ce", "139La"), "outlier": ("56Fe", "140Ce"),
+    "clusters": (),
 }
 
 
