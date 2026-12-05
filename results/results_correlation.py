@@ -15,7 +15,7 @@ from results.utils_sort import sort_isotopes_by_mass
 from results.shared_plot_utils import (
     FONT_FAMILIES, FontSettingsGroup, DATA_TYPE_OPTIONS, DATA_KEY_MAPPING, get_font_config,
     apply_font_to_pyqtgraph, set_axis_labels, LABEL_MODES, format_label_text_tokens,
-    Renderer, apply_saturation_filter,
+    Renderer, apply_saturation_filter, concat_frames,
     apply_zero_filter, apply_log_transform,
     evaluate_equation_array, build_element_matrix, find_top_correlations,
     create_single_color_scatter, create_color_mapped_scatter, add_trend_line,
@@ -1779,7 +1779,7 @@ class CorrelationPlotDisplayDialog(QDialog):
                     frames.append(sd['element_data'])
             if not frames:
                 return
-            df = pandas.concat(frames, ignore_index=True)
+            df = concat_frames(frames, ignore_index=True)
             counts = [f.attrs.get('counts') for f in frames]
             if all(c is not None for c in counts):
                 df.attrs['counts'] = pandas.concat(counts, ignore_index=True)

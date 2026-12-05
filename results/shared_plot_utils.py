@@ -2143,6 +2143,33 @@ def apply_font_to_colorbar_standalone(cbar, config: dict, label_text: str = ""):
 # Data filtering
 # ─────────────────────────────────────────────
 
+def concat_frames(frames, **kwargs) -> pd.DataFrame:
+    """``pd.concat`` for frames that carry DataFrames in their ``attrs``.
+
+    pandas compares the inputs' ``attrs`` with ``==`` while concatenating, and
+    comparing two DataFrames with different labels (for example each sample's
+    ``attrs['counts']``) raises ``ValueError``. The attrs are set aside for the
+    merge and restored on the inputs afterwards; the result carries none, so
+    the caller attaches whatever it needs.
+
+    Args:
+        frames (list[pd.DataFrame]): Frames to concatenate.
+        **kwargs: Passed through to ``pd.concat``.
+
+    Returns:
+        pd.DataFrame: The concatenated frame, with empty ``attrs``.
+    """
+    frames = list(frames)
+    saved = [f.attrs for f in frames]
+    try:
+        for f in frames:
+            f.attrs = {}
+        return pd.concat(frames, **kwargs)
+    finally:
+        for f, attrs in zip(frames, saved):
+            f.attrs = attrs
+
+
 def apply_saturation_filter(element_data: pd.DataFrame, config: dict) -> pd.DataFrame:
     """Remove particles where *any* element exceeds the saturation threshold.
 
@@ -3332,7 +3359,7 @@ def _prepare_csv_dataframe(data, columns: dict | None = None) -> pd.DataFrame:
             f = frame.copy()
             f.insert(0, 'Sample', name)
             frames.append(f)
-        df = pd.concat(frames, ignore_index=True)
+        df = concat_frames(frames, ignore_index=True)
 
     elif isinstance(data, list) and len(data) > 0 and isinstance(data[0], dict):
         rows = []

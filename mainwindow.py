@@ -2424,6 +2424,16 @@ class MainWindow(QMainWindow):
                 return new_name
             counter += 1
 
+    def _window_alive(self):
+        """Return whether this window still exists on the Qt side.
+
+        Loading calls ``QApplication.processEvents`` to keep the window
+        responsive, which also lets the user close it mid-load. Qt then deletes
+        the window, and touching any of its widgets raises ``RuntimeError``;
+        loaders check this after each ``processEvents`` and stop quietly.
+        """
+        return shiboken6.isValid(self)
+
     def select_folders(self):
         """Select NU folders for data loading."""
         self.user_action_logger.log_action('FILE_OP', 'Open multiple NU folders dialog')
@@ -2459,6 +2469,8 @@ class MainWindow(QMainWindow):
                 self.process_folders(selected_paths)
 
         except Exception as e:
+            if not self._window_alive():
+                return
             QMessageBox.critical(self, "Error", f"Error selecting folders: {e!s}")
 
     def check_data_source_accessible(self, path):
@@ -2674,6 +2686,8 @@ class MainWindow(QMainWindow):
                 self.progress_bar.setValue(progress)
                 self.status_label.setText(f"Processing folder {i + 1}/{total_paths}: {Path(path).name}")
                 QApplication.processEvents()
+                if not self._window_alive():
+                    return
 
                 try:
                     run_info_path = Path(path) / "run.info"
@@ -2698,6 +2712,8 @@ class MainWindow(QMainWindow):
                         self.status_label.setText(f"Successfully loaded {sample_name} ({i + 1}/{total_paths})")
 
                 except Exception as e:
+                    if not self._window_alive():
+                        return
                     QMessageBox.warning(self, "Warning",
                                         f"Error loading folder: {Path(path).name}\n{e!s}")
                     self.logger.error(f"Error loading folder {Path(path).name}: {e!s}")
@@ -2712,6 +2728,8 @@ class MainWindow(QMainWindow):
                                    Path(path).name)
                 self.status_label.setText(f"Finalizing sample {i + 1}/{len(self.folder_paths)}: {sample_name}")
                 QApplication.processEvents()
+                if not self._window_alive():
+                    return
 
             self.progress_bar.setValue(100)
             self.status_label.setText(f"Successfully loaded {len(self.folder_paths)} folder(s)")
@@ -2723,7 +2741,11 @@ class MainWindow(QMainWindow):
             if append_mode and newly_added_samples and self.selected_isotopes:
                 self.status_label.setText("Loading selected isotopes for new samples...")
                 QApplication.processEvents()
+                if not self._window_alive():
+                    return
                 self._load_selected_isotopes_for_new_samples(newly_added_samples)
+                if not self._window_alive():
+                    return
 
             if self.periodic_table_widget and self.all_masses:
                 self.periodic_table_widget.update_available_masses(self.all_masses)
@@ -2733,6 +2755,8 @@ class MainWindow(QMainWindow):
             else:
                 raise ValueError("No valid data was loaded")
         except Exception as e:
+            if not self._window_alive():
+                return
             if 'overlay' in locals():
                 overlay.hide()
                 overlay.deleteLater()
@@ -4750,8 +4774,13 @@ class MainWindow(QMainWindow):
                             self.update_element_summary(element, isotope, detected_particles)
                         else:
                             self.plot_widget.clear()
+                            time_axis = self._time_axis_for(signal)
+                            if time_axis is None:
+                                self.status_label.setText(
+                                    "No time axis is loaded for this sample yet; select the sample again to plot it.")
+                                return
                             self.plot_widget.plot(
-                                self.time_array,
+                                time_axis,
                                 signal,
                                 pen='b',
                                 name=f'Raw Signal {superscript_mass(display_label)}',
@@ -5828,6 +5857,28 @@ class MainWindow(QMainWindow):
     # ------------------------------------visualization--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
+    def _time_axis_for(self, signal):
+        """Return the time axis that belongs to *signal*, or None when there is none.
+
+        ``self.time_array`` is cleared while samples change (removing the shown
+        sample sets it to None before the next one is selected), so a click in
+        that gap used to plot against None and raise ``TypeError``. The current
+        sample's stored time axis is used as a fallback, and an axis is only
+        returned when its length matches the signal.
+
+        Args:
+            signal: The signal about to be plotted.
+
+        Returns:
+            np.ndarray | None: The matching time axis, or None.
+        """
+        n = len(signal) if signal is not None else -1
+        for candidate in (self.time_array,
+                          self.time_array_by_sample.get(self.current_sample)):
+            if candidate is not None and len(candidate) == n:
+                return candidate
+        return None
+
     def plot_results(self, mass, signal, particles, lambda_bkgd, threshold, preserve_view_range=None):
         """Plot detection results with peaks and thresholds.
 
@@ -5835,6 +5886,10 @@ class MainWindow(QMainWindow):
         """
         self._plot_shows_multi_particle = False
         self.plot_widget.clear()
+        time_array = self._time_axis_for(signal)
+        if time_array is None:
+            self.status_label.setText("No time axis is loaded for this sample yet; select the sample again to plot it.")
+            return
 
         display_label = self.get_formatted_label(mass)
 
@@ -5850,7 +5905,6 @@ class MainWindow(QMainWindow):
             'peaks': {'symbol': 'o', 'size': 18, 'brush': 'r', 'pen': 'match'},
         }
 
-        time_array = self.time_array
         if isinstance(lambda_bkgd, np.ndarray):
             background_line = lambda_bkgd
             threshold_line = threshold
