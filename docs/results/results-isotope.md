@@ -42,36 +42,20 @@ mean_raw)``. ``band`` holds what the counting-statistics band needs:
 ``x`` in linear units, each particle's denominator ``counts`` and its
 mass-bias ``factor``, aligned with the plotted points.
 
-### `SampleCorrectionDialog` *(extends `QDialog`)*
-
-| Method | Signature | Description |
-|--------|-----------|-------------|
-| `__init__` | `(self, sample_name: str, sample_cfg: dict, available_elements: list, a` |  |
-| `_build_ui` | `(self)` |  |
-| `_on_method_changed` | `(self)` |  |
-| `_auto_compute_exp` | `(self)` |  |
-| `collect` | `(self) → dict` |  |
-
 ### `IsotopeSettingsDialog` *(extends `QDialog`)*
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, config: dict, available_elements: list, all_isotope_labels: lis` |  |
 | `_build_ui` | `(self)` | Build settings UI and apply scope visibility rules. |
-| `_format_correction_details` | `(self, scfg)` |  |
-| `_on_per_sample_toggled` | `(self, enabled)` |  |
-| `_on_method_changed` | `(self)` |  |
 | `_apply_scope_visibility` | `(self)` | Apply scope-based section visibility for format and quantity dialogs. |
-| `_configure_sample_correction` | `(self, sample_name, row)` |  |
-| `_copy_correction_to_all` | `(self)` |  |
 | `_get_input_sample_names` | `(self)` | Get the list of individual replicate/sample names from the node's |
-| `_compute_replicate_ratios` | `(self)` | Compute and plot the measured reference ratio for each individual replicate, |
-| `_ratio_from_sample_ts` | `(pw, sample_ts, ref_num_label, ref_den_label)` | Compute ref ratio from time-series data for a single sample. |
-| `_auto_compute_ref_measured` | `(self)` | Compute the measured reference ratio. |
 | `_move_order_up` | `(self)` |  |
 | `_move_order_down` | `(self)` |  |
 | `_pick_color` | `(self, attr, btn)` |  |
 | `collect` | `(self) → dict` | Collect settings for the active scope only. |
+| `_build_mass_bias` | `(self)` | The mass-bias setup of this node, opened on its samples and their mean signals. |
+| `_replicates` | `(self)` | The node's samples as the particles name them, and the groups pooling them. |
 
 ### `IsotopicRatioDisplayDialog` *(extends `QDialog`)*
 
@@ -119,6 +103,7 @@ mass-bias ``factor``, aligned with the plotted points.
 | `_iter_samples_in_display_order` | `(self, plot_data, cfg)` | Yield sample items in configured display order when provided. |
 | `_prepare_sample` | `(self, element_data, cfg, sample_name=None)` | Prepare one sample by filtering invalid ratio inputs before plotting. |
 | `_build_csv_data` | `(self) → pd.DataFrame \| None` | Build a DataFrame of per-particle isotopic ratio data for CSV export. |
+| `_setup_factors` | `(setup, sources, e1, e2)` | Each particle's mass-bias factor from its own sample's reference in *setup*. |
 | `_correct_per_replicate` | `(self, df, ratios, eff_cfg, e1, e2, sources)` | Apply per-replicate exponential correction. |
 | `_compute_replicate_ref_ratio` | `(self, sample_name, ref_num_label, ref_den_label)` | Compute the reference ratio for a specific replicate sample. |
 | `_ratio_from_time_series` | `(self, pw, sample_ts, ref_num_label, ref_den_label)` |  |
@@ -164,7 +149,7 @@ mass-bias ``factor``, aligned with the plotted points.
 | `get_correction_factor` | `(config: dict) → float` |  |
 | `build_equation_text` | `(config: dict, sample_name: str=None) → str` |  |
 | `_default_sample_correction` | `() → dict` |  |
-| `get_sample_correction_config` | `(cfg: dict, sample_name: str=None) → dict` |  |
+| `get_sample_correction_config` | `(cfg: dict, sample_name: str=None) → dict` | The correction settings that apply to one sample. |
 | `ratio_mode` | `(ratios, log: bool=False) → float \| None` | The most common ratio: the peak of a smooth density curve fitted to the ratios. |
 | `with_counts` | `(df: pd.DataFrame, particles: list, data_key: str) → pd.DataFrame` | Add each isotope's counts to a particle table built in another quantity. |
 | `counts_of` | `(df: pd.DataFrame, label: str) → pd.Series` | An isotope's counts in a particle table: its ``_counts_`` column, or the column itself. |

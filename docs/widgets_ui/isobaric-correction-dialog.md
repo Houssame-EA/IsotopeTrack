@@ -46,9 +46,16 @@ listed by atomic mass, lowest first. Open with:
 | `_refresh_equations` | `(self, entry: dict)` | Update the default and active equation labels for an entry. |
 | `_refresh_preview` | `(self, entry: dict)` | Re-draw the IN/OUT preview plot for an entry's analyte channel. |
 | `_on_row_selected` | `(self)` | Load the editor, equations, and preview for the selected analyte. |
-| `_on_apply` | `(self)` | Apply every enabled equation to the working data. |
-| `_on_revert` | `(self)` | Revert all applied corrections and restore the original raw signal. |
-| `_update_button_states` | `(self)` | Sync button enabled states with the current correction status. |
+| `_preview_sample` | `(self)` | The sample shown in the preview selector, or the current sample. |
+| `_target_samples` | `(self)` | Samples that Apply and Revert act on, from the "Apply to" choice. |
+| `_corrected_targets` | `(self)` | Target samples that currently hold corrected signals. |
+| `_update_scope_text` | `(self)` | Show the preview sample's name in the "This sample" choice. |
+| `_on_preview_sample_changed` | `(self, _text='')` | Follow a new preview sample in the "Apply to" choice and the buttons. |
+| `_on_scope_changed` | `(self, _index=0)` | Refresh the buttons and status for the new "Apply to" choice. |
+| `_scope_name` | `(self, samples)` | Short description of *samples* for status messages. |
+| `_on_apply` | `(self)` | Apply every enabled equation to the samples chosen in "Apply to". |
+| `_on_revert` | `(self)` | Restore the raw signal of the samples chosen in "Apply to". |
+| `_update_button_states` | `(self)` | Sync button enabled states with the correction status of the chosen samples. |
 | `_refresh_main_plot` | `(self)` | Redraw the main window's current trace so the applied correction is visible. |
 
 ## Functions

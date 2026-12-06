@@ -42,7 +42,7 @@ ICP-MS Interference Database for spICP-ToF-MS
 ### [`isobaric_correction_dialog.py`](isobaric-correction-dialog.md)
 Isobaric Correction dialog — calculator-style equation editor.
 
-**1** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **22** methods
+**1** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **29** methods
 
 ### [`numeric_table.py`](numeric-table.md)
 

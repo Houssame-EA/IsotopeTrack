@@ -39,6 +39,7 @@ mark. Stages with the same name add up.
 | `fingerprint_sample_arrays` | `(sample_names, data_by_sample, time_array_by_sample)` | Checksum of everything each sample stores in ``arrays/<sample>.npz``. |
 | `_write_sample_arrays` | `(zf, entry, sample_data, time_arr)` | Compress one sample's time array and signals into ``arrays/<sample>.npz``. |
 | `_archive_part_sizes` | `(zf)` | Stored size and entry count of each top-level part of an archive. |
+| `_report_sample_memory` | `(mw, reason)` | Log the samples' memory; never lets a measuring error reach the save or load. |
 | `save_project_v2` | `(filepath, mw: MainWindow, progress_callback=None, include_reserve=Tru` | Save project in optimized v2 format. |
 | `load_project_v2` | `(filepath, mw: MainWindow, progress_callback=None)` | Load project from v2 format. |
 | `_restore_metadata` | `(mw: MainWindow, metadata)` | Restore metadata dict to MainWindow attributes. |

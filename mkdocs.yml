@@ -171,6 +171,7 @@ nav:
     - "panel.py": insights/panel.md
     - "replicates.py": insights/replicates.md
     - "robustness.py": insights/robustness.md
+    - "series.py": insights/series.md
 - Clustering:
     - Overview: cluster/index.md
     - "detail.py": cluster/detail.md
@@ -178,8 +179,11 @@ nav:
     - "export_workbook.py": cluster/export-workbook.md
     - "live.py": cluster/live.md
     - "live_engine.py": cluster/live-engine.md
+    - "output.py": cluster/output.md
     - "palette.py": cluster/palette.md
+    - "params.py": cluster/params.md
     - "prep.py": cluster/prep.md
+    - "safe_switch.py": cluster/safe-switch.md
     - "tools.py": cluster/tools.md
 - AI Assistant:
     - Overview: ai/index.md

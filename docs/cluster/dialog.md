@@ -35,11 +35,6 @@ keep this one consistent with them.
 | `DENSITY_BASED_ALGOS` | `{'DBSCAN', 'HDBSCAN', 'OPTICS', 'Mean Shift'}` |
 | `DEFAULT_K_RANGE` | `list(range(2, 16))` |
 | `PROGRESS_RESOLUTION` | `1000` |
-| `METRIC_OPTIONS` | `['euclidean', 'manhattan', 'cosine', 'chebyshev', 'canber…` |
-| `METRIC_ALIASES` | `{'l1': 'manhattan', 'l2': 'euclidean'}` |
-| `ON_OFF` | `['off', 'on']` |
-| `SPECTRAL_AFFINITY_OPTIONS` | `['rbf', 'nearest_neighbors']` |
-| `SOM_FINAL_ALGO_OPTIONS` | `['Hierarchical (Ward)', 'Hierarchical (Average)', 'Hierar…` |
 | `SCALING_OPTIONS` | `['CLR', 'ILR', 'Robust Z-score', 'None']` |
 | `DIM_REDUCTION_OPTIONS` | `['None', 'PCA', 't-SNE'] + (['UMAP'] if _UMAP_OK else [])` |
 | `DATA_TYPE_OPTIONS` | `['Counts', 'Element Mass (fg)', 'Particle Mass (fg)', 'El…` |
@@ -111,6 +106,8 @@ Signals:
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, dialog, sel_k, elements, data, enabled, parent=None)` |  |
+| `answer` | `(self, accepted)` | Deliver the user's choice from the memory notice to the waiting run. |
+| `_ask` | `(self, entries)` | Pause until the user answers the memory notice. |
 | `run` | `(self)` | Execute the pipeline on the worker thread and emit results. |
 
 ### `_EvalWorker` *(extends `QThread`)*
@@ -255,9 +252,16 @@ Main clustering dialog with toolbar, tabs, and right-click menus.
 | `_select_metric_pick` | `(self, metric, k)` | Switch the active K selection to the given metric's suggestion. |
 | `_refresh_eval_plot` | `(self)` |  |
 | `_run_clustering` | `(self)` | Launch the clustering pipeline on a background worker thread. |
+| `_safe_switch_plan` | `(self, algos, data)` | List the enabled algorithms that cannot fit in memory for ``data``. |
+| `_assign_metric` | `(self, algo)` | Distance used to give unsampled particles their nearest sampled particle's cluster. |
+| `_on_cluster_decision` | `(self, entries)` | Show the memory notice and pass the answer back to the waiting worker. |
+| `_on_cluster_cancelled` | `(self)` | Report that the user cancelled at the memory notice. |
 | `_set_progress` | `(self, pct)` | Set the toolbar progress bar from a 0-100 percentage. |
 | `_on_cluster_progress` | `(self, pct, message)` | Update the progress bar and status text from worker signals. |
 | `_persist_results_to_node` | `(self, sel_k=None)` | Store the full clustering state on the workflow node so it is |
+| `_send_on` | `(self)` | Record the algorithm shown as the one sent on, and tell connected nodes. |
+| `_on_output_unclassified_changed` | `(self, checked)` | Send the unclassified particles on, or leave them out. |
+| `_on_output_names_changed` | `(self, _index=None)` | Rename the clusters sent on. |
 | `_restore_saved_results` | `(self)` | Restore a previously saved clustering state from the workflow |
 | `_on_cluster_done` | `(self, payload)` | Finalise clustering results on the main thread and draw all figures. |
 | `_stamp_fit` | `(self, data, sel_k)` | Record what this clustering run fitted, so other tabs can reuse it. |
@@ -296,6 +300,7 @@ Clustering analysis node with matplotlib figures.
 | `set_position` | `(self, pos)` |  |
 | `configure` | `(self, parent_window)` |  |
 | `process_data` | `(self, input_data)` |  |
+| `get_output_data` | `(self)` | The particles with each cluster as a sample (see :mod:`results.cluster.output`). |
 
 ## Functions
 

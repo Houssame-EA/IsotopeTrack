@@ -39,4 +39,4 @@ so importing this module stays cheap for callers that only want
 | `n_components_value` | `(raw, dim_reduction, n_features, n_samples)` | Resolve an ``n_components`` selection to what the estimator should get. |
 | `learning_rate_value` | `(raw)` | Resolve a t-SNE learning rate, which may be the string ``'auto'``. |
 | `reduction_kwargs` | `(dim_reduction, params, n_samples, n_features, n_components=None, defa` | Build the estimator keyword arguments for one reduction. |
-| `apply_reduction` | `(dim_reduction, m, params=None, default_random_state=42)` | Reduce ``m`` with ``dim_reduction`` under ``params``. |
+| `apply_reduction` | `(dim_reduction, m, params=None, default_random_state=42, keep=None)` | Reduce ``m`` with ``dim_reduction`` under ``params``. |

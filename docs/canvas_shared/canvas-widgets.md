@@ -452,6 +452,24 @@ Globe / multi-window icon.
 | `_trigger` | `(self)` |  |
 | `configure_node` | `(self)` |  |
 
+### `ClusteringPlotNodeItem` *(extends `_ClusteringIconItem`)*
+
+The Clustering icon, which also sends its clusters to the nodes it feeds.
+
+Its output (see :mod:`results.cluster.output`) changes when a clustering
+finishes, when another algorithm or naming is chosen, and when its input
+changes; each time it is pushed to every connected node, and a node fed
+by a clustering that no longer matches its input is cleared. Pushes are
+collapsed to one per event-loop turn and skipped while a project's links
+are being restored, as for the Particle Classifier.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `__init__` | `(self, wf, pw=None)` |  |
+| `_schedule_downstream_push` | `(self)` | Queue one push for the end of this event-loop turn. |
+| `paint` | `(self, painter, option, widget=None)` | Draw the icon with the number Insights lists its clusters by. |
+| `_push_downstream` | `(self)` | Send the current clusters to every node this one feeds. |
+
 ### `AIAssistantNodeItem` *(extends `NodeItem`)*
 
 AI sparkle icon.

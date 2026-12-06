@@ -22,7 +22,7 @@ Storage of the sensitivity (ionic) calibration session inside a project file.
 ### [`fast_project_io.py`](fast-project-io.md)
 
 
-**1** classes &nbsp;·&nbsp; **15** functions &nbsp;·&nbsp; **3** methods
+**1** classes &nbsp;·&nbsp; **16** functions &nbsp;·&nbsp; **3** methods
 
 ### [`ionic_session.py`](ionic-session.md)
 

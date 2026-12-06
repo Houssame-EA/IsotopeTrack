@@ -87,7 +87,7 @@ The functions of this module are there to help with formula manipulations
 ### [`memory_probe.py`](memory-probe.md)
 Memory readings of the app, written to the log after canvas actions.
 
-**1** classes &nbsp;·&nbsp; **13** functions &nbsp;·&nbsp; **0** methods
+**1** classes &nbsp;·&nbsp; **17** functions &nbsp;·&nbsp; **0** methods
 
 ### [`particle_classifier_dialog.py`](particle-classifier-dialog.md)
 Particle Classifier configuration dialog (Stage 3).

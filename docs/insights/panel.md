@@ -123,7 +123,7 @@ instantiating this directly.
 | `scan` | `(self, force: bool=False)` | Search for whatever the picked plot types still need. |
 | `_refresh_clicked` | `(self)` | Search again from scratch after the refresh button is pressed. |
 | `_pick_filter` | `(self, node_type: str \| None)` | Show the plot type picked from the menu, and log the choice. |
-| `_node_entries` | `(self) → tuple` | ``(number, title, checked samples)`` of every numbered selector node on the canvas. |
+| `_node_entries` | `(self) → tuple` | ``(number, title, size)`` of every numbered node on the canvas. |
 | `_sync_nodes` | `(self) → bool` | Follow the numbered nodes on the canvas; return whether the searched node changed. |
 | `_fill_node_menu` | `(self)` | List "All" (every loaded sample) and every numbered node. |
 | `_refill_node_menu_later` | `(self)` | Rebuild the node menu once it has closed, if nodes changed while it was open. |
@@ -178,7 +178,7 @@ instantiating this directly.
 | `_free_position` | `(scene, preferred)` | Find a spot for a new node that no existing node is sitting on. |
 | `_item_box` | `(scene, item) → tuple[float, float, float, float]` | The ``(left, top, right, bottom)`` of a node item, by the scene's own rule when it has one. |
 | `_place_branch` | `(scene, nodes, source=None) → None` | Put a freshly added branch on the first free row beside its source. |
-| `_raw_pool_for` | `(scene, parent_window) → dict` | Every loaded particle by sample, as the engine reads it. |
+| `_raw_pool_for` | `(scene, parent_window, scope=None) → dict` | Every loaded particle by sample, as the engine reads it for *scope*. |
 | `_isotope_entries` | `(parent_window, scene, labels) → list[dict]` | Resolve element labels into the isotope records a selector expects. |
 | `isotope_markup` | `(text: str) → str` | Write isotope labels in text with a superscript mass number. |
 | `section_of` | `(category: str) → str` | Return the section heading a finding of *category* is listed under. |

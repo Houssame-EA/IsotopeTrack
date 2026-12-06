@@ -283,6 +283,7 @@ Call .build() to get the QGroupBox, then .collect() to read current values.
 | `apply_font_to_ternary` | `(ax, config: dict)` | Apply font settings to a mpltern ternary Axes. |
 | `_apply_font_to_colorbar` | `(cbar, fc: dict)` | Apply font config dict to a matplotlib colorbar. |
 | `apply_font_to_colorbar_standalone` | `(cbar, config: dict, label_text: str='')` | Apply font settings to a standalone matplotlib colorbar with an explicit label. |
+| `concat_frames` | `(frames, **kwargs) → pd.DataFrame` | ``pd.concat`` for frames that carry DataFrames in their ``attrs``. |
 | `apply_saturation_filter` | `(element_data: pd.DataFrame, config: dict) → pd.DataFrame` | Remove particles where *any* element exceeds the saturation threshold. |
 | `apply_zero_filter` | `(x: np.ndarray, y: np.ndarray, color: np.ndarray=None) → tuple` | Remove entries where x or y ≤ 0. |
 | `apply_log_transform` | `(values: np.ndarray, others: list=None)` | Apply log10 to *values*, removing non-positive entries. |

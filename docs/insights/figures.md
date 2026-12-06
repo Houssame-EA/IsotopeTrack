@@ -46,7 +46,7 @@ Figure Builder node fed by a selector holding the finding's samples.
 | `POPULATION_COLORS` | `('#2563eb', '#7c3aed')` |
 | `MATRIX_ELEMENTS` | `8` |
 | `LINKED` | `0.5` |
-| `DESIGNS` | `{'interference': _interference, 'isotope': _isotope_pair,…` |
+| `DESIGNS` | `{'clusters': _clusters, 'interference': _interference, 'i…` |
 | `ISOTOPE_DESIGNS` | `{_isotope_pair, _isotope_track, _isotope_groups}` |
 | `BETWEEN_DESIGNS` | `frozenset({_comparison, _replicates, _signature, _isotope…` |
 | `MAX_PANELS` | `6` |
@@ -88,6 +88,11 @@ Attributes:
         node, ``{ref_num, ref_den, certified, measured}``, when there is
         one; isotope ratios are then corrected for mass bias.
     checks: The checks run while the story is built, closing the legend.
+    clusters: Whether the groups are the clusters of a Clustering node.
+    by_sample: For clusters, whether each is split by the sample it came from.
+    focus: For clusters, the clusters where the finding holds.
+    focus_all: For clusters, every cluster compared, filled while the
+        figure is laid out.
 
 ## Functions
 
@@ -160,6 +165,8 @@ Attributes:
 | `_rare` | `(s, ctx)` |  |
 | `_distribution` | `(s, ctx)` |  |
 | `_size_trend` | `(s, ctx)` |  |
+| `_series` | `(s, ctx)` |  |
+| `series_layout` | `(caption: str) → tuple[list[list[float]], list[float], float, float]` | Place the series page's two bar charts and its map above the legend. |
 | `_time` | `(s, ctx)` |  |
 | `_composition` | `(s, ctx)` |  |
 | `_network` | `(s, ctx)` |  |
@@ -169,6 +176,9 @@ Attributes:
 | `_outlier` | `(s, ctx)` |  |
 | `_type_definition` | `(s) → dict` | The particle-type definition carried by a types card. |
 | `_type_panels` | `(s, definition, title)` | The card's own PCA panel, retitled for the story. |
+| `left_out` | `(ctx: FigureContext) → list[str]` | The groups of particles a Clustering node left out, hidden from cluster figures. |
+| `cluster_word` | `(ctx: FigureContext) → str` | What one group of a cluster figure is: a cluster, or a cluster in one sample. |
+| `_clusters` | `(s, ctx)` | How a Clustering node made its clusters: its own map and tree, their make-up and size. |
 | `_types_overview` | `(s, ctx)` |  |
 | `_particle_type` | `(s, ctx)` |  |
 | `caption_height` | `(caption: str, width: float) → float` | Height in inches the legend needs under a figure *width* inches wide. |
@@ -191,5 +201,11 @@ Attributes:
 | `_medians_between` | `(ctx: FigureContext, expr: str, rule: str, what: str, names: list[str]` | Compare a value's median between groups, adding a check; return the sentence. |
 | `_correlation_between` | `(ctx: FigureContext, a: str, b: str, names: list[str]) → str` | Rank correlation of two elements in each group, adding a check; return the sentence. |
 | `between_groups` | `(s, ctx: FigureContext, design, names: list[str]) → str` | The legend sentence comparing the finding between groups, with its check. |
+| `cluster_compare` | `(s, ctx: FigureContext, design) → tuple[dict, str] \| None` | One box per cluster of the finding's own measure, so every cluster is compared. |
+| `described_between` | `(s, ctx: FigureContext, design, names: list[str]) → str` | The legend sentence comparing groups; for clusters it describes, and checks nothing. |
+| `overlay_clusters` | `(story, clusters: list[str], focus: str, hidden: list[str] \| None=None` | Every panel showing all clusters together, one colour per cluster. |
+| `single_focus` | `(ctx: FigureContext) → str` | The one cluster a finding from a Clustering node holds in, or ``""``. |
+| `only_group` | `(table, name: str)` | A copy of *table* holding only the particles of group *name*, so its numbers are that group's. |
+| `for_clusters` | `(s, ctx: FigureContext, design, story, names) → list` | Lay a finding from a Clustering node out with every cluster in the same panels. |
 | `figure_for` | `(s, ctx: FigureContext) → dict \| None` | Build the figure that tells a finding's story, panels a to f with a legend. |
 | `context_from` | `(particles: list[dict], labels, limits: dict \| None=None, multi_sample` | Work out what a figure can show from the particles it will draw. |
