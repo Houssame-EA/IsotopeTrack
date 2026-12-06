@@ -22,7 +22,7 @@ GALLERY_GROUPS = {
     'Composition': ['combinations', 'composition', 'pie', 'treemap', 'radar',
                     'ternary', 'lollipop', 'bar'],
     'Matrices and more': ['corr_matrix', 'cooccurrence', 'heatmap', 'network', 'pca', 'parallel',
-                          'timeline'],
+                          'timeline', 'ordered_map', 'cluster_tree'],
 }
 """How chart types are grouped in the gallery."""
 

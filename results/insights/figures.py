@@ -69,6 +69,11 @@ class FigureContext:
             node, ``{ref_num, ref_den, certified, measured}``, when there is
             one; isotope ratios are then corrected for mass bias.
         checks: The checks run while the story is built, closing the legend.
+        clusters: Whether the groups are the clusters of a Clustering node.
+        by_sample: For clusters, whether each is split by the sample it came from.
+        focus: For clusters, the clusters where the finding holds.
+        focus_all: For clusters, every cluster compared, filled while the
+            figure is laid out.
     """
 
     quantities: set = field(default_factory=lambda: {"counts"})
@@ -82,6 +87,10 @@ class FigureContext:
     table: object = None
     mass_bias: dict | None = None
     checks: ev.Checks = field(default_factory=ev.Checks)
+    clusters: bool = False
+    by_sample: bool = False
+    focus: list = field(default_factory=list)
+    focus_all: list = field(default_factory=list)
 
 
 def _panel(kind: str, title: str, **settings) -> dict:
@@ -1701,6 +1710,26 @@ def _size_trend(s, ctx):
     return story
 
 
+def _series(s, ctx):
+    from results.insights.series import series_panels
+    order = (getattr(s, "facts", None) or {}).get("order") or []
+    along = (f" The order, read from the number in the sample names, is {' → '.join(order)}."
+             if order else "")
+    story = series_panels(order)
+    panel, caption = story[0]
+    return [(dict(panel), caption + along)] + [(dict(p), c) for p, c in story[1:]]
+
+
+def series_layout(caption: str) -> tuple[list[list[float]], list[float], float, float]:
+    """Place the series page's two bar charts and its map above the legend.
+
+    Returns:
+        ``(panel_rects, caption_rect, width, height)`` as :func:`story_layout`.
+    """
+    from results.insights.series import PAGE, page_rects
+    return page_rects(caption_height(caption, PAGE[0]))
+
+
 def _time(s, ctx):
     lead = ""
     for p in s.config.get("panels") or []:
@@ -1951,6 +1980,43 @@ def _type_panels(s, definition, title):
     return base
 
 
+def left_out(ctx: FigureContext) -> list[str]:
+    """The groups of particles a Clustering node left out, hidden from cluster figures."""
+    from results.cluster.output import UNCLASSIFIED, unclassified
+    names = ctx.table.samples() if ctx.table is not None and len(ctx.table) else []
+    return unclassified(names) or [UNCLASSIFIED]
+
+
+def cluster_word(ctx: FigureContext) -> str:
+    """What one group of a cluster figure is: a cluster, or a cluster in one sample."""
+    return "cluster in one sample" if ctx.by_sample else "cluster"
+
+
+def _clusters(s, ctx):
+    """How a Clustering node made its clusters: its own map and tree, their make-up and size."""
+    hide = {"hidden_groups": left_out(ctx)}
+    method = _detail(s, "Reduction")
+    story = []
+    if method in ("PCA", "t-SNE", "UMAP"):
+        story.append((_panel("pca", f"Map of the clustering ({method})", group_by="sample",
+                             marker_size=8, alpha=0.6, **hide),
+                      f"Every clustered particle on the {method} the clustering ran in, coloured "
+                      f"by its {cluster_word(ctx)}" + ("; arrows are the loadings of the isotopes."
+                                           if method == "PCA" else ".")))
+    if _detail(s, "Dendrogram") == "yes":
+        story.append((_panel("cluster_tree", "Dendrogram of the hierarchical fit"),
+                      "The top of the tree the hierarchical clustering built; the dashed line is "
+                      "where it is cut into the clusters."))
+    story.append((_panel("composition", "Average make-up of each cluster", group_by="sample",
+                         horizontal=True, **hide),
+                  f"The average share of each element in a particle of each {cluster_word(ctx)}."))
+    story.append((_panel("bar", "Particles in each cluster", value="n_elements", agg="count",
+                         group_by="sample", bar_rep_dots=True, xtick_rotation=30, legend=False),
+                  f"How many particles each {cluster_word(ctx)} holds; each dot is one of its "
+                  f"{'replicates' if ctx.by_sample else 'real samples'}."))
+    return story
+
+
 def _types_overview(s, ctx):
     definition = _type_definition(s)
     if not definition:
@@ -2041,6 +2107,7 @@ def _particle_type(s, ctx):
 
 
 DESIGNS = {
+    "clusters": _clusters,
     "interference": _interference,
     "isotope": _isotope_pair,
     "isotope_abundance": _isotope_pair,
@@ -2061,6 +2128,7 @@ DESIGNS = {
     "distribution_two": _distribution,
     "distribution_spread": _distribution,
     "size": _size_trend,
+    "series": _series,
     "time_rate": _time,
     "time_signal": _time,
     "composition": _composition,
@@ -2618,6 +2686,143 @@ def between_groups(s, ctx: FigureContext, design, names: list[str]) -> str:
     return ""
 
 
+def cluster_compare(s, ctx: FigureContext, design) -> tuple[dict, str] | None:
+    """One box per cluster of the finding's own measure, so every cluster is compared.
+
+    Args:
+        s: The finding.
+        ctx: What the data offers the figure.
+        design: The finding's figure design.
+
+    Returns:
+        ``(panel, caption)``, or ``None`` when the finding names no element.
+    """
+    els = list(s.elements)
+    if len(els) >= 2:
+        a, b = els[0], els[1]
+        value = _ratio(ctx, a, b) if design in ISOTOPE_DESIGNS else f"{a} / {b}"
+        what, used = f"{a}/{b}", f"{a} > 0 and {b} > 0"
+    elif els:
+        value, what, used = _amount(ctx, els[0]), _amount_name(ctx, els[0]), f"{els[0]} > 0"
+    else:
+        return None
+    panel = _panel("box", f"{what} in every cluster", value=value, filter=used,
+                   group_by="sample", log_y=True, hidden_groups=left_out(ctx),
+                   xtick_rotation=30, legend=False)
+    word = cluster_word(ctx)
+    caption = (f"{what} in every cluster, one box per {word}, so the {word} where the "
+               f"finding holds can be set against the others.")
+    return panel, caption
+
+
+def described_between(s, ctx: FigureContext, design, names: list[str]) -> str:
+    """The legend sentence comparing groups; for clusters it describes, and checks nothing.
+
+    The clusters were built from their composition, so a check that it
+    differs between them would always pass or fail for that reason alone.
+    """
+    if not ctx.clusters:
+        return between_groups(s, ctx, design, names)
+    kept = ctx.checks
+    ctx.checks = ev.Checks()
+    try:
+        return between_groups(s, ctx, design, names)
+    finally:
+        ctx.checks = kept
+
+
+def overlay_clusters(story, clusters: list[str], focus: str, hidden: list[str] | None = None,
+                     word: str = "cluster") -> list:
+    """Every panel showing all clusters together, one colour per cluster.
+
+    A panel already split another way (with and without an element, by
+    size) keeps its own split, for the cluster where the finding holds when
+    it holds in one.
+
+    Args:
+        story: ``(panel, caption)`` pairs.
+        clusters: The groups compared.
+        focus: The group where the finding holds, or ``""``.
+        hidden: The groups of left-out particles; ``Unclassified`` when not given.
+        word: What one group is, as :func:`cluster_word` says it.
+    """
+    from results.cluster.output import UNCLASSIFIED
+    hidden = list(hidden) if hidden else [UNCLASSIFIED]
+    out = []
+    many = len(clusters) > MANY_GROUPS
+    for panel, caption in story:
+        kind = panel.get("kind")
+        grouping = panel.get("group_by") or "none"
+        if grouping in ("none", "sample"):
+            colour = dict(panel, group_by="sample", hidden_groups=hidden)
+            if kind == "histogram" and many:
+                out.append((_ridges(colour), caption + f" Each ridge is one {word}, scaled to its "
+                                                       "own peak, with a tick at its median."))
+            elif kind == "histogram":
+                out.append((dict(colour, hist_percent=True),
+                            caption + f" Each colour is one {word}, drawn as a share of its own "
+                                      "particles."))
+            else:
+                out.append((colour, caption + f" Each colour is one {word}."))
+        elif focus:
+            out.append((_for_group(panel, focus),
+                        caption + f" Only {focus} is drawn, where the finding holds."))
+        else:
+            out.append((panel, caption + " All clusters together."))
+    return out
+
+
+def single_focus(ctx: FigureContext) -> str:
+    """The one cluster a finding from a Clustering node holds in, or ``""``.
+
+    The figure's numbers are then measured in that cluster. Also records every cluster the figure compares in
+    ``ctx.focus_all``.
+    """
+    from results.cluster.output import unclassified
+    if not ctx.clusters:
+        return ""
+    names = group_names(ctx)
+    clusters = [n for n in names if n not in unclassified(names)]
+    ctx.focus_all = clusters
+    focus = [n for n in ctx.focus if n in clusters]
+    return focus[0] if len(focus) == 1 and len(clusters) > 1 else ""
+
+
+def only_group(table, name: str):
+    """A copy of *table* holding only the particles of group *name*, so its numbers are that group's."""
+    import copy
+    keep = np.asarray(table.column("sample")) == name
+    out = copy.copy(table)
+    out.particles = [p for p, k in zip(table.particles, keep) if k]
+    out._cache = {}
+    out._busy = set()
+    return out
+
+
+def for_clusters(s, ctx: FigureContext, design, story, names) -> list:
+    """Lay a finding from a Clustering node out with every cluster in the same panels.
+
+    Each panel draws all clusters, one colour per cluster (see
+    :func:`overlay_clusters`), and a last panel compares the finding's
+    measure across every cluster (see :func:`cluster_compare`).
+    Unclassified particles are not a cluster and are left out.
+
+    Returns:
+        The story to draw, laid out like a single sample's.
+    """
+    from results.cluster.output import unclassified
+    clusters = [n for n in names if n not in unclassified(names)]
+    ctx.focus_all = clusters
+    focus = [n for n in ctx.focus if n in clusters]
+    compare = cluster_compare(s, ctx, design) if len(clusters) > 1 else None
+    story = overlay_clusters(story, clusters, focus[0] if len(focus) == 1 else "",
+                             left_out(ctx), cluster_word(ctx))
+    story = story[:MAX_PANELS - (1 if compare else 0)]
+    if compare:
+        story.append(compare)
+    return story
+
+
 def figure_for(s, ctx: FigureContext) -> dict | None:
     """Build the figure that tells a finding's story, panels a to f with a legend.
 
@@ -2647,8 +2852,13 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
     ctx.checks = ev.Checks()
     if design is _correlation and len(s.elements) < 2:
         design = _matrix
-    elif design not in (_composition, _time, _size_trend, _network, _matrix) and not s.elements:
+    elif design not in (_composition, _time, _size_trend, _network, _matrix, _series,
+                        _clusters) and not s.elements:
         return None
+    full = ctx.table
+    single = single_focus(ctx)
+    if single:
+        ctx.table = only_group(full, single)
     try:
         if design in ISOTOPE_DESIGNS:
             from results.figure_builder.core.isotopes import natural_ratio
@@ -2657,10 +2867,15 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
             story = design(s, ctx)
     except (IndexError, KeyError):
         return None
+    finally:
+        ctx.table = full
     story = [(panel, caption) for panel, caption in story if panel][:MAX_PANELS]
     if not story:
         return None
-    names = group_names(ctx) if design not in (_types_overview, _particle_type) else []
+    names = (group_names(ctx) if design not in (_types_overview, _particle_type, _series,
+                                                _clusters) else [])
+    if ctx.clusters and names:
+        story, names = for_clusters(s, ctx, design, story, names), []
     if names:
         rows = by_groups(story, names, ctx)
         views = [r for r in rows if r[2] == "split"][:GROUP_ROW_VIEWS]
@@ -2670,12 +2885,16 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
         flat = [panel for panels, _c, _k in rows for panel in panels]
     else:
         body = caption_text([c for _p, c in story])
-        notes = []
+        notes = [described_between(s, ctx, design, ctx.focus_all)] if ctx.clusters else []
+        if single:
+            notes.insert(0, f"Measured values are those of {single}, where the finding holds.")
         flat = [panel for panel, _c in story]
     notes.append(limits_sentence(ctx))
     legend = legend_text(s, body, notes, ctx.checks)
     if names:
         rects, caption_rect, width, height = rows_layout(rows, len(names), legend)
+    elif design is _series:
+        rects, caption_rect, width, height = series_layout(legend)
     else:
         rects, caption_rect, width, height = story_layout(len(story), legend)
     spec = default_spec()

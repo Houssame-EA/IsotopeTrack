@@ -31,6 +31,7 @@ import math
 import mpltern  # noqa: F401  (side effect: registers ternary projection)
 
 from results.shared_plot_utils import copy_figure_to_clipboard
+from results.utils_sort import sort_isotopes_by_mass
 from results.shared_plot_utils import (
     DEFAULT_SAMPLE_COLORS, TERNARY_DATA_TYPE_OPTIONS,
     TERNARY_DATA_KEY_MAPPING, get_font_config,
@@ -1777,7 +1778,7 @@ class TriangleDisplayDialog(QDialog):
         elems = set()
         for p in self.node.input_data.get('particle_data', []):
             elems.update(p.get('elements', {}).keys())
-        return sorted(elems)
+        return sort_isotopes_by_mass(elems)
 
     # ── UI ──────────────────────────────────
 
@@ -3239,7 +3240,7 @@ class TrianglePlotNode(QObject):
         elems = set()
         for p in self.input_data.get('particle_data', []):
             elems.update(p.get('elements', {}).keys())
-        elems = sorted(elems)
+        elems = sort_isotopes_by_mass(elems)
         if len(elems) >= 3:
             self.config['element_a'] = elems[0]
             self.config['element_b'] = elems[1]

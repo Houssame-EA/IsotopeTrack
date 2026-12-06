@@ -64,6 +64,39 @@ def _bar_stat(vals, w, agg, err, drop_zeros, n_group, w_group):
     return centre, {'sd': sd, 'sem': sd / np.sqrt(vals.size), 'ci95': 1.96 * sd / np.sqrt(vals.size)}.get(err, 0.0)
 
 
+def _replicate_values(panel, table, groups, exprs, agg, err) -> list[list[float]]:
+    """The bar's value in each replicate of every group, for the replicate dots.
+
+    A replicate is a sample the group pools (its ``replicate`` column); a group
+    that pools none has one value, its own.
+    """
+    v = evaluate(exprs[0], table)
+    reps = np.asarray([str(r) for r in table.column('replicate')], dtype=object)
+    drop = panel.get('drop_zeros', True) and agg in ('mean', 'median')
+    out = []
+    for g in groups:
+        values = []
+        for r in dict.fromkeys(reps[g.mask].tolist()):
+            here = g.mask & (reps == r)
+            m = here & np.isfinite(v)
+            value, _spread = _bar_stat(v[m], None, agg, err, drop, int(here.sum()), None)
+            if np.isfinite(value):
+                values.append(float(value))
+        out.append(values)
+    return out
+
+
+def _draw_dots(ax, positions, dots, horizontal):
+    """One dot per replicate over its group's bar, spread a little across the bar."""
+    for p, values in zip(positions, dots):
+        if not values:
+            continue
+        offsets = np.linspace(-0.18, 0.18, len(values)) if len(values) > 1 else np.zeros(1)
+        along = p + offsets
+        xs, ys = (values, along) if horizontal else (along, values)
+        ax.plot(xs, ys, 'o', ms=3.2, color=ink(), ls='none', zorder=3)
+
+
 def draw_bar(fig, ax, panel, table, report, style):
     """Grouped, stacked or horizontal bars: one value per group and expression.
 
@@ -108,6 +141,13 @@ def draw_bar(fig, ax, panel, table, report, style):
             if share_ci and n_group:
                 lo, hi = wilson_interval(int(np.count_nonzero(vals > 0)), n_group)
                 LOW[k, gi], HIGH[k, gi] = H[k, gi] - 100.0 * lo, 100.0 * hi - H[k, gi]
+    dots = _replicate_values(panel, table, groups, exprs, agg, err) if (
+        panel.get('bar_rep_dots') and len(exprs) == 1 and not swap) else None
+    if dots is not None:
+        for gi, values in enumerate(dots):
+            H[0, gi] = float(np.median(values)) if values else np.nan
+            ERR[0, gi] = LOW[0, gi] = HIGH[0, gi] = 0.0
+        share_ci = False
     item_names = [pretty(e, table, style) for e in exprs]
     item_names = [(panel.get('item_labels') or {}).get(e) or n for e, n in zip(exprs, item_names)]
     min_n = float(panel.get('min_count') or 0)
@@ -135,7 +175,7 @@ def draw_bar(fig, ax, panel, table, report, style):
     width = 0.8 if stacked else 0.8 / n_series
     positions = np.arange(len(cats), dtype=float)
     bottoms = np.zeros(len(cats))
-    show_err = agg in ('mean', 'median') and err != 'none' and not stacked
+    show_err = agg in ('mean', 'median') and err != 'none' and not stacked and dots is None
     show_ci = share_ci and not stacked
     edge = float(panel.get('edge_width') or 0)
     for k in range(n_series):
@@ -170,6 +210,8 @@ def draw_bar(fig, ax, panel, table, report, style):
                     ax.set_ylim(top=max(ax.get_ylim()[1], reach))
         if stacked:
             bottoms = bottoms + np.nan_to_num(heights)
+    if dots is not None:
+        _draw_dots(ax, positions, dots, horizontal)
     if panel.get('bar_values') and stacked:
         for p, tot in zip(positions, bottoms):
             _value_text(ax, p, tot, horizontal, agg, bool(panel.get('per_ml')))

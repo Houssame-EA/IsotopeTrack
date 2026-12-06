@@ -52,8 +52,8 @@ DATA_TYPES: dict[str, str] = {
 }
 """Default-quantity choices offered in the UI, mapped to their prefix."""
 
-SPECIAL_NAMES = ('total', 'n_elements', 'sample', 'replicate', 'class', 'time', 'index', 'per_ml',
-                 'max_counts')
+SPECIAL_NAMES = ('total', 'n_elements', 'sample', 'replicate', 'cluster', 'class', 'time', 'index',
+                 'per_ml', 'max_counts')
 
 UNCLASSIFIED = 'Unclassified'
 
@@ -163,6 +163,8 @@ class ParticleTable:
         variables: User-defined variables, name to expression.
         factors: Per-particle mass-bias factor columns installed by
             :func:`results.figure_builder.core.massbias.prepare`, name to array.
+        cluster_source: What a Clustering node sent with its clusters (its
+            map and tree, see :mod:`results.cluster.output`), or None.
     """
 
     particles: list
@@ -173,6 +175,7 @@ class ParticleTable:
     class_colors: dict = field(default_factory=dict)
     variables: dict = field(default_factory=dict)
     factors: dict = field(default_factory=dict)
+    cluster_source: dict | None = None
     _cache: dict = field(default_factory=dict, repr=False)
     _busy: set = field(default_factory=set, repr=False)
 
@@ -222,6 +225,8 @@ class ParticleTable:
         table.concentration_meta = dict(meta) if isinstance(meta, dict) else {}
         means = input_data.get('mean_signal')
         table.mean_signal = dict(means) if isinstance(means, dict) else {}
+        src = input_data.get('cluster_source')
+        table.cluster_source = src if isinstance(src, dict) else None
         return table
 
     def has_per_ml(self) -> bool:
@@ -336,6 +341,8 @@ class ParticleTable:
             single = getattr(self, '_single_sample', None)
             col = np.array([p.get('original_sample') or p.get('source_sample') or single or 'Sample'
                             for p in self.particles], dtype=object)
+        elif name == 'cluster':
+            col = np.array([str(p.get('cluster') or '') for p in self.particles], dtype=object)
         elif name == 'class':
             bucket_of = _bucket_and_composition()[0]
             col = np.array([bucket_of(p) or UNCLASSIFIED for p in self.particles],
@@ -409,6 +416,13 @@ class ParticleTable:
         present = list(dict.fromkeys(self.column('sample').tolist())) if len(self) else []
         ordered = [s for s in self.sample_order if s in present]
         return ordered + [s for s in present if s not in ordered]
+
+    def clusters(self) -> list[str]:
+        """Clusters present, in the order the Clustering node named them."""
+        present = [c for c in dict.fromkeys(self.column('cluster').tolist()) if c] if len(self) else []
+        named = [str(c) for c in (self.cluster_source or {}).get('names') or []]
+        ordered = [c for c in named if c in present]
+        return ordered + [c for c in present if c not in ordered]
 
     def classes(self) -> list[str]:
         """Classifier buckets present, in registry order."""

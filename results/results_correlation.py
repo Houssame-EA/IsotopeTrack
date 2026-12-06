@@ -11,10 +11,11 @@ import numpy as np
 import re
 
 from results.shared_plot_utils import copy_figure_to_clipboard, equalize_panels
+from results.utils_sort import sort_isotopes_by_mass
 from results.shared_plot_utils import (
     FONT_FAMILIES, FontSettingsGroup, DATA_TYPE_OPTIONS, DATA_KEY_MAPPING, get_font_config,
     apply_font_to_pyqtgraph, set_axis_labels, LABEL_MODES, format_label_text_tokens,
-    Renderer, apply_saturation_filter,
+    Renderer, apply_saturation_filter, concat_frames,
     apply_zero_filter, apply_log_transform,
     evaluate_equation_array, build_element_matrix, find_top_correlations,
     create_single_color_scatter, create_color_mapped_scatter, add_trend_line,
@@ -1255,13 +1256,13 @@ class CorrelationPlotDisplayDialog(QDialog):
                     for sd in pd.values():
                         if isinstance(sd, dict) and 'element_data' in sd:
                             elems.update(sd['element_data'].columns)
-                    return sorted(elems)
+                    return sort_isotopes_by_mass(elems)
                 elif 'element_data' in pd:
                     return list(pd['element_data'].columns)
         except Exception:
             _itk_log.exception("Handled exception in _available_elements")
         sel = (self.node.input_data or {}).get('selected_isotopes', [])
-        return [iso['label'] for iso in sel]
+        return sort_isotopes_by_mass(iso['label'] for iso in sel)
 
     # ── UI ──────────────────────────────────
 
@@ -1778,7 +1779,7 @@ class CorrelationPlotDisplayDialog(QDialog):
                     frames.append(sd['element_data'])
             if not frames:
                 return
-            df = pandas.concat(frames, ignore_index=True)
+            df = concat_frames(frames, ignore_index=True)
             counts = [f.attrs.get('counts') for f in frames]
             if all(c is not None for c in counts):
                 df.attrs['counts'] = pandas.concat(counts, ignore_index=True)
@@ -2402,7 +2403,7 @@ class CorrelationPlotNode(QObject):
         if not self.input_data:
             return []
         sel = self.input_data.get('selected_isotopes', [])
-        return [iso['label'] for iso in sel]
+        return sort_isotopes_by_mass(iso['label'] for iso in sel)
 
     def extract_plot_data(self):
         if not self.input_data:

@@ -260,7 +260,7 @@ def _compare_payload(labels, xy, info, seq):
     labels = np.asarray(labels, int)
     xy = np.asarray(xy, float)
     centroids = []
-    for c in sorted({int(v) for v in labels if v >= 0}):
+    for c in np.unique(labels[labels >= 0]).tolist():
         pts = xy[labels == c]
         if pts.size:
             centroids.append(np.nan_to_num(pts.mean(axis=0)).tolist())
@@ -271,7 +271,7 @@ def _compare_payload(labels, xy, info, seq):
         'note': info.get('note', ''),
         'fit_dims': info.get('fit_dims'),
         'fit_space': info.get('fit_space'),
-        'labels': labels.tolist(),
+        'labels': labels,
         'centroids': centroids,
         'extra': {},
         'metrics': engine.full_metrics(xy, labels, cents),
@@ -426,9 +426,13 @@ def _embed_fit_index(n):
 def _place_rest(Xs, fit_idx, Pf):
     """Give every particle a position in an embedding fitted on a subset.
 
-    t-SNE has no out-of-sample transform, so particles outside the fitted
+    Used for both t-SNE and UMAP. t-SNE has no out-of-sample transform, and
+    UMAP's is slow, so particles outside the fitted
     subset take the position of their nearest fitted neighbour in the scaled
-    feature space. Their coordinates are therefore approximate — they show
+    feature space. The search uses scikit-learn's brute-force neighbour
+    search, which picks the same neighbour as the plain NumPy loop (also on
+    the many exact duplicates single-element particles produce) at a fraction
+    of the cost; the loop remains as a fallback. Their coordinates are therefore approximate — they show
     where a particle belongs rather than an independently optimised position —
     but no particle is left out of the plot.
 
@@ -447,6 +451,14 @@ def _place_rest(Xs, fit_idx, Pf):
     P[fit_idx] = Pf
     rest = np.setdiff1d(np.arange(n), fit_idx, assume_unique=True)
     ref = Xs[fit_idx]
+    try:
+        from sklearn.neighbors import NearestNeighbors
+        nn = NearestNeighbors(n_neighbors=1, algorithm="brute").fit(ref)
+        _, nearest = nn.kneighbors(Xs[rest])
+        P[rest] = Pf[nearest[:, 0]]
+        return P
+    except Exception:
+        _log.exception("Handled exception placing particles with a neighbour index")
     step = max(1, int(2e6 // max(1, ref.shape[0] * ref.shape[1])))
     for i in range(0, len(rest), step):
         chunk = Xs[rest[i:i + step]]
@@ -465,6 +477,11 @@ def _embed(Xs, projection, n_dims, params=None):
 
     t-SNE/UMAP fall back to PCA if scikit-learn / umap aren't importable, so
     this never hard-fails.
+
+    Both are fitted on at most :data:`EMBED_FIT_MAX` particles and the rest are
+    placed with :func:`_place_rest`. For UMAP this replaces ``transform``,
+    which took longer than fitting UMAP on every particle; the display changes
+    for the placed particles only, never the clustering.
 
     ``params`` are the app's shared reduction settings (``dim_reduction_params``
     in the node config), so the panel draws the embedding the clustering
@@ -501,10 +518,7 @@ def _embed(Xs, projection, n_dims, params=None):
                                   n_components=n_dims)
             with numba_serial("UMAP (live projection)"):
                 model = UMAP(**supported_kwargs(UMAP, kw)).fit(Xf)
-                if len(fit_idx) == n:
-                    P = np.asarray(model.embedding_, float)
-                else:
-                    P = np.asarray(model.transform(Xs), float)
+            P = _place_rest(Xs, fit_idx, np.asarray(model.embedding_, float))
             return P, [float("nan")] * n_dims, "UMAP", None
         except Exception:
             _log.exception("UMAP unavailable; using PCA")
@@ -562,7 +576,7 @@ def _raw_axes(Xs, elements, n_dims):
 
 
 def build_view(input_data, cfg, elements, projection="PCA", n_dims=2,
-               max_points=None):
+               max_points=None, precomputed=None):
     """Build an N-D projection view + aligned raw matrix from the dialog's data.
 
     Mirrors ``ClusteringDisplayDialog._prepare_data`` (scaling, zero filter,
@@ -570,6 +584,12 @@ def build_view(input_data, cfg, elements, projection="PCA", n_dims=2,
     shared state. For responsiveness (and to keep O(n^2) algorithms sane) the
     view is randomly subsampled to ``max_points`` particles when one is given;
     ``n_total`` reports the full count.
+
+    ``precomputed`` is an optional ``(coords, index_sig)`` pair holding the
+    t-SNE the clustering itself ran in. It is drawn as-is instead of fitting a
+    second t-SNE, but only when the projection is t-SNE, the dimensionality
+    matches and ``index_sig`` proves the rows are the same particles in the
+    same order; otherwise the projection is computed as usual.
 
     Returns dict(xy, raw, samples, sample_names, elements, n, n_total,
     var_ratio) or None.
@@ -639,8 +659,17 @@ def build_view(input_data, cfg, elements, projection="PCA", n_dims=2,
 
     axis_labels = None
     loadings = None
+    reused = None
+    if precomputed is not None and projection == "t-SNE":
+        Pp, sig = precomputed
+        want_dims = 3 if int(n_dims) == 3 else 2
+        if (Pp is not None and Pp.ndim == 2 and len(Pp) == len(kept)
+                and Pp.shape[1] == want_dims and index_signature(kept) == sig):
+            reused = np.asarray(Pp, float)
     if projection == "None":
         P, var, proj_used, axis_labels = _raw_axes(Xs, elements, n_dims)
+    elif reused is not None:
+        P, var, proj_used = reused, [float("nan")] * reused.shape[1], "t-SNE"
     else:
         P, var, proj_used, loadings = _embed(
             Xs, projection, n_dims, (cfg or {}).get("dim_reduction_params"))
@@ -725,21 +754,68 @@ class _ProjWorker(QThread):
     """Compute a projection off the UI thread (t-SNE/UMAP can take seconds)."""
     done = Signal(object)
 
-    def __init__(self, input_data, cfg, elements, projection, dims, parent=None):
+    def __init__(self, input_data, cfg, elements, projection, dims,
+                 precomputed=None, parent=None):
         """Store the projection arguments."""
         super().__init__(parent)
-        self._args = (input_data, cfg, elements, projection, dims)
+        self._args = (input_data, cfg, elements, projection, dims, precomputed)
 
     def run(self):
         """Build the projection view off the UI thread and emit it."""
-        input_data, cfg, elements, projection, dims = self._args
+        input_data, cfg, elements, projection, dims, precomputed = self._args
         try:
             v = build_view(input_data, cfg, elements, projection=projection,
-                           n_dims=dims)
+                           n_dims=dims, precomputed=precomputed)
         except Exception:
             _log.exception("projection build failed")
             v = None
         self.done.emit(v)
+
+
+class _DetailWorker(QThread):
+    """Build a fit's result payload off the UI thread.
+
+    The detail view and the metrics read the whole particle set: a
+    neighbour search for DBSCAN and OPTICS, a walk of the merge tree for
+    Hierarchical, distances for the silhouette. On a large dataset that
+    froze the window after clustering had already finished, so it runs here
+    and the finished payload is handed back to the main thread.
+    """
+    done = Signal(object)
+
+    def __init__(self, labels, xy, info, seq, cfg, k, som, parent=None):
+        """Store everything the payload is built from.
+
+        Args:
+            labels (np.ndarray): Cluster id per particle.
+            xy (np.ndarray): Display coordinates, row-aligned with ``labels``.
+            info (dict): Fit description passed to :func:`_compare_payload`
+                and :func:`describe_fit`.
+            seq (int): State sequence the fit belongs to.
+            cfg (dict): A snapshot of the shared ``node.config``.
+            k (int): Cluster count.
+            som: The host's trained map, or None.
+            parent (QObject | None): Parent object.
+        """
+        super().__init__(parent)
+        self._args = (labels, xy, info, seq, cfg, k, som)
+
+    def run(self):
+        """Build the payload and emit it; a failed detail view is left empty."""
+        labels, xy, info, seq, cfg, k, som = self._args
+        try:
+            payload = _compare_payload(labels, xy, info, seq)
+        except Exception as exc:
+            _log.exception("Handled exception building the result payload")
+            self.done.emit({"error": str(exc), "seq": int(seq)})
+            return
+        try:
+            payload["extra"] = describe_fit(cfg, k, labels, info, xy=xy,
+                                            som=som)
+        except Exception:
+            _log.exception("Handled exception building the detail view")
+            payload["extra"] = {}
+        self.done.emit(payload)
 
 
 class ClusterLiveController(QObject):
@@ -760,6 +836,7 @@ class ClusterLiveController(QObject):
         self._view = None
         self._view_widget = None
         self._proj_worker = None
+        self._detail_worker = None
         self._retired_projs = set()
         self._requested = None
         self._color_timer = None
@@ -801,6 +878,11 @@ class ClusterLiveController(QObject):
         Does nothing until the tab has been armed by a clustering run, so the
         page loading or restoring its own defaults cannot start a run the user
         never asked for.
+
+        When the current configuration has no clustering yet, ② Cluster is
+        asked to run first and the projection is left for afterwards: the run
+        re-arms this tab when it finishes, which projects once. Projecting
+        before the run only produced a view that was thrown away.
         """
         if not self._armed:
             return
@@ -814,15 +896,97 @@ class ClusterLiveController(QObject):
         old = self._proj_worker
         if old is not None and old.isRunning():
             self._retire_proj_worker(old)
+        pending = self._host_run_needed()
+        if pending is not None:
+            if self._host_busy():
+                if self._view_widget is not None:
+                    self._view_widget.set_busy(True, "Waiting for clustering…")
+                return
+            self._request_host_run(*pending)
+            return
         if self._view_widget is not None:
             self._view_widget.projecting(self._proj, self._dims)
-        w = _ProjWorker(input_data, cfg, elements, self._proj, self._dims)
+        w = _ProjWorker(input_data, cfg, elements, self._proj, self._dims,
+                        precomputed=self._clustered_embedding())
         w.done.connect(self._on_projected)
         self._proj_worker = w
         w.start()
 
+    def _host_run_needed(self):
+        """Report whether showing the current configuration needs a new fit.
+
+        Mirrors the fingerprint test in :meth:`_reusable_labels`: when neither
+        this tab's cached fit nor ② Cluster's stamp matches the configuration,
+        :meth:`fit` would ask ② Cluster to run in any case.
+
+        Returns:
+            tuple | None: ``(algo, k)`` when a run is needed, else None.
+        """
+        cfg = getattr(self._dialog.node, "config", {}) or {}
+        algo = cfg.get("selected_algorithm", "K-Means")
+        k = self._current_k()
+        want = fit_fingerprint(cfg, algo, k)
+        cached = self._fit_cache
+        if cached and cached[0] == want:
+            return None
+        stamp = cfg.get("_fit_stamp") or {}
+        if stamp.get("fingerprints", {}).get(algo) == want:
+            return None
+        return algo, k
+
+    def _host_busy(self):
+        """Return whether one of ② Cluster's workers is still running."""
+        for attr in ("_cluster_worker", "_eval_worker", "_bootstrap_worker"):
+            w = getattr(self._dialog, attr, None)
+            try:
+                if w is not None and w.isRunning():
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def _clustered_embedding(self):
+        """Return the t-SNE ② Cluster clustered in, when it can be drawn as-is.
+
+        Accepted only when the clustering ran in t-SNE for exactly the current
+        configuration (its fit stamp matches), the embedding has as many
+        components as the view has dimensions, and the stamp's particle set is
+        the one the matrix rows belong to. :func:`build_view` checks the rows
+        against its own particle set once more before using it.
+
+        Returns:
+            tuple | None: ``(coords, index_sig)``, or None.
+        """
+        if self._proj != "t-SNE":
+            return None
+        dlg = self._dialog
+        cfg = getattr(dlg.node, "config", {}) or {}
+        if cfg.get("dim_reduction") != "t-SNE" or cfg.get("_matrix_mode") != "t-SNE":
+            return None
+        m = getattr(dlg, "_data_matrix_cache", None)
+        idx = getattr(dlg, "_particle_indices", None)
+        if m is None or idx is None:
+            return None
+        try:
+            m = np.array(m, dtype=float)
+        except Exception:
+            return None
+        if m.ndim != 2 or m.shape[1] != self._dims or len(m) != len(idx):
+            return None
+        stamp = cfg.get("_fit_stamp") or {}
+        algo = cfg.get("selected_algorithm", "K-Means")
+        if stamp.get("fingerprints", {}).get(algo) != fit_fingerprint(
+                cfg, algo, self._current_k()):
+            return None
+        sig = index_signature(idx)
+        if stamp.get("index_sig") != sig:
+            return None
+        return m, sig
+
     def _retire_proj_worker(self, worker):
-        """Park a superseded projection worker until its thread has stopped.
+        """Park a superseded worker until its thread has stopped.
+
+        Used for both the projection and the detail workers.
 
         Reassigning ``_proj_worker`` used to drop the last Python reference to
         a thread that was still running, which deletes the underlying QThread
@@ -929,6 +1093,11 @@ class ClusterLiveController(QObject):
         empty values instead of omitting the keys keeps that path safe while
         leaving the panel fully populated; ``empty`` alone decides whether the
         scatter is drawn.
+
+        ``xy``, ``raw``, ``samples`` and ``loadings`` are handed over as NumPy
+        arrays, rounded exactly as before. The view lives in the same process,
+        and nested Python lists had to be converted back to arrays several
+        times on every redraw, which made 3-D rotation lag on large datasets.
         """
         v = self._view
         cfg = getattr(self._dialog.node, "config", {}) or {}
@@ -953,15 +1122,15 @@ class ClusterLiveController(QObject):
         base.update({
             "n": v["n"], "n_total": v.get("n_total", v["n"]), "empty": False,
             "elements": v["elements"],
-            "xy": np.round(v["xy"], 4).tolist(),
-            "raw": np.round(v["raw"], 3).tolist(),
-            "samples": v["samples"].tolist(),
+            "xy": np.round(np.asarray(v["xy"], float), 4),
+            "raw": np.round(np.asarray(v["raw"], float), 3),
+            "samples": np.asarray(v["samples"]),
             "sample_names": v["sample_names"],
             "var_ratio": v["var_ratio"],
             "dims": v.get("dims", 2), "projection": v.get("projection", "PCA"),
             "axis_labels": v.get("axis_labels"),
             "loadings": (None if v.get("loadings") is None
-                         else np.round(v["loadings"], 5).tolist()),
+                         else np.round(np.asarray(v["loadings"], float), 5)),
         })
         return base
 
@@ -1105,16 +1274,22 @@ class ClusterLiveController(QObject):
         Changing the reduction clears ``dim_reduction_params``: parameters
         belong to the reduction they were set for, and carrying them across
         would reinterpret shared names such as ``n_components``.
+
+        The clustered matrix is dropped only when the reduction changes. A
+        2-D/3-D switch alone keeps it, so a 3-D t-SNE view can still draw the
+        t-SNE the clustering ran in instead of fitting another one.
         """
         self._proj = projection or "PCA"
         self._dims = 3 if int(dims) == 3 else 2
         cfg = self._dialog.node.config
         new_dr = PROJECTION_TO_DIMRED.get(self._proj, "PCA")
-        if cfg.get("dim_reduction") != new_dr:
+        changed = cfg.get("dim_reduction") != new_dr
+        if changed:
             cfg["dim_reduction_params"] = {}
         cfg["dim_reduction"] = new_dr
         cfg["live_dims"] = self._dims
-        self._invalidate_host_matrix()
+        if changed:
+            self._invalidate_host_matrix()
         self.rebuild_async()
 
     def set_config(self, patch):
@@ -1305,13 +1480,24 @@ class ClusterLiveController(QObject):
             self._request_host_run(algo, k)
             return
         self._requested = None
-        payload = _compare_payload(reused[0], self._view["xy"], reused[1],
-                                   self._state_seq)
-        payload["extra"] = describe_fit(cfg, k, reused[0], reused[1],
-                                        xy=self._view["xy"],
-                                        som=self._host_som())
+        old = self._detail_worker
+        if old is not None and old.isRunning():
+            self._retire_proj_worker(old)
+        w = _DetailWorker(reused[0], self._view["xy"], reused[1],
+                          self._state_seq, dict(cfg), k, self._host_som())
+        w.done.connect(self._on_detail_ready)
+        self._detail_worker = w
+        w.start()
+
+    def _on_detail_ready(self, payload):
+        """Deliver a payload built by :class:`_DetailWorker` to the view.
+
+        Args:
+            payload (dict): The finished result payload, or an error.
+        """
         self._push_result(payload)
-        self._adopt(payload)
+        if not payload.get("error"):
+            self._adopt(payload)
 
     def _request_host_run(self, algo, k):
         """Ask ② Cluster to compute the configuration the tab is showing.
@@ -1374,7 +1560,24 @@ class ClusterLiveController(QObject):
             self._view_widget.result_ready(res)
 
     def stop(self):
-        """No-op: the tab owns no worker of its own."""
+        """Wait for the tab's background threads before teardown.
+
+        The tab fits nothing itself, but it builds projections and result
+        payloads on worker threads. Destroying one of those mid-run aborts the
+        process, so closing the dialog waits for them first.
+        """
+        workers = [self._proj_worker, self._detail_worker]
+        workers.extend(self._retired_projs)
+        for w in workers:
+            try:
+                if w is not None and w.isRunning():
+                    try:
+                        w.done.disconnect()
+                    except Exception:
+                        pass
+                    w.wait(10000)
+            except Exception:
+                _log.exception("Handled exception stopping a live-tab worker")
 
 
 

@@ -50,6 +50,7 @@ from sklearn.metrics import (
     homogeneity_completeness_v_measure,
 )
 import logging
+from results.utils_sort import sort_isotopes_by_mass
 _itk_log = logging.getLogger("IsotopeTrack.results.cluster.tools")
 
 try:
@@ -2622,7 +2623,7 @@ if _QT_OK:
                 d = p.get('elements', {})
                 if isinstance(d, dict):
                     elems.update(d.keys())
-            return sorted(elems)
+            return sort_isotopes_by_mass(elems)
 
         def _available_algorithms(self):
             """Return the algorithm keys whose cards should be shown.

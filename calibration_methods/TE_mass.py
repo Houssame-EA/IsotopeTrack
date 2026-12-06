@@ -64,7 +64,7 @@ class CollapsibleSection(QWidget):
 
         self._header = QWidget()
         self._header.setObjectName("collapsibleHeader")
-        self._header.setCursor(Qt.PointingHandCursor)
+        self._header.setCursor(Qt.CursorShape.PointingHandCursor)
         self._header.mousePressEvent = lambda _e: self.toggle()
         hrow = QHBoxLayout(self._header)
         hrow.setContentsMargins(12, 8, 12, 8)
@@ -224,7 +224,7 @@ class MassMethodWidget(QMainWindow):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
 
         page = QWidget()
         page_layout = QVBoxLayout(page)
@@ -295,7 +295,7 @@ class MassMethodWidget(QMainWindow):
 
         self.folder_list = QListWidget()
         self.folder_list.setAlternatingRowColors(True)
-        self.folder_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.folder_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.folder_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.folder_list.customContextMenuRequested.connect(self._show_particle_list_menu)
         self.folder_list.itemClicked.connect(self.on_folder_selected)
@@ -383,11 +383,11 @@ class MassMethodWidget(QMainWindow):
 
         for i, w_col in enumerate([150, 120, 130, 120, 100, 100, 75, 75, 175, 140, 130, 105]):
             self.detection_params_table.setColumnWidth(i, w_col)
-        self.detection_params_table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.detection_params_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.detection_params_table.setAlternatingRowColors(True)
         self.detection_params_table.setMinimumHeight(150)
-        self.detection_params_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.detection_params_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.detection_params_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.detection_params_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.detection_params_table.itemSelectionChanged.connect(self.on_detection_params_selection_changed)
         layout.addWidget(self.detection_params_table)
 
@@ -435,7 +435,7 @@ class MassMethodWidget(QMainWindow):
         layout.setContentsMargins(12, 8, 12, 10)
         layout.setSpacing(8)
 
-        splitter = QSplitter(Qt.Horizontal)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
 
         left = QWidget()
@@ -456,7 +456,7 @@ class MassMethodWidget(QMainWindow):
         ll.addWidget(self.results_table)
         export_btn = QPushButton("Export Data to CSV")
         export_btn.clicked.connect(self.export_to_csv)
-        ll.addWidget(export_btn, alignment=Qt.AlignRight)
+        ll.addWidget(export_btn, alignment=Qt.AlignmentFlag.AlignRight)
 
         right = QWidget()
         rl = QVBoxLayout(right)
@@ -531,7 +531,7 @@ class MassMethodWidget(QMainWindow):
             "Particle Calibration Slope", "Ionic Calibration Slope",
             "Calibrated Transport Rate (μL/s)", "R² (Ionic Calibration)",
         ])
-        self.transport_rate_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.transport_rate_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.transport_rate_table.setAlternatingRowColors(True)
         layout.addWidget(self.transport_rate_table)
 
@@ -832,7 +832,7 @@ class MassMethodWidget(QMainWindow):
         
         progress = QProgressDialog("Loading element data for all samples...", "Cancel", 
                                 0, len(self.particle_folder_paths), self)
-        progress.setWindowModality(Qt.WindowModal)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(500)
         quiet_progress(self, progress)
         
@@ -1229,7 +1229,7 @@ class MassMethodWidget(QMainWindow):
         self.results_table.clear_rows()
         
         progress = QProgressDialog("Detecting particles...", "Cancel", 0, len(valid_samples), self)
-        progress.setWindowModality(Qt.WindowModal)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(500)
         quiet_progress(self, progress)
         
@@ -1520,7 +1520,7 @@ class MassMethodWidget(QMainWindow):
         rows = self._result_rows(current)
         self.results_table.set_table(self._RESULT_HEADERS, rows, self._RESULT_FORMATS)
         if self.results_table.horizontalHeader().sortIndicatorSection() < 0:
-            self.results_table.sortByColumn(0, Qt.AscendingOrder)
+            self.results_table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
 
         if hasattr(self, 'results_section'):
             n = self.results_table.rowCount()
@@ -1922,21 +1922,21 @@ class MassMethodWidget(QMainWindow):
         """
         try:
             file_dialog = QFileDialog(self)
-            file_dialog.setFileMode(QFileDialog.Directory)
-            file_dialog.setOption(QFileDialog.DontUseNativeDialog, True)
+            file_dialog.setFileMode(QFileDialog.FileMode.Directory)
+            file_dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
             file_dialog.setWindowTitle("Select Calibration Data Folders")
             
             list_view = file_dialog.findChild(QListView)
             tree_view = file_dialog.findChild(QTreeView)
             
             if list_view:
-                list_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+                list_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             if tree_view:
-                tree_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+                tree_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             
             result = file_dialog.exec()
             release_window(file_dialog)
-            if result == QDialog.Accepted:
+            if result == QDialog.DialogCode.Accepted:
                 selected_paths = file_dialog.selectedFiles()
                 
                 if not selected_paths:
@@ -2122,7 +2122,7 @@ class MassMethodWidget(QMainWindow):
 
             progress = QProgressDialog("Processing calibration data folders...", "Cancel", 0, 100, self)
             progress.setAttribute(Qt.WA_DeleteOnClose)
-            progress.setWindowModality(Qt.WindowModal)
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.setMinimumDuration(0)
             progress.show()
 
@@ -2215,7 +2215,7 @@ class MassMethodWidget(QMainWindow):
         try:
             progress = QProgressDialog("Importing calibration CSV data...", "Cancel", 0, 100, self)
             progress.setAttribute(Qt.WA_DeleteOnClose)
-            progress.setWindowModality(Qt.WindowModal)
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.show()
             
             self.calibration_folder_paths = []
@@ -2337,21 +2337,21 @@ class MassMethodWidget(QMainWindow):
         """
         try:
             file_dialog = QFileDialog(self)
-            file_dialog.setFileMode(QFileDialog.Directory)
-            file_dialog.setOption(QFileDialog.DontUseNativeDialog, True)
+            file_dialog.setFileMode(QFileDialog.FileMode.Directory)
+            file_dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
             file_dialog.setWindowTitle("Select Particle Data Folders")
             
             list_view = file_dialog.findChild(QListView)
             tree_view = file_dialog.findChild(QTreeView)
             
             if list_view:
-                list_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+                list_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             if tree_view:
-                tree_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+                tree_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             
             result = file_dialog.exec()
             release_window(file_dialog)
-            if result == QDialog.Accepted:
+            if result == QDialog.DialogCode.Accepted:
                 selected_paths = file_dialog.selectedFiles()
                 
                 if not selected_paths:
@@ -2501,7 +2501,7 @@ class MassMethodWidget(QMainWindow):
         try:
             progress = QProgressDialog("Processing particle data folders...", "Cancel", 0, 100, self)
             progress.setAttribute(Qt.WA_DeleteOnClose)
-            progress.setWindowModality(Qt.WindowModal)
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.setMinimumDuration(0)
             progress.show()
             
@@ -2618,7 +2618,7 @@ class MassMethodWidget(QMainWindow):
                 previous.deleteLater()
             progress = QProgressDialog("Importing CSV data...", "Cancel", 0, 100, self)
             self._csv_progress = progress
-            progress.setWindowModality(Qt.WindowModal)
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.show()
             
             from loading.csv import CSVDataProcessThread
@@ -2981,7 +2981,7 @@ class MassMethodWidget(QMainWindow):
             
             sample_item = QTableWidgetItem(sample_name)
             sample_item.setFlags(sample_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            sample_item.setData(Qt.UserRole, folder_path)
+            sample_item.setData(Qt.ItemDataRole.UserRole, folder_path)
             self.concentration_table.setItem(i, 0, sample_item)
             
             self.concentration_table.setItem(i, 1, QTableWidgetItem("-1"))
@@ -3038,7 +3038,7 @@ class MassMethodWidget(QMainWindow):
             return
 
         progress = QProgressDialog("Calculating calibration...", None, 0, 100, self)
-        progress.setWindowModality(Qt.WindowModal)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(500)
         quiet_progress(self, progress)
         progress.setValue(10)
@@ -3920,7 +3920,7 @@ class MassMethodWidget(QMainWindow):
         """Export detection results to CSV file."""
         table = ResultsTableView()
         table.set_table(self._RESULT_HEADERS, self._result_rows(), self._RESULT_FORMATS)
-        table.sortByColumn(0, Qt.AscendingOrder)
+        table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         export_table_to_csv(table, self)
         table.deleteLater()
     

@@ -129,7 +129,14 @@ def draw_pca(fig, ax, panel, table, report, style):
     centred-log-ratio transformed (or log / z-scored), the first two principal
     components are plotted for each group, and each isotope's loading is an
     arrow from the centre.
+
+    Fed by a Clustering node, the panel draws that node's own map instead
+    (see :func:`results.figure_builder.charts.clusters.draw_cluster_map`):
+    the clusters are not projected a second time.
     """
+    from results.figure_builder.charts.clusters import cluster_source, draw_cluster_map
+    if cluster_source(table) is not None:
+        return draw_cluster_map(fig, ax, panel, table, report, style)
     exprs = item_exprs(panel, table)
     if len(exprs) < 2:
         raise ExpressionError('List at least two isotopes or expressions')

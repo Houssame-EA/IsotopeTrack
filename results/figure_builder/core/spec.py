@@ -57,6 +57,8 @@ PANEL_KINDS = {
     'corr_matrix': 'Correlation matrix',
     'heatmap': 'Heatmap',
     'cooccurrence': 'Co-occurrence matrix',
+    'ordered_map': 'Ordered map (changes along a series of samples)',
+    'cluster_tree': 'Cluster dendrogram (from the Clustering node)',
     'ternary': 'Ternary',
     'text': 'Text / annotation',
     'code': 'Python code',
@@ -68,6 +70,7 @@ PANEL_KINDS = {
 GROUP_MODES = {
     'none': 'No grouping',
     'sample': 'By sample',
+    'cluster': 'By cluster (from the Clustering node)',
     'class': 'By classifier class',
     'rules': 'By my rules',
     'types': 'By particle type (from Insights)',
@@ -202,6 +205,7 @@ PANEL_DEFAULTS = {
     'bandwidth': 0.0,
     'strip_values': False,
     'bar_swap': False,
+    'bar_rep_dots': False,
     'sort_items': 'none',
     'pie_labels': 'pct',
     'pie_label_pos': 'inside',
@@ -246,6 +250,7 @@ PANEL_DEFAULTS = {
     'edge_neg_color': '',
     'pca_transform': 'clr',
     'pca_loadings': True,
+    'tree_cut': True,
     'facet': 'none',
     'facet_cols': 0,
     'facet_share': True,
@@ -369,6 +374,10 @@ PANEL_DEFAULTS = {
     'spec_units': '',
     'spec_normalise': False,
     'caption': False,
+    'omap_order': '',
+    'omap_merge': True,
+    'omap_min_share': 1.0,
+    'omap_min_n': 10,
     'code': '',
 }
 

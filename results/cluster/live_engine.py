@@ -34,6 +34,11 @@ import math
 
 import numpy as np
 
+try:
+    from results.cluster import params as _params
+except ImportError:
+    from . import params as _params
+
 _log = logging.getLogger("IsotopeTrack.results.cluster.live_engine")
 
 
@@ -330,160 +335,24 @@ def _eq(title, formula, lines, result=None, note=""):
         "note": note}}
 
 
-def _p(key, label, typ, default, mn=None, mx=None, step=None, options=None,
-       help="", applies=True, only_if=None):
-    """Build one parameter-spec dict for the algorithm panel schema.
-
-    Args:
-        key (str): Parameter name passed to the stepper.
-        label (str): Control label in the panel.
-        typ (str): ``'int'``, ``'float'``, ``'choice'`` or ``'bool'``.
-        default: Starting value.
-        mn, mx, step: Numeric range for slider types.
-        options (list | None): Allowed values for ``'choice'``.
-        help (str): Hint shown under the control.
-        applies (bool): False when this illustration cannot honour the
-            parameter, so the panel greys it out instead of letting it look
-            active while doing nothing.
-        only_if (dict | None): ``{'key': other, 'not': [values]}`` — greys the
-            control out while the other parameter holds one of those values.
-
-    Returns:
-        dict: One JSON-friendly parameter spec.
-    """
-    return {"key": key, "label": label, "type": typ, "default": default,
-            "min": mn, "max": mx, "step": step, "options": options,
-            "help": help, "applies": bool(applies), "only_if": only_if}
-
-
-_METRICS = ["euclidean", "manhattan", "cosine", "l1", "l2"]
-
-ALGORITHMS = {
-    "K-Means": {
-        "blurb": "Partition into k blobs by repeatedly reassigning points and "
-                 "moving centroids to the mean.",
-        "params": [
-            _p("k", "Clusters (k)", "int", 4, 2, 100, 1, help="Number of clusters"),
-            _p("max_iter", "Max iterations", "int", 60, 5, 500, 5),
-            _p("n_init", "N init", "int", 10, 1, 50, 1,
-               help="Restarts from different seedings; the tightest one wins. "
-                    "The animation follows a single seeding so you can watch "
-                    "it, but this value shapes the result."),
-        ],
-    },
-    "MiniBatch K-Means": {
-        "blurb": "K-Means that updates centroids from small random batches — "
-                 "faster, slightly noisier.",
-        "params": [
-            _p("k", "Clusters (k)", "int", 4, 2, 100, 1),
-            _p("batch_size", "Batch size", "int", 256, 32, 4096, 32),
-            _p("max_iter", "Max iterations", "int", 80, 5, 500, 5),
-            _p("n_init", "N init", "int", 3, 1, 20, 1,
-               help="Restarts from different seedings; the tightest one wins. "
-                    "The animation follows a single seeding, but this value "
-                    "shapes the result."),
-        ],
-    },
-    "Gaussian Mixture": {
-        "blurb": "Fit k Gaussians via Expectation-Maximisation; points are "
-                 "assigned by posterior probability.",
-        "params": [
-            _p("k", "Components (k)", "int", 4, 2, 100, 1),
-            _p("max_iter", "Max iterations", "int", 60, 5, 500, 5),
-            _p("covariance_type", "Covariance", "choice", "full",
-               options=["full", "tied", "diag", "spherical"]),
-        ],
-    },
-    "Hierarchical": {
-        "blurb": "Agglomerative merging: start with singletons and fuse the "
-                 "closest pair until k clusters remain.",
-        "params": [
-            _p("k", "Clusters (k)", "int", 4, 2, 100, 1),
-            _p("linkage", "Linkage", "choice", "ward",
-               options=["ward", "average", "complete", "single"]),
-            _p("metric", "Metric", "choice", "euclidean", options=_METRICS,
-               only_if={"key": "linkage", "not": ["ward"]},
-               help="Ward is defined only for Euclidean distances, so the "
-                    "metric applies to the other linkages."),
-        ],
-    },
-    "DBSCAN": {
-        "blurb": "Grow clusters from dense cores; points in sparse regions are "
-                 "labelled noise. No k needed.",
-        "params": [
-            _p("eps", "Neighbourhood radius (eps)", "float", 0.15, 0.02, 2.0, 0.01),
-            _p("min_samples", "Min samples", "int", 6, 2, 100, 1),
-            _p("metric", "Metric", "choice", "euclidean", options=_METRICS),
-        ],
-    },
-    "Mean Shift": {
-        "blurb": "Every point climbs the density gradient; points that reach "
-                 "the same peak form a cluster.",
-        "params": [
-            _p("bandwidth", "Bandwidth", "float", 0.25, 0.05, 2.0, 0.01),
-            _p("max_iter", "Max iterations", "int", 40, 5, 200, 5),
-            _p("min_bin_freq", "Min bin frequency", "int", 1, 1, 50, 1),
-            _p("auto_bw", "Auto bandwidth", "bool", False),
-        ],
-    },
-    "OPTICS": {
-        "blurb": "Order points by reachability distance, then carve clusters "
-                 "from the valleys. Handles varying density.",
-        "params": [
-            _p("min_samples", "Min samples", "int", 6, 2, 100, 1),
-            _p("xi", "Xi (valley steepness)", "float", 0.05, 0.01, 0.3, 0.01),
-            _p("metric", "Metric", "choice", "euclidean", options=_METRICS),
-            _p("cluster_method", "Cluster method", "choice", "xi",
-               options=["xi", "dbscan"]),
-        ],
-    },
-    "Birch": {
-        "blurb": "Stream points into a compact CF-tree of sub-clusters, then "
-                 "merge those into k clusters.",
-        "params": [
-            _p("threshold", "Radius threshold", "float", 0.15, 0.02, 2.0, 0.01),
-            _p("k", "Final clusters (k)", "int", 4, 2, 100, 1),
-            _p("branching_factor", "Branching factor", "int", 50, 10, 200, 5,
-               help="Largest number of sub-clusters a node of the CF-tree may "
-                    "hold before it splits."),
-        ],
-    },
-    "Spectral": {
-        "blurb": "Cluster the eigenvectors of a neighbour graph — finds "
-                 "non-convex shapes K-Means can't.",
-        "params": [
-            _p("k", "Clusters (k)", "int", 4, 2, 100, 1),
-            _p("n_neighbors", "Neighbours", "int", 10, 3, 100, 1,
-               only_if={"key": "affinity", "not": ["rbf"]},
-               help="Size of the neighbourhood graph. The RBF affinity weights "
-                    "every pair instead, so it ignores this."),
-            _p("affinity", "Affinity", "choice", "rbf",
-               options=["rbf", "nearest_neighbors", "cosine"]),
-        ],
-    },
-    "HDBSCAN": {
-        "blurb": "Hierarchical DBSCAN: condense a mutual-reachability tree and "
-                 "keep the most persistent clusters. (Approximate.)",
-        "params": [
-            _p("min_cluster_size", "Min cluster size", "int", 15, 3, 200, 1),
-            _p("min_samples", "Min samples", "int", 5, 1, 100, 1),
-            _p("metric", "Metric", "choice", "euclidean",
-               options=["euclidean", "manhattan", "cosine", "l2"]),
-        ],
-    },
-    "SOM": {
-        "blurb": "Self-Organising Map: a neuron grid unfolds onto the data, "
-                 "then neurons are grouped into k clusters.",
-        "params": [
-            _p("k", "Clusters (k)", "int", 4, 2, 100, 1),
-            _p("som_rows", "Grid rows", "int", 6, 3, 20, 1),
-            _p("som_cols", "Grid cols", "int", 6, 3, 20, 1),
-            _p("som_iter", "Training steps", "int", 400, 100, 3000, 100),
-            _p("som_sigma", "Neighbourhood sigma", "float", 1.5, 0.4, 5.0, 0.1),
-            _p("som_lr", "Learning rate", "float", 0.5, 0.05, 1.0, 0.05),
-        ],
-    },
+BLURBS = {
+    "K-Means": ("Partition into k blobs by repeatedly reassigning points and moving centroids to the mean."),
+    "MiniBatch K-Means": ("K-Means that updates centroids from small random batches — faster, slightly noisier."),
+    "Gaussian Mixture": ("Fit k Gaussians via Expectation-Maximisation; points are assigned by posterior probability."),
+    "Hierarchical": ("Agglomerative merging: start with singletons and fuse the closest pair until k clusters remain."),
+    "DBSCAN": ("Grow clusters from dense cores; points in sparse regions are labelled noise. No k needed."),
+    "Mean Shift": ("Every point climbs the density gradient; points that reach the same peak form a cluster."),
+    "OPTICS": ("Order points by reachability distance, then carve clusters from the valleys. Handles varying density."),
+    "Birch": ("Stream points into a compact CF-tree of sub-clusters, then merge those into k clusters."),
+    "Spectral": ("Cluster the eigenvectors of a neighbour graph — finds non-convex shapes K-Means can't."),
+    "HDBSCAN": ("Hierarchical DBSCAN: condense a mutual-reachability tree and keep the most persistent clusters."),
+    "SOM": ("Self-Organising Map: a neuron grid unfolds onto the data, then neurons are grouped into k clusters."),
 }
+"""One-line description of each algorithm, shown above its parameters."""
+
+ALGORITHMS = {name: {"blurb": blurb, "params": _params.panel_params(name)}
+              for name, blurb in BLURBS.items()}
+"""The side panel's algorithms, with parameters from :mod:`results.cluster.params`."""
 
 
 def algorithm_schema():

@@ -108,8 +108,9 @@ ELEMENTS = {
     "correlation": ("56Fe", "140Ce"), "cooccurrence_with": ("156Gd", "140Ce"),
     "cooccurrence_avoid": ("56Fe", "140Ce"), "rare": ("156Gd", "140Ce"), "quality": ("56Fe",),
     "distribution_two": ("56Fe",), "distribution_spread": ("56Fe",), "size": (),
-    "time_rate": (), "time_signal": (), "composition": ("56Fe", "48Ti", "140Ce"),
+    "series": (), "time_rate": (), "time_signal": (), "composition": ("56Fe", "48Ti", "140Ce"),
     "network": ("56Fe", "48Ti", "140Ce", "139La"), "outlier": ("56Fe", "140Ce"),
+    "clusters": (),
 }
 
 
@@ -138,7 +139,7 @@ def test_every_design_draws(app, stream, key):
     spec = F.figure_for(s, ctx)
     assert spec is not None
     plots, caption = spec["panels"][:-1], spec["panels"][-1]
-    assert 2 <= len(plots) <= F.MAX_PANELS
+    assert (1 if key == "series" else 2) <= len(plots) <= F.MAX_PANELS
     assert caption["kind"] == "text" and caption["caption"]
     assert caption["text"].count("(") >= len(plots)
     assert caption["text"].startswith("**t.** r\n")

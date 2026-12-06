@@ -124,6 +124,8 @@ def _inner_rect(rect, fig_w, fig_h, panel):
             mr += 0.75
         if kind == 'composition':
             mb += 0.15
+        if kind == 'ordered_map':
+            ml += 0.2
         if kind == 'lollipop' and not panel.get('lolli_vertical'):
             ml += 0.3
         if kind == 'pairs':
@@ -279,7 +281,7 @@ def _show_units(fig) -> None:
                 put(shown)
 
 
-NO_FACET = {'text', 'code', 'pairs', 'spectrum'}
+NO_FACET = {'text', 'code', 'pairs', 'spectrum', 'ordered_map', 'cluster_tree'}
 """Panel kinds that cannot be split into one small plot per group."""
 
 SHARED_LIMIT_KINDS = {'scatter', 'line', 'density', 'hexbin', 'contour', 'histogram', 'box', 'violin',

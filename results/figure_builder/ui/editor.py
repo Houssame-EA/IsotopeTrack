@@ -93,7 +93,7 @@ VALUED = {'histogram', 'box', 'violin', 'bar', 'pie', 'strip', 'ridgeline', 'ecd
           'estimate'}
 SUMMARISED = {'histogram', 'box', 'violin', 'strip', 'ridgeline'}
 MATRIX = {'corr_matrix', 'heatmap', 'cooccurrence'}
-CBAR = {'scatter', 'density', 'hexbin', 'ternary'} | MATRIX
+CBAR = {'scatter', 'density', 'hexbin', 'ternary', 'ordered_map'} | MATRIX
 MARKABLE = {'histogram', 'ecdf', 'ridgeline', 'box', 'violin', 'strip', 'scatter', 'bar'}
 SORTABLE = {'box', 'violin', 'strip', 'ridgeline', 'histogram', 'ecdf'}
 PER_ML = {'histogram', 'bar', 'pie'}
@@ -105,13 +105,13 @@ TESTABLE = {'histogram', 'box', 'violin', 'bar', 'strip', 'ridgeline'}
 GROUPING = {'scatter', 'line', 'histogram', 'box', 'violin', 'bar', 'pie', 'ternary', 'code',
             'strip', 'ridgeline', 'contour', 'hexbin', 'ecdf', 'timeline', 'estimate'} | ITEMS
 ALL = set(E.PANEL_KINDS)
-STORED = {'text', 'spectrum'}
+STORED = {'text', 'spectrum', 'cluster_tree'}
 """Kinds drawn from what the panel itself stores, not from the particles."""
 MARKED = {'scatter', 'ternary', 'line', 'pairs', 'strip', 'timeline', 'lollipop'}
-LEGENDED = ALL - {'text', 'code', 'box', 'violin', 'density', 'hexbin', 'strip', 'ridgeline'} - MATRIX
+LEGENDED = ALL - {'ordered_map', 'text', 'code', 'box', 'violin', 'density', 'hexbin', 'strip', 'ridgeline'} - MATRIX
 SHAPED = set(E.SHAPE_KINDS)
 TICKED = PLOTS | {'ridgeline', 'parallel', 'combinations', 'composition'}
-RENAMEABLE = ITEMS | {'bar', 'pie'}
+RENAMEABLE = ITEMS | {'bar', 'pie', 'ordered_map'}
 
 AGG = {'mean': 'Mean', 'median': 'Median', 'sum': 'Sum', 'count': 'Particle count'}
 
@@ -176,7 +176,15 @@ FIELDS = [
     ('Data', 'What to plot', 'y', 'Y', 'expr', XLINE, 'e.g. Fe/Cu'),
     ('Data', 'What to plot', 'y2', 'Right Y axis', 'expr', {'scatter'}, 'optional, e.g. mass:Fe'),
     ('Data', 'What to plot', 'value', 'Value', 'expr', VALUED, 'e.g. mass:Ag'),
-    ('Data', 'What to plot', 'isotopes', 'Isotopes', 'expr', ITEMS | {'strip'}, 'blank = all, or e.g. Ag, Au, Fe/Cu'),
+    ('Data', 'What to plot', 'isotopes', 'Isotopes', 'expr', ITEMS | {'strip', 'ordered_map'}, 'blank = all, or e.g. Ag, Au, Fe/Cu'),
+    ('Data', 'Series along the bottom', 'omap_order', 'Order', 'text', {'ordered_map'},
+     'blank = by the numbers in the names, or e.g. Top, Middle, Bottom'),
+    ('Data', 'Series along the bottom', 'omap_merge', 'Combine replicates by name', 'check',
+     {'ordered_map'}, None),
+    ('Data', 'Series along the bottom', 'omap_min_share', 'Show isotopes reaching (% of particles)',
+     'float', {'ordered_map'}, (0, 100, 0.5)),
+    ('Data', 'Series along the bottom', 'omap_min_n', 'Min. particles per cell', 'int', {'ordered_map'},
+     (1, 1000000)),
     ('Data', 'What to plot', 'a', 'Top corner (A)', 'expr', {'ternary'}, 'e.g. Ag'),
     ('Data', 'What to plot', 'b', 'Left corner (B)', 'expr', {'ternary'}, 'e.g. Au'),
     ('Data', 'What to plot', 'c', 'Right corner (C)', 'expr', {'ternary'}, 'e.g. Cu'),
@@ -293,7 +301,7 @@ FIELDS = [
     ('Style', 'Colour scale', 'missing_color', 'Their colour', 'color', {'scatter'}, None),
     ('Style', 'Colour scale', 'missing_label', 'Their legend name', 'text', {'scatter'}, 'e.g. no 27Al'),
     ('Style', 'Colour scale', 'colormap', 'Colour map', 'combo',
-     {'scatter', 'density', 'heatmap', 'cooccurrence', 'hexbin', 'ternary'},
+     {'scatter', 'density', 'heatmap', 'cooccurrence', 'hexbin', 'ternary', 'ordered_map'},
      {k: k for k in S.COLORMAPS}),
     ('Style', 'Colour scale', 'div_cmap', 'Colour map', 'combo', {'corr_matrix'},
      {k: k for k in ('RdBu_r', 'coolwarm', 'bwr', 'seismic', 'PiYG', 'PRGn', 'BrBG', 'RdYlBu_r')}),
@@ -328,6 +336,8 @@ FIELDS = [
      (0, 1, 0.05)),
     ('Style', 'Chart options', 'tern_mean', 'Mark the mean composition', 'check', {'ternary'}, None),
     ('Style', 'Chart options', 'pca_loadings', 'Draw isotope arrows (loadings)', 'check', {'pca'}, None),
+    ('Style', 'Chart options', 'tree_cut', 'Show where the tree is cut into clusters', 'check',
+     {'cluster_tree'}, None),
     ('Style', 'Chart options', 'edge_pos_color', 'Positive links', 'color', {'network'}, None),
     ('Style', 'Chart options', 'edge_neg_color', 'Negative links', 'color', {'network'}, None),
     ('Style', 'Chart options', 'log_color', 'Log colour scale', 'check', {'heatmap', 'hexbin'}, None),
@@ -340,6 +350,8 @@ FIELDS = [
     ('Style', 'Chart options', 'bin_width', 'Bin width', 'float', {'histogram'}, (0.001, 1e6, 0.05)),
     ('Style', 'Chart options', 'bar_values', 'Write values on the bars', 'check', {'histogram', 'bar'}, None),
     ('Style', 'Chart options', 'bar_swap', 'Isotopes on the axis, one bar per group', 'check', {'bar'}, None),
+    ('Style', 'Chart options', 'bar_rep_dots', 'Replicates as dots (bar: their median)', 'check', {'bar'},
+     None),
     ('Style', 'Chart options', 'sort_items', 'Order bars', 'combo', {'bar'}, BAR_SORTS),
     ('Style', 'Chart options', 'violin_style', 'Violin', 'combo', {'violin'},
      {'full': 'Full violin', 'half': 'Half violin + box (raincloud)'}),
@@ -399,7 +411,7 @@ FIELDS = [
     ('Style', 'Chart options', 'stacked', 'Stack the values', 'check', {'bar'}, None),
     ('Style', 'Chart options', 'donut', 'Donut', 'check', {'pie'}, None),
     ('Style', 'Background', 'panel_bg', 'Panel background', 'color', ALL - {'pairs'}, None),
-    ('Axes', 'Labels', 'x_label', 'X label', 'text', XLINE | {'spectrum', 'histogram', 'heatmap', 'combinations', 'composition', 'ridgeline'}, 'automatic'),
+    ('Axes', 'Labels', 'x_label', 'X label', 'text', XLINE | {'spectrum', 'ordered_map', 'histogram', 'heatmap', 'combinations', 'composition', 'ridgeline'}, 'automatic'),
     ('Axes', 'Labels', 'y_label', 'Y label', 'text', PLOTS | {'heatmap', 'combinations', 'composition', 'parallel'}, 'automatic'),
     ('Axes', 'Labels', 'y2_label', 'Right Y label', 'text', {'scatter'}, 'automatic'),
     ('Axes', 'Labels', 'a_label', 'Top corner', 'text', {'ternary'}, 'automatic'),
@@ -423,7 +435,7 @@ FIELDS = [
     ('Axes', 'Ticks and frame', 'sci_x', 'Scientific X', 'check', XLINE | {'histogram'}, None),
     ('Axes', 'Ticks and frame', 'sci_y', 'Scientific Y', 'check', PLOTS, None),
     ('Axes', 'Ticks and frame', 'xtick_rotation', 'Rotate X labels (°)', 'int',
-     PLOTS | MATRIX | {'combinations', 'parallel'}, (-90, 90)),
+     PLOTS | MATRIX | {'combinations', 'parallel', 'ordered_map'}, (-90, 90)),
     ('Axes', 'Ticks and frame', 'x_ticks', 'X ticks', 'text', TICKED, 'step (e.g. 50) or values (1, 10, 100)'),
     ('Axes', 'Ticks and frame', 'y_ticks', 'Y ticks', 'text', TICKED, 'step or values'),
     ('Axes', 'Ticks and frame', 'x_format', 'X numbers', 'combo', TICKED, TICK_FORMATS),
@@ -532,7 +544,7 @@ TAB_HINTS = {
               'Untick a group to hide it, type a legend name to rename it.',
 }
 
-SPECIAL_NAMES = ('total', 'n_elements', 'sample', 'class', 'time', 'per_ml', 'max_counts')
+SPECIAL_NAMES = ('total', 'n_elements', 'sample', 'cluster', 'class', 'time', 'per_ml', 'max_counts')
 FUNCTION_SNIPPETS = ('log()', 'ln()', 'sqrt()', 'abs()', 'percentile(, 90)', 'median()', 'mean()',
                      'where(, , nan)')
 
