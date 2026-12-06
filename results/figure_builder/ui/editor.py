@@ -544,7 +544,7 @@ TAB_HINTS = {
               'Untick a group to hide it, type a legend name to rename it.',
 }
 
-SPECIAL_NAMES = ('total', 'n_elements', 'sample', 'class', 'time', 'per_ml', 'max_counts')
+SPECIAL_NAMES = ('total', 'n_elements', 'sample', 'cluster', 'class', 'time', 'per_ml', 'max_counts')
 FUNCTION_SNIPPETS = ('log()', 'ln()', 'sqrt()', 'abs()', 'percentile(, 90)', 'median()', 'mean()',
                      'where(, , nan)')
 

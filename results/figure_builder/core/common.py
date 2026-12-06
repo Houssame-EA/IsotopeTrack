@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from results.figure_builder.core.expressions import (
-    ExpressionError, ParticleTable, evaluate, pretty)
+    UNCLASSIFIED, ExpressionError, ParticleTable, evaluate, pretty)
 from results.figure_builder.core.spec import OTHER_COLOR, PALETTE
 
 
@@ -109,6 +109,14 @@ def candidate_groups(panel: dict, table: ParticleTable) -> list[Group]:
         col = table.column('sample')
         for i, s in enumerate(table.samples()):
             groups.append(Group(str(s), str(s), base & (col == s), pal[i % len(pal)]))
+    elif mode == 'cluster':
+        col = table.column('cluster')
+        names = table.clusters()
+        if not names:
+            raise ExpressionError('No clusters here; connect this node behind a Clustering node')
+        for i, c in enumerate(names):
+            color = OTHER_COLOR if c == UNCLASSIFIED else pal[i % len(pal)]
+            groups.append(Group(c, c, base & (col == c), color))
     elif mode == 'class':
         col = table.column('class')
         for i, c in enumerate(table.classes()):

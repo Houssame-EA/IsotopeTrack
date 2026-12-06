@@ -4101,14 +4101,17 @@ class ClusteringDisplayDialog(QDialog):
             self.ov_names.addItem(text, key)
         self.ov_names.setCurrentIndex(max(0, self.ov_names.findData(
             self.node.config.get('output_names', 'composition'))))
-        self.ov_names.setToolTip("How the clusters are named in connected nodes.")
+        self.ov_names.setToolTip("How the clusters are named in connected nodes. When the node is\n"
+                                 "fed more than one sample, each cluster is sent on once per\n"
+                                 "sample, as 'Cluster 1 (Al, Fe) · Sample A'.")
         self.ov_names.currentIndexChanged.connect(self._on_output_names_changed)
         hl.addWidget(self.ov_names)
         self.ov_unclassified = QCheckBox("Send unclassified")
         self.ov_unclassified.setChecked(bool(self.node.config.get('output_unclassified', True)))
         self.ov_unclassified.setToolTip(
             "Send the particles the clustering left out (filtered, too rare, noise)\n"
-            "to connected nodes as an 'Unclassified' sample.")
+            "to connected nodes as an 'Unclassified' sample, one per sample\n"
+            "when the node is fed more than one.")
         self.ov_unclassified.toggled.connect(self._on_output_unclassified_changed)
         hl.addWidget(self.ov_unclassified)
 

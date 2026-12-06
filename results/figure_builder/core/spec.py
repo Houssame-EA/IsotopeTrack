@@ -70,6 +70,7 @@ PANEL_KINDS = {
 GROUP_MODES = {
     'none': 'No grouping',
     'sample': 'By sample',
+    'cluster': 'By cluster (from the Clustering node)',
     'class': 'By classifier class',
     'rules': 'By my rules',
     'types': 'By particle type (from Insights)',

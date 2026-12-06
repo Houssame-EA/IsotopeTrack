@@ -944,7 +944,7 @@ CLUSTER_TYPES = ("clustering_plot",)
 """Node types whose clusters Insights can search like samples."""
 
 CLUSTER_SEP = " · "
-"""Between a cluster and a real sample in the name of one Insights sample."""
+"""Between a cluster (split by sample or not) and a replicate in the name of one Insights sample."""
 
 
 def cluster_nodes(scene) -> list:
@@ -954,12 +954,14 @@ def cluster_nodes(scene) -> list:
 
 
 def cluster_pool(node) -> dict[str, list[dict]]:
-    """What a Clustering node sends on, split into one Insights sample per cluster and real sample.
+    """What a Clustering node sends on, split into one Insights sample per group and replicate.
 
-    A sample is named ``cluster · real sample``; the clusters are the groups
-    and the real samples their replicates, so the replicate checks work in
-    every cluster. The split is kept until the clustering, its input or its
-    settings change, so the same lists come back on every call.
+    The groups are the samples the node sends on: its clusters, each split
+    by sample when the node was fed more than one. A group whose particles
+    come from replicates is split into ``group · replicate``, so the
+    replicate checks work in every group; any other keeps the group's name.
+    The split is kept until the clustering, its input or its settings
+    change, so the same lists come back on every call.
 
     Returns:
         ``{name: particles}``, empty before a clustering matches the input.
@@ -977,14 +979,36 @@ def cluster_pool(node) -> dict[str, list[dict]]:
         _itk_log.exception("[Insights] could not read the clusters")
         out = {}
     order = {name: i for i, name in enumerate(out.get("sample_names") or [])}
+    particles = out.get("particle_data") or []
+    replicated = {}
+    for p in particles:
+        group = str(p.get("source_sample", ""))
+        replicated.setdefault(group, set()).add(str(p.get("original_sample", "")))
     pool: dict[str, list[dict]] = {}
-    for p in out.get("particle_data") or []:
-        cluster = p.get("cluster") or p.get("source_sample", "")
-        pool.setdefault(f"{cluster}{CLUSTER_SEP}{p.get('original_sample', '')}", []).append(p)
-    pool = dict(sorted(pool.items(), key=lambda kv: (order.get(kv[0].split(CLUSTER_SEP)[0], 1e9),
-                                                     kv[0])))
+    groups: dict[str, str] = {}
+    for p in particles:
+        group = str(p.get("source_sample", ""))
+        replicate = str(p.get("original_sample", ""))
+        name = f"{group}{CLUSTER_SEP}{replicate}" if len(replicated[group]) > 1 else group
+        pool.setdefault(name, []).append(p)
+        groups[name] = group
+    pool = dict(sorted(pool.items(), key=lambda kv: (order.get(groups[kv[0]], 1e9), kv[0])))
     node._insights_pool = (key, pool)
+    node._insights_groups = groups
     return pool
+
+
+def cluster_groups(node) -> dict[str, str]:
+    """The group, a sample the Clustering node sends on, of each Insights sample of :func:`cluster_pool`."""
+    cluster_pool(node)
+    return dict(getattr(node, "_insights_groups", None) or {})
+
+
+def cluster_count(node) -> int:
+    """How many clusters, Unclassified apart, a Clustering node sends on."""
+    from results.cluster.output import UNCLASSIFIED
+    return len({str(p.get("cluster") or "") for members in cluster_pool(node).values()
+                for p in members} - {UNCLASSIFIED, ""})
 
 
 def clustering_summary(node) -> tuple:
@@ -1023,7 +1047,7 @@ def clustering_summary(node) -> tuple:
 
 
 def cluster_of(name: str) -> str:
-    """The cluster of an Insights sample named ``cluster · real sample``."""
+    """The cluster of an Insights sample named ``cluster``, ``cluster · sample`` or ``cluster · sample · replicate``."""
     return str(name).split(CLUSTER_SEP)[0]
 
 
@@ -1148,7 +1172,7 @@ def resolve_scope(scene, parent_window, number: int = 0, every: bool = False) ->
     if node is not None and getattr(node, "node_type", "") in CLUSTER_TYPES:
         pool = cluster_pool(node)
         names = list(pool)
-        groups = tuple(resolve_groups(names, {n: cluster_of(n) for n in names}))
+        groups = tuple(resolve_groups(names, cluster_groups(node)))
         return AnalysisScope(tuple(names), "node", tuple(len(pool[n]) for n in names),
                              tuple(id(pool[n]) for n in names), groups,
                              len(selector_nodes(scene)), number, (), True,
@@ -2482,9 +2506,10 @@ def _analyse_clusters(ctx: AnalysisContext, progress=None) -> list[Suggestion]:
                       "choose one in the Clustering node to see one.")
     if info.get("tree"):
         reasoning += " The figure draws the dendrogram of the hierarchical fit."
-    from results.cluster.output import UNCLASSIFIED
+    from results.cluster.output import UNCLASSIFIED, unclassified
+    left_out = unclassified(g.name for g in ctx.scope.groups) or [UNCLASSIFIED]
     spec = (_disc._figure_spec("Counts", kind="pca", title=f"Map of the clustering ({method})",
-                               group_by="sample", hidden_groups=[UNCLASSIFIED], marker_size=8,
+                               group_by="sample", hidden_groups=left_out, marker_size=8,
                                alpha=0.6)
             if method != "None" else
             _disc._figure_spec("Counts", kind="bar", title="Particles in each cluster",

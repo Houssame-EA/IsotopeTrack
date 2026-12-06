@@ -129,8 +129,12 @@ def _arrow_scale(loadings: np.ndarray, points: np.ndarray) -> float:
 
 
 def _cluster_colours(panel, table) -> dict:
-    """Colour of each cluster, as the panel's groups by sample give it."""
-    groups = resolve_groups(dict(panel, group_by="sample"), table)
+    """Colour of each cluster, as the panel's groups by cluster give it.
+
+    Clusters split by sample are coloured by their cluster, so every leaf
+    of the tree finds its colour.
+    """
+    groups = resolve_groups(dict(panel, group_by="cluster"), table)
     return {g.key: g.color for g in groups}
 
 

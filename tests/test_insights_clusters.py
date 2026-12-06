@@ -36,6 +36,51 @@ def clustered_node(number=2):
     return node
 
 
+def two_sample_node(number=2):
+    particles = []
+    for sample in ("A", "B"):
+        for replicate in (1, 2):
+            for i in range(30):
+                elements = {"27Al": 5.0, "56Fe": 3.0} if i % 2 else {"63Cu": 4.0, "56Fe": 2.0}
+                particles.append({"source_sample": sample, "original_sample": f"{sample}_{replicate}",
+                                  "elements": elements})
+    node = ClusteringPlotNode()
+    node.insights_number = number
+    node.input_data = {"type": "multiple_sample_data", "sample_names": ["A", "B"],
+                       "particle_data": particles}
+    rows = np.arange(len(particles))
+    node.saved_cluster_state = {
+        "final_results": {"K-Means": {"labels": np.array([i % 2 for i in rows])}},
+        "optimal_algo": "K-Means", "particle_indices": rows,
+        "particle_samples": np.array([p["source_sample"] for p in particles])}
+    return node
+
+
+def test_with_two_samples_each_cluster_is_split_by_sample_with_its_replicates():
+    node = two_sample_node()
+    scope = rr.resolve_scope(Scene([node]), None, number=2)
+    names = {g.name: g.members for g in scope.groups}
+    assert list(names) == ["Cluster 1 (Fe, Cu) · A", "Cluster 1 (Fe, Cu) · B",
+                           "Cluster 2 (Al, Fe) · A", "Cluster 2 (Al, Fe) · B"]
+    assert names["Cluster 2 (Al, Fe) · B"] == ("Cluster 2 (Al, Fe) · B · B_1",
+                                               "Cluster 2 (Al, Fe) · B · B_2")
+    first, _second = describe_scope(scope)
+    assert first.startswith("2 clusters and 120 particles from the Clustering node 2, split by "
+                            "sample into 4 groups")
+    assert rr.cluster_count(node) == 2
+
+
+def test_a_single_sample_node_gives_one_group_per_cluster_with_its_replicates():
+    node = two_sample_node()
+    node.input_data = dict(node.input_data, type="sample_data", sample_name="Summed: A, B")
+    node.input_data.pop("sample_names")
+    scope = rr.resolve_scope(Scene([node]), None, number=2)
+    names = {g.name: g.members for g in scope.groups}
+    assert list(names) == ["Cluster 1 (Fe, Cu)", "Cluster 2 (Al, Fe)"]
+    assert names["Cluster 1 (Fe, Cu)"] == tuple(f"Cluster 1 (Fe, Cu) · {r}"
+                                                for r in ("A_1", "A_2", "B_1", "B_2"))
+
+
 def test_the_clustering_node_is_numbered_and_listed():
     node = clustered_node()
     assert rr.numbered_selectors(Scene([node])) == [node]

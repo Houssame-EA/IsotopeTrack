@@ -70,6 +70,7 @@ class FigureContext:
             one; isotope ratios are then corrected for mass bias.
         checks: The checks run while the story is built, closing the legend.
         clusters: Whether the groups are the clusters of a Clustering node.
+        by_sample: For clusters, whether each is split by the sample it came from.
         focus: For clusters, the clusters where the finding holds.
         focus_all: For clusters, every cluster compared, filled while the
             figure is laid out.
@@ -87,6 +88,7 @@ class FigureContext:
     mass_bias: dict | None = None
     checks: ev.Checks = field(default_factory=ev.Checks)
     clusters: bool = False
+    by_sample: bool = False
     focus: list = field(default_factory=list)
     focus_all: list = field(default_factory=list)
 
@@ -1978,17 +1980,28 @@ def _type_panels(s, definition, title):
     return base
 
 
+def left_out(ctx: FigureContext) -> list[str]:
+    """The groups of particles a Clustering node left out, hidden from cluster figures."""
+    from results.cluster.output import UNCLASSIFIED, unclassified
+    names = ctx.table.samples() if ctx.table is not None and len(ctx.table) else []
+    return unclassified(names) or [UNCLASSIFIED]
+
+
+def cluster_word(ctx: FigureContext) -> str:
+    """What one group of a cluster figure is: a cluster, or a cluster in one sample."""
+    return "cluster in one sample" if ctx.by_sample else "cluster"
+
+
 def _clusters(s, ctx):
     """How a Clustering node made its clusters: its own map and tree, their make-up and size."""
-    from results.cluster.output import UNCLASSIFIED
-    hide = {"hidden_groups": [UNCLASSIFIED]}
+    hide = {"hidden_groups": left_out(ctx)}
     method = _detail(s, "Reduction")
     story = []
     if method in ("PCA", "t-SNE", "UMAP"):
         story.append((_panel("pca", f"Map of the clustering ({method})", group_by="sample",
                              marker_size=8, alpha=0.6, **hide),
                       f"Every clustered particle on the {method} the clustering ran in, coloured "
-                      f"by its cluster" + ("; arrows are the loadings of the isotopes."
+                      f"by its {cluster_word(ctx)}" + ("; arrows are the loadings of the isotopes."
                                            if method == "PCA" else ".")))
     if _detail(s, "Dendrogram") == "yes":
         story.append((_panel("cluster_tree", "Dendrogram of the hierarchical fit"),
@@ -1996,10 +2009,11 @@ def _clusters(s, ctx):
                       "where it is cut into the clusters."))
     story.append((_panel("composition", "Average make-up of each cluster", group_by="sample",
                          horizontal=True, **hide),
-                  "The average share of each element in a particle of each cluster."))
+                  f"The average share of each element in a particle of each {cluster_word(ctx)}."))
     story.append((_panel("bar", "Particles in each cluster", value="n_elements", agg="count",
                          group_by="sample", bar_rep_dots=True, xtick_rotation=30, legend=False),
-                  "How many particles each cluster holds; each dot is one of its real samples."))
+                  f"How many particles each {cluster_word(ctx)} holds; each dot is one of its "
+                  f"{'replicates' if ctx.by_sample else 'real samples'}."))
     return story
 
 
@@ -2683,7 +2697,6 @@ def cluster_compare(s, ctx: FigureContext, design) -> tuple[dict, str] | None:
     Returns:
         ``(panel, caption)``, or ``None`` when the finding names no element.
     """
-    from results.cluster.output import UNCLASSIFIED
     els = list(s.elements)
     if len(els) >= 2:
         a, b = els[0], els[1]
@@ -2694,9 +2707,10 @@ def cluster_compare(s, ctx: FigureContext, design) -> tuple[dict, str] | None:
     else:
         return None
     panel = _panel("box", f"{what} in every cluster", value=value, filter=used,
-                   group_by="sample", log_y=True, hidden_groups=[UNCLASSIFIED],
+                   group_by="sample", log_y=True, hidden_groups=left_out(ctx),
                    xtick_rotation=30, legend=False)
-    caption = (f"{what} in every cluster, one box per cluster, so the cluster where the "
+    word = cluster_word(ctx)
+    caption = (f"{what} in every cluster, one box per {word}, so the {word} where the "
                f"finding holds can be set against the others.")
     return panel, caption
 
@@ -2717,30 +2731,39 @@ def described_between(s, ctx: FigureContext, design, names: list[str]) -> str:
         ctx.checks = kept
 
 
-def overlay_clusters(story, clusters: list[str], focus: str) -> list:
+def overlay_clusters(story, clusters: list[str], focus: str, hidden: list[str] | None = None,
+                     word: str = "cluster") -> list:
     """Every panel showing all clusters together, one colour per cluster.
 
     A panel already split another way (with and without an element, by
     size) keeps its own split, for the cluster where the finding holds when
     it holds in one.
+
+    Args:
+        story: ``(panel, caption)`` pairs.
+        clusters: The groups compared.
+        focus: The group where the finding holds, or ``""``.
+        hidden: The groups of left-out particles; ``Unclassified`` when not given.
+        word: What one group is, as :func:`cluster_word` says it.
     """
     from results.cluster.output import UNCLASSIFIED
+    hidden = list(hidden) if hidden else [UNCLASSIFIED]
     out = []
     many = len(clusters) > MANY_GROUPS
     for panel, caption in story:
         kind = panel.get("kind")
         grouping = panel.get("group_by") or "none"
         if grouping in ("none", "sample"):
-            colour = dict(panel, group_by="sample", hidden_groups=[UNCLASSIFIED])
+            colour = dict(panel, group_by="sample", hidden_groups=hidden)
             if kind == "histogram" and many:
-                out.append((_ridges(colour), caption + " Each ridge is one cluster, scaled to its "
+                out.append((_ridges(colour), caption + f" Each ridge is one {word}, scaled to its "
                                                        "own peak, with a tick at its median."))
             elif kind == "histogram":
                 out.append((dict(colour, hist_percent=True),
-                            caption + " Each colour is one cluster, drawn as a share of its own "
+                            caption + f" Each colour is one {word}, drawn as a share of its own "
                                       "particles."))
             else:
-                out.append((colour, caption + " Each colour is one cluster."))
+                out.append((colour, caption + f" Each colour is one {word}."))
         elif focus:
             out.append((_for_group(panel, focus),
                         caption + f" Only {focus} is drawn, where the finding holds."))
@@ -2755,10 +2778,11 @@ def single_focus(ctx: FigureContext) -> str:
     The figure's numbers are then measured in that cluster. Also records every cluster the figure compares in
     ``ctx.focus_all``.
     """
-    from results.cluster.output import UNCLASSIFIED
+    from results.cluster.output import unclassified
     if not ctx.clusters:
         return ""
-    clusters = [n for n in group_names(ctx) if n != UNCLASSIFIED]
+    names = group_names(ctx)
+    clusters = [n for n in names if n not in unclassified(names)]
     ctx.focus_all = clusters
     focus = [n for n in ctx.focus if n in clusters]
     return focus[0] if len(focus) == 1 and len(clusters) > 1 else ""
@@ -2786,12 +2810,13 @@ def for_clusters(s, ctx: FigureContext, design, story, names) -> list:
     Returns:
         The story to draw, laid out like a single sample's.
     """
-    from results.cluster.output import UNCLASSIFIED
-    clusters = [n for n in names if n != UNCLASSIFIED]
+    from results.cluster.output import unclassified
+    clusters = [n for n in names if n not in unclassified(names)]
     ctx.focus_all = clusters
     focus = [n for n in ctx.focus if n in clusters]
     compare = cluster_compare(s, ctx, design) if len(clusters) > 1 else None
-    story = overlay_clusters(story, clusters, focus[0] if len(focus) == 1 else "")
+    story = overlay_clusters(story, clusters, focus[0] if len(focus) == 1 else "",
+                             left_out(ctx), cluster_word(ctx))
     story = story[:MAX_PANELS - (1 if compare else 0)]
     if compare:
         story.append(compare)

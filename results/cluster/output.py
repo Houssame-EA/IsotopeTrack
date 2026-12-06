@@ -3,10 +3,12 @@
 Every particle leaves tagged with the cluster it was given, as its
 ``source_sample``, so any node behind the Clustering node (histogram,
 isotopic ratio, Figure Builder, Insights, ...) works on the clusters with no
-change of its own. The particle's real sample becomes its ``original_sample``
-(its replicate), and the sample it arrived under is kept as
-``cluster_sample``. Particles the clustering left out (filtered, too rare,
-noise) are sent on as ``Unclassified``.
+change of its own. When the node was fed more than one sample, each cluster
+is split by sample, ``Cluster 1 (Al, Fe) · Sample A``, so every result
+behind it still tells the samples apart. The sample a particle arrived under
+is kept as ``cluster_sample``, its cluster as ``cluster``, and its replicate
+as ``original_sample``. Particles the clustering left out (filtered, too
+rare, noise) are sent on as ``Unclassified``, split by sample the same way.
 
 Pure logic, no Qt dependency.
 """
@@ -27,6 +29,58 @@ NAME_MODES = {"composition": "Cluster 4 (Al, Fe)", "number": "Cluster 4"}
 
 NAME_ISOTOPES = 2
 """Isotopes named after the cluster number."""
+
+SAMPLE_SEP = " · "
+"""Between a cluster and its sample in the name of a cluster split by sample."""
+
+
+def group_name(cluster: str, sample: str, split: bool) -> str:
+    """The sample name a cluster's particles of one sample are sent on under.
+
+    Args:
+        cluster: The cluster's name.
+        sample: The sample the particles arrived under.
+        split: Whether the node was fed more than one sample.
+
+    Returns:
+        ``cluster · sample`` when split, else the cluster's name alone.
+    """
+    return f"{cluster}{SAMPLE_SEP}{sample}" if split else cluster
+
+
+def unclassified(names) -> list[str]:
+    """The names among *names* holding the particles the clustering left out, split by sample or not."""
+    return [str(n) for n in names if str(n).split(SAMPLE_SEP)[0] == UNCLASSIFIED]
+
+
+def input_samples(input_data: dict | None, particles: list) -> list[str]:
+    """The samples the node was fed, in the order the node before it lists them.
+
+    A Single Sample node sends one sample, even when it sums replicates
+    whose particles still carry their own sample names.
+    """
+    if (input_data or {}).get("type") == "sample_data":
+        return [str(input_data.get("sample_name") or "Sample")]
+    present = list(dict.fromkeys(str(p.get("source_sample", "Sample")) for p in particles))
+    listed = [str(n) for n in (input_data or {}).get("sample_names") or [] if str(n) in present]
+    return listed + [n for n in present if n not in listed]
+
+
+def _meta_for(meta: dict, sample: str, alone: bool):
+    """A sample's concentration metadata.
+
+    Args:
+        meta: The input's ``concentration_meta``.
+        sample: The sample asked for.
+        alone: Whether it is the input's only sample; its metadata is then
+            the only entry, whatever name it was given.
+    """
+    if not isinstance(meta, dict) or not meta:
+        return None
+    entry = meta.get(sample)
+    if entry is None and alone and len(meta) == 1:
+        entry = next(iter(meta.values()))
+    return entry
 
 
 def result_for(state: dict | None, algorithm: str = "") -> tuple[str, np.ndarray] | None:
@@ -223,11 +277,15 @@ def cluster_output(input_data: dict | None, state: dict | None, config: dict | N
 
     Returns:
         A ``multiple_sample_data`` dict whose samples are the clusters, plus
-        ``Unclassified`` unless it is left out. Particles are copies; the input is not changed.
-        Concentrations per mL are left out, since a cluster mixes samples
-        with different volumes and dilutions. ``cluster_source`` records
-        the algorithm, the number of clusters, their names, and the map and
-        tree of :func:`cluster_views`.
+        ``Unclassified`` unless it is left out; with more than one sample in
+        the input, each of them split by sample (see :func:`group_name`),
+        clusters first, then samples in the input's order. Particles are
+        copies; the input is not changed. Each sample sent on keeps the
+        concentration metadata of the sample its particles came from, so
+        particles per mL stay right. ``cluster_source`` records the
+        algorithm, the number of clusters, their names, whether and how
+        they were split by sample, and the map and tree of
+        :func:`cluster_views`.
     """
     config = config or {}
     particles = (input_data or {}).get("particle_data") or []
@@ -245,32 +303,48 @@ def cluster_output(input_data: dict | None, state: dict | None, config: dict | N
     kept = np.array([send_unclassified or given.get(i, UNCLASSIFIED) != UNCLASSIFIED
                      for i in range(len(particles))], dtype=bool)
     position = np.cumsum(kept) - 1
+    samples = input_samples(input_data, particles)
+    split = len(samples) > 1
     out_particles = []
     for i, p in enumerate(particles):
         if not kept[i]:
             continue
         q = dict(p)
-        name = given.get(i, UNCLASSIFIED)
+        cluster = given.get(i, UNCLASSIFIED)
+        sample = str(p.get("source_sample", "Sample"))
         q["cluster_sample"] = p.get("source_sample", "Sample")
         q["original_sample"] = p.get("original_sample") or p.get("source_sample", "Sample")
-        q["source_sample"] = name
-        q["cluster"] = name
+        q["source_sample"] = group_name(cluster, sample, split)
+        q["cluster"] = cluster
         out_particles.append(q)
-    order = [names[k] for k in sorted(names)]
+    clusters = [names[k] for k in sorted(names)]
     if any(q["cluster"] == UNCLASSIFIED for q in out_particles):
-        order.append(UNCLASSIFIED)
+        clusters.append(UNCLASSIFIED)
+    present = {(q["cluster"], str(q["cluster_sample"])) for q in out_particles}
+    if split:
+        groups = {group_name(c, s, True): {"cluster": c, "sample": s}
+                  for c in clusters for s in samples if (c, s) in present}
+    else:
+        groups = {c: {"cluster": c, "sample": samples[0]} for c in clusters}
+    meta = (input_data or {}).get("concentration_meta") or {}
+    concentration = {}
+    for group, where in groups.items():
+        entry = _meta_for(meta, where["sample"], not split)
+        if entry:
+            concentration[group] = entry
     out = dict(input_data)
     out.update({
         "type": "multiple_sample_data",
-        "sample_names": order,
+        "sample_names": list(groups),
         "original_sample_names": list(dict.fromkeys(q["original_sample"] for q in out_particles)),
         "sample_config": None,
         "particle_data": out_particles,
         "total_particles": len(out_particles),
         "filtered_particles": len(out_particles),
         "sum_replicates": True,
-        "concentration_meta": {},
-        "cluster_source": dict({"algorithm": algorithm, "clusters": len(names), "names": order},
+        "concentration_meta": concentration,
+        "cluster_source": dict({"algorithm": algorithm, "clusters": len(names), "names": clusters,
+                                "by_sample": split, "samples": samples, "groups": groups},
                                **cluster_views(state, algorithm, rows, names,
                                                kept, position)),
     })

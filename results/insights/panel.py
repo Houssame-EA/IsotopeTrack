@@ -31,7 +31,7 @@ from results.insights.engine import (
     Suggestion, checked_samples, find_selector, numbered_selectors,
     _AnalysisWorker, _dedupe_suggestions, _find_batch_node, _itk_log, analysers_for,
     category_keys, gather_scope_data, invalidate_context_cache, keep_elements, node_type_keys,
-    resolve_scope, shows_in, FILTER_CATEGORIES, CLUSTER_TYPES, cluster_of, cluster_pool,
+    resolve_scope, shows_in, FILTER_CATEGORIES, CLUSTER_TYPES, CLUSTER_SEP, cluster_count, cluster_pool,
 )
 from tools.theme import theme as _theme
 from utils.unit import units as app_units
@@ -864,10 +864,15 @@ def describe_scope(scope: AnalysisScope) -> tuple[str, str]:
     first = (f"{n} sample{'s' if n != 1 else ''} and {scope.total_particles:,} particles, "
              f"{elements}")
     if scope.clusters:
-        clusters = {g.name for g in scope.groups} - {UNCLASSIFIED}
+        groups = [g.name for g in scope.groups if g.name.split(CLUSTER_SEP)[0] != UNCLASSIFIED]
+        clusters = {g.split(CLUSTER_SEP)[0] for g in groups}
         first = (f"{len(clusters)} cluster{'s' if len(clusters) != 1 else ''} and "
                  f"{scope.total_particles:,} particles from the Clustering node "
-                 f"{scope.node_number}; each cluster's real samples are its replicates.")
+                 f"{scope.node_number}")
+        if len(groups) > len(clusters):
+            first += f", split by sample into {len(groups)} groups."
+        else:
+            first += "; each cluster's real samples are its replicates."
         return first, ("Composition differences between clusters are not tested, since the "
                        "clustering was built from them, and nothing is clustered again. Data "
                        "quality is checked on the samples (Node: a sample node or All).")
@@ -1446,8 +1451,7 @@ class SmartInsightsPanel(QWidget):
         out = []
         for n in numbered_selectors(self._scene):
             if n.node_type in CLUSTER_TYPES:
-                names = {cluster_of(k) for k in cluster_pool(n)} - {UNCLASSIFIED}
-                out.append((n.insights_number, "Clustering", len(names)))
+                out.append((n.insights_number, "Clustering", cluster_count(n)))
             else:
                 out.append((n.insights_number, "Multi-Sample" if n.node_type == "multiple_sample_selector"
                             else "Single Sample", len(checked_samples(n))))
@@ -1959,7 +1963,9 @@ class SmartInsightsPanel(QWidget):
             mass_bias=mass_bias_reference(self._scene))
         if self._scope is not None and self._scope.clusters:
             ctx.clusters = True
-            ctx.focus = list(dict.fromkeys(cluster_of(m) for m in s.samples))
+            ctx.by_sample = len({str(p.get("cluster_sample", "")) for p in particles}) > 1
+            group_of = {m: g.name for g in self._scope.groups for m in g.members}
+            ctx.focus = list(dict.fromkeys(group_of.get(m, m) for m in s.samples))
         spec = _figures.figure_for(s, ctx)
         if spec is None:
             self._flash_status("No figure is available for this finding")
