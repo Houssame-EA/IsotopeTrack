@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the AI assistant's sandbox, figures and grounding helpers.
 
 The assistant writes Python, runs it in a restricted sandbox and reports

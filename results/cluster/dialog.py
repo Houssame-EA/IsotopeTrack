@@ -32,6 +32,7 @@ from matplotlib.figure import Figure
 import matplotlib.ticker as mticker
 import numpy as np
 import math
+import threading
 import warnings
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
@@ -89,8 +90,7 @@ from results.shared_plot_utils import (
     Renderer,
     per_ml_active,
     per_ml_factor, conc_meta_available,
-    format_per_ml,
-)
+    format_per_ml, release_window)
 from results.utils_sort import (
     sort_elements_by_mass,
 )
@@ -393,8 +393,7 @@ def _dunn_sym_score(data, labels, max_points=2000, random_state=0):
         d_sym = np.sqrt(np.sum((member[:, None, :] - refl[None, :, :]) ** 2,
                                axis=2))
         diam = np.max(d_sym)
-        if diam > max_diam:
-            max_diam = diam
+        max_diam = max(max_diam, diam)
     if max_diam <= 0:
         return 0.0
     min_sep = np.inf
@@ -404,8 +403,7 @@ def _dunn_sym_score(data, labels, max_points=2000, random_state=0):
             mj = data[labels == uniq[j]]
             d = np.sqrt(np.sum((mi[:, None, :] - mj[None, :, :]) ** 2, axis=2))
             sep = np.min(d)
-            if sep < min_sep:
-                min_sep = sep
+            min_sep = min(min_sep, sep)
     if not np.isfinite(min_sep):
         return 0.0
     return float(min_sep / max_diam)
@@ -674,36 +672,10 @@ DEFAULT_K_RANGE = list(range(2, 16))
 
 PROGRESS_RESOLUTION = 1000
 
-METRIC_OPTIONS = ['euclidean', 'manhattan', 'cosine', 'chebyshev',
-                  'canberra', 'braycurtis', 'correlation']
-"""Distance metrics offered wherever an algorithm accepts one.
-
-Shared by the Settings panel here and the custom-sweep grid in
-:mod:`results.cluster.tools`, so a metric can never be swept but not selectable
-by hand, or the reverse. Only metrics scikit-learn accepts without a companion
-parameter are listed: ``minkowski`` needs ``p``, ``seuclidean`` needs ``V`` and
-``mahalanobis`` needs ``VI``.
-"""
-
-METRIC_ALIASES = {'l1': 'manhattan', 'l2': 'euclidean'}
-"""Retired metric names mapped to the identical metric that replaced them."""
-
-ON_OFF = ['off', 'on']
-"""Option pair used for boolean estimator flags, resolved by :func:`as_flag`."""
-
-SPECTRAL_AFFINITY_OPTIONS = ['rbf', 'nearest_neighbors']
-"""Affinity kernels offered for spectral clustering.
-
-``cosine`` used to be offered here and never worked: scikit-learn reads any
-other string as a pairwise kernel name, and cosine similarity is signed, so the
-embedding comes back as NaN and the fit raises before producing labels. It is
-dropped rather than left as a control that always fails.
-"""
-
-SOM_FINAL_ALGO_OPTIONS = ['Hierarchical (Ward)', 'Hierarchical (Average)',
-                          'Hierarchical (Complete)', 'Hierarchical (Single)',
-                          'K-Means', 'MiniBatch K-Means', 'Spectral']
-"""Algorithms available for grouping a trained map's neurons."""
+from results.cluster.params import (
+    METRIC_ALIASES, METRIC_OPTIONS, ON_OFF, SOM_FINAL_ALGO_OPTIONS,
+    SPECTRAL_AFFINITY_OPTIONS,
+)
 
 
 def normalize_metric(name, default='euclidean'):
@@ -810,6 +782,9 @@ except ImportError:
         EMBED_DIMS, reduction_components, apply_reduction, dr_defaults,
         dr_params_str, non_default_dr_params, DR_PARAM_SPECS, KEEP_ALL,
     )
+
+from results.cluster.output import reduction_info, tree_info
+from results.cluster import safe_switch
 
 try:
     from tools.theme import theme as _app_theme
@@ -2841,7 +2816,7 @@ def _algo_params_str(cfg, algo):
 
 
 def build_methods_paragraph(cfg, optimal_k=None, algorithm=None,
-                            n_particles=None, n_elements=None):
+                            n_particles=None, n_elements=None, sampled=None):
     """Generate a publication-ready methods paragraph from the node settings.
 
     Describes the full pipeline — data type, particle filtering, compositional
@@ -2856,6 +2831,8 @@ def build_methods_paragraph(cfg, optimal_k=None, algorithm=None,
             configured ``selected_algorithm``.
         n_particles (int or None): Number of particles in the analysed matrix.
         n_elements (int or None): Number of element channels in the matrix.
+        sampled (dict or None): The memory-guard entry when the algorithm ran
+            on a sample (see :mod:`results.cluster.safe_switch`).
 
     Returns:
         str: Methods paragraph followed by a ``References:`` list.
@@ -2946,6 +2923,8 @@ def build_methods_paragraph(cfg, optimal_k=None, algorithm=None,
                      f"({params}).")
     else:
         lines.append(f"Particles were clustered with {algo}{k_txt}.")
+    if sampled:
+        lines.append(safe_switch.methods_sentence(sampled))
 
     if algo not in DENSITY_BASED_ALGOS:
         metrics = g('enabled_metrics') or []
@@ -2998,6 +2977,8 @@ class _ClusterWorker(QThread):
     progressed = Signal(float, str)
     done = Signal(object)
     failed = Signal(str)
+    decision_needed = Signal(object)
+    cancelled = Signal()
 
     def __init__(self, dialog, sel_k, elements, data, enabled, parent=None):
         super().__init__(parent)
@@ -3006,6 +2987,29 @@ class _ClusterWorker(QThread):
         self._elements = elements
         self._data = data
         self._enabled = enabled
+        self._decision_event = threading.Event()
+        self._decision = False
+
+    def answer(self, accepted):
+        """Deliver the user's choice from the memory notice to the waiting run.
+
+        Args:
+            accepted (bool): True to run with the switches, False to cancel.
+        """
+        self._decision = bool(accepted)
+        self._decision_event.set()
+
+    def _ask(self, entries):
+        """Pause until the user answers the memory notice.
+
+        Returns:
+            bool | None: The answer, or None when the dialog is closing.
+        """
+        self.decision_needed.emit(entries)
+        while not self._decision_event.wait(0.2):
+            if self.isInterruptionRequested():
+                return None
+        return self._decision
 
     def run(self):
         """Execute the pipeline on the worker thread and emit results."""
@@ -3021,23 +3025,47 @@ class _ClusterWorker(QThread):
 
             elements_eff = dlg._elements_filtered or self._elements
 
+            self.progressed.emit(15, "Checking memory…")
+            entries = dlg._safe_switch_plan(self._enabled, data)
+            if entries:
+                accepted = self._ask(entries)
+                if accepted is None:
+                    return
+                if not accepted:
+                    self.cancelled.emit()
+                    return
+            switches = {e['algo']: e for e in entries}
+
             final_results = {}
             n_algos = max(len(self._enabled), 1)
             for i, algo in enumerate(self._enabled):
                 pct = 20 + int(50 * i / n_algos)
-                self.progressed.emit(pct, f"Fitting {algo}…")
-                if algo == 'SOM':
-                    labels = dlg._run_som(
-                        self._sel_k, data, dlg.node.config,
-                    )
+                switch = switches.get(algo)
+                if switch is not None:
+                    self.progressed.emit(
+                        pct, f"Fitting {algo} on {switch['n_fit']:,} "
+                             f"sampled particles…")
+                    labels, _ = safe_switch.sample_and_assign(
+                        lambda x, a=algo: dlg._run_algo(a, self._sel_k, x),
+                        data, switch['n_fit'],
+                        metric=dlg._assign_metric(algo))
+                    _itk_log.info("Memory guard: %s", safe_switch.describe(switch))
                 else:
-                    labels = dlg._run_algo(algo, self._sel_k, data)
+                    self.progressed.emit(pct, f"Fitting {algo}…")
+                    if algo == 'SOM':
+                        labels = dlg._run_som(
+                            self._sel_k, data, dlg.node.config,
+                        )
+                    else:
+                        labels = dlg._run_algo(algo, self._sel_k, data)
                 if labels is not None:
                     final_results[algo] = {
                         'labels': labels,
                         'n_clusters': len(np.unique(labels[labels >= 0])),
                         'n_noise': int(np.sum(labels == -1)),
                     }
+                    if switch is not None:
+                        final_results[algo]['sampled'] = dict(switch)
                     if (algo == 'Gaussian Mixture'
                             and getattr(dlg, '_last_gmm', None) is not None):
                         proba = dlg._last_gmm.predict_proba(data)
@@ -3399,6 +3427,8 @@ class ClusteringDisplayDialog(QDialog):
         self._som_obj = None
         self._fit_estimators = {}
         self._som_neuron_labels = None
+        self._reduction_info = None
+        self._tree_info = None
 
         self._pal = _current_plot_palette()
         self._dark = self._pal['dark']
@@ -3492,6 +3522,18 @@ class ClusteringDisplayDialog(QDialog):
             }}
             QCheckBox {{ color: {p['text']}; background: transparent; }}
             QCheckBox:disabled {{ color: {p['text_muted']}; }}
+            QCheckBox::indicator {{
+                width: 14px; height: 14px; border-radius: 3px;
+            }}
+            QCheckBox::indicator:unchecked {{
+                border: 1px solid {p['border_str']}; background: {p['surface']};
+            }}
+            QCheckBox::indicator:checked {{
+                border: 1px solid {p['accent']}; background: {p['accent']};
+            }}
+            QCheckBox::indicator:disabled {{
+                border: 1px solid {p['border']}; background: transparent;
+            }}
             QSlider::groove:horizontal {{
                 height: 4px; border-radius: 2px;
                 background: {p['border_str']};
@@ -4014,7 +4056,9 @@ class ClusteringDisplayDialog(QDialog):
         btns.rejected.connect(dlg.reject)
         outer.addWidget(btns)
 
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             for key, w in widgets.items():
                 if isinstance(w, QCheckBox):
                     cfg[key] = w.isChecked()
@@ -4044,8 +4088,32 @@ class ClusteringDisplayDialog(QDialog):
         hl = QHBoxLayout()
         hl.addWidget(QLabel("Algorithm:"))
         self.ov_algo = QComboBox()
+        self.ov_algo.setToolTip("The clusters shown here are also the ones sent to connected nodes.")
         self.ov_algo.currentTextChanged.connect(self._draw_overview)
+        self.ov_algo.currentTextChanged.connect(lambda _t: self._send_on())
         hl.addWidget(self.ov_algo)
+
+        hl.addSpacing(12)
+        hl.addWidget(QLabel("Cluster names:"))
+        from results.cluster.output import NAME_MODES
+        self.ov_names = QComboBox()
+        for key, text in NAME_MODES.items():
+            self.ov_names.addItem(text, key)
+        self.ov_names.setCurrentIndex(max(0, self.ov_names.findData(
+            self.node.config.get('output_names', 'composition'))))
+        self.ov_names.setToolTip("How the clusters are named in connected nodes. When the node is\n"
+                                 "fed more than one sample, each cluster is sent on once per\n"
+                                 "sample, as 'Cluster 1 (Al, Fe) · Sample A'.")
+        self.ov_names.currentIndexChanged.connect(self._on_output_names_changed)
+        hl.addWidget(self.ov_names)
+        self.ov_unclassified = QCheckBox("Send unclassified")
+        self.ov_unclassified.setChecked(bool(self.node.config.get('output_unclassified', True)))
+        self.ov_unclassified.setToolTip(
+            "Send the particles the clustering left out (filtered, too rare, noise)\n"
+            "to connected nodes as an 'Unclassified' sample, one per sample\n"
+            "when the node is fed more than one.")
+        self.ov_unclassified.toggled.connect(self._on_output_unclassified_changed)
+        hl.addWidget(self.ov_unclassified)
 
         hl.addSpacing(12)
         hl.addWidget(QLabel("View:"))
@@ -4327,7 +4395,9 @@ class ClusteringDisplayDialog(QDialog):
     def _open_settings(self):
         dlg = ClusteringSettingsDialog(self.node.config, self,
                                        input_data=self.node.input_data)
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._data_matrix_cache = None
             self._apply_display_settings()
@@ -4457,9 +4527,12 @@ class ClusteringDisplayDialog(QDialog):
             matrix = _apply_robust_zscore(matrix)
 
         dr = cfg.get('dim_reduction', 'None')
-        matrix = apply_reduction(dr, matrix, cfg.get('dim_reduction_params'))
+        fitted = {}
+        matrix = apply_reduction(dr, matrix, cfg.get('dim_reduction_params'), keep=fitted)
 
         cfg['_matrix_mode'] = dr if dr != 'UMAP' or _UMAP_OK else 'None'
+        self._reduction_info = reduction_info(cfg['_matrix_mode'], fitted.get('model'),
+                                              filtered_elements)
         return matrix
 
 
@@ -5410,9 +5483,70 @@ class ClusteringDisplayDialog(QDialog):
         worker.progressed.connect(self._on_cluster_progress)
         worker.done.connect(self._on_cluster_done)
         worker.failed.connect(self._on_cluster_failed)
+        worker.decision_needed.connect(self._on_cluster_decision)
+        worker.cancelled.connect(self._on_cluster_cancelled)
         worker.finished.connect(self._on_cluster_thread_finished)
         self._cluster_worker = worker
         worker.start()
+
+    def _safe_switch_plan(self, algos, data):
+        """List the enabled algorithms that cannot fit in memory for ``data``.
+
+        Runs on the clustering worker. Never raises: when the estimate fails,
+        nothing is switched and the run behaves as before.
+
+        Args:
+            algos (list[str]): Enabled algorithms.
+            data (np.ndarray): Prepared matrix about to be clustered.
+
+        Returns:
+            list[dict]: Entries from :func:`safe_switch.plan`.
+        """
+        cfg = self.node.config
+        try:
+            return safe_switch.plan(
+                [a for a in algos if a != 'SOM'], data, cfg,
+                dbscan_metric=normalize_metric(cfg.get('dbscan_metric', 'euclidean')))
+        except Exception:
+            _itk_log.exception("Handled exception planning the memory guard")
+            return []
+
+    def _assign_metric(self, algo):
+        """Distance used to give unsampled particles their nearest sampled particle's cluster.
+
+        Matches the distance the algorithm itself clusters with, so a particle
+        joins the cluster it would most plausibly have been put in.
+
+        Args:
+            algo (str): Algorithm name.
+
+        Returns:
+            str: A scikit-learn metric name.
+        """
+        cfg = self.node.config
+        if algo == 'Hierarchical' and cfg.get('hier_linkage', 'ward') != 'ward':
+            return normalize_metric(cfg.get('hier_metric', 'euclidean'))
+        if algo == 'DBSCAN':
+            return normalize_metric(cfg.get('dbscan_metric', 'euclidean'))
+        return 'euclidean'
+
+    def _on_cluster_decision(self, entries):
+        """Show the memory notice and pass the answer back to the waiting worker.
+
+        Args:
+            entries (list[dict]): Algorithms that cannot fit, from the plan.
+        """
+        worker = getattr(self, '_cluster_worker', None)
+        palette = getattr(_app_theme, 'palette', None) if _app_theme is not None else None
+        self.status.setText("Some algorithms need more memory than is free")
+        dlg = safe_switch.SafeSwitchDialog(self, entries, palette)
+        accepted = dlg.exec() == QDialog.DialogCode.Accepted
+        if worker is not None:
+            worker.answer(accepted)
+
+    def _on_cluster_cancelled(self):
+        """Report that the user cancelled at the memory notice."""
+        self.status.setText("Clustering cancelled")
 
     def _set_progress(self, pct):
         """Set the toolbar progress bar from a 0-100 percentage.
@@ -5446,9 +5580,18 @@ class ClusteringDisplayDialog(QDialog):
         saved with the project and restored when the dialog is reopened,
         without re-running the analysis.
 
+        The map and tree sent on with the clusters are read from this run's
+        own reduction and hierarchical fit (see
+        :mod:`results.cluster.output`), and kept as they are when a later
+        bootstrap saves the state again without a new clustering.
+
         Args:
             sel_k (int): K used for the final clustering, when known.
         """
+        if sel_k is not None:
+            self._tree_info = tree_info((self._fit_estimators.get('Hierarchical')
+                                         if 'Hierarchical' in (self.final_results or {}) else None),
+                                        self.node.config.get('hier_linkage', 'ward'))
         try:
             self.node.saved_cluster_state = {
                 'final_results': self.final_results,
@@ -5473,9 +5616,33 @@ class ClusteringDisplayDialog(QDialog):
                 'som_obj': self._som_obj,
                 'som_neuron_labels': self._som_neuron_labels,
                 'sel_k': sel_k,
+                'reduction': getattr(self, '_reduction_info', None),
+                'tree': getattr(self, '_tree_info', None),
             }
         except Exception:
             _itk_log.exception("Handled exception in _persist_results_to_node")
+            return
+        self._send_on()
+
+    def _send_on(self):
+        """Record the algorithm shown as the one sent on, and tell connected nodes."""
+        algo = self.ov_algo.currentText() if hasattr(self, 'ov_algo') else ''
+        if algo:
+            self.node.config['output_algorithm'] = algo
+        try:
+            self.node.output_changed.emit()
+        except Exception:
+            _itk_log.exception("Handled exception in _send_on")
+
+    def _on_output_unclassified_changed(self, checked):
+        """Send the unclassified particles on, or leave them out."""
+        self.node.config['output_unclassified'] = bool(checked)
+        self._send_on()
+
+    def _on_output_names_changed(self, _index=None):
+        """Rename the clusters sent on."""
+        self.node.config['output_names'] = self.ov_names.currentData()
+        self._send_on()
 
     def _restore_saved_results(self):
         """Restore a previously saved clustering state from the workflow
@@ -5507,6 +5674,8 @@ class ClusteringDisplayDialog(QDialog):
             self._particle_indices = st.get('particle_indices')
             self._som_obj = st.get('som_obj')
             self._som_neuron_labels = st.get('som_neuron_labels')
+            self._reduction_info = st.get('reduction')
+            self._tree_info = st.get('tree')
 
             data = self._data_matrix_cache
             if data is None:
@@ -5522,7 +5691,10 @@ class ClusteringDisplayDialog(QDialog):
             self.ov_algo.clear()
             for a in self.characterisation:
                 self.ov_algo.addItem(a)
-            if self.optimal_algo and self.optimal_algo in self.characterisation:
+            chosen = self.node.config.get('output_algorithm', '')
+            if chosen in self.characterisation:
+                self.ov_algo.setCurrentText(chosen)
+            elif self.optimal_algo and self.optimal_algo in self.characterisation:
                 self.ov_algo.setCurrentText(self.optimal_algo)
             self.ov_algo.blockSignals(False)
             self._refresh_overview_elem_btn()
@@ -5597,6 +5769,12 @@ class ClusteringDisplayDialog(QDialog):
                     f"(max membership < {thr:.0%})")
             else:
                 self.status.setText(f"Clustering complete — K={sel_k}")
+            sampled = [fr['sampled'] for fr in self.final_results.values()
+                       if isinstance(fr, dict) and fr.get('sampled')]
+            if sampled:
+                self.status.setText(
+                    self.status.text() + " — "
+                    + "; ".join(safe_switch.describe(e) for e in sampled))
             self._persist_results_to_node(sel_k)
 
 
@@ -5677,6 +5855,13 @@ class ClusteringDisplayDialog(QDialog):
                     # into interpreter teardown and crash the GC on exit.
                     w.terminate()
                     w.wait(2000)
+        lt = getattr(self, '_live_tab', None)
+        backend = getattr(lt, 'backend', None) if lt is not None else None
+        if backend is not None:
+            try:
+                backend.stop()
+            except Exception:
+                _itk_log.exception("Handled exception stopping the live tab")
         super().closeEvent(event)
 
     def _live_k_supported(self):
@@ -6296,13 +6481,15 @@ class ClusteringDisplayDialog(QDialog):
 
         data = self._data_matrix_cache
         elements = getattr(self, '_elements_filtered', None) or []
+        algo = (self.optimal_algo
+                or self.node.config.get('selected_algorithm'))
         text = build_methods_paragraph(
             self.node.config,
             optimal_k=self.optimal_k,
-            algorithm=self.optimal_algo
-            or self.node.config.get('selected_algorithm'),
+            algorithm=algo,
             n_particles=data.shape[0] if data is not None else None,
             n_elements=len(elements) or None,
+            sampled=((self.final_results or {}).get(algo) or {}).get('sampled'),
         )
 
         dlg = QDialog(self)
@@ -6351,6 +6538,7 @@ class ClusteringDisplayDialog(QDialog):
         save_btn.clicked.connect(_save)
         close_btn.clicked.connect(dlg.accept)
         dlg.exec()
+        release_window(dlg)
 
 
 class ClusteringPlotNode(QObject):
@@ -6358,10 +6546,15 @@ class ClusteringPlotNode(QObject):
 
     position_changed = Signal(object)
     configuration_changed = Signal()
+    output_changed = Signal()
+    """Emitted when the clusters sent to connected nodes change."""
 
     DEFAULT_CONFIG = {
         'data_type_display': 'Counts',
         'scaling': 'CLR',
+        'output_algorithm': '',
+        'output_names': 'composition',
+        'output_unclassified': True,
         'dim_reduction': 'None',
         'dim_reduction_params': {},
         'filter_zeros': True,
@@ -6431,9 +6624,9 @@ class ClusteringPlotNode(QObject):
         self.parent_window = parent_window
         self.position = None
         self._has_input = True
-        self._has_output = False
+        self._has_output = True
         self.input_channels = ["input"]
-        self.output_channels = []
+        self.output_channels = ["output"]
         from results.shared_plot_utils import deep_copy_config
         self.config = deep_copy_config(self.DEFAULT_CONFIG)
         self.input_data = None
@@ -6455,3 +6648,16 @@ class ClusteringPlotNode(QObject):
         input_data = units.convert_input(input_data)
         self.input_data = input_data
         self.configuration_changed.emit()
+
+    def get_output_data(self):
+        """The particles with each cluster as a sample (see :mod:`results.cluster.output`).
+
+        ``None`` until a clustering has been run on the current input.
+        """
+        from results.cluster.output import cluster_output
+        try:
+            return cluster_output(self.input_data, getattr(self, 'saved_cluster_state', None),
+                                  self.config)
+        except Exception:
+            _itk_log.exception("Handled exception in ClusteringPlotNode.get_output_data")
+            return None

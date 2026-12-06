@@ -908,24 +908,30 @@ def analyse_stoichiometry(ctx, progress=None) -> list:
 
 
 def ratio_split_rules(c: str) -> dict:
-    """Grouping rules splitting particles by whether they carry *c*."""
+    """Grouping rules splitting particles by whether they carry *c*.
+
+    The particles without *c* come first, so the usually smaller population
+    carrying it is drawn on top of them.
+    """
     return {"group_by": "rules", "show_other": False, "rules": [
-        {"name": f"With {c}", "when": f"{c} > 0", "color": RATIO_SPLIT_WITH_COLOR},
         {"name": f"Without {c}", "when": f"{c} == 0", "color": RATIO_SPLIT_WITHOUT_COLOR},
+        {"name": f"With {c}", "when": f"{c} > 0", "color": RATIO_SPLIT_WITH_COLOR},
     ]}
 
 
 def ratio_split_panel(a: str, b: str, c: str) -> dict:
-    """The scatter that shows a ratio split: a/b against b, coloured by c, grey without c.
+    """The scatter that shows a ratio split: a/b against b, with and without c in two colours.
 
-    Each population gets its own counting-statistics envelope, so the plot
-    shows at once whether the gap between the two ratios is more than
-    counting noise.
+    Each population is drawn in its own colour with a line at its median
+    ratio, so the gap between the two reads at once. A colour scale for c
+    and counting-statistics envelopes are left out: with two populations
+    this far apart they add nothing the medians do not show. Both axes are
+    logarithmic: signals and ratios span decades, and on linear axes a few
+    large particles squeeze the rest into a corner.
     """
-    return {"kind": "scatter", "title": f"{a}/{b} against {b}, coloured by {c}",
-            "x": b, "y": f"{a} / {b}", "color_by": f"log10({c})", "colormap": "jet",
-            "show_missing": True, "poisson_band": 2.0, "cbar_label": f"log10 {c} (counts)",
-            "x_label": f"{b} (counts)", "y_label": f"{a}/{b}", "marker_size": 14,
+    return {"kind": "scatter", "title": f"{a}/{b} against {b}, with and without {c}",
+            "x": b, "y": f"{a} / {b}", "log_x": True, "log_y": True, "median_lines": True,
+            "x_label": f"{b} (counts)", "y_label": f"{a}/{b}", "marker_size": 12, "alpha": 0.6,
             "legend_loc": "below", **ratio_split_rules(c)}
 
 
@@ -944,8 +950,8 @@ def analyse_ratio_split(ctx, progress=None) -> list:
     for false discovery. A split must also reach :data:`RATIO_SPLIT_MIN_FOLD`
     between the medians, and the gap must exceed the robust spread within
     each population, so the two form separate peaks. Only the strongest
-    third element is kept for each pair. Counts are used, the unit the
-    counting-statistics envelope of the plot is defined in.
+    third element is kept for each pair. Counts are used, so the split
+    does not depend on a mass calibration.
 
     Args:
         ctx: Analysis context for one replicate group.

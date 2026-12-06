@@ -20,18 +20,16 @@ from tools.mass_fraction_utils.compound_database import (
 )
 
 __all__ = [
+    'Compound',
+    'CompoundDatabase',
+    'CompoundDatabaseModel',
+    'FormulaEditor',
+    'MassFractionService',
+    'canonicalize_preserve_user_order',
+    'elements_with_count_from_formula',
     'parse_formula_to_counts',
     'reduce_counts',
     'reduced_counts_from_formula',
     'signature_from_counts',
     'signature_from_formula',
-    'elements_with_count_from_formula',
-    'canonicalize_preserve_user_order',
-
-    'CompoundDatabase',
-    'CompoundDatabaseModel',
-
-    'FormulaEditor',
-    'MassFractionService',
-    'Compound',
 ]

@@ -12,12 +12,12 @@ Detectors that search particle data for findings worth a plot node.
 ### [`engine.py`](engine.md)
 The Insights engine: what to search, and the detectors that search it.
 
-**6** classes &nbsp;·&nbsp; **60** functions &nbsp;·&nbsp; **25** methods
+**6** classes &nbsp;·&nbsp; **68** functions &nbsp;·&nbsp; **25** methods
 
 ### [`evidence.py`](evidence.md)
 Numbers behind a finding's figure, measured on the particles the figure draws.
 
-**1** classes &nbsp;·&nbsp; **24** functions &nbsp;·&nbsp; **2** methods
+**1** classes &nbsp;·&nbsp; **27** functions &nbsp;·&nbsp; **4** methods
 
 ### [`explain.py`](explain.md)
 Plain-language explanations of each kind of finding.
@@ -27,12 +27,12 @@ Plain-language explanations of each kind of finding.
 ### [`figures.py`](figures.md)
 Figures that tell the story behind a finding.
 
-**1** classes &nbsp;·&nbsp; **82** functions &nbsp;·&nbsp; **0** methods
+**1** classes &nbsp;·&nbsp; **111** functions &nbsp;·&nbsp; **0** methods
 
 ### [`panel.py`](panel.md)
 The Insights side panel of the results canvas.
 
-**5** classes &nbsp;·&nbsp; **25** functions &nbsp;·&nbsp; **72** methods
+**6** classes &nbsp;·&nbsp; **27** functions &nbsp;·&nbsp; **75** methods
 
 ### [`replicates.py`](replicates.md)
 Work out which samples are replicates of one another.
@@ -43,3 +43,8 @@ Work out which samples are replicates of one another.
 How well each Insights finding holds up: effect, evidence, replicates, coincidence.
 
 **2** classes &nbsp;·&nbsp; **24** functions &nbsp;·&nbsp; **4** methods
+
+### [`series.py`](series.md)
+Find samples that form a numbered series and how the particles change along it.
+
+**0** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **0** methods

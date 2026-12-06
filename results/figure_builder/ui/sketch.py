@@ -28,8 +28,8 @@ KIND_GLYPHS = {
     'pie': '◔', 'density': '▦', 'ternary': '△', 'text': 'T', 'code': '</>',
     'corr_matrix': '▚', 'heatmap': '▦', 'cooccurrence': '◫', 'combinations': '☰',
     'composition': '▤', 'pairs': '⊞', 'strip': '⁞', 'ridgeline': '≋', 'hexbin': '⬢',
-    'contour': '◎', 'radar': '✳', 'parallel': '⫴', 'ecdf': '⌐',
-    'lollipop': '⊸', 'treemap': '▣', 'timeline': '⏱', 'network': '⬡', 'pca': '↗',
+    'contour': '◎', 'radar': '✳', 'parallel': '⫴', 'ecdf': '⌐', 'estimate': '⊢⊣',
+    'ordered_map': '▤▸', 'cluster_tree': '⑂', 'lollipop': '⊸', 'treemap': '▣', 'timeline': '⏱', 'network': '⬡', 'pca': '↗',
 }
 
 

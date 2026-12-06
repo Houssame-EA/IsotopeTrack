@@ -76,21 +76,21 @@ Export format, DPI, background colour.
 
 Matplotlib FigureCanvasQTAgg wrapped in a QWidget.
 
-â€¢ Renders one or more pie / donut subplots in a grid.
-â€¢ Every label annotation is individually draggable.
-â€¢ Drag positions are saved back to cfg['label_positions'][key][label]
-  on mouse-button release â€" they persist across redraws.
-â€¢ Right-click is forwarded to the parent dialog via a callback so the
+• Renders one or more pie / donut subplots in a grid.
+• Every label annotation is individually draggable.
+• Drag positions are saved back to cfg['label_positions'][key][label]
+  on mouse-button release — they persist across redraws.
+• Right-click is forwarded to the parent dialog via a callback so the
   existing context-menu code works unchanged.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, cfg: dict, parent=None)` |  |
 | `set_context_menu_callback` | `(self, fn)` |  |
-| `render` | `(self, subplots: list[dict])` | subplots â€“ list of dicts: |
-| `reset_label_positions` | `(self, key: str \| None=None)` | Clear saved drag positions â€" all subplots or one. |
+| `render` | `(self, subplots: list[dict])` | subplots – list of dicts: |
+| `reset_label_positions` | `(self, key: str \| None=None)` | Clear saved drag positions — all subplots or one. |
 | `export_figure` | `(self, parent=None)` |  |
-| `subplot_at` | `(self, canvas_pos) → 'dict \| None'` | Return the subplot dict for the axes under canvas_pos, or None. |
+| `subplot_at` | `(self, canvas_pos) → dict \| None` | Return the subplot dict for the axes under canvas_pos, or None. |
 | `export_one_subplot` | `(self, sp: dict, parent=None)` | Export one pie subplot as a standalone figure with format/DPI choice. |
 | `_fwd_ctx` | `(self, pos)` |  |
 | `_persist_positions` | `(self, _event)` |  |

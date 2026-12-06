@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Particle relabeling logic for the Particle Classifier node (Stage 4).
 
 Pure Python, no Qt: given a node's definitions/groups/overlap-mode/

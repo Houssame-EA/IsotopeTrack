@@ -52,13 +52,18 @@ the extra detectors in :mod:`results.insights.discovery`.
 | `_SAMPLE_NODE_TYPES` | `('sample_selector', 'multiple_sample_selector')` |
 | `MAX_SELECTOR_NODES` | `10` |
 | `SELECTOR_TYPES` | `('sample_selector', 'multiple_sample_selector')` |
+| `CLUSTER_TYPES` | `('clustering_plot',)` |
+| `CLUSTER_SEP` | `' · '` |
 | `_CTX_CACHE_MAX` | `3` |
 | `_CTX_LOCK` | `threading.Lock()` |
 | `ELEMENT_KEYS` | `('elements', 'element_mass_fg', 'particle_mass_fg', 'elem…` |
 | `MIN_GROUP_FOLD` | `1.5` |
-| `_REGISTRY` | `(('interference', _disc.analyse_interference, 'within', {…` |
+| `_REGISTRY` | `(('clusters', _analyse_clusters, 'across', {'figure_build…` |
 | `_DEFAULT_CARD_LIMIT` | `1` |
+| `WARNING_CATEGORIES` | `frozenset({'quality', 'time'})` |
+| `WARNING_KEYS` | `frozenset({'replicate_flag'})` |
 | `FOCUSED_CARD_LIMIT` | `12` |
+| `CLUSTER_SKIPPED` | `frozenset({'quality', 'time', 'types', 'comparison', 'sig…` |
 | `_MULTI_SAMPLE_CATEGORIES` | `('comparison', 'signature')` |
 | `MIN_WITHIN_GROUP_PARTICLES` | `20` |
 
@@ -132,6 +137,10 @@ Attributes:
     node_number: The number of the selector node searched, or 0 when the
         search is not tied to one node.
     labels: The isotopes that node sends on; empty means every element.
+    clusters: Whether the node searched is a Clustering node, whose
+        samples are ``cluster · real sample`` (see :func:`cluster_pool`).
+    clustering: For a Clustering node, how it made its clusters, as
+        ``(name, value)`` pairs (see :func:`clustering_summary`).
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -188,7 +197,7 @@ Attributes:
 | `frequent_elements` | `(self, min_frac: float=0.04, min_abs: int=5) → list[str]` | Select the elements detected often enough to be worth testing. |
 | `matrix_for` | `(self, data_key: str) → tuple[dict[str, np.ndarray], dict[str, np.ndar` | Return the matrix and detection mask for one measurement. |
 | `available_data_keys` | `(self, sample_size: int=400) → list[str]` | List the measurements these particles actually carry. |
-| `subset` | `(self, mask: np.ndarray, label: str='') → 'AnalysisContext'` | Return a context over the particles where *mask* is true. |
+| `subset` | `(self, mask: np.ndarray, label: str='') → AnalysisContext` | Return a context over the particles where *mask* is true. |
 | `group_mask` | `(self, group: ReplicateGroup) → np.ndarray` | Mark the particles belonging to the samples of *group*. |
 | `particle_mask_for` | `(self, elements) → np.ndarray` | Mark the particles carrying at least one of *elements*. |
 
@@ -252,12 +261,18 @@ Signals:
 | `_samples_of_node` | `(node) → list[str]` | List the samples a selector node refers to. |
 | `_dedupe` | `(seq) → list[str]` | Drop duplicates and falsy entries while preserving order. |
 | `_split_batch` | `(batch: list) → dict[str, list[dict]]` | Split a batch's particles by sample, reusing the split while the batch is unchanged. |
-| `_raw_pool` | `(scene, parent_window) → dict[str, list[dict]]` | Collect every loaded particle, grouped by sample, with all elements intact. |
+| `_raw_pool` | `(scene, parent_window, scope=None) → dict[str, list[dict]]` | Collect every loaded particle, grouped by sample, with all elements intact. |
+| `cluster_nodes` | `(scene) → list` | The Clustering nodes on the canvas, in the order they were added. |
+| `cluster_pool` | `(node) → dict[str, list[dict]]` | What a Clustering node sends on, split into one Insights sample per group and replicate. |
+| `cluster_groups` | `(node) → dict[str, str]` | The group, a sample the Clustering node sends on, of each Insights sample of :func:`cluster_pool`. |
+| `cluster_count` | `(node) → int` | How many clusters, Unclassified apart, a Clustering node sends on. |
+| `clustering_summary` | `(node) → tuple` | How a Clustering node made the clusters it sends on, as ``(name, value)`` pairs. |
+| `cluster_of` | `(name: str) → str` | The cluster of an Insights sample named ``cluster``, ``cluster · sample`` or ``cluster · sample · replicate``. |
 | `selector_nodes` | `(scene) → list` | The Single and Multi-Sample nodes on the canvas, in the order they were added. |
 | `checked_samples` | `(node) → list[str]` | The samples a selector node has checked. |
 | `node_number` | `(node) → int` | The number a selector node shows on the canvas, or 0 when it has none. |
-| `numbered_selectors` | `(scene) → list` | The numbered Single and Multi-Sample nodes, in number order. |
-| `find_selector` | `(scene, number: int)` | The selector node carrying *number*, or ``None``. |
+| `numbered_selectors` | `(scene) → list` | The numbered Single and Multi-Sample nodes and Clustering nodes, in number order. |
+| `find_selector` | `(scene, number: int)` | The selector or Clustering node carrying *number*, or ``None``. |
 | `node_labels` | `(node) → tuple[str, ...]` | The isotope labels a selector node sends on; empty when it keeps every element. |
 | `canvas_samples` | `(scene) → tuple[list[str], int]` | The samples checked across the canvas's selector nodes. |
 | `resolve_scope` | `(scene, parent_window, number: int=0, every: bool=False) → AnalysisSco` | Collect the samples to search and work out their replicate groups. |
@@ -265,9 +280,9 @@ Signals:
 | `gather_scope_data` | `(scene, parent_window, scope: AnalysisScope) → tuple[list[dict], np.nd` | Collect the particle list for *scope*. |
 | `build_context_from` | `(scope: AnalysisScope, particles: list[dict], sample_idx: np.ndarray) ` | Build an :class:`AnalysisContext`, reusing a cached one when possible. |
 | `build_context` | `(scene, parent_window, scope: AnalysisScope \| None=None) → AnalysisCon` | Resolve, gather and build a context in one call. |
-| `invalidate_context_cache` | `() → None` | Drop every cached context. |
+| `invalidate_context_cache` | `() → None` | Drop every cached context and batch split. |
 | `_say` | `(progress, message: str) → None` | Report progress if the caller supplied a callback. |
-| `_focus_correlation_card` | `(ctx, pairs, significant, adjusted) → 'Suggestion'` | One card listing the focused element's correlation with every element tested. |
+| `_focus_correlation_card` | `(ctx, pairs, significant, adjusted) → Suggestion` | One card listing the focused element's correlation with every element tested. |
 | `_analyse_correlation` | `(ctx: AnalysisContext, progress=None) → list[Suggestion]` | Find element pairs that vary together. |
 | `_analyse_isotope` | `(ctx: AnalysisContext, progress=None) → list[Suggestion]` | Examine isotope ratios within one material. |
 | `_scan_bimodality` | `(ctx: AnalysisContext, progress=None) → list[Suggestion]` | Look for elements whose measurements fall into two separate populations. |
@@ -283,9 +298,11 @@ Signals:
 | `_analyse_outlier` | `(ctx: AnalysisContext, progress=None) → list[Suggestion]` | Find elements with a detached population of unusually high particles. |
 | `_analyse_joint_outlier` | `(ctx: AnalysisContext, progress=None) → list[Suggestion]` | Find particles that are extreme in more than one element at once. |
 | `_analyse_anomaly` | `(ctx: AnalysisContext, progress=None) → list[Suggestion]` | Run every anomaly test the outlier category covers. |
+| `_analyse_clusters` | `(ctx: AnalysisContext, progress=None) → list[Suggestion]` | Describe how the Clustering node searched made its clusters, with its own map and tree. |
 | `category_keys` | `() → list[str]` | List the detectors in the order they run. |
 | `node_type_keys` | `() → list[str]` | List the plot nodes Insights can propose, in panel order. |
 | `analysers_for` | `(node_types) → list[str]` | Return the detectors needed to fill the given node types. |
+| `is_warning` | `(s) → bool` | Whether a card warns about the data, and so is never cut by a card limit. |
 | `_dedupe_suggestions` | `(suggestions: list[Suggestion], per_type_limit: int \| None=None) → lis` | Rank suggestions and drop the ones that repeat each other. |
 | `_within_units` | `(ctx: AnalysisContext) → list[tuple[AnalysisContext, ReplicateGroup \| ` | Split the scope into the per-group contexts within-group detectors search. |
 | `_run_detector` | `(ctx: AnalysisContext, analyser: InsightCategory, progress=None, shoul` | Run one detector the way its kind requires. |

@@ -1,10 +1,10 @@
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
     QSpinBox, QDoubleSpinBox, QCheckBox, QGroupBox, QPushButton,
-    QLineEdit, QFrame, QScrollArea, QWidget, QMenu,
-    QDialogButtonBox, QMessageBox, QTableWidget, QTableWidgetItem,
-    QHeaderView, QTabWidget, QApplication, QListWidget,
+    QLineEdit, QScrollArea, QWidget, QMenu,
+    QTabWidget, QApplication, QListWidget,
 )
+
 from PySide6.QtCore import Qt, Signal, QObject, QRectF
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QLinearGradient, QBrush
 import pyqtgraph as pg
@@ -13,7 +13,7 @@ import math
 import re
 import pandas as pd
 
-from results.utils_sort import extract_mass_and_element
+from results.utils_sort import extract_mass_and_element, sort_isotopes_by_mass
 
 from results.shared_plot_utils import copy_figure_to_clipboard, equalize_panels
 from results.shared_plot_utils import (
@@ -24,10 +24,10 @@ from results.shared_plot_utils import (
     SHADE_TYPES, apply_outlier_filter,
     _apply_box, _add_hband,
     _add_det_limit_h,
-    apply_plot_title_style, apply_axis_label_style,
-)
+    apply_plot_title_style, apply_axis_label_style, release_window, clear_plot_layout)
 from utils.unit import units
 from utils.signal_stats import mean_signal_ratio
+from results import mass_bias as _mass_bias
 from widget.unit_combo import UnitComboBox
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.results.results_isotope")
@@ -241,7 +241,7 @@ def get_all_isotope_labels(parent_window) -> list:
                 labels.append(parent_window.get_formatted_label(ek))
             else:
                 labels.append(f"{round(iso)}{el}")
-    return sorted(labels)
+    return sort_isotopes_by_mass(labels)
 
 
 def compute_exponential_correction(
@@ -402,16 +402,16 @@ def build_equation_text(config: dict, sample_name: str = None) -> str:
             cf = 1.0
 
         lines = [
-            f"{prefix}Exponential Law â€” Russell et al. (1978)\nRidley, W. I. (2005). Plumbo-isotopy: the measurement of lead isotopes by multi-collector inductively coupled mass spectrometry.",
-            f"",
+            f"{prefix}Exponential Law — Russell et al. (1978)\nRidley, W. I. (2005). Plumbo-isotopy: the measurement of lead isotopes by multi-collector inductively coupled mass spectrometry.",
+            "",
             f"  Instrumental mass fractionation: {ref_num}/{ref_den}",
             f"  R_T_std (certified) = {R_T_std:.6f}",
             f"  R_M_std (measured)  = {R_M_std:.6f}",
-            f"",
-            f"  p = ln(R_T_std / R_M_std) / ln(m_std_num / m_std_den)",
+            "",
+            "  p = ln(R_T_std / R_M_std) / ln(m_std_num / m_std_den)",
             f"    = ln({R_T_std:.6f} / {R_M_std:.6f}) / ln({m_std_num:.0f} / {m_std_den:.0f})",
             f"    = {p_val:.6f}",
-            f"",
+            "",
             f"  R_T({e1}/{e2}) = R_M({e1}/{e2}) Ã— ({m_i:.0f}/{m_j:.0f})^p",
             f"               = R_M Ã— {cf:.6f}",
         ]
@@ -432,6 +432,18 @@ def _default_sample_correction() -> dict:
 
 
 def get_sample_correction_config(cfg: dict, sample_name: str = None) -> dict:
+    """The correction settings that apply to one sample.
+
+    A node with a mass-bias setup (see :mod:`results.mass_bias`) takes the
+    sample's own measured reference from it; older nodes use their global or
+    per-sample settings.
+    """
+    setup = _mass_bias.setup_of(cfg)
+    if _mass_bias.is_active(setup):
+        merged = dict(cfg)
+        name = None if sample_name == "(Current Sample)" else sample_name
+        merged.update(_mass_bias.legacy_config(setup, name))
+        return merged
     if not cfg.get('per_sample_correction', False) or not sample_name:
         return cfg
 
@@ -542,205 +554,6 @@ def poisson_ci_curves(R: float, x_range: np.ndarray, k: float = 2.0):
     return upper, lower
 
 
-class SampleCorrectionDialog(QDialog):
-    def __init__(self, sample_name: str, sample_cfg: dict,
-                 available_elements: list, all_sample_names: list,
-                 node=None, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(f"Correction Settings â€” {sample_name}")
-        self.setMinimumWidth(480)
-        self._sample_name = sample_name
-        self._cfg = dict(sample_cfg) if sample_cfg else _default_sample_correction()
-        self._elems = available_elements
-        self._all_samples = all_sample_names
-        self._node = node
-        self._build_ui()
-
-    def _build_ui(self):
-        layout = QVBoxLayout(self)
-
-        info = QLabel(f"Configure isotope correction for: <b>{self._sample_name}</b>")
-        info.setWordWrap(True)
-        layout.addWidget(info)
-
-        g = QGroupBox("Correction Method")
-        fl = QFormLayout(g)
-
-        self.correction_method = QComboBox()
-        self.correction_method.addItems(CORRECTION_METHODS)
-        self.correction_method.setCurrentText(self._cfg.get('correction_method', 'None'))
-        self.correction_method.currentTextChanged.connect(self._on_method_changed)
-        fl.addRow("Method:", self.correction_method)
-
-        self.exp_frame = QFrame()
-        exp_layout = QVBoxLayout(self.exp_frame)
-        exp_layout.setContentsMargins(0, 0, 0, 0)
-        exp_fl = QFormLayout()
-        exp_layout.addLayout(exp_fl)
-
-        self.ref_num = QComboBox()
-        self.ref_num.setEditable(True)
-        self.ref_num.addItems(self._elems)
-        cur = self._cfg.get('ref_isotope_num', '')
-        if cur:
-            self.ref_num.setCurrentText(cur)
-        exp_fl.addRow("Ref. Numerator:", self.ref_num)
-
-        self.ref_den = QComboBox()
-        self.ref_den.setEditable(True)
-        self.ref_den.addItems(self._elems)
-        cur = self._cfg.get('ref_isotope_den', '')
-        if cur:
-            self.ref_den.setCurrentText(cur)
-        exp_fl.addRow("Ref. Denominator:", self.ref_den)
-
-        self.ref_certified = QDoubleSpinBox()
-        self.ref_certified.setRange(0.0, 100000.0)
-        self.ref_certified.setDecimals(6)
-        self.ref_certified.setValue(self._cfg.get('ref_certified_ratio', 1.0))
-        exp_fl.addRow("Certified Ref. Ratio:", self.ref_certified)
-
-        self.ref_measured = QDoubleSpinBox()
-        self.ref_measured.setRange(0.0, 100000.0)
-        self.ref_measured.setDecimals(6)
-        self.ref_measured.setValue(self._cfg.get('ref_measured_ratio', 1.0))
-        exp_fl.addRow("Measured Ref. Ratio:", self.ref_measured)
-
-        self.exp_ref_sample = QComboBox()
-        self.exp_ref_sample.addItem("(manual)")
-        if self._all_samples:
-            self.exp_ref_sample.addItems(self._all_samples)
-        cur_s = self._cfg.get('exp_ref_sample', '(manual)')
-        idx = self.exp_ref_sample.findText(cur_s)
-        if idx >= 0:
-            self.exp_ref_sample.setCurrentIndex(idx)
-        exp_fl.addRow("Compute from Sample:", self.exp_ref_sample)
-
-        auto_btn = QPushButton("Compute measured ratio from selected sample")
-        auto_btn.clicked.connect(self._auto_compute_exp)
-        exp_layout.addWidget(auto_btn)
-
-        self.exp_info = QLabel("")
-        self.exp_info.setStyleSheet("color: #666; font-size: 11px; font-style: italic;")
-        self.exp_info.setWordWrap(True)
-        exp_layout.addWidget(self.exp_info)
-
-        fl.addRow(self.exp_frame)
-
-        layout.addWidget(g)
-
-        self._on_method_changed()
-
-        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        layout.addWidget(btns)
-
-    def _on_method_changed(self):
-        method = self.correction_method.currentText()
-        self.exp_frame.setVisible(method == 'Exponential Law (instrumental mass fractionation)')
-
-    def _auto_compute_exp(self):
-        num_label = self.ref_num.currentText().strip()
-        den_label = self.ref_den.currentText().strip()
-        if not num_label or not den_label:
-            self.exp_info.setText("Select reference numerator and denominator first.")
-            return
-
-        node = self._node
-        pw = node.parent_window if node and hasattr(node, 'parent_window') else None
-        dk = DATA_KEY_MAPPING.get(
-            node.config.get('data_type_display', 'Counts') if node else 'Counts',
-            'elements')
-
-        original_names = []
-        if node and hasattr(node, 'input_data') and node.input_data:
-            seen = set()
-            for p in node.input_data.get('particle_data', []):
-                if p.get('source_sample', '') == self._sample_name:
-                    orig = p.get('original_sample', p.get('source_sample', ''))
-                    if orig and orig not in seen:
-                        seen.add(orig)
-                        original_names.append(orig)
-        if not original_names:
-            original_names = [self._sample_name]
-        original_names.sort()
-
-        ratios = []
-        rep_details = []
-
-        for sn in original_names:
-            particles = _find_particles_for_sample(sn, dk, node=node, parent_window=pw)
-            if particles:
-                num_vals = [p.get(dk, p.get('elements', {})).get(num_label, 0)
-                            for p in particles]
-                den_vals = [p.get(dk, p.get('elements', {})).get(den_label, 0)
-                            for p in particles]
-                num_vals = [v for v in num_vals if v > 0]
-                den_vals = [v for v in den_vals if v > 0]
-                if num_vals and den_vals:
-                    r = float(np.mean(num_vals)) / float(np.mean(den_vals))
-                    ratios.append(r)
-                    rep_details.append(f"  {sn}: {r:.6f}")
-                    continue
-
-            r = mean_signal_ratio(
-                (node.input_data or {}).get('mean_signal') if node else None,
-                sn, num_label, den_label)
-            if r is not None:
-                ratios.append(r)
-                rep_details.append(f"  {sn}: {r:.6f}")
-                continue
-
-            ratio_found = False
-            original_name = _strip_batch_suffix(sn)
-            windows_to_search = [pw] if pw else []
-            app = QApplication.instance()
-            if app and hasattr(app, 'main_windows'):
-                for w in app.main_windows:
-                    if w is not pw and w not in windows_to_search:
-                        windows_to_search.append(w)
-
-            for w in windows_to_search:
-                if not w or not hasattr(w, 'data_by_sample') or not hasattr(w, 'selected_isotopes'):
-                    continue
-                for try_name in ([sn, original_name] if original_name != sn else [sn]):
-                    sd = w.data_by_sample.get(try_name)
-                    if sd:
-                        r = IsotopeSettingsDialog._ratio_from_sample_ts(
-                            w, sd, num_label, den_label)
-                        if r is not None:
-                            ratios.append(r)
-                            rep_details.append(f"  {sn}: {r:.6f}")
-                            ratio_found = True
-                            break
-                if ratio_found:
-                    break
-
-        if not ratios:
-            self.exp_info.setText(
-                f"No valid data for {num_label}/{den_label} in "
-                f"replicates: {', '.join(original_names)}")
-            return
-
-        mean_ratio = float(np.mean(ratios))
-        self.ref_measured.setValue(mean_ratio)
-        self.exp_info.setText(
-            f"{num_label}/{den_label} = {mean_ratio:.6f} "
-            f"(mean of {len(ratios)} replicates)\n"
-            + "\n".join(rep_details))
-
-    def collect(self) -> dict:
-        return {
-            'correction_method': self.correction_method.currentText(),
-            'ref_isotope_num': self.ref_num.currentText(),
-            'ref_isotope_den': self.ref_den.currentText(),
-            'ref_certified_ratio': self.ref_certified.value(),
-            'ref_measured_ratio': self.ref_measured.value(),
-            'exp_ref_sample': self.exp_ref_sample.currentText(),
-        }
-
-
 class IsotopeSettingsDialog(QDialog):
     preview_requested = Signal(dict)
 
@@ -762,9 +575,6 @@ class IsotopeSettingsDialog(QDialog):
         self._parent_window = parent_window
         self._node = node
 
-        import copy
-        self._sample_corr_cfgs = copy.deepcopy(
-            config.get('sample_correction_configs', {}))
         self.font_family_combo = None
         self.font_size_spin = None
         self._font_color = self._cfg.get('font_color', '#000000')
@@ -1059,193 +869,8 @@ class IsotopeSettingsDialog(QDialog):
         corr_scroll.setWidgetResizable(True)
         corr_scroll.setWidget(corr_widget)
         corr_layout = QVBoxLayout(corr_widget)
-        corr_layout.setSpacing(8)
-
-        self.per_sample_cb = QCheckBox("Enable per-sample correction (each sample has its own settings)")
-        self.per_sample_cb.setChecked(self._cfg.get('per_sample_correction', False))
-        self.per_sample_cb.toggled.connect(self._on_per_sample_toggled)
-        corr_layout.addWidget(self.per_sample_cb)
-
-        self.global_corr_frame = QFrame()
-        gcl = QVBoxLayout(self.global_corr_frame)
-        gcl.setContentsMargins(0, 0, 0, 0)
-
-        g = QGroupBox("Global Isotope Correction â€” Exponential Law (IMF)")
-        fl = QFormLayout(g)
-
-        self.correction_method = QComboBox()
-        self.correction_method.addItems(CORRECTION_METHODS)
-        self.correction_method.setCurrentText(self._cfg.get('correction_method', 'None'))
-        self.correction_method.currentTextChanged.connect(self._on_method_changed)
-        fl.addRow("Method:", self.correction_method)
-
-        self.exp_frame = QFrame()
-        exp_layout = QVBoxLayout(self.exp_frame)
-        exp_layout.setContentsMargins(0, 0, 0, 0)
-        exp_fl = QFormLayout()
-        exp_layout.addLayout(exp_fl)
-
-        ref_elems = self._all_isotopes if self._all_isotopes else self._elems
-
-        self.ref_num = QComboBox()
-        self.ref_num.setEditable(True)
-        self.ref_num.addItems(ref_elems)
-        cur_ref_num = self._cfg.get('ref_isotope_num', '')
-        if cur_ref_num:
-            self.ref_num.setCurrentText(cur_ref_num)
-        exp_fl.addRow("Ref. Numerator:", self.ref_num)
-
-        self.ref_den = QComboBox()
-        self.ref_den.setEditable(True)
-        self.ref_den.addItems(ref_elems)
-        cur_ref_den = self._cfg.get('ref_isotope_den', '')
-        if cur_ref_den:
-            self.ref_den.setCurrentText(cur_ref_den)
-        exp_fl.addRow("Ref. Denominator:", self.ref_den)
-
-        self.ref_certified = QDoubleSpinBox()
-        self.ref_certified.setRange(0.0, 100000.0)
-        self.ref_certified.setDecimals(6)
-        self.ref_certified.setValue(self._cfg.get('ref_certified_ratio', 1.0))
-        exp_fl.addRow("Certified Ref. Ratio:", self.ref_certified)
-
-        self.ref_measured = QDoubleSpinBox()
-        self.ref_measured.setRange(0.0, 100000.0)
-        self.ref_measured.setDecimals(6)
-        self.ref_measured.setValue(self._cfg.get('ref_measured_ratio', 1.0))
-        exp_fl.addRow("Measured Ref. Ratio:", self.ref_measured)
-
-        self.exp_ref_sample = QComboBox()
-        self.exp_ref_sample.addItem("(All samples merged)")
-        if self._sample_names:
-            self.exp_ref_sample.addItems(self._sample_names)
-        cur_exp = self._cfg.get('exp_ref_sample', '(All samples merged)')
-        idx = self.exp_ref_sample.findText(cur_exp)
-        if idx >= 0:
-            self.exp_ref_sample.setCurrentIndex(idx)
-        exp_fl.addRow("Compute from Sample:", self.exp_ref_sample)
-
-        auto_ref_btn = QPushButton("Compute measured ratio from sample")
-        auto_ref_btn.clicked.connect(self._auto_compute_ref_measured)
-        exp_layout.addWidget(auto_ref_btn)
-
-        self.ref_info_label = QLabel("")
-        self.ref_info_label.setStyleSheet("color: #666; font-size: 11px; font-style: italic;")
-        self.ref_info_label.setWordWrap(True)
-        exp_layout.addWidget(self.ref_info_label)
-
-        fl.addRow(self.exp_frame)
-
-        gcl.addWidget(g)
-        corr_layout.addWidget(self.global_corr_frame)
-
-        self._on_method_changed()
-
-        self.per_sample_frame = QFrame()
-        psl = QVBoxLayout(self.per_sample_frame)
-        psl.setContentsMargins(0, 0, 0, 0)
-
-        info_lbl = QLabel(
-            "Each sample has independent correction settings.")
-        info_lbl.setWordWrap(True)
-        info_lbl.setStyleSheet("color: #666; font-size: 11px; font-style: italic; padding: 4px;")
-        psl.addWidget(info_lbl)
-
-        self.sample_corr_table = QTableWidget()
-        self.sample_corr_table.setColumnCount(4)
-        self.sample_corr_table.setHorizontalHeaderLabels(
-            ["Sample", "Method", "Details", ""])
-
-        samples_to_show = self._sample_names if self._is_multi else ["(Current Sample)"]
-        self.sample_corr_table.setRowCount(len(samples_to_show))
-
-        for row, sn in enumerate(samples_to_show):
-            item = QTableWidgetItem(sn)
-            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-            self.sample_corr_table.setItem(row, 0, item)
-
-            scfg = self._sample_corr_cfgs.get(sn, _default_sample_correction())
-            method_item = QTableWidgetItem(scfg.get('correction_method', 'None'))
-            method_item.setFlags(method_item.flags() & ~Qt.ItemIsEditable)
-            self.sample_corr_table.setItem(row, 1, method_item)
-
-            details = self._format_correction_details(scfg)
-            det_item = QTableWidgetItem(details)
-            det_item.setFlags(det_item.flags() & ~Qt.ItemIsEditable)
-            self.sample_corr_table.setItem(row, 2, det_item)
-
-            btn = QPushButton("Configureâ€¦")
-            btn.clicked.connect(lambda _, s=sn, r=row: self._configure_sample_correction(s, r))
-            self.sample_corr_table.setCellWidget(row, 3, btn)
-
-        h = self.sample_corr_table.horizontalHeader()
-        h.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        h.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        h.setSectionResizeMode(2, QHeaderView.Stretch)
-        h.setSectionResizeMode(3, QHeaderView.Fixed)
-        self.sample_corr_table.setColumnWidth(3, 100)
-
-        psl.addWidget(self.sample_corr_table)
-
-        copy_row = QHBoxLayout()
-        copy_btn = QPushButton("Copy selected sample's correction to all others")
-        copy_btn.clicked.connect(self._copy_correction_to_all)
-        copy_row.addWidget(copy_btn)
-        copy_row.addStretch()
-        psl.addLayout(copy_row)
-
-        corr_layout.addWidget(self.per_sample_frame)
-
-        ratio_group = QGroupBox("Replicate Reference Ratios â€” Individual Samples")
-        ratio_vl = QVBoxLayout(ratio_group)
-
-        ratio_ctrl = QHBoxLayout()
-        ratio_ctrl.addWidget(QLabel("Ref. Numerator:"))
-        self._rep_ref_num = QComboBox()
-        self._rep_ref_num.setEditable(True)
-        self._rep_ref_num.addItems(ref_elems)
-        if cur_ref_num:
-            self._rep_ref_num.setCurrentText(cur_ref_num)
-        ratio_ctrl.addWidget(self._rep_ref_num)
-
-        ratio_ctrl.addWidget(QLabel("Ref. Denominator:"))
-        self._rep_ref_den = QComboBox()
-        self._rep_ref_den.setEditable(True)
-        self._rep_ref_den.addItems(ref_elems)
-        if cur_ref_den:
-            self._rep_ref_den.setCurrentText(cur_ref_den)
-        ratio_ctrl.addWidget(self._rep_ref_den)
-
-        rep_compute_btn = QPushButton("Compute")
-        rep_compute_btn.clicked.connect(self._compute_replicate_ratios)
-        ratio_ctrl.addWidget(rep_compute_btn)
-        ratio_vl.addLayout(ratio_ctrl)
-
-        cert_row = QHBoxLayout()
-        cert_row.addWidget(QLabel("Certified Ref. Ratio (for CF axis):"))
-        self._rep_certified = QDoubleSpinBox()
-        self._rep_certified.setRange(0.0, 100000.0)
-        self._rep_certified.setDecimals(6)
-        self._rep_certified.setValue(self._cfg.get('ref_certified_ratio', 1.0))
-        cert_row.addWidget(self._rep_certified)
-        cert_row.addStretch()
-        ratio_vl.addLayout(cert_row)
-
-        self._rep_plot = pg.PlotWidget(background='w')
-        self._rep_plot.setMinimumHeight(280)
-        self._rep_plot.showGrid(x=False, y=True, alpha=0.3)
-        ratio_vl.addWidget(self._rep_plot)
-
-        self._rep_info = QLabel("")
-        self._rep_info.setWordWrap(True)
-        self._rep_info.setStyleSheet(
-            "color: #333; font-size: 11px; padding: 4px;")
-        ratio_vl.addWidget(self._rep_info)
-
-        corr_layout.addWidget(ratio_group)
-
-        self._on_per_sample_toggled(self.per_sample_cb.isChecked())
-
+        self._mass_bias = self._build_mass_bias()
+        corr_layout.addWidget(self._mass_bias)
         tabs.addTab(corr_scroll, "Isotope Correction")
 
         _btn_row = QHBoxLayout()
@@ -1262,25 +887,6 @@ class IsotopeSettingsDialog(QDialog):
         outer.addLayout(_btn_row)
         self._apply_scope_visibility()
 
-    def _format_correction_details(self, scfg):
-        method = scfg.get('correction_method', 'None')
-        if method == 'None':
-            return "No correction"
-        elif method == 'Exponential Law (instrumental mass fractionation)':
-            rn = scfg.get('ref_isotope_num', '?')
-            rd = scfg.get('ref_isotope_den', '?')
-            rc = scfg.get('ref_certified_ratio', 1.0)
-            rm = scfg.get('ref_measured_ratio', 1.0)
-            return f"Ref: {rn}/{rd}, cert={rc:.4f}, meas={rm:.4f}"
-        return ""
-
-    def _on_per_sample_toggled(self, enabled):
-        self.global_corr_frame.setVisible(not enabled)
-        self.per_sample_frame.setVisible(enabled)
-
-    def _on_method_changed(self):
-        method = self.correction_method.currentText()
-        self.exp_frame.setVisible(method == 'Exponential Law (instrumental mass fractionation)')
 
     def _apply_scope_visibility(self):
         """Apply scope-based section visibility for format and quantity dialogs.
@@ -1333,42 +939,7 @@ class IsotopeSettingsDialog(QDialog):
             if hasattr(self, "_tabs") and self._tabs is not None and self._tabs.count() > 1:
                 self._tabs.removeTab(0)
 
-    def _configure_sample_correction(self, sample_name, row):
-        scfg = self._sample_corr_cfgs.get(sample_name, _default_sample_correction())
-        scfg['element1'] = self.elem1.currentText() if hasattr(self, 'elem1') else self._cfg.get('element1', '')
-        scfg['element2'] = self.elem2.currentText() if hasattr(self, 'elem2') else self._cfg.get('element2', '')
 
-        ref_elems = self._all_isotopes if self._all_isotopes else self._elems
-
-        dlg = SampleCorrectionDialog(
-            sample_name, scfg, ref_elems,
-            self._sample_names, node=self._node, parent=self)
-        if dlg.exec() == QDialog.Accepted:
-            new_cfg = dlg.collect()
-            self._sample_corr_cfgs[sample_name] = new_cfg
-            self.sample_corr_table.item(row, 1).setText(new_cfg.get('correction_method', 'None'))
-            self.sample_corr_table.item(row, 2).setText(self._format_correction_details(new_cfg))
-
-    def _copy_correction_to_all(self):
-        rows = set()
-        for item in self.sample_corr_table.selectedItems():
-            rows.add(item.row())
-        if len(rows) != 1:
-            QMessageBox.information(self, "Info", "Select exactly one sample row to copy from.")
-            return
-
-        src_row = rows.pop()
-        samples = self._sample_names if self._is_multi else ["(Current Sample)"]
-        src_name = samples[src_row]
-        src_cfg = self._sample_corr_cfgs.get(src_name, _default_sample_correction())
-
-        import copy
-        for row, sn in enumerate(samples):
-            if row == src_row:
-                continue
-            self._sample_corr_cfgs[sn] = copy.deepcopy(src_cfg)
-            self.sample_corr_table.item(row, 1).setText(src_cfg.get('correction_method', 'None'))
-            self.sample_corr_table.item(row, 2).setText(self._format_correction_details(src_cfg))
             
     
     def _get_input_sample_names(self):
@@ -1401,356 +972,6 @@ class IsotopeSettingsDialog(QDialog):
 
         return sorted(names)
 
-
-    def _compute_replicate_ratios(self):
-        """Compute and plot the measured reference ratio for each individual replicate,
-        with an optional right Y-axis showing the correction factor (CF)."""
-        ref_num = self._rep_ref_num.currentText().strip()
-        ref_den = self._rep_ref_den.currentText().strip()
-        if not ref_num or not ref_den:
-            self._rep_info.setText("Select reference numerator and denominator first.")
-            return
-
-        pw = self._parent_window
-        dk = DATA_KEY_MAPPING.get(
-            self._cfg.get('data_type_display', 'Counts'), 'elements')
-
-        all_samples = self._get_input_sample_names()
-
-        if not all_samples:
-            if pw:
-                if hasattr(pw, 'sample_particle_data') and pw.sample_particle_data:
-                    all_samples = sorted(pw.sample_particle_data.keys())
-                elif hasattr(pw, 'data_by_sample') and pw.data_by_sample:
-                    all_samples = sorted(pw.data_by_sample.keys())
-
-        if not all_samples:
-            self._rep_info.setText("No individual sample data found.")
-            return
-
-        ratios = []
-        valid_names = []
-        n_particles_list = []
-
-        for sn in all_samples:
-            particles = _find_particles_for_sample(sn, dk, node=self._node, parent_window=pw)
-            if particles:
-                num_vals = [
-                    p.get(dk, p.get('elements', {})).get(ref_num, 0)
-                    for p in particles]
-                den_vals = [
-                    p.get(dk, p.get('elements', {})).get(ref_den, 0)
-                    for p in particles]
-                num_vals = [v for v in num_vals if v > 0]
-                den_vals = [v for v in den_vals if v > 0]
-                if num_vals and den_vals:
-                    ratio = float(np.mean(num_vals)) / float(np.mean(den_vals))
-                    ratios.append(ratio)
-                    valid_names.append(sn)
-                    n_particles_list.append(min(len(num_vals), len(den_vals)))
-                    continue
-
-            node_input = getattr(self._node, 'input_data', None) or {}
-            ratio_ts = mean_signal_ratio(node_input.get('mean_signal'), sn, ref_num, ref_den)
-            if ratio_ts is not None:
-                ratios.append(ratio_ts)
-                valid_names.append(sn)
-                n_particles_list.append(0)
-                continue
-
-            ratio_found = False
-            windows_to_search = [pw] if pw else []
-            app = QApplication.instance()
-            if app and hasattr(app, 'main_windows'):
-                for w in app.main_windows:
-                    if w is not pw and w not in windows_to_search:
-                        windows_to_search.append(w)
-
-            original_name = _strip_batch_suffix(sn)
-            for w in windows_to_search:
-                if not w or not hasattr(w, 'data_by_sample') or not hasattr(w, 'selected_isotopes'):
-                    continue
-                for try_name in ([sn, original_name] if original_name != sn else [sn]):
-                    sd = w.data_by_sample.get(try_name)
-                    if sd:
-                        ratio_ts = self._ratio_from_sample_ts(w, sd, ref_num, ref_den)
-                        if ratio_ts is not None:
-                            ratios.append(ratio_ts)
-                            valid_names.append(sn)
-                            n_particles_list.append(0)
-                            ratio_found = True
-                            break
-                if ratio_found:
-                    break
-
-        if not ratios:
-            self._rep_info.setText(
-                f"No valid data for {ref_num}/{ref_den} across any replicate.")
-            return
-
-        # â”€â”€ Plot â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        self._rep_plot.clear()
-
-        if hasattr(self, '_cf_vb'):
-            try:
-                self._rep_plot.scene().removeItem(self._cf_vb)
-            except Exception:
-                _itk_log.exception("Handled exception in _compute_replicate_ratios")
-            self._cf_vb = None
-
-        x = np.arange(len(ratios))
-        ratios_arr = np.array(ratios)
-        mean_r = float(np.mean(ratios_arr))
-
-        line = pg.PlotDataItem(
-            x=x, y=ratios_arr,
-            pen=pg.mkPen('#3B82F6', width=2),
-            symbol='o', symbolSize=9,
-            symbolPen=pg.mkPen('#1E293B', width=1),
-            symbolBrush=pg.mkBrush('#3B82F6'))
-        self._rep_plot.addItem(line)
-
-        if mean_r > 0:
-            outlier_x = []
-            outlier_y = []
-            for i, r in enumerate(ratios):
-                if abs(r - mean_r) / mean_r > 0.05:
-                    outlier_x.append(i)
-                    outlier_y.append(r)
-            if outlier_x:
-                outliers = pg.ScatterPlotItem(
-                    x=outlier_x, y=outlier_y,
-                    size=12, symbol='o',
-                    pen=pg.mkPen('#EF4444', width=2),
-                    brush=pg.mkBrush('#EF4444'))
-                self._rep_plot.addItem(outliers)
-
-        mean_line = pg.InfiniteLine(
-            pos=mean_r, angle=0,
-            pen=pg.mkPen('#EF4444', width=2),
-            label=f'Mean = {mean_r:.6f}',
-            labelOpts={'position': 0.9, 'color': '#EF4444', 'movable': True})
-        self._rep_plot.addItem(mean_line)
-
-        cert = self._rep_certified.value()
-
-        # â”€â”€ Right Y-axis: Correction Factor (CF) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        e1 = self.elem1.currentText() if hasattr(self, 'elem1') else self._cfg.get('element1', '')
-        e2 = self.elem2.currentText() if hasattr(self, 'elem2') else self._cfg.get('element2', '')
-        m_i = _mass_of(e1)
-        m_j = _mass_of(e2)
-        m_std_num = _mass_of(ref_num)
-        m_std_den = _mass_of(ref_den)
-
-        cf_values = None
-        can_compute_cf = (
-            cert > 0 and abs(cert - 1.0) > 1e-9
-            and m_i and m_j and m_std_num and m_std_den
-            and m_i > 0 and m_j > 0 and m_std_num > 0 and m_std_den > 0
-        )
-
-        if not can_compute_cf:
-            missing = []
-            if cert <= 0 or abs(cert - 1.0) <= 1e-9:
-                missing.append(f"certified ratio = {cert:.6f} (must be â‰  1.0)")
-            if not m_i or m_i <= 0:
-                missing.append(f"cannot extract mass from numerator '{e1}'")
-            if not m_j or m_j <= 0:
-                missing.append(f"cannot extract mass from denominator '{e2}'")
-            if not m_std_num or m_std_num <= 0:
-                missing.append(f"cannot extract mass from ref numerator '{ref_num}'")
-            if not m_std_den or m_std_den <= 0:
-                missing.append(f"cannot extract mass from ref denominator '{ref_den}'")
-            cf_diagnostic = "CF axis not shown: " + "; ".join(missing)
-        else:
-            cf_diagnostic = None
-            cf_values = []
-            for r_m in ratios:
-                if r_m > 0:
-                    try:
-                        p = math.log(cert / r_m) / math.log(m_std_num / m_std_den)
-                        cf = (m_i / m_j) ** p
-                        cf_values.append(cf)
-                    except (ValueError, ZeroDivisionError):
-                        _itk_log.exception("Handled exception in _compute_replicate_ratios")
-                        cf_values.append(np.nan)
-                else:
-                    cf_values.append(np.nan)
-            cf_values = np.array(cf_values)
-
-        if cf_values is not None and np.any(~np.isnan(cf_values)):
-            pi = self._rep_plot.getPlotItem()
-            self._cf_vb = pg.ViewBox()
-            pi.showAxis('right')
-            pi.scene().addItem(self._cf_vb)
-            pi.getAxis('right').linkToView(self._cf_vb)
-            self._cf_vb.setXLink(pi)
-
-            pi.getAxis('right').setLabel(
-                'Correction Factor (CF)',
-                color='#F97316',
-                **{'font-size': '11pt'})
-            pi.getAxis('right').setPen(pg.mkPen('#F97316', width=1.5))
-            pi.getAxis('right').setTextPen(pg.mkPen('#F97316'))
-
-            cf_line = pg.PlotDataItem(
-                x=x, y=cf_values,
-                pen=pg.mkPen('#F97316', width=2, style=Qt.DashLine),
-                symbol='s', symbolSize=8,
-                symbolPen=pg.mkPen('#F97316', width=1),
-                symbolBrush=pg.mkBrush('#F97316'))
-            self._cf_vb.addItem(cf_line)
-
-            cf_one_line = pg.InfiniteLine(
-                pos=1.0, angle=0,
-                pen=pg.mkPen('#F97316', width=1, style=Qt.DotLine))
-            self._cf_vb.addItem(cf_one_line)
-
-            def update_cf_views():
-                self._cf_vb.setGeometry(pi.vb.sceneBoundingRect())
-                self._cf_vb.linkedViewChanged(pi.vb, self._cf_vb.XAxis)
-
-            pi.vb.sigResized.connect(update_cf_views)
-            update_cf_views()
-
-        ax = self._rep_plot.getAxis('bottom')
-        ax.setTicks([[(i, n) for i, n in enumerate(valid_names)]])
-
-        if len(valid_names) > 6:
-            ax.setStyle(tickTextOffset=10)
-            font = ax.tickFont if hasattr(ax, 'tickFont') and ax.tickFont else None
-            if font is None:
-                from PySide6.QtGui import QFont as QF
-                font = QF()
-            font.setPointSize(8)
-            ax.setTickFont(font)
-
-        self._rep_plot.setLabel('left', f'{ref_num} / {ref_den}')
-        self._rep_plot.setLabel('bottom', 'Individual Replicate')
-
-        # â”€â”€ Stats summary â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        std_r = float(np.std(ratios_arr))
-        rsd = (std_r / mean_r * 100) if mean_r > 0 else 0
-        median_r = float(np.median(ratios_arr))
-        r_min = float(np.min(ratios_arr))
-        r_max = float(np.max(ratios_arr))
-
-        info_lines = [
-            f"Replicates: {len(ratios)}  |  "
-            f"Mean: {mean_r:.6f}  |  Median: {median_r:.6f}  |  "
-            f"Std: {std_r:.6f}  |  RSD: {rsd:.2f}%",
-            f"Range: [{r_min:.6f} â€” {r_max:.6f}]",
-        ]
-        if cert > 0 and abs(cert - 1.0) > 1e-9:
-            bias = ((mean_r - cert) / cert) * 100
-            info_lines.append(
-                f"Bias vs certified: {bias:+.3f}%")
-
-        if cf_values is not None and np.any(~np.isnan(cf_values)):
-            valid_cf = cf_values[~np.isnan(cf_values)]
-            mean_cf = float(np.mean(valid_cf))
-            std_cf = float(np.std(valid_cf))
-            info_lines.append(
-                f"CF ({e1}/{e2}):  Mean = {mean_cf:.6f}  |  Std = {std_cf:.6f}  |  "
-                f"Range: [{float(np.min(valid_cf)):.6f} â€” {float(np.max(valid_cf)):.6f}]")
-        elif cf_diagnostic:
-            info_lines.append(cf_diagnostic)
-
-        self._rep_info.setText("\n".join(info_lines))
-
-    @staticmethod
-    def _ratio_from_sample_ts(pw, sample_ts, ref_num_label, ref_den_label):
-        """Compute ref ratio from time-series data for a single sample."""
-        if not hasattr(pw, 'selected_isotopes'):
-            return None
-        num_key = den_key = None
-        for el, isos in pw.selected_isotopes.items():
-            for iso in isos:
-                ek = f"{el}-{iso:.4f}"
-                lbl = (pw.get_formatted_label(ek)
-                       if hasattr(pw, 'get_formatted_label')
-                       else f"{round(iso)}{el}")
-                if lbl == ref_num_label:
-                    if hasattr(pw, 'find_closest_isotope'):
-                        num_key = pw.find_closest_isotope(iso)
-                if lbl == ref_den_label:
-                    if hasattr(pw, 'find_closest_isotope'):
-                        den_key = pw.find_closest_isotope(iso)
-        if (num_key and den_key
-                and num_key in sample_ts and den_key in sample_ts):
-            mn = float(np.mean(sample_ts[num_key]))
-            md = float(np.mean(sample_ts[den_key]))
-            if md > 0:
-                return mn / md
-        return None
-
-    def _auto_compute_ref_measured(self):
-        """Compute the measured reference ratio.
-
-        FIX (batch windows): When the parent window lookup fails (which
-        happens in batch mode because the parent window may not contain
-        all batch samples), fall back to computing from the node's input
-        particle data, which contains particles from ALL batch windows.
-        Also searches all open windows for time-series data.
-        """
-        num_label = self.ref_num.currentText().strip()
-        den_label = self.ref_den.currentText().strip()
-        if not num_label or not den_label:
-            self.ref_info_label.setText("Select reference numerator and denominator first.")
-            return
-
-        pw = self._parent_window
-
-        if pw:
-            ratio, info = compute_ratio_from_mean_signals(pw, num_label, den_label)
-            if ratio is not None:
-                self.ref_measured.setValue(ratio)
-                self.ref_info_label.setText(f"{num_label}/{den_label} = {ratio:.6f}\n{info}")
-                return
-
-        node = self._node
-        if node and hasattr(node, 'input_data') and node.input_data:
-            dk = DATA_KEY_MAPPING.get(
-                self._cfg.get('data_type_display', 'Counts'), 'elements')
-            particles = node.input_data.get('particle_data', [])
-
-            selected_sample = self.exp_ref_sample.currentText()
-            if selected_sample and selected_sample != '(All samples merged)':
-                particles = [p for p in particles
-                             if p.get('source_sample', '') == selected_sample
-                             or p.get('original_sample', '') == selected_sample]
-
-            if particles:
-                num_vals = [p.get(dk, p.get('elements', {})).get(num_label, 0)
-                            for p in particles]
-                den_vals = [p.get(dk, p.get('elements', {})).get(den_label, 0)
-                            for p in particles]
-                num_vals = [v for v in num_vals if v > 0]
-                den_vals = [v for v in den_vals if v > 0]
-                if num_vals and den_vals:
-                    ratio = float(np.mean(num_vals)) / float(np.mean(den_vals))
-                    self.ref_measured.setValue(ratio)
-                    src = selected_sample if selected_sample != '(All samples merged)' else 'all samples'
-                    self.ref_info_label.setText(
-                        f"{num_label}/{den_label} = {ratio:.6f}\n"
-                        f"Computed from {len(num_vals)} particles ({src})")
-                    return
-
-        app = QApplication.instance()
-        if app and hasattr(app, 'main_windows'):
-            for w in app.main_windows:
-                if w is pw:
-                    continue
-                ratio, info = compute_ratio_from_mean_signals(w, num_label, den_label)
-                if ratio is not None:
-                    self.ref_measured.setValue(ratio)
-                    self.ref_info_label.setText(
-                        f"{num_label}/{den_label} = {ratio:.6f}\n{info}\n"
-                        f"(from another open window)")
-                    return
-
-        self.ref_info_label.setText(
-            "No data found in parent window, node input, or other open windows.")
 
     def _move_order_up(self):
         row = self._order_list.currentRow()
@@ -1831,15 +1052,53 @@ class IsotopeSettingsDialog(QDialog):
                     sn: ne.text() for sn, ne in self._name_edits.items()}
 
         if scope in {"correction", "all"}:
-            out['per_sample_correction'] = self.per_sample_cb.isChecked()
-            out['sample_correction_configs'] = dict(self._sample_corr_cfgs)
-            out['correction_method'] = self.correction_method.currentText()
-            out['ref_isotope_num'] = self.ref_num.currentText()
-            out['ref_isotope_den'] = self.ref_den.currentText()
-            out['ref_certified_ratio'] = self.ref_certified.value()
-            out['ref_measured_ratio'] = self.ref_measured.value()
-            out['exp_ref_sample'] = self.exp_ref_sample.currentText()
+            out['mass_bias'] = self._mass_bias.setup()
+            out['per_sample_correction'] = False
+            out['correction_method'] = 'None'
         return out
+
+    def _build_mass_bias(self):
+        """The mass-bias setup of this node, opened on its samples and their mean signals.
+
+        A node saved with the older global correction opens with that
+        reference and its measured value typed in.
+        """
+        from results.mass_bias_widget import MassBiasSetupWidget, gather
+        setup = _mass_bias.setup_of(self._cfg)
+        if 'mass_bias' not in self._cfg and \
+                self._cfg.get('correction_method') == 'Exponential Law (instrumental mass fractionation)':
+            setup.update(method='exponential', mode='value',
+                         ref_num=self._cfg.get('ref_isotope_num', ''),
+                         ref_den=self._cfg.get('ref_isotope_den', ''),
+                         certified=float(self._cfg.get('ref_certified_ratio') or 0),
+                         typed=float(self._cfg.get('ref_measured_ratio') or 0))
+        samples, groups = self._replicates()
+        windows = [self._parent_window] if self._parent_window is not None else []
+        app = QApplication.instance()
+        windows += [w for w in getattr(app, 'main_windows', []) or [] if w not in windows]
+        means, times = gather(samples, (getattr(self._node, 'input_data', None) or {}).get('mean_signal'),
+                              windows)
+        return MassBiasSetupWidget(setup, self._all_isotopes, samples, groups, means, times,
+                                   ratio=(self._cfg.get('element1', ''),
+                                          self._cfg.get('element2', '')))
+
+    def _replicates(self):
+        """The node's samples as the particles name them, and the groups pooling them.
+
+        Returns:
+            ``(samples, groups)``: replicate names in input order, and
+            ``{plotted sample: replicate names}`` where a plotted sample pools
+            more than one.
+        """
+        samples, groups = [], {}
+        for p in (getattr(self._node, 'input_data', None) or {}).get('particle_data', []) or []:
+            source = p.get('source_sample', '')
+            original = p.get('original_sample', source)
+            if original and original not in groups.setdefault(source, []):
+                groups[source].append(original)
+                if original not in samples:
+                    samples.append(original)
+        return samples, {g: m for g, m in groups.items() if len(m) > 1 or m != [g]}
 
 
 class IsotopicRatioDisplayDialog(QDialog):
@@ -1875,7 +1134,7 @@ class IsotopicRatioDisplayDialog(QDialog):
         if self._cached_elements:
             return self._cached_elements
         sel = (self.node.input_data or {}).get('selected_isotopes', [])
-        return [iso['label'] for iso in sel]
+        return sort_isotopes_by_mass(iso['label'] for iso in sel)
 
     def _all_isotope_labels(self) -> list:
         return get_all_isotope_labels(self.parent_window)
@@ -1922,9 +1181,8 @@ class IsotopicRatioDisplayDialog(QDialog):
             if not e1 or not e2:
                 return
 
-            from results.results_periodic import CompactPeriodicTableWidget
-            pt = CompactPeriodicTableWidget()
-            elements = pt.get_elements()
+            from widget.periodic_table_widget import PeriodicTableWidget
+            elements = PeriodicTableWidget.create_elements_data()
 
             a1 = a2 = None
             for elem in elements:
@@ -2112,7 +1370,9 @@ class IsotopicRatioDisplayDialog(QDialog):
             self.parent_window, self,
             node=self.node, scope=scope, dialog_title=title)
         dlg.preview_requested.connect(_do_preview)
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._auto_calc_natural()
             self._auto_calc_standard()
@@ -2411,7 +1671,7 @@ class IsotopicRatioDisplayDialog(QDialog):
         This preserves existing scientific extraction/correction paths while
         updating only presentation and quantity selections from dialog routes.
         """
-        self.plot_widget.clear()
+        clear_plot_layout(self.plot_widget)
         plot_data = self.node.extract_plot_data()
 
         if not plot_data:
@@ -2433,11 +1693,11 @@ class IsotopicRatioDisplayDialog(QDialog):
                     if isinstance(sd, dict) and 'element_data' in sd:
                         cols = sd['element_data'].columns
                         elems.update(c for c in cols if not c.startswith('_'))
-                self._cached_elements = sorted(elems)
+                self._cached_elements = sort_isotopes_by_mass(elems)
             elif 'element_data' in plot_data:
-                self._cached_elements = [
+                self._cached_elements = sort_isotopes_by_mass(
                     c for c in plot_data['element_data'].columns
-                    if not c.startswith('_')]
+                    if not c.startswith('_'))
         except Exception:
             _itk_log.exception("Handled exception in _refresh")
             self._cached_elements = []
@@ -2602,7 +1862,10 @@ class IsotopicRatioDisplayDialog(QDialog):
         measured = ratios.copy()
         method = eff_cfg.get('correction_method', 'None')
         corr_col = '_original_sample' if '_original_sample' in df.columns else '_source_sample'
-        if method != 'None' and corr_col in df.columns:
+        setup = _mass_bias.setup_of(cfg)
+        if _mass_bias.is_active(setup) and corr_col in df.columns:
+            ratios = ratios * self._setup_factors(setup, df[corr_col].values, e1, e2)
+        elif method != 'None' and corr_col in df.columns:
             sources = df[corr_col].values
             unique_sources = set(s for s in sources if s)
             if len(unique_sources) > 1:
@@ -2735,6 +1998,19 @@ class IsotopicRatioDisplayDialog(QDialog):
 
         return pd.concat(frames, ignore_index=True) if frames else None
 
+    @staticmethod
+    def _setup_factors(setup, sources, e1, e2):
+        """Each particle's mass-bias factor from its own sample's reference in *setup*.
+
+        A sample with no reference, or one left out of the correction, keeps 1.
+        """
+        out = np.ones(len(sources), dtype=float)
+        for src in set(sources):
+            k = _mass_bias.factor(setup, e1, e2, _mass_bias.measured_for(setup, src))
+            if k is not None and np.isfinite(k):
+                out[sources == src] = k
+        return out
+
     def _correct_per_replicate(self, df, ratios, eff_cfg, e1, e2, sources):
         """Apply per-replicate exponential correction.
 
@@ -2794,8 +2070,8 @@ class IsotopicRatioDisplayDialog(QDialog):
     def _compute_replicate_ref_ratio(self, sample_name, ref_num_label, ref_den_label):
         """Compute the reference ratio for a specific replicate sample.
 
-        FIX (batch windows): Now searches ALL open windows â€” not just
-        self.parent_window â€” using both the exact sample name and the
+        FIX (batch windows): Now searches ALL open windows — not just
+        self.parent_window — using both the exact sample name and the
         stripped batch name (e.g., 'SampleA' from 'SampleA [W1]').
 
         From particles, the ratio is the summed counts of the particles
@@ -2893,7 +2169,7 @@ class IsotopicRatioDisplayDialog(QDialog):
 
         y_base = f"Ratio {_format_ratio_text(e1, e2, lm)}"
         if method != 'None':
-            y_base += f" (corrected)"
+            y_base += " (corrected)"
         y_label = y_base
 
         return x_label, y_label
@@ -2948,10 +2224,10 @@ class IsotopicRatioDisplayDialog(QDialog):
             scatter = pg.ScatterPlotItem(
                 x=x, y=y, size=size, pen=pen, brush=brush)
             if is_single:
-                setattr(scatter, '_color_identity_role', 'single')
+                scatter._color_identity_role = 'single'
             elif sample_key is not None:
-                setattr(scatter, '_color_identity_role', 'sample')
-                setattr(scatter, '_color_identity_key', sample_key)
+                scatter._color_identity_role = 'sample'
+                scatter._color_identity_key = sample_key
             pi.addItem(scatter)
             return scatter, None, None
 
@@ -3448,7 +2724,7 @@ class IsotopicRatioPlotNode(QObject):
         if not self.input_data:
             return []
         sel = self.input_data.get('selected_isotopes', [])
-        return [iso['label'] for iso in sel]
+        return sort_isotopes_by_mass(iso['label'] for iso in sel)
 
     def extract_plot_data(self):
         if not self.input_data:

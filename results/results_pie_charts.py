@@ -22,9 +22,8 @@ from results.shared_plot_utils import (
     FontSettingsGroup, get_display_name, LABEL_MODES, declutter_pie_labels,
     format_element_label, format_combination_label, Renderer, per_ml_active,
     per_ml_factor, conc_meta_available, single_sample_name, format_per_ml,
-    pick_color_hex, seed_suggested_element_colors,
-)
-from results.utils_sort import sort_elements_by_mass
+    pick_color_hex, seed_suggested_element_colors, release_window)
+from results.utils_sort import sort_elements_by_mass, sort_isotopes_by_mass
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
 import logging
@@ -287,11 +286,11 @@ class MplPieCanvas(QWidget):
     """
     Matplotlib FigureCanvasQTAgg wrapped in a QWidget.
 
-    â€¢ Renders one or more pie / donut subplots in a grid.
-    â€¢ Every label annotation is individually draggable.
-    â€¢ Drag positions are saved back to cfg['label_positions'][key][label]
-      on mouse-button release â€" they persist across redraws.
-    â€¢ Right-click is forwarded to the parent dialog via a callback so the
+    • Renders one or more pie / donut subplots in a grid.
+    • Every label annotation is individually draggable.
+    • Drag positions are saved back to cfg['label_positions'][key][label]
+      on mouse-button release — they persist across redraws.
+    • Right-click is forwarded to the parent dialog via a callback so the
       existing context-menu code works unchanged.
     """
 
@@ -329,7 +328,7 @@ class MplPieCanvas(QWidget):
         self._ctx_cb = fn
 
     def render(self, subplots: list[dict]):
-        """subplots â€“ list of dicts:
+        """subplots – list of dicts:
             labels : list[str]
             sizes  : list[float]   (percentages, â‰ˆ sum 100)
             texts  : list[str]     (annotation text per wedge)
@@ -375,7 +374,7 @@ class MplPieCanvas(QWidget):
         self.canvas.draw()
 
     def reset_label_positions(self, key: str | None = None):
-        """Clear saved drag positions â€" all subplots or one.
+        """Clear saved drag positions — all subplots or one.
         Args:
             key (str | None): Dictionary or storage key.
         """
@@ -398,7 +397,7 @@ class MplPieCanvas(QWidget):
                 path, dpi=dpi, bbox_inches='tight',
                 facecolor=self.figure.get_facecolor())
 
-    def subplot_at(self, canvas_pos) -> 'dict | None':
+    def subplot_at(self, canvas_pos) -> dict | None:
         """Return the subplot dict for the axes under canvas_pos, or None."""
         w = self.canvas.width()
         h = self.canvas.height()
@@ -440,7 +439,9 @@ class MplPieCanvas(QWidget):
         bb.rejected.connect(dlg.reject)
         vlay.addWidget(bb)
 
-        if dlg.exec() != QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result != QDialog.Accepted:
             return
 
         fmt = fmt_box.currentText().lower()
@@ -1050,7 +1051,9 @@ class PieChartDisplayDialog(QDialog):
         """
         elems = self._get_available_elements()
         dlg = PieChartSettingsDialog(self.node.config, self.node.input_data, elems, self)
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
 
@@ -1063,7 +1066,9 @@ class PieChartDisplayDialog(QDialog):
         dlg = PieChartSettingsDialog(
             self.node.config, self.node.input_data, elems, self, scope='format')
         dlg.preview_requested.connect(lambda cfg: (self.node.config.update(cfg), self._refresh()))
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
         else:
@@ -1080,7 +1085,9 @@ class PieChartDisplayDialog(QDialog):
         dlg = PieChartSettingsDialog(
             self.node.config, self.node.input_data, elems, self, scope='quantities')
         dlg.preview_requested.connect(lambda cfg: (self.node.config.update(cfg), self._refresh()))
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
         else:
@@ -1354,7 +1361,7 @@ class PieChartPlotNode(QObject):
         particles = self.input_data.get('particle_data')
         if not particles:
             return None
-        all_elems = sorted({e for p in particles for e in p.get(data_key, {})})
+        all_elems = sort_isotopes_by_mass({e for p in particles for e in p.get(data_key, {})})
         if not all_elems:
             return None
         mat = []
@@ -1371,7 +1378,7 @@ class PieChartPlotNode(QObject):
         names     = self.input_data.get('sample_names', [])
         if not particles:
             return None
-        all_elems = sorted({e for p in particles for e in p.get(data_key, {})})
+        all_elems = sort_isotopes_by_mass({e for p in particles for e in p.get(data_key, {})})
         if not all_elems:
             return None
         sd = {n: [] for n in names}
@@ -1828,7 +1835,9 @@ class ElementCompositionDisplayDialog(QDialog):
         combos = self._get_actual_combos()
         dlg = ElementCompositionSettingsDialog(
             self.node.config, self.node.input_data, combos, self)
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
 
@@ -1843,7 +1852,9 @@ class ElementCompositionDisplayDialog(QDialog):
         dlg = ElementCompositionSettingsDialog(
             self.node.config, self.node.input_data, combos, self, scope='format')
         dlg.preview_requested.connect(lambda cfg: (self.node.config.update(cfg), self._refresh()))
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
         else:
@@ -1862,7 +1873,9 @@ class ElementCompositionDisplayDialog(QDialog):
         dlg = ElementCompositionSettingsDialog(
             self.node.config, self.node.input_data, combos, self, scope='quantities')
         dlg.preview_requested.connect(lambda cfg: (self.node.config.update(cfg), self._refresh()))
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
         else:

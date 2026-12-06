@@ -1045,13 +1045,13 @@ def _panel_ok(ax, spec):
         line_pts = max([len(ln.get_xdata()) for ln in ax.lines] or [0])
         if max(len(ax.patches), line_pts, _points(ax)) < k:
             return False, f"fewer than {k} time bins"
-    if spec.get('xlabel') and not re.search(spec['xlabel'], ax.get_xlabel(), re.I):
+    if spec.get('xlabel') and not re.search(spec['xlabel'], ax.get_xlabel(), re.IGNORECASE):
         return False, f"x label '{ax.get_xlabel()}'"
     if spec.get('title') and not re.search(spec['title'], axes_title(ax)):
         return False, f"title '{axes_title(ax)}'"
     if spec.get('label_or_title'):
         text = ' '.join([axes_title(ax), ax.get_xlabel(), ax.get_ylabel()])
-        if not re.search(spec['label_or_title'], text, re.I):
+        if not re.search(spec['label_or_title'], text, re.IGNORECASE):
             return False, "panel does not name its element"
     if spec.get('ticklabels_all'):
         ticks = ' '.join(_ticklabels(ax, 'x') + _ticklabels(ax, 'y'))
@@ -1438,16 +1438,16 @@ def score(question, results, answer):
             if abs(v - exp) <= max(1e-9, question.tolerance * abs(exp)):
                 return True, f"found {v:g} (expected {exp:g})"
         return False, f"expected {exp:g}, not found"
-    if question.reject and re.search(question.reject, answer, re.I):
+    if question.reject and re.search(question.reject, answer, re.IGNORECASE):
         return False, "answer contains a rejected claim"
     if question.first_of:
         hits = sorted((m.start(), name) for name, pat in question.first_of.items()
-                      for m in [re.search(pat, answer, re.I)] if m)
+                      for m in [re.search(pat, answer, re.IGNORECASE)] if m)
         if hits and hits[0][1] == question.expected:
             return True, f"answer names {question.expected} first"
         return False, f"answer does not name {question.expected} first"
     target = answer if question.reference_answer else pool
-    if re.search(question.expected, target, re.I):
+    if re.search(question.expected, target, re.IGNORECASE):
         return True, "expected text found"
     return False, f"/{question.expected[:40]}/ not found"
 
@@ -1530,7 +1530,7 @@ def _chat_turn(messages, system, ds, model, num_ctx, out, results):
 def _sentence_hit(sentences, patterns, unless=''):
     """Whether one sentence matches every pattern and not *unless*."""
     for s in sentences:
-        if all(re.search(p, s, re.I) for p in patterns) and not (unless and re.search(unless, s, re.I)):
+        if all(re.search(p, s, re.IGNORECASE) for p in patterns) and not (unless and re.search(unless, s, re.IGNORECASE)):
             return True
     return False
 
@@ -1555,7 +1555,7 @@ def _without_rejected_titles(text):
         heading = (t.startswith('#') or bool(re.match(r'^\*\*[^*]{2,60}\*\*:?\s*$', t))
                    or bool(re.match(r'^\*\*[^*]{2,60}:\*\*', t)) or bool(re.match(r'^[A-Z][A-Za-z ]{2,40}:$', t)))
         if heading:
-            rejected = bool(re.search(r'not\s+supported|rejected|ruled out', t, re.I))
+            rejected = bool(re.search(r'not\s+supported|rejected|ruled out', t, re.IGNORECASE))
         if rejected and not heading:
             line = re.sub(r'\*\*[^*]+\*\*', '', line)
         out.append(line)
@@ -1575,7 +1575,7 @@ def score_exploration(question, text):
     sentences = [s for s in re.split(r'(?<=[.!?;])\s+|\n+', text or '') if s.strip()]
     claimed = [s for s in re.split(r'(?<=[.!?;])\s+|\n+', _without_rejected_titles(text)) if s.strip()]
     clauses = [c for s in claimed
-               for c in re.split(r'[,;:(]|\b(?:whereas|while|but|conversely|however|unlike|than)\b', s, flags=re.I)
+               for c in re.split(r'[,;:(]|\b(?:whereas|while|but|conversely|however|unlike|than)\b', s, flags=re.IGNORECASE)
                if c and c.strip()]
     found = [n for n, (pats, unless) in question.findings.items() if _sentence_hit(sentences, pats, unless)]
     false = [n for n, (pats, unless) in question.forbidden.items() if _sentence_hit(clauses, pats, unless)]

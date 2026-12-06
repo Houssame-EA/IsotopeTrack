@@ -24,7 +24,7 @@ Particle orbiting a center point with a pulsing size/opacity.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `random` | `(cls, center: QPointF, orbit_radius: float) → 'Particle'` |  |
+| `random` | `(cls, center: QPointF, orbit_radius: float) → Particle` |  |
 | `update` | `(self, time_factor: float) → None` |  |
 | `position` | `(self) → QPointF` |  |
 
@@ -34,7 +34,7 @@ Animated circular splash screen with particle effects and progress.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, logo_path: Optional[str]=None, app_name: str='IsotopeTrack', ve` |  |
+| `__init__` | `(self, logo_path: str \| None=None, app_name: str='IsotopeTrack', versi` |  |
 | `_configure_window` | `(self) → None` |  |
 | `_build_particles` | `(self) → None` |  |
 | `_build_ui` | `(self) → None` |  |
@@ -60,7 +60,7 @@ Coordinates the splash screen with progressive main-window loading.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, logo_path: Optional[str]=None, main_window_class: Optional[type` |  |
+| `__init__` | `(self, logo_path: str \| None=None, main_window_class: type \| None=None` |  |
 | `start` | `(self) → None` |  |
 | `_on_loading_complete` | `(self) → None` |  |
 | `_on_splash_finished` | `(self) → None` |  |

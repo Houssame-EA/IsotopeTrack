@@ -9,9 +9,10 @@ scheduled.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
-                               QHBoxLayout, QLabel, QPushButton, QScrollArea,
-                               QSlider, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
+                               QFrame, QHBoxLayout, QLabel, QPushButton,
+                               QScrollArea, QSlider, QSpinBox, QTabWidget,
+                               QVBoxLayout, QWidget)
 
 from widget.unit_combo import UnitComboBox
 
@@ -205,6 +206,53 @@ class _Field(QWidget):
             self._inert.setVisible(False)
 
 
+def _flag(value, default=False):
+    """Read an on/off parameter whether it was stored as a bool or as text.
+
+    The sweep stores these as ``'on'`` / ``'off'``, the Settings dialog as
+    booleans; ``bool('off')`` would read as on.
+
+    Args:
+        value: The stored value.
+        default (bool): Used when nothing is stored.
+
+    Returns:
+        bool: The flag.
+    """
+    if value is None:
+        return bool(default)
+    if isinstance(value, str):
+        return value.strip().lower() in ('on', 'true', '1', 'yes')
+    return bool(value)
+
+
+class _WheelGuard:
+    """Number box that only reacts to the mouse wheel once it has focus.
+
+    The panel scrolls, and a wheel turn over a box it happens to pass would
+    otherwise change a parameter and start a new clustering run.
+    """
+
+    def wheelEvent(self, event):
+        """Pass the wheel to the scroll area unless the box is being edited.
+
+        Args:
+            event (QWheelEvent): The wheel event.
+        """
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
+
+
+class _IntBox(_WheelGuard, QSpinBox):
+    """Integer number box with the panel's wheel behaviour."""
+
+
+class _FloatBox(_WheelGuard, QDoubleSpinBox):
+    """Decimal number box with the panel's wheel behaviour."""
+
+
 class AlgoParams(QWidget):
     """Parameter widgets for the selected algorithm."""
 
@@ -230,6 +278,7 @@ class AlgoParams(QWidget):
         while self.box.count():
             w = self.box.takeAt(0).widget()
             if w:
+                w.hide()
                 w.deleteLater()
         self._fields = {}
         spec = ((S.schema or {}).get('algorithms') or {}).get(S.algo)
@@ -245,7 +294,11 @@ class AlgoParams(QWidget):
             if kind == 'choice':
                 f = self._choice(p, v)
             elif kind == 'bool':
+                v = _flag(v, p.get('default'))
+                S.params[p['key']] = v
                 f = self._bool(p, v)
+            elif p.get('widget') == 'spin':
+                f = self._spin(p, v)
             else:
                 f = self._range(p, v)
             self._fields[p['key']] = f
@@ -323,6 +376,49 @@ class AlgoParams(QWidget):
 
         s.valueChanged.connect(on_change)
         f.add(s)
+        if p.get('help'):
+            f.set_hint(p['help'])
+        return f
+
+    def _spin(self, p, val):
+        """Build a number box with the Settings dialog's range, step and decimals.
+
+        Keyboard tracking is off, so a typed value is applied once, when the
+        typing is finished, rather than once per keystroke; every change can
+        start a new clustering run. The step buttons are styled to zero width
+        in :meth:`ControlPanel.apply_theme` to match the panel's flat controls
+        (``NoButtons`` would also hide the value under this stylesheet); the
+        arrow keys, and the wheel once the box has focus, still step it.
+
+        Args:
+            p (dict): The parameter spec from the schema.
+            val: Current value.
+
+        Returns:
+            _Field: The wrapped control.
+        """
+        is_int = p.get('type') == 'int'
+        f = _Field(p.get('label') or p['key'])
+        if is_int:
+            box = _IntBox()
+            box.setRange(int(p.get('min', 0)), int(p.get('max', 100)))
+            box.setSingleStep(int(p.get('step') or 1))
+        else:
+            box = _FloatBox()
+            box.setDecimals(int(p.get('decimals', 3)))
+            box.setRange(float(p.get('min', 0.0)), float(p.get('max', 1.0)))
+            box.setSingleStep(float(p.get('step') or 0.01))
+        box.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        box.setKeyboardTracking(False)
+        cur = val if val is not None else p.get('default')
+        try:
+            box.setValue(int(cur) if is_int else float(cur))
+        except (TypeError, ValueError):
+            box.setValue(int(p.get('default', 0)) if is_int else float(p.get('default', 0.0)))
+        self.S.params[p['key']] = box.value()
+        box.valueChanged.connect(
+            lambda v, k=p['key'], ii=is_int: self._emit(k, int(v) if ii else float(v)))
+        f.add(box)
         if p.get('help'):
             f.set_hint(p['help'])
         return f
@@ -558,6 +654,11 @@ class ControlPanel(QWidget):
             'border-radius:6px;padding:8px;font-weight:600;}'
             'QComboBox{background:%(chip)s;color:%(text)s;border:1px solid '
             '%(stroke)s;border-radius:5px;padding:3px 6px;}'
+            'QSpinBox,QDoubleSpinBox{background:%(chip)s;color:%(text)s;'
+            'border:1px solid %(stroke)s;border-radius:5px;padding:2px 6px;}'
+            'QSpinBox::up-button,QSpinBox::down-button,'
+            'QDoubleSpinBox::up-button,QDoubleSpinBox::down-button'
+            '{width:0px;border:none;}'
             'QCheckBox{color:%(text)s;font-size:11px;}'
             % {'panel': THEME.panel, 'text': THEME.text, 'muted': THEME.muted,
                'chip': THEME.chip, 'accent': THEME.accent,

@@ -247,7 +247,7 @@ class CompoundDatabase:
             rows_with_formula_elements_sorted_by_length.to_dict("records"))
 
     def get_searchable_model(self,
-                             base_formula: Optional[str] = None,
+                             base_formula: str | None = None,
                              parent: QObject | Any = None) -> CompoundDatabaseModel:
         """
         Gives a searchable model for Qt Views.
@@ -281,7 +281,7 @@ class CompoundDatabase:
         """
         return len(self.df)
 
-    def get_first_compound_by_formula(self, formula: str) -> Optional[Compound]:
+    def get_first_compound_by_formula(self, formula: str) -> Compound | None:
         """
         Gives the first compound associated with the formula.
 
@@ -323,7 +323,7 @@ class CompoundDatabaseModel(QAbstractListModel):
 
     def __init__(self,
                  database: CompoundDatabase,
-                 base_formula: Optional[str] = None,
+                 base_formula: str | None = None,
                  parent: QObject | Any = None):
         super().__init__(parent=parent)
         self.db = database
@@ -364,7 +364,7 @@ class CompoundDatabaseModel(QAbstractListModel):
         self.results = self.db.search_compounds_by_formula(text)
         self.endResetModel()
 
-    def get_first_compound(self) -> Optional[Compound]:
+    def get_first_compound(self) -> Compound | None:
         """
         Returns the first `Compound` based on the last research.
 

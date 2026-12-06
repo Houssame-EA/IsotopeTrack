@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from results.figure_builder.core.expressions import (
-    ExpressionError, ParticleTable, evaluate, pretty)
+    UNCLASSIFIED, ExpressionError, ParticleTable, evaluate, pretty)
 from results.figure_builder.core.spec import OTHER_COLOR, PALETTE
 
 
@@ -109,6 +109,14 @@ def candidate_groups(panel: dict, table: ParticleTable) -> list[Group]:
         col = table.column('sample')
         for i, s in enumerate(table.samples()):
             groups.append(Group(str(s), str(s), base & (col == s), pal[i % len(pal)]))
+    elif mode == 'cluster':
+        col = table.column('cluster')
+        names = table.clusters()
+        if not names:
+            raise ExpressionError('No clusters here; connect this node behind a Clustering node')
+        for i, c in enumerate(names):
+            color = OTHER_COLOR if c == UNCLASSIFIED else pal[i % len(pal)]
+            groups.append(Group(c, c, base & (col == c), color))
     elif mode == 'class':
         col = table.column('class')
         for i, c in enumerate(table.classes()):
@@ -260,7 +268,7 @@ def legend_kwargs(panel, n_items: int, default_loc: str | None = None) -> dict:
     framed = bool(panel.get('legend_frame', True)) and loc not in ('outside right', 'below', 'above', 'ternary')
     kw = {'frameon': framed, 'fontsize': panel.get('legend_size') or 'small', 'ncol': cols}
     if framed:
-        kw.update(framealpha=0.88, facecolor='white', edgecolor='#d0d5dd', fancybox=True,
+        kw.update(framealpha=0.88, facecolor=panel.get('panel_bg') or 'white', edgecolor='#d0d5dd', fancybox=True,
                   borderpad=0.5, handletextpad=0.5)
     if panel.get('legend_title'):
         kw['title'] = panel['legend_title']
@@ -446,6 +454,106 @@ def apply_axis_controls(ax, panel):
         ax.tick_params(which='both', colors=color)
         ax.xaxis.label.set_color(color)
         ax.yaxis.label.set_color(color)
+
+
+NARROW_LOG = 10.0
+"""Ratio of a log axis's two ends below which its ticks are written as plain numbers."""
+
+
+SHORT_LOG = 150.0
+"""Ratio of a log axis's two ends below which its ticks run 1, 2, 5, 10 in plain numbers."""
+
+
+def _span(axis) -> float:
+    """Ratio of the two ends of a log axis's view, infinite when it reaches zero."""
+    lo, hi = sorted(axis.get_view_interval())
+    return hi / lo if lo > 0 else float('inf')
+
+
+def tidy_log_ticks(ax) -> None:
+    """Give short log axes plain tick labels at round values.
+
+    An axis showing less than a decade has at most one power of ten in
+    view, so matplotlib labels the ticks between as ``2×10⁰`` or
+    ``2.025×10⁰``; this writes ``2`` and ``2.025`` at evenly chosen values
+    instead. An axis showing about two decades or less often has a single
+    labelled tick; it gets ticks at 1, 2 and 5 times each power of ten,
+    written as ``0.5``, ``1``, ``2``. An axis with a tick format or tick
+    positions of its own is left as it is, and the choice is made when the
+    figure is drawn, so zooming out brings the powers of ten back.
+    """
+    from matplotlib import ticker
+
+    class Locator(ticker.LogLocator):
+        """Powers of ten, or round values when under a decade is in view."""
+
+        def tick_values(self, vmin, vmax):
+            lo, hi = sorted((vmin, vmax))
+            if lo > 0 and hi / lo < NARROW_LOG:
+                return ticker.MaxNLocator(nbins=5, steps=[1, 2, 2.5, 5, 10]).tick_values(lo, hi)
+            if lo > 0 and hi / lo < SHORT_LOG:
+                decades = np.arange(np.floor(np.log10(lo)), np.ceil(np.log10(hi)) + 1)
+                return np.concatenate([m * 10.0 ** decades for m in (1.0, 2.0, 5.0)])
+            return super().tick_values(vmin, vmax)
+
+    class Major(ticker.LogFormatterSciNotation):
+        """Powers of ten, or plain numbers when under a decade is in view."""
+
+        def __call__(self, x, pos=None):
+            if _span(self.axis) < SHORT_LOG:
+                return f'{x:.5g}'
+            return super().__call__(x, pos)
+
+    class Minor(ticker.LogFormatterSciNotation):
+        """Minor tick labels, left out when under a decade is in view."""
+
+        def __call__(self, x, pos=None):
+            if _span(self.axis) < SHORT_LOG:
+                return ''
+            return super().__call__(x, pos)
+
+    if getattr(ax, 'name', '') != 'rectilinear':
+        return
+    for axis, scale in ((ax.xaxis, ax.get_xscale()), (ax.yaxis, ax.get_yscale())):
+        if scale != 'log':
+            continue
+        if type(axis.get_major_formatter()) is not ticker.LogFormatterSciNotation:
+            continue
+        if type(axis.get_major_locator()) is not ticker.LogLocator:
+            continue
+        axis.set_major_locator(Locator())
+        axis.set_major_formatter(Major())
+        minor = axis.get_minor_formatter()
+        if type(minor) is ticker.LogFormatterSciNotation:
+            axis.set_minor_formatter(Minor(labelOnlyBase=False,
+                                           minor_thresholds=minor.minor_thresholds))
+
+
+def raise_isotopes(ax, labels) -> None:
+    """Write the isotopes named in a panel's title, axis labels and legend with a raised mass number.
+
+    Automatic axis labels already do; this brings the title, the labels
+    typed by hand or set by an Insights story, and legend entries such as
+    ``With 27Al`` in line with them. Only the
+    isotopes the data holds are touched, so a sample called ``10X`` keeps
+    its name.
+
+    Args:
+        ax: The panel's axes.
+        labels: The isotope labels of the particle table.
+    """
+    from results.figure_builder.core.richtext import with_isotopes
+    known = set(labels or ())
+    if not known:
+        return
+    artists = [ax.title, ax.xaxis.label, ax.yaxis.label]
+    legend = ax.get_legend()
+    if legend is not None:
+        artists += list(legend.get_texts())
+    for artist in artists:
+        text = artist.get_text()
+        if text:
+            artist.set_text(with_isotopes(text, known))
 
 
 def annotate(ax, panel):
@@ -637,11 +745,13 @@ def draw_marks(ax, panel, values, vertical: bool):
             ax.axhspan(lo, hi, color=color, alpha=0.22, lw=0, zorder=0.5, label=label)
     dl = float_or_none(panel.get('dl_value'))
     if dl is not None:
-        text = (panel.get('dl_label') or '').strip() or f'DL: {dl:g}'
+        shown = float_or_none(panel.get('dl_shown'))
+        shown = dl if shown is None else shown
+        text = (panel.get('dl_label') or '').strip() or f'DL: {shown:g}'
         dcol = panel.get('dl_color') or '#dc2626'
         if panel.get('marks_in_legend'):
             line = (ax.axvline if vertical else ax.axhline)(dl, color=dcol, lw=1.4, ls='--', zorder=7,
-                                                           label=f'{text} ({dl:.3g})')
+                                                           label=f'{text} ({shown:.3g})')
             merge_legend(ax, panel, [line])
             return
         if vertical:

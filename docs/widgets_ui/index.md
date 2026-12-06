@@ -42,7 +42,7 @@ ICP-MS Interference Database for spICP-ToF-MS
 ### [`isobaric_correction_dialog.py`](isobaric-correction-dialog.md)
 Isobaric Correction dialog — calculator-style equation editor.
 
-**1** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **22** methods
+**1** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **29** methods
 
 ### [`numeric_table.py`](numeric-table.md)
 
@@ -89,15 +89,10 @@ Drop-in replacement for the QTableWidget used as the parameters table in
 
 **6** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **63** methods
 
-### [`Info_table.py`](info-table.md)
-
-
-**1** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **9** methods
-
 ### [`info_file.py`](info-file.md)
 File information display dialogs and menus for viewing method and run information.
 
-**10** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **24** methods
+**10** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **25** methods
 
 ### [`signal_selector_dialog.py`](signal-selector-dialog.md)
 

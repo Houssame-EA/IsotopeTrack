@@ -436,7 +436,7 @@ class _StyleShim:
 
     def use(self, *args, **kwargs):
         """Ignore style changes; figures keep the house style."""
-        return None
+        return
 
     def context(self, *args, **kwargs):
         """Return a context manager that changes nothing."""

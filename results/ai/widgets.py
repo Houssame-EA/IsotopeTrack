@@ -931,7 +931,7 @@ class CodeBubble(QFrame):
 
     def _update(self):
         """Refresh the fold button."""
-        self._toggle.setText(("▼ Hide code" if self._expanded else "▶ Show code"))
+        self._toggle.setText("▼ Hide code" if self._expanded else "▶ Show code")
 
     def _flip(self):
         """Fold or unfold the code."""

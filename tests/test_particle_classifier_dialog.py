@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the Particle Classifier configuration dialog (Stage 3):
 tools/particle_classifier_dialog.py + the data-model additions to
 ParticleClassifierNode in tools/particle_classifier_node.py. A bug here

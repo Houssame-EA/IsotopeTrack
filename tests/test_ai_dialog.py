@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """End-to-end tests of the AI chat window with a scripted model.
 
 A stand-in for the streaming worker replays prepared replies, so the whole
@@ -298,7 +297,7 @@ def test_freed_mlx_model_is_started_before_the_question(dialog, monkeypatch):
         """Stands in for the server process."""
         def poll(self):
             """Still running."""
-            return None
+            return
     monkeypatch.setattr(D.subprocess, 'Popen', lambda cmd, **kw: started.append(cmd) or FakeProc())
     monkeypatch.setattr(D, 'register_launched_server', lambda proc: None)
     assert dialog._mlx_needs_start()

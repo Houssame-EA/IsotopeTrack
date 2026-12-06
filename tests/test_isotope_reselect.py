@@ -85,3 +85,36 @@ def test_reopened_project_marks_every_isotope_of_an_element():
     mainwindow.MainWindow._update_periodic_table_selections(win)
     chosen = sorted(m for _s, m in table.buttons["Ti"].isotope_display.selected_isotopes)
     assert chosen == sorted(masses[1:4])
+
+
+def test_resaving_carries_the_stored_reserve_over_unchanged(tmp_path):
+    """A second save copies the stored channels as they are, still compressed."""
+    import json
+
+    from save_export.isotope_reserve import SOURCE_PROJECT, ReserveSource, entry_name
+
+    first, second = tmp_path / "first.itproj", tmp_path / "second.itproj"
+    rng = np.random.default_rng(0)
+    kept = {47.94795: rng.poisson(2.0, 10_000).astype(float),
+            49.94479: rng.poisson(5.0, 10_000).astype(float)}
+    with zipfile.ZipFile(first, "w") as zf:
+        written, _ = write_sample_reserve(zf, "S", [48.94787], "/data/S", NoSource(), kept=kept)
+        zf.writestr("manifest.json", json.dumps({"reserve": {"S": written},
+                                                 "reserve_sources": {"S": "/data/S"}}))
+
+    source = ReserveSource(first)
+    try:
+        with zipfile.ZipFile(second, "w") as zf:
+            again, origin = write_sample_reserve(zf, "S", [48.94787], "/data/S", source)
+    finally:
+        source.close()
+
+    assert origin == SOURCE_PROJECT and sorted(again) == sorted(written)
+    back = read_reserve_channels(second, "S", again)
+    for mass, signal in kept.items():
+        assert np.array_equal(back[mass], signal)
+    with zipfile.ZipFile(first) as a, zipfile.ZipFile(second) as b:
+        assert b.testzip() is None
+        for mass in written:
+            ia, ib = a.getinfo(entry_name("S", mass)), b.getinfo(entry_name("S", mass))
+            assert (ia.CRC, ia.compress_size, ia.compress_type) == (ib.CRC, ib.compress_size, ib.compress_type)

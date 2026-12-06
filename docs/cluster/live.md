@@ -44,8 +44,23 @@ Compute a projection off the UI thread (t-SNE/UMAP can take seconds).
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, input_data, cfg, elements, projection, dims, parent=None)` | Store the projection arguments. |
+| `__init__` | `(self, input_data, cfg, elements, projection, dims, precomputed=None, ` | Store the projection arguments. |
 | `run` | `(self)` | Build the projection view off the UI thread and emit it. |
+
+### `_DetailWorker` *(extends `QThread`)*
+
+Build a fit's result payload off the UI thread.
+
+The detail view and the metrics read the whole particle set: a
+neighbour search for DBSCAN and OPTICS, a walk of the merge tree for
+Hierarchical, distances for the silhouette. On a large dataset that
+froze the window after clustering had already finished, so it runs here
+and the finished payload is handed back to the main thread.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `__init__` | `(self, labels, xy, info, seq, cfg, k, som, parent=None)` | Store everything the payload is built from. |
+| `run` | `(self)` | Build the payload and emit it; a failed detail view is left empty. |
 
 ### `ClusterLiveController` *(extends `QObject`)*
 
@@ -61,7 +76,10 @@ shared ``node.config`` is written.
 | `attach_view` | `(self, view)` | Adopt the :class:`~results.cluster.live_qt.view.LiveView` to drive. |
 | `rebuild` | `(self)` | Synchronous rebuild (used for the fast PCA path / fallbacks). |
 | `rebuild_async` | `(self)` | Compute the projection on a worker thread, then push state to the view. |
-| `_retire_proj_worker` | `(self, worker)` | Park a superseded projection worker until its thread has stopped. |
+| `_host_run_needed` | `(self)` | Report whether showing the current configuration needs a new fit. |
+| `_host_busy` | `(self)` | Return whether one of ② Cluster's workers is still running. |
+| `_clustered_embedding` | `(self)` | Return the t-SNE ② Cluster clustered in, when it can be drawn as-is. |
+| `_retire_proj_worker` | `(self, worker)` | Park a superseded worker until its thread has stopped. |
 | `_on_retired_proj_finished` | `(self)` | Release a retired worker once its thread has fully stopped. |
 | `_on_projected` | `(self, view)` | Store the finished view and hand the new state to the widget. |
 | `_current_k` | `(self)` | Return the cluster count K shared with the app (toolbar / config). |
@@ -90,10 +108,11 @@ shared ``node.config`` is written.
 | `_host_estimator` | `(self, algo)` | Return the estimator ② Cluster fitted for ``algo``, if it kept one. |
 | `_host_som` | `(self)` | Return the host's trained self-organising map, if there is one. |
 | `fit` | `(self)` | Show the clustering for the current configuration. |
+| `_on_detail_ready` | `(self, payload)` | Deliver a payload built by :class:`_DetailWorker` to the view. |
 | `_request_host_run` | `(self, algo, k)` | Ask ② Cluster to compute the configuration the tab is showing. |
 | `_adopt` | `(self, payload)` | Take on a result and report it. |
 | `_push_result` | `(self, res)` | Main-thread relay: deliver the clustering result to the view. |
-| `stop` | `(self)` | No-op: the tab owns no worker of its own. |
+| `stop` | `(self)` | Wait for the tab's background threads before teardown. |
 
 ### `ClusterLiveTab` *(extends `QWidget`)*
 

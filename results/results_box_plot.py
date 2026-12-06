@@ -26,8 +26,7 @@ from results.shared_plot_utils import (
     LABEL_MODES, Renderer, HtmlAxisItem,
     SHADE_TYPES,
     _apply_box, _add_hband, _add_det_limit_h, apply_plot_title_style,
-    apply_axis_label_style, get_font_config,
-)
+    apply_axis_label_style, get_font_config, release_window, clear_plot_layout)
 from results.utils_sort import (
     sort_elements_by_mass,
     element_alphabetical_key,
@@ -864,11 +863,11 @@ def _tag_box_color_identity(item, cfg):
     if not ident:
         return
     key, role = ident
-    setattr(item, '_color_identity_role', role)
+    item._color_identity_role = role
     if role == 'sample':
-        setattr(item, '_color_identity_key', key)
+        item._color_identity_key = key
     else:
-        setattr(item, '_raw_element_key', key)
+        item._raw_element_key = key
 
 
 def _fit_tick_labels(labels, width_px, char_px=7.5):
@@ -1399,7 +1398,9 @@ class BoxPlotDisplayDialog(QDialog):
 
         dlg.preview_requested.connect(lambda cfg: (
             self.node.config.update(cfg), self._refresh(), _maybe_warn_swallowed()))
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
             _maybe_warn_swallowed()
@@ -1432,6 +1433,7 @@ class BoxPlotDisplayDialog(QDialog):
             )
             dlg.setWindowTitle("Box plot format settings")
             dlg.exec()
+            release_window(dlg)
 
     def _open_plot_format_settings(self):
         """Open Box Plot visual format settings in a config-driven route.
@@ -1766,7 +1768,7 @@ class BoxPlotDisplayDialog(QDialog):
             ``Subplots by sample`` / ``Subplots by isotope``.
         """
         try:
-            self.pw.clear()
+            clear_plot_layout(self.pw)
             self._subplot_context_by_plotitem = {}
             plot_data = self.node.extract_plot_data()
             if not plot_data:
@@ -2116,7 +2118,7 @@ class BoxPlotDisplayDialog(QDialog):
                 apply_font_to_pyqtgraph(pi, cfg)
 
             panels = _render_broken_or_plain(
-                self.pw, cuts, _draw, axis_factory=lambda: {},
+                self.pw, cuts, _draw, axis_factory=dict,
                 row=r, col=c, cfg=cfg)
             self._configure_plot_title(
                 panels[-1], self._title_key_for_element_plot(el),

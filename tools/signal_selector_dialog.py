@@ -375,10 +375,10 @@ class SignalSelectorDialog(QDialog):
         """)
     def _apply_button_bar_style(self):
         p = theme.palette
-        self._button_bar_frame.setStyleSheet(f"""
-            QFrame {{
+        self._button_bar_frame.setStyleSheet("""
+            QFrame {
                 background-color: transparent;
-            }}
+            }
         """)
 
     def _row_label_style(self) -> str:

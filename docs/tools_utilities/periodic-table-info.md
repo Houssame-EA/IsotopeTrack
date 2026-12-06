@@ -22,7 +22,7 @@ of the periodic table.
 |--------|-----------|-------------|
 | `__init__` | `(self)` |  |
 | `element_exists` | `(self, element: str) → bool` | Args: |
-| `get_mass_by_element` | `(self, element: str) → Optional[float]` | Args: |
-| `get_density_by_element` | `(self, element: str) → Optional[float]` | Args: |
-| `get_element_by_symbol` | `(self, element: str) → Optional[dict]` | Args: |
+| `get_mass_by_element` | `(self, element: str) → float \| None` | Args: |
+| `get_density_by_element` | `(self, element: str) → float \| None` | Args: |
+| `get_element_by_symbol` | `(self, element: str) → dict \| None` | Args: |
 | `get_all_elements_as_set` | `(self) → set[str]` | Gets all symboles of the periodic table. |

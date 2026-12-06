@@ -34,7 +34,7 @@ from loading.nu_tuning import read_nu_tuning
 from loading.nu_raw_spectrum import (
     read_nu_raw_spectrum, spectrum_masses, integration_window, integration_windows, peak_check,
 )
-import utils.interference_detection as interference_detection
+from utils import interference_detection
 from processing import detection_registry
 from calibration_methods import calibration_registry
 from widget.numeric_table import NumericTableWidgetItem
@@ -42,9 +42,13 @@ from widget.results_table_view import ResultsTableView
 from widget.calibration_info import CalibrationInfoDialog
 from loading.data_thread import DataProcessThread
 from loading import nu_blanking
-from tools.Info_table import InfoTooltip
 from processing.peak_detection import PeakDetection
 from tools.info_file import FileInfoMenu
+from core.model import install_legacy_attributes
+from app.saturation import SaturationFilter, install_window_attributes as install_saturation_attributes
+from ui.dialogs import saturation as saturation_ui
+from app.isobaric import IsobaricCorrector, install_window_attributes as install_isobaric_attributes
+from ui.dialogs import isobaric as isobaric_ui
 from widget.batch_parameters import BatchElementParametersDialog
 from save_export.project_manager import ProjectManager
 from widget.canvas_widgets import CanvasResultsDialog
@@ -54,6 +58,7 @@ from widget.theme_switch import ThemeSwitch
 from tools.signal_selector_dialog import SignalSelectorDialog
 import utils.isobaric_correction as isobaric
 from tools.logging_utils import logging_manager, log_user_action, set_current_window
+from results.shared_plot_utils import release_window
 import logging
 from widget.colors import element_colors
 from tools import window_glass
@@ -67,7 +72,6 @@ from tools.theme import (
     calibration_panel_qss,
     sample_table_qss,
     parameters_table_qss,
-    info_button_qss,
     theme_toggle_button_qss,
     sidebar_toggle_button_qss,
     primary_button_qss,
@@ -197,6 +201,9 @@ class PlotStack(QStackedWidget):
         return QSize(640, 500)
 
 
+@install_legacy_attributes
+@install_saturation_attributes
+@install_isobaric_attributes
 class MainWindow(QMainWindow):
     def __init__(self):
         """Initialize the MainWindow for IsotopeTrack application."""
@@ -233,35 +240,7 @@ class MainWindow(QMainWindow):
         self.element_mass_map = {}
         self.detected_peaks = {}
         self.sample_status = {}
-        _sat_settings = QSettings("IsotopeTrack", "IsotopeTrack")
-        self.saturation_filter_enabled = False
-        try:
-            self.saturation_filter_ms = float(
-                _sat_settings.value("filters/saturation_fwhm_ms", 1.5))
-        except (TypeError, ValueError):
-            _itk_log.exception("Handled exception in __init__")
-            self.saturation_filter_ms = 1.5
-        self.saturation_highlight = _sat_settings.value(
-            "filters/saturation_highlight", True, type=bool)
-        try:
-            self.saturation_min_snr = float(
-                _sat_settings.value("filters/saturation_min_snr", 10.0))
-        except (TypeError, ValueError):
-            _itk_log.exception("Handled exception in __init__")
-            self.saturation_min_snr = 10.0
-        try:
-            self.saturation_flat_ratio = float(
-                _sat_settings.value("filters/saturation_flat_ratio", 0.5))
-        except (TypeError, ValueError):
-            _itk_log.exception("Handled exception in __init__")
-            self.saturation_flat_ratio = 0.5
-        try:
-            self.saturation_top_frac = float(
-                _sat_settings.value("filters/saturation_top_frac", 0.90))
-        except (TypeError, ValueError):
-            _itk_log.exception("Handled exception in __init__")
-            self.saturation_top_frac = 0.90
-        self.saturation_top_frac = min(0.99, max(0.50, self.saturation_top_frac))
+        self.saturation_filter = SaturationFilter(self)
         self.saturation_filtered_peaks = {}
         self.saturation_filtered_multi = {}
         self.saturation_windows = {}
@@ -295,7 +274,7 @@ class MainWindow(QMainWindow):
         self.current_data_source_type = None
         self._pending_csv_append_mode = False
         self._isobaric_raw_backup = {}
-        self.isobaric_applied = False
+        self.isobaric_corrector = IsobaricCorrector(self)
         self.data_by_sample = {}
         self._exclusion_regions_by_sample = {}
         self.element_limits = {}
@@ -319,6 +298,7 @@ class MainWindow(QMainWindow):
         self.sample_tuning_info = {}
         self.sample_raw_spectrum = {}
         self._raw_spectrum_missing = set()
+        self._raw_spectrum_on_request = set()
         self._interference_by_sample = {}
         self.sample_mean_signal = {}
         self.session_reserve = {}
@@ -567,10 +547,24 @@ class MainWindow(QMainWindow):
         self.sample_tuning_info = {}
         self.sample_raw_spectrum = {}
         self._raw_spectrum_missing = set()
+        self._raw_spectrum_on_request = set()
         self._interference_by_sample = {}
         self.sample_mean_signal = {}
         self.session_reserve = {}
         self._view_fitted_samples = set()
+        self._isobaric_raw_backup = {}
+        self.multi_element_particles = []
+        self.saturation_filtered_peaks = {}
+        self.saturation_filtered_multi = {}
+        self.saturation_windows = {}
+        self.saturation_excluded_time_s = {}
+        self.detection_states = {}
+        self.sample_status = {}
+        self.needs_initial_detection = set()
+        self.clear_element_caches()
+        self._display_label_to_element.clear()
+        from results.insights.engine import invalidate_context_cache
+        invalidate_context_cache()
 
         self.mass_fraction_service.reset()
 
@@ -590,25 +584,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------UI creation - main layout --------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
     def open_isobaric_correction(self):
-        """Open the isobaric correction dialog, reusing a single instance.
-
-        The dialog is created once and kept on self._isobaric_dialog, then
-        refreshed on every subsequent open. Recreating it each time crashes
-        on close: Python garbage-collects the dialog inside the menu-action
-        handler and the pyqtgraph PlotWidget's QGraphicsScene teardown
-        double-frees under PySide6 (segfault in Shiboken::Object::destroy).
-        """
-        if not self.selected_isotopes or not self.data_by_sample:
-            QMessageBox.warning(self, "Isobaric Correction", "Load data and select elements first.")
-            return
-        from widget.isobaric_correction_dialog import IsobaricCorrectionDialog
-        dlg = getattr(self, '_isobaric_dialog', None)
-        if dlg is None:
-            dlg = IsobaricCorrectionDialog(self)
-            self._isobaric_dialog = dlg
-        else:
-            dlg.reload()
-        dlg.exec()
+        """Open the isobaric correction dialog (see :mod:`ui.dialogs.isobaric`)."""
+        isobaric_ui.open_dialog(self)
 
     def create_central_widget(self):
         """Create and configure the central widget with main UI layout."""
@@ -713,135 +690,53 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(content_widget, stretch=1)
 
     def compute_isobaric_corrections(self):
-        """Derive every applicable correction from self.selected_isotopes.
+        """Corrections that apply to the selected isotopes; see :meth:`app.isobaric.IsobaricCorrector.corrections`.
 
-        Overlaps come from the reference table
-        (data/interference_corrections.json) — the known list of isobaric
-        interferences — with any persisted user overrides (custom R factor or
-        monitor isotope) applied on top. A correction is 'enabled' only when
-        its monitor channel is among the measured data channels.
+        Returns:
+            list: Correction objects.
         """
-        if not getattr(self, 'selected_isotopes', None):
-            return []
-        all_channels = sorted({
-            m
-            for sd in getattr(self, 'data_by_sample', {}).values()
-            for m in sd.keys()
-        })
-        return isobaric.build_table_corrections(
-            self.selected_isotopes,
-            available_masses=all_channels or None,
-            overrides=isobaric.load_overrides(),
-        )
+        return self.isobaric_corrector.corrections()
 
     def preview_isobaric_correction(self, sample_name=None, corrections=None):
-        """Return per-channel before/after for the in/out plot. No mutation.
- 
-        Returns a dict keyed by analyte mass:
-            { analyte_mass: {'raw': ndarray, 'corrected': ndarray,
-                             'equation': str, 'label': str} }
-        Empty dict means nothing to preview (no overlap, or monitor missing).
+        """Raw and corrected signals of one sample, without changing anything.
+
+        See :meth:`app.isobaric.IsobaricCorrector.preview`.
+
+        Args:
+            sample_name (str | None): Sample; the current one when None.
+            corrections (list | None): Corrections to use; all applicable when None.
+
+        Returns:
+            dict: ``{analyte_mass: {'raw', 'corrected', 'equation', 'label'}}``.
         """
-        sample_name = sample_name or getattr(self, 'current_sample', None)
-        if sample_name is None or sample_name not in self.data_by_sample:
-            return {}
+        return self.isobaric_corrector.preview(sample_name, corrections)
 
-        if corrections is None:
-            corrections = self.compute_isobaric_corrections()
-        corrections = [c for c in corrections if c.enabled]
-        if not corrections:
-            return {}
-
-        sample_data = self.data_by_sample[sample_name]
-        corrected_channels = isobaric.correct_sample_channels(
-            sample_data, corrections, self.find_closest_isotope)
-
-        eqs_by_channel = {}
-        labels_by_channel = {}
-        for c in corrections:
-            akey = self.find_closest_isotope(c.analyte_mass)
-            eqs_by_channel.setdefault(akey, []).append(c.equation_text())
-            labels_by_channel[akey] = c.analyte_label
-
-        preview = {}
-        for akey, corrected in corrected_channels.items():
-            preview[akey] = {
-                'raw': np.asarray(sample_data[akey], dtype=float),
-                'corrected': corrected,
-                'equation': "\n".join(eqs_by_channel.get(akey, [])),
-                'label': labels_by_channel.get(akey, str(akey)),
-            }
-        return preview
-
-    # ---- APPLY: commit the correction (corrected signal becomes the data) ----
     def apply_isobaric_correction(self, sample_names=None, corrections=None):
-        """Overwrite the working signal with the corrected signal.
- 
-        Raw channels are stashed in self._isobaric_raw_backup so revert works.
-        Applies to all loaded samples by default so every sample is consistent.
-        Returns the number of channels changed.
+        """Replace the working signals with the corrected ones.
+
+        See :meth:`app.isobaric.IsobaricCorrector.apply`.
+
+        Args:
+            sample_names (list | None): Samples to correct; all when None.
+            corrections (list | None): Corrections to use; all applicable when None.
+
+        Returns:
+            int: Number of channels changed.
         """
-        if corrections is None:
-            corrections = self.compute_isobaric_corrections()
-        corrections = [c for c in corrections if c.enabled]
-        if not corrections:
-            return 0
-
-        if sample_names is None:
-            sample_names = list(self.data_by_sample.keys())
-
-        if not hasattr(self, '_isobaric_raw_backup'):
-            self._isobaric_raw_backup = {}
-
-        changed = 0
-        for sname in sample_names:
-            sample_data = self.data_by_sample.get(sname)
-            if not sample_data:
-                continue
-            corrected_channels = isobaric.correct_sample_channels(
-                sample_data, corrections, self.find_closest_isotope)
-            if not corrected_channels:
-                continue
-
-            backup = self._isobaric_raw_backup.setdefault(sname, {})
-            for akey, corrected in corrected_channels.items():
-                if akey not in backup:  # keep the ORIGINAL raw
-                    backup[akey] = np.asarray(sample_data[akey], dtype=float).copy()
-                sample_data[akey] = corrected
-                changed += 1
-
-            if sname == getattr(self, 'current_sample', None):
-                self.data = sample_data
-
-        if changed:
-            self.isobaric_applied = True
-            if self._invalidate_particle_detection(sample_names):
-                self.status_label.setText(
-                    "Isobaric correction applied — previous peak detection "
-                    "results were cleared. Run Detect Peaks again.")
+        changed, cleared = self.isobaric_corrector.apply(sample_names, corrections)
+        if cleared:
+            self.status_label.setText(
+                "Isobaric correction applied — previous peak detection "
+                "results were cleared. Run Detect Peaks again.")
         return changed
 
-    # ---- REVERT: undo an apply, restore raw ----
-    def revert_isobaric_correction(self):
-        """Restore the raw signal everywhere a correction was applied.
+    def revert_isobaric_correction(self, sample_names=None):
+        """Restore the raw signals; see :meth:`app.isobaric.IsobaricCorrector.revert`.
 
-        Stale particle-detection results (computed on the corrected signal)
-        are cleared as well, so the plot and result tables never show peaks
-        that no longer match the visible signal.
+        Args:
+            sample_names (list | None): Samples to restore; every corrected sample when None.
         """
-        backup = getattr(self, '_isobaric_raw_backup', {})
-        reverted_samples = list(backup.keys())
-        for sname, channels in backup.items():
-            sample_data = self.data_by_sample.get(sname)
-            if not sample_data:
-                continue
-            for akey, raw in channels.items():
-                sample_data[akey] = raw
-            if sname == getattr(self, 'current_sample', None):
-                self.data = sample_data
-        self._isobaric_raw_backup = {}
-        self.isobaric_applied = False
-        if reverted_samples and self._invalidate_particle_detection(reverted_samples):
+        if self.isobaric_corrector.revert(sample_names):
             self.status_label.setText(
                 "Isobaric correction reverted — previous peak detection "
                 "results were cleared. Run Detect Peaks again.")
@@ -1370,10 +1265,6 @@ class MainWindow(QMainWindow):
                 "Switch to Light Mode" if theme.is_dark else "Switch to Dark Mode"
             )
 
-        if hasattr(self, 'info_button'):
-            self.info_button.setIcon(qta.icon('fa6s.circle-info', color=p.accent))
-            self.info_button.setStyleSheet(info_button_qss(p))
-
         if hasattr(self, '_view_btn_time') and hasattr(self, '_view_btn_mz'):
             if hasattr(self, '_view_switch'):
                 self._view_switch.setStyleSheet(view_switch_qss(p))
@@ -1516,14 +1407,6 @@ class MainWindow(QMainWindow):
         self._view_btn_mz.clicked.connect(lambda: self.switch_plot_view('mz'))
         self._view_btn_spectrum.clicked.connect(lambda: self.switch_plot_view('spectrum'))
         header.addWidget(self._view_switch, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        self.info_button = QPushButton()
-        self.info_button.setIcon(qta.icon('fa6s.circle-info', color=theme.palette.accent))
-        self.info_button.setFixedSize(28, 28)
-        self.info_button.setToolTip("Sample information")
-        self.info_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.info_button.clicked.connect(self.toggle_info)
-        header.addWidget(self.info_button)
 
         self.theme_toggle_button = ThemeSwitch()
         self.theme_toggle_button.set_palette(theme.palette)
@@ -2062,49 +1945,6 @@ class MainWindow(QMainWindow):
                 _itk_log.exception("Handled exception in on_animation_finished")
             self.animation_group = None
 
-    def toggle_info(self):
-        """Toggle visibility of sample information tooltip."""
-        if not hasattr(self, 'info_tooltip'):
-            self.info_tooltip = InfoTooltip(self)
-            self.info_tooltip.set_trigger_widget(self.info_button)
-
-        if self.info_tooltip.isVisible():
-            self.info_tooltip.hide()
-        else:
-            active_samples = len(self.data_by_sample) if hasattr(self, 'data_by_sample') else 0
-            total_elements = sum(
-                len(isotopes) for isotopes in self.selected_isotopes.values()) if self.selected_isotopes else 0
-            accuracy = self.calculate_accuracy()
-
-            analysis_date_info = None
-            if self.current_sample and self.current_sample in self.sample_analysis_dates:
-                analysis_date_info = self.sample_analysis_dates[self.current_sample]
-
-            self.info_tooltip.update_stats(
-                active_samples,
-                total_elements,
-                accuracy,
-                analysis_date_info
-            )
-
-            self.info_tooltip.update_sample_content(
-                self.current_sample,
-                self.selected_isotopes,
-                getattr(self, 'detected_peaks', {}),
-                getattr(self, 'multi_element_particles', []),
-                periodic_table_info=self.periodic_table_info
-            )
-
-            button_pos = self.info_button.mapToGlobal(self.info_button.rect().topLeft())
-            tooltip_pos = QPoint(button_pos.x() - self.info_tooltip.width() - 10, button_pos.y())
-            self.info_tooltip.move(tooltip_pos)
-            self.info_tooltip.show()
-
-    def hide_info_tooltip(self, event):
-        """Hide the information tooltip."""
-        if hasattr(self, 'info_tooltip'):
-            self.info_tooltip.hide()
-
     def toggle_fullscreen(self):
         """Toggle fullscreen mode."""
         if self.isFullScreen():
@@ -2325,6 +2165,7 @@ class MainWindow(QMainWindow):
                                            QMessageBox.ButtonRole.RejectRole)
                 msg.setDefaultButton(btn_cancel)
                 msg.exec()
+                release_window(msg)
                 clicked = msg.clickedButton()
                 if clicked is btn_ignore:
                     return True, True
@@ -2524,7 +2365,9 @@ class MainWindow(QMainWindow):
         ok_button.clicked.connect(dialog.accept)
         cancel_button.clicked.connect(dialog.reject)
 
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+        result = dialog.exec()
+        release_window(dialog)
+        if result == QDialog.DialogCode.Accepted:
             if folder_radio.isChecked():
                 self.select_folders()
             elif csv_radio.isChecked():
@@ -2581,6 +2424,16 @@ class MainWindow(QMainWindow):
                 return new_name
             counter += 1
 
+    def _window_alive(self):
+        """Return whether this window still exists on the Qt side.
+
+        Loading calls ``QApplication.processEvents`` to keep the window
+        responsive, which also lets the user close it mid-load. Qt then deletes
+        the window, and touching any of its widgets raises ``RuntimeError``;
+        loaders check this after each ``processEvents`` and stop quietly.
+        """
+        return shiboken6.isValid(self)
+
     def select_folders(self):
         """Select NU folders for data loading."""
         self.user_action_logger.log_action('FILE_OP', 'Open multiple NU folders dialog')
@@ -2600,7 +2453,9 @@ class MainWindow(QMainWindow):
                 tree_view.setSelectionMode(
                     QAbstractItemView.SelectionMode.ExtendedSelection)
 
-            if file_dialog.exec() == QDialog.DialogCode.Accepted:
+            result = file_dialog.exec()
+            release_window(file_dialog)
+            if result == QDialog.DialogCode.Accepted:
                 selected_paths = file_dialog.selectedFiles()
 
                 if not selected_paths:
@@ -2614,7 +2469,9 @@ class MainWindow(QMainWindow):
                 self.process_folders(selected_paths)
 
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting folders: {str(e)}")
+            if not self._window_alive():
+                return
+            QMessageBox.critical(self, "Error", f"Error selecting folders: {e!s}")
 
     def check_data_source_accessible(self, path):
         """Check if a data source path is still accessible.
@@ -2641,14 +2498,14 @@ class MainWindow(QMainWindow):
                     with open(path_obj, 'rb') as f:
                         f.read(1)
                     return True
-                except (PermissionError, OSError, IOError):
+                except (PermissionError, OSError):
                     _itk_log.exception("Handled exception in check_data_source_accessible")
                     return False
 
             return False
 
         except Exception as e:
-            self.logger.error(f"Error checking accessibility of {path}: {str(e)}")
+            self.logger.error(f"Error checking accessibility of {path}: {e!s}")
             return False
 
     def verify_all_data_sources(self, samples=None):
@@ -2725,7 +2582,9 @@ class MainWindow(QMainWindow):
         button_layout.addWidget(cancel_button)
         layout.addLayout(button_layout)
 
-        return dialog.exec() == QDialog.DialogCode.Accepted
+        result = dialog.exec()
+        release_window(dialog)
+        return result == QDialog.DialogCode.Accepted
 
     def rebuild_isotope_dict_from_set(self, isotope_set):
         """Rebuild isotope dictionary from a set of (element, isotope) tuples.
@@ -2764,8 +2623,8 @@ class MainWindow(QMainWindow):
                 self.handle_csv_import(file_paths)
 
         except Exception as e:
-            self.logger.error(f"Error selecting files: {str(e)}")
-            QMessageBox.critical(self, "Error", f"Error selecting files: {str(e)}")
+            self.logger.error(f"Error selecting files: {e!s}")
+            QMessageBox.critical(self, "Error", f"Error selecting files: {e!s}")
 
     def select_tofwerk_files(self):
         """Select TOFWERK .h5 files for processing."""
@@ -2785,7 +2644,7 @@ class MainWindow(QMainWindow):
                 self.process_tofwerk_files(h5_files)
 
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
 
     def process_folders(self, folder_paths):
         """Process selected NU folders."""
@@ -2805,6 +2664,7 @@ class MainWindow(QMainWindow):
             self.time_array_by_sample.clear()
             self.sample_raw_spectrum.clear()
             self._raw_spectrum_missing.clear()
+            self._raw_spectrum_on_request.clear()
             self._interference_by_sample.clear()
             self.current_sample = None
             self.all_masses = None
@@ -2826,6 +2686,8 @@ class MainWindow(QMainWindow):
                 self.progress_bar.setValue(progress)
                 self.status_label.setText(f"Processing folder {i + 1}/{total_paths}: {Path(path).name}")
                 QApplication.processEvents()
+                if not self._window_alive():
+                    return
 
                 try:
                     run_info_path = Path(path) / "run.info"
@@ -2850,9 +2712,11 @@ class MainWindow(QMainWindow):
                         self.status_label.setText(f"Successfully loaded {sample_name} ({i + 1}/{total_paths})")
 
                 except Exception as e:
+                    if not self._window_alive():
+                        return
                     QMessageBox.warning(self, "Warning",
-                                        f"Error loading folder: {Path(path).name}\n{str(e)}")
-                    self.logger.error(f"Error loading folder {Path(path).name}: {str(e)}")
+                                        f"Error loading folder: {Path(path).name}\n{e!s}")
+                    self.logger.error(f"Error loading folder {Path(path).name}: {e!s}")
                     continue
             if all_masses_from_folders:
                 unique_masses = sorted(list(set(all_masses_from_folders)))
@@ -2864,6 +2728,8 @@ class MainWindow(QMainWindow):
                                    Path(path).name)
                 self.status_label.setText(f"Finalizing sample {i + 1}/{len(self.folder_paths)}: {sample_name}")
                 QApplication.processEvents()
+                if not self._window_alive():
+                    return
 
             self.progress_bar.setValue(100)
             self.status_label.setText(f"Successfully loaded {len(self.folder_paths)} folder(s)")
@@ -2875,7 +2741,11 @@ class MainWindow(QMainWindow):
             if append_mode and newly_added_samples and self.selected_isotopes:
                 self.status_label.setText("Loading selected isotopes for new samples...")
                 QApplication.processEvents()
+                if not self._window_alive():
+                    return
                 self._load_selected_isotopes_for_new_samples(newly_added_samples)
+                if not self._window_alive():
+                    return
 
             if self.periodic_table_widget and self.all_masses:
                 self.periodic_table_widget.update_available_masses(self.all_masses)
@@ -2885,12 +2755,14 @@ class MainWindow(QMainWindow):
             else:
                 raise ValueError("No valid data was loaded")
         except Exception as e:
+            if not self._window_alive():
+                return
             if 'overlay' in locals():
                 overlay.hide()
                 overlay.deleteLater()
             self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Error processing folders: {str(e)}")
-            self.logger.error(f"Error processing folders: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error processing folders: {e!s}")
+            self.logger.error(f"Error processing folders: {e!s}")
 
     def process_csv_files_with_isotopes(self, selected_isotopes):
         """Process CSV files with selected isotopes."""
@@ -2954,8 +2826,8 @@ class MainWindow(QMainWindow):
 
         except Exception as e:
             self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Error processing CSV files: {str(e)}")
-            self.logger.error(f"Error processing CSV files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error processing CSV files: {e!s}")
+            self.logger.error(f"Error processing CSV files: {e!s}")
 
     def process_tofwerk_files(self, h5_file_paths):
         """Process selected TOFWERK .h5 files."""
@@ -3017,8 +2889,8 @@ class MainWindow(QMainWindow):
 
                     except Exception as e:
                         QMessageBox.warning(self, "Warning",
-                                            f"Error loading TOFWERK file: {h5_file.name}\n{str(e)}")
-                        self.logger.error(f"Error loading TOFWERK file {h5_file.name}: {str(e)}")
+                                            f"Error loading TOFWERK file: {h5_file.name}\n{e!s}")
+                        self.logger.error(f"Error loading TOFWERK file {h5_file.name}: {e!s}")
                         continue
 
                 if all_masses_from_files:
@@ -3059,8 +2931,8 @@ class MainWindow(QMainWindow):
 
         except Exception as e:
             self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Error processing TOFWERK files: {str(e)}")
-            self.logger.error(f"Error processing TOFWERK files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error processing TOFWERK files: {e!s}")
+            self.logger.error(f"Error processing TOFWERK files: {e!s}")
 
     def handle_csv_import(self, file_paths):
         """Handle CSV file import with configuration."""
@@ -3100,8 +2972,8 @@ class MainWindow(QMainWindow):
             self.show_periodic_table_after_load()
 
         except Exception as e:
-            QMessageBox.critical(self, "CSV Import Error", f"Error importing CSV files: {str(e)}")
-            self.logger.error(f"Error importing CSV files: {str(e)}")
+            QMessageBox.critical(self, "CSV Import Error", f"Error importing CSV files: {e!s}")
+            self.logger.error(f"Error importing CSV files: {e!s}")
 
     def extract_masses_from_csv_config(self, config, append_mode=False):
         """Extract available masses from CSV configuration."""
@@ -3172,7 +3044,7 @@ class MainWindow(QMainWindow):
                                 self.sample_method_info[sample_name] = method_info
                     except Exception as e:
                         _itk_log.exception("Handled exception in handle_thread_finished")
-                        _itk_log.error(f"Could not load method info for {sample_name}: {str(e)}")
+                        _itk_log.error(f"Could not load method info for {sample_name}: {e!s}")
                     tuning = read_nu_tuning(folder_path)
                     if tuning:
                         self.sample_tuning_info[sample_name] = tuning
@@ -3189,7 +3061,7 @@ class MainWindow(QMainWindow):
                         'raw': analysis_datetime
                     }
                 except Exception as e:
-                    self.logger.error(f"Error parsing datetime: {str(e)}")
+                    self.logger.error(f"Error parsing datetime: {e!s}")
                     self.sample_analysis_dates[sample_name] = {
                         'date': analysis_datetime,
                         'time': '',
@@ -3220,7 +3092,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Processed data for {sample_name}")
 
         except Exception as e:
-            self.logger.error(f"Error processing data for {sample_name}: {str(e)}")
+            self.logger.error(f"Error processing data for {sample_name}: {e!s}")
 
     def handle_csv_finished(self, data, run_info, time_array, sample_name, datetime_str):
         """Handle completion of CSV file processing."""
@@ -3269,8 +3141,8 @@ class MainWindow(QMainWindow):
                 self.status_label.setText(f"All CSV files processed successfully ({processed_files} samples)")
 
         except Exception as e:
-            self.status_label.setText(f"Error processing CSV data for {sample_name}: {str(e)}")
-            self.logger.error(f"Error processing CSV data for {sample_name}: {str(e)}")
+            self.status_label.setText(f"Error processing CSV data for {sample_name}: {e!s}")
+            self.logger.error(f"Error processing CSV data for {sample_name}: {e!s}")
 
     def handle_new_elements_finished(self, new_data, run_info, time_array, sample_name, analysis_datetime=None):
         """Handle completion of new element processing."""
@@ -3296,7 +3168,7 @@ class MainWindow(QMainWindow):
                         'raw': analysis_datetime
                     }
                 except Exception as e:
-                    self.logger.error(f"Error parsing datetime: {str(e)}")
+                    self.logger.error(f"Error parsing datetime: {e!s}")
                     self.sample_analysis_dates[sample_name] = {
                         'date': analysis_datetime,
                         'time': '',
@@ -3322,7 +3194,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Added new elements to {sample_name}")
 
         except Exception as e:
-            self.logger.error(f"Error merging new elements for {sample_name}: {str(e)}")
+            self.logger.error(f"Error merging new elements for {sample_name}: {e!s}")
 
     def handle_error(self, error_message):
         """Handle errors from data processing threads."""
@@ -3441,32 +3313,6 @@ class MainWindow(QMainWindow):
                         self.parameters_table.selectRow(0)
                         self.parameters_table_clicked(0, 0)
 
-            if hasattr(self, 'info_tooltip') and self.info_tooltip.isVisible():
-                active_samples = len(self.data_by_sample)
-                total_elements = (sum(len(isotopes)
-                                      for isotopes in self.selected_isotopes.values())
-                                  if self.selected_isotopes else 0)
-                accuracy = self.calculate_accuracy()
-
-                analysis_date_info = None
-                if sample_name in self.sample_analysis_dates:
-                    analysis_date_info = self.sample_analysis_dates[sample_name]
-
-                self.info_tooltip.update_stats(
-                    active_samples,
-                    total_elements,
-                    accuracy,
-                    analysis_date_info
-                )
-
-                self.info_tooltip.update_sample_content(
-                    sample_name,
-                    self.selected_isotopes,
-                    self.detected_peaks,
-                    getattr(self, 'multi_element_particles', []),
-                    periodic_table_info=self.periodic_table_info
-                )
-
         self._refresh_spectrum_view()
 
     def update_sample_table(self):
@@ -3510,6 +3356,7 @@ class MainWindow(QMainWindow):
                 self,
                 self._tuning_for(sample_name),
                 self._sample_blanking_for(sample_name),
+                self.sample_analysis_dates.get(sample_name),
             ))
 
             menu.addSeparator()
@@ -3595,50 +3442,9 @@ class MainWindow(QMainWindow):
         try:
             was_current_sample = (sample_name == self.current_sample)
 
-            data_structures_to_clean = [
-                ('sample_to_folder_map', self.sample_to_folder_map),
-                ('data_by_sample', self.data_by_sample),
-                ('time_array_by_sample', self.time_array_by_sample),
-                ('sample_parameters', self.sample_parameters),
-                ('sample_detected_peaks', self.sample_detected_peaks),
-                ('sample_dwell_times', self.sample_dwell_times),
-                ('sample_results_data', self.sample_results_data),
-                ('sample_particle_data', self.sample_particle_data),
-                ('sample_analysis_dates', self.sample_analysis_dates),
-                ('element_thresholds', self.element_thresholds),
-                ('sample_run_info', self.sample_run_info),
-                ('sample_method_info', self.sample_method_info),
-                ('sample_tuning_info', self.sample_tuning_info),
-                ('sample_raw_spectrum', self.sample_raw_spectrum),
-                ('_interference_by_sample', self._interference_by_sample),
-                ('session_reserve', self.session_reserve),
-                ('saturation_filtered_peaks', self.saturation_filtered_peaks),
-                ('saturation_filtered_multi', self.saturation_filtered_multi),
-                ('saturation_windows', self.saturation_windows),
-                ('saturation_excluded_time_s', self.saturation_excluded_time_s)
-            ]
-
-            removed_count = 0
-            for structure_name, structure in data_structures_to_clean:
-                if sample_name in structure:
-                    del structure[sample_name]
-                    removed_count += 1
-
-            if hasattr(self, 'element_limits') and sample_name in self.element_limits:
-                del self.element_limits[sample_name]
-                removed_count += 1
-
+            removed = self.samples.remove(sample_name)
+            removed_count = removed.filled_count() if removed is not None else 0
             self.clear_element_caches()
-
-            if hasattr(self, 'detection_states'):
-                self.detection_states.pop(sample_name, None)
-                removed_count += 1
-            self._view_fitted_samples.discard(sample_name)
-            if hasattr(self, 'sample_status'):
-                self.sample_status.pop(sample_name, None)
-                removed_count += 1
-            if hasattr(self, 'needs_initial_detection'):
-                self.needs_initial_detection.discard(sample_name)
 
             self.update_sample_table()
 
@@ -3668,10 +3474,10 @@ class MainWindow(QMainWindow):
             )
 
         except Exception as e:
-            error_msg = f"Error removing sample '{sample_name}': {str(e)}"
+            error_msg = f"Error removing sample '{sample_name}': {e!s}"
             self.status_label.setText(error_msg)
             QMessageBox.critical(self, "Removal Error", error_msg)
-            _itk_log.error(f"Error in remove_sample: {str(e)}")
+            _itk_log.error(f"Error in remove_sample: {e!s}")
 
     def remove_all_samples(self):
         """Remove all samples and reset application."""
@@ -3702,7 +3508,7 @@ class MainWindow(QMainWindow):
                                         "All samples have been removed and the application has been reset.")
 
             except Exception as e:
-                error_msg = f"Error removing all samples: {str(e)}"
+                error_msg = f"Error removing all samples: {e!s}"
                 self.status_label.setText(error_msg)
                 QMessageBox.critical(self, "Removal Error", error_msg)
 
@@ -3996,6 +3802,7 @@ class MainWindow(QMainWindow):
                                 del self.element_thresholds[sample_name][threshold_key]
 
                 self._on_isotopes_removed(removed_isotopes)
+                self._rebuild_all_particle_data()
 
             raw_needed = {}
             if newly_added and not self.pending_csv_processing:
@@ -4113,7 +3920,7 @@ class MainWindow(QMainWindow):
                                 return
 
                         except Exception as e:
-                            self.logger.error(f"Error processing sample {sample_name}: {str(e)}")
+                            self.logger.error(f"Error processing sample {sample_name}: {e!s}")
                             continue
 
             if not self.pending_csv_processing:
@@ -4155,7 +3962,7 @@ class MainWindow(QMainWindow):
             self._build_element_lookup_cache()
 
         except Exception as e:
-            self.logger.error(f"Error in handle_isotopes_selected: {str(e)}")
+            self.logger.error(f"Error in handle_isotopes_selected: {e!s}")
             self._set_progress(visible=False)
 
         if (newly_added or removed_isotopes) and not is_project_loading:
@@ -4226,6 +4033,7 @@ class MainWindow(QMainWindow):
                                 del self.element_thresholds[sample_name][threshold_key]
 
                 self._on_isotopes_removed(removed_isotopes)
+                self._rebuild_all_particle_data()
 
             raw_needed = {}
             if newly_added and not self.pending_csv_processing:
@@ -4345,7 +4153,7 @@ class MainWindow(QMainWindow):
                                 return
 
                         except Exception as e:
-                            self.logger.error(f"Error processing sample {sample_name}: {str(e)}")
+                            self.logger.error(f"Error processing sample {sample_name}: {e!s}")
                             continue
 
             if not self.pending_csv_processing:
@@ -4387,7 +4195,7 @@ class MainWindow(QMainWindow):
             self._build_element_lookup_cache()
 
         except Exception as e:
-            self.logger.error(f"Error in handle_isotopes_selection_from_calibration: {str(e)}")
+            self.logger.error(f"Error in handle_isotopes_selection_from_calibration: {e!s}")
             self._set_progress(visible=False)
 
         if (newly_added or removed_isotopes) and not is_project_loading:
@@ -4459,7 +4267,7 @@ class MainWindow(QMainWindow):
             return formatted_label
 
         except Exception as e:
-            self.logger.warning(f"Error formatting element label for {element_key}: {str(e)}")
+            self.logger.warning(f"Error formatting element label for {element_key}: {e!s}")
             return element_key
 
     def clear_element_caches(self):
@@ -4966,8 +4774,13 @@ class MainWindow(QMainWindow):
                             self.update_element_summary(element, isotope, detected_particles)
                         else:
                             self.plot_widget.clear()
+                            time_axis = self._time_axis_for(signal)
+                            if time_axis is None:
+                                self.status_label.setText(
+                                    "No time axis is loaded for this sample yet; select the sample again to plot it.")
+                                return
                             self.plot_widget.plot(
-                                self.time_array,
+                                time_axis,
                                 signal,
                                 pen='b',
                                 name=f'Raw Signal {superscript_mass(display_label)}',
@@ -5021,7 +4834,9 @@ class MainWindow(QMainWindow):
             all_samples
         )
 
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+        result = dialog.exec()
+        release_window(dialog)
+        if result == QDialog.DialogCode.Accepted:
             selected_elements = dialog.selected_elements
             parameters = dialog.get_parameters()
             selected_samples = dialog.get_selected_samples()
@@ -5884,6 +5699,22 @@ class MainWindow(QMainWindow):
         self.summary_label.setText(summary_html)
 
     @log_user_action('CLICK', 'Opened results dialog')
+    def _rebuild_all_particle_data(self):
+        """Rebuild every sample's multi-element particles from its detected peaks.
+
+        Called after isotopes are removed from the selection: their peaks are
+        gone, but the multi-element particles were built while they were still
+        selected and would otherwise keep showing them, since detection skips
+        when no parameter changed.
+        """
+        self._set_status("Rebuilding particles...")
+        for sname in list(self.sample_detected_peaks.keys()):
+            self.rebuild_particle_data(sname)
+        try:
+            self.update_multi_element_table()
+        except Exception:
+            _itk_log.exception("Handled exception in _rebuild_all_particle_data")
+
     def rebuild_particle_data(self, sample_name=None):
         """Rebuild the multi-element particle list of a sample from the
         current per-isotope detection results.
@@ -5957,6 +5788,7 @@ class MainWindow(QMainWindow):
             from PySide6.QtWidgets import QProgressDialog
             progress = QProgressDialog("Calculating mass data for all samples...", "Cancel",
                                        0, len(all_samples_with_data), self)
+            progress.setAttribute(Qt.WA_DeleteOnClose)
             progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.show()
 
@@ -5977,6 +5809,7 @@ class MainWindow(QMainWindow):
             if len(particles) > 1000:
                 from PySide6.QtWidgets import QProgressDialog
                 progress = QProgressDialog("Calculating mass data...", "Cancel", 0, len(particles), self)
+                progress.setAttribute(Qt.WA_DeleteOnClose)
                 progress.setWindowModality(Qt.WindowModality.WindowModal)
                 progress.show()
             else:
@@ -6024,6 +5857,28 @@ class MainWindow(QMainWindow):
     # ------------------------------------visualization--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
+    def _time_axis_for(self, signal):
+        """Return the time axis that belongs to *signal*, or None when there is none.
+
+        ``self.time_array`` is cleared while samples change (removing the shown
+        sample sets it to None before the next one is selected), so a click in
+        that gap used to plot against None and raise ``TypeError``. The current
+        sample's stored time axis is used as a fallback, and an axis is only
+        returned when its length matches the signal.
+
+        Args:
+            signal: The signal about to be plotted.
+
+        Returns:
+            np.ndarray | None: The matching time axis, or None.
+        """
+        n = len(signal) if signal is not None else -1
+        for candidate in (self.time_array,
+                          self.time_array_by_sample.get(self.current_sample)):
+            if candidate is not None and len(candidate) == n:
+                return candidate
+        return None
+
     def plot_results(self, mass, signal, particles, lambda_bkgd, threshold, preserve_view_range=None):
         """Plot detection results with peaks and thresholds.
 
@@ -6031,6 +5886,10 @@ class MainWindow(QMainWindow):
         """
         self._plot_shows_multi_particle = False
         self.plot_widget.clear()
+        time_array = self._time_axis_for(signal)
+        if time_array is None:
+            self.status_label.setText("No time axis is loaded for this sample yet; select the sample again to plot it.")
+            return
 
         display_label = self.get_formatted_label(mass)
 
@@ -6046,7 +5905,6 @@ class MainWindow(QMainWindow):
             'peaks': {'symbol': 'o', 'size': 18, 'brush': 'r', 'pen': 'match'},
         }
 
-        time_array = self.time_array
         if isinstance(lambda_bkgd, np.ndarray):
             background_line = lambda_bkgd
             threshold_line = threshold
@@ -6260,11 +6118,18 @@ class MainWindow(QMainWindow):
         Args:
             sample_name (str): Sample name.
 
+        A sample from a project saved without its spectrum is not looked up
+        in its run folder until the user asks for it (see
+        :meth:`load_raw_spectrum_on_request`): the folder may be on a drive
+        that is gone, and reading every snapshot of a run takes a while.
+
         Returns:
             dict | None: ``{'spectrum', 'n_snapshots'}``, or None when the
             sample has no usable raw snapshots.
         """
         entry = self.sample_raw_spectrum.get(sample_name)
+        if entry is None and sample_name in self._raw_spectrum_on_request:
+            return None
         if entry is None and sample_name not in self._raw_spectrum_missing:
             folder = self.sample_to_folder_map.get(sample_name)
             entry = read_nu_raw_spectrum(folder)
@@ -6273,6 +6138,51 @@ class MainWindow(QMainWindow):
             elif folder and Path(str(folder)).exists():
                 self._raw_spectrum_missing.add(sample_name)
         return entry
+
+    def load_raw_spectrum_on_request(self, sample_name):
+        """Read the spectrum of a sample from an older project from its run folder, when asked.
+
+        Args:
+            sample_name (str): Sample name.
+
+        Returns:
+            bool: True when the spectrum was read.
+        """
+        self._raw_spectrum_on_request.discard(sample_name)
+        self._raw_spectrum_missing.discard(sample_name)
+        self._interference_by_sample.pop(sample_name, None)
+        folder = self.sample_to_folder_map.get(sample_name)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.status_label.setText(f"Reading the spectrum of {sample_name}…")
+            QApplication.processEvents()
+            entry = self._raw_spectrum_for(sample_name)
+        except Exception:
+            self.logger.exception(f"Could not read the spectrum of {sample_name}")
+            entry = None
+        finally:
+            QApplication.restoreOverrideCursor()
+        if entry:
+            self.status_label.setText(f"Spectrum of {sample_name} loaded")
+        elif not folder or not Path(str(folder)).exists():
+            self._raw_spectrum_on_request.add(sample_name)
+            self.status_label.setText(f"Run folder of {sample_name} not found")
+        else:
+            self.status_label.setText(f"No spectrum in the run folder of {sample_name}")
+        self._refresh_spectrum_view()
+        return bool(entry)
+
+    def _spectrum_request_message(self, sample):
+        """The message and button the Spectrum view shows for a sample whose spectrum waits for the user."""
+        folder = self.sample_to_folder_map.get(sample)
+        found = bool(folder) and Path(str(folder)).exists()
+        text = ("This project was saved without the resolved spectrum.\n\n"
+                "It can be read from the sample's run folder:\n"
+                f"{folder or 'no folder recorded'}")
+        if not found and folder:
+            text += "\n\nThe folder is not reachable now; connect its drive, then try again."
+        return text, ("Load spectrum from the run folder",
+                      lambda s=sample: self.load_raw_spectrum_on_request(s))
 
     def _fit_plot_view(self):
         """Fit the time plot to its data now, not at the next repaint.
@@ -6304,6 +6214,10 @@ class MainWindow(QMainWindow):
         sample = self.current_sample
         entry = self._raw_spectrum_for(sample) if sample else None
         run_info = self.sample_run_info.get(sample) if sample else None
+        if (not entry and sample in self._raw_spectrum_on_request
+                and 'MassCalCoefficients' in (run_info or {})):
+            plot.show_message(*self._spectrum_request_message(sample))
+            return
         if not entry or 'MassCalCoefficients' not in (run_info or {}):
             plot.show_message(
                 "No resolved spectrum for this sample.\n\nIt needs the .raw snapshot files "
@@ -6544,6 +6458,7 @@ class MainWindow(QMainWindow):
         dlg_layout.addLayout(btn_row)
 
         dialog.exec()
+        release_window(dialog)
 
     # ------------------------------------------------------------------
     # Inline m/z view helpers
@@ -6936,10 +6851,11 @@ class MainWindow(QMainWindow):
 
                                 if peak_data['x']:
                                     class HoverScatter(pg.ScatterPlotItem):
-                                        def __init__(self, parent_widget, hover_texts, *args, **kwargs):
+                                        def __init__(self, parent_widget, hover_texts, border_color, *args, **kwargs):
                                             super().__init__(*args, **kwargs)
                                             self.parent_widget = parent_widget
                                             self.hover_texts = hover_texts
+                                            self.border_color = border_color
                                             self.hover_label = None
 
                                         def hoverEvent(self, ev):
@@ -6969,7 +6885,7 @@ class MainWindow(QMainWindow):
                                                         <div style='
                                                             background: {_tp.bg_secondary};
                                                             padding: 8px 12px;
-                                                            border: 2px solid {primary_color};
+                                                            border: 2px solid {self.border_color};
                                                             border-radius: 6px;
                                                             font-family: "Segoe UI", Arial, sans-serif;
                                                             font-size: 10px;
@@ -6989,6 +6905,7 @@ class MainWindow(QMainWindow):
                                     scatter = HoverScatter(
                                         self.plot_widget,
                                         peak_data['info'],
+                                        primary_color,
                                         x=peak_data['x'],
                                         y=peak_data['y'],
                                         symbol='o',
@@ -7071,6 +6988,7 @@ class MainWindow(QMainWindow):
 
         dialog = SignalSelectorDialog(self, self)
         dialog.exec()
+        release_window(dialog)
 
     def toggle_all_signals(self):
         """Toggle between single and multi-signal view."""
@@ -7191,7 +7109,9 @@ class MainWindow(QMainWindow):
             parent
         )
 
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+        result = dialog.exec()
+        release_window(dialog)
+        if result == QDialog.DialogCode.Accepted:
             parent.selected_transport_rate_methods = dialog.selected_methods
             parent.average_transport_rate = dialog.average_transport_rate
             parent.update_calibration_display()
@@ -7258,7 +7178,7 @@ class MainWindow(QMainWindow):
                                                 'SQL': sql,
                                             })
                                     except Exception as e:
-                                        self.logger.error(f"Error calculating limits for {element_key}: {str(e)}")
+                                        self.logger.error(f"Error calculating limits for {element_key}: {e!s}")
 
         self.update_calibration_display()
         self._mark_results_changed()
@@ -7519,7 +7439,7 @@ class MainWindow(QMainWindow):
                 })
 
             except Exception as e:
-                self.logger.error(f"Error calculating limits for {element_key}: {str(e)}")
+                self.logger.error(f"Error calculating limits for {element_key}: {e!s}")
                 continue
 
     # ----------------------------------------------------------------------------------------------------------
@@ -7594,7 +7514,7 @@ class MainWindow(QMainWindow):
             particles = self.sample_particle_data[self.current_sample]
             self._calculate_mass_data_optimized(particles, element_cache, self.current_sample)
 
-            self.status_label.setText(f"Recalculated particle masses with new mass fractions and molecular weights")
+            self.status_label.setText("Recalculated particle masses with new mass fractions and molecular weights")
 
         self._mark_results_changed()
         self.unsaved_changes = True
@@ -7705,7 +7625,9 @@ class MainWindow(QMainWindow):
         except (TypeError, ValueError):
             interval_ms = 120_000
         dlg = AutoSaveSettingsDialog(enabled, interval_ms, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.DialogCode.Accepted:
             new_enabled, new_interval_ms = dlg.result_values()
             self._autosave.reconfigure(new_enabled, new_interval_ms)
 
@@ -8009,424 +7931,65 @@ class MainWindow(QMainWindow):
     # Detector non-linearity (saturation) filter
     # ------------------------------------------------------------------
     def _update_saturation_button_text(self):
-        """Refresh the non-linearity filter button caption with the current
-        state and FWHM threshold.
-        """
-        if not hasattr(self, 'saturation_filter_button'):
-            return
-        state = "ON" if self.saturation_filter_enabled else "OFF"
-        self.saturation_filter_button.setText(
-            f"Non-linearity Filter: {state} (FWHM > {self.saturation_filter_ms:g} ms)")
-
-    def _particle_fwhm_s(self, particle, time_arr, signal=None):
-        """
-        Return the FWHM of a particle event in seconds.
-
-        The value computed during detection ('fwhm_s') is preferred. If
-        it is absent, the FWHM is recomputed from the signal above a
-        local background estimate. When neither is possible the method
-        returns 0.0 so the particle is never flagged from an unreliable
-        width estimate.
-
-        Args:
-            particle (dict): Particle dictionary.
-            time_arr (ndarray): Sample time axis in seconds.
-            signal (ndarray): Optional raw signal for recomputation.
-
-        Returns:
-            float: FWHM in seconds, or 0.0 when it cannot be determined.
-        """
-        fwhm = particle.get('fwhm_s')
-        if fwhm is not None:
-            try:
-                return float(fwhm)
-            except (TypeError, ValueError):
-                _itk_log.exception("Handled exception in _particle_fwhm_s")
-        try:
-            n = len(time_arr)
-            left = max(0, min(int(particle.get('left_idx', 0)), n - 1))
-            right = max(left, min(int(particle.get('right_idx', left)), n - 1))
-            if signal is None or right <= left:
-                return 0.0
-            region = np.asarray(signal[left:right + 1], dtype=float)
-            apex = int(np.argmax(region))
-            edge = min(3, len(region))
-            bkgd = float(np.median(
-                np.concatenate((region[:edge], region[-edge:]))))
-            if region[apex] <= bkgd:
-                return 0.0
-            half = bkgd + 0.5 * (region[apex] - bkgd)
-            i = apex
-            while i > 0 and region[i - 1] > half:
-                i -= 1
-            j = apex
-            while j < len(region) - 1 and region[j + 1] > half:
-                j += 1
-            dwell = float(time_arr[1] - time_arr[0]) if n > 1 else 0.0
-            return float(time_arr[left + j] - time_arr[left + i]) + dwell
-        except Exception:
-            _itk_log.exception("Handled exception in _particle_fwhm_s")
-            return 0.0
-
-    def _particle_apex_time(self, particle, time_arr):
-        """
-        Return the apex time of a particle event in seconds.
-
-        Args:
-            particle (dict): Particle dictionary.
-            time_arr (ndarray): Sample time axis in seconds.
-
-        Returns:
-            float: Apex time, or 0.0 when it cannot be determined.
-        """
-        t = particle.get('peak_time')
-        if t is not None:
-            try:
-                return float(t)
-            except (TypeError, ValueError):
-                _itk_log.exception("Handled exception in _particle_apex_time")
-        try:
-            n = len(time_arr)
-            left = max(0, min(int(particle.get('left_idx', 0)), n - 1))
-            right = max(left, min(int(particle.get('right_idx', left)), n - 1))
-            return float(time_arr[(left + right) // 2])
-        except Exception:
-            _itk_log.exception("Handled exception in _particle_apex_time")
-            return 0.0
-
-    def _particle_flat_ratio(self, particle, time_arr, signal):
-        """
-        Return the flat-top index of a peak: the width at the configured
-        top level (default 90 percent of max above local background)
-        divided by the FWHM.
-
-        A healthy single-particle transient narrows sharply toward the
-        apex (Gaussian reference at the 90 percent level: 0.39). A peak
-        recorded under non-linear detector response stays wide at the
-        top, pushing the ratio toward 1. The top width is measured
-        between the outermost crossings within the event, so a mid-peak
-        dip cannot hide the plateau.
-
-        Args:
-            particle (dict): Particle dictionary.
-            time_arr (ndarray): Sample time axis in seconds.
-            signal (ndarray): Raw signal of the isotope.
-
-        Returns:
-            float: Width ratio, or 0.0 when it cannot be computed.
-        """
-        try:
-            if signal is None:
-                return 0.0
-            n = len(time_arr)
-            left = max(0, min(int(particle.get('left_idx', 0)), n - 1))
-            right = max(left, min(int(particle.get('right_idx', left)), n - 1))
-            if right <= left:
-                return 0.0
-            region = np.asarray(signal[left:right + 1], dtype=float)
-            apex_val = float(np.max(region))
-            edge = min(3, len(region))
-            bkgd = float(np.median(
-                np.concatenate((region[:edge], region[-edge:]))))
-            if apex_val <= bkgd:
-                return 0.0
-            dwell = float(time_arr[1] - time_arr[0]) if n > 1 else 0.0
-            frac = min(0.99, max(0.50, float(
-                getattr(self, 'saturation_top_frac', 0.90))))
-            lvl = bkgd + frac * (apex_val - bkgd)
-            idx = np.where(region >= lvl)[0]
-            if len(idx) == 0:
-                return 0.0
-            w_top = float(time_arr[left + idx[-1]]
-                          - time_arr[left + idx[0]]) + dwell
-            fwhm = self._particle_fwhm_s(particle, time_arr, signal)
-            return w_top / fwhm if fwhm > 0 else 0.0
-        except Exception:
-            _itk_log.exception("Handled exception in _particle_flat_ratio")
-            return 0.0
-
-    @staticmethod
-    def _merge_time_windows(windows):
-        """
-        Merge overlapping time intervals into their sorted union.
-
-        Args:
-            windows (list): List of (t0, t1) tuples in seconds.
-
-        Returns:
-            list: Sorted, non-overlapping (t0, t1) tuples.
-        """
-        if not windows:
-            return []
-        windows = sorted(windows)
-        merged = [list(windows[0])]
-        for t0, t1 in windows[1:]:
-            if t0 <= merged[-1][1]:
-                merged[-1][1] = max(merged[-1][1], t1)
-            else:
-                merged.append([t0, t1])
-        return [(a, b) for a, b in merged]
+        """Show the non-linearity filter's state on its button (see :mod:`ui.dialogs.saturation`)."""
+        saturation_ui.update_button_text(self)
 
     def apply_saturation_filter(self, samples=None):
-        """
-        Particle-level filtering of detector non-linearity events,
-        re-evaluated from scratch for each sample.
-
-        The evaluation is a full re-assessment: previously filtered
-        particles are first merged back (entries whose isotope is no
-        longer selected are discarded), then two passes run. Pass 1
-        flags a time window for every peak, on any isotope, that is
-        large (SNR at or above the minimum), wide (FWHM above the
-        threshold) and flat-topped (top-width ratio at or above the
-        minimum). Pass 2 moves every particle whose apex falls inside a
-        flagged window, on all isotopes, plus every overlapping
-        multi-element particle, out of the results. Because each call
-        starts fresh, removing an isotope from the selection and
-        re-applying drops the windows that isotope was responsible for.
-
-        The union duration of the flagged windows is stored per sample
-        in self.saturation_excluded_time_s and is subtracted from the
-        analysis time when particle number concentrations are computed.
+        """Re-evaluate the non-linearity filter; see :meth:`app.saturation.SaturationFilter.apply`.
 
         Args:
-            samples (list): Optional list of samples to evaluate.
-                Defaults to every sample with detection results.
+            samples (list | None): Samples to evaluate; all when None.
 
         Returns:
-            int: Number of particle events excluded after this call.
+            int: Number of particle events excluded.
         """
-        max_s = float(self.saturation_filter_ms) / 1000.0
-        target = samples if samples is not None else list(self.sample_detected_peaks.keys())
-        n_removed = 0
-
-        for sname in target:
-            detected = self.sample_detected_peaks.get(sname)
-            time_arr = self.time_array_by_sample.get(sname)
-            if detected is None or time_arr is None:
-                continue
-            time_arr = np.asarray(time_arr)
-            n = len(time_arr)
-            sample_data = self.data_by_sample.get(sname, {})
-
-            def _signal_for(key):
-                try:
-                    _el, iso = key
-                    ik = self.find_closest_isotope(iso)
-                    return sample_data.get(ik) if ik is not None else None
-                except Exception:
-                    _itk_log.exception("Handled exception in _signal_for")
-                    return None
-
-            old_store = self.saturation_filtered_peaks.pop(sname, {})
-            for key, removed in old_store.items():
-                if key in detected and removed:
-                    merged = list(detected[key]) + list(removed)
-                    merged.sort(key=lambda p: p.get('left_idx', 0) if p else 0)
-                    detected[key] = merged
-            old_multi = self.saturation_filtered_multi.pop(sname, None)
-            if old_multi and sname == self.current_sample:
-                merged = list(getattr(self, 'multi_element_particles', [])) + list(old_multi)
-                merged.sort(key=lambda mp: mp.get('start_time', 0.0))
-                self.multi_element_particles = merged
-            self.saturation_windows.pop(sname, None)
-            self.saturation_excluded_time_s.pop(sname, None)
-
-            windows = []
-            for key, particles in detected.items():
-                sig = None
-                sig_loaded = False
-                for p in particles or []:
-                    if p is None:
-                        continue
-                    snr = p.get('SNR')
-                    if snr is not None and float(snr) < self.saturation_min_snr:
-                        continue
-                    if not sig_loaded:
-                        sig = _signal_for(key)
-                        sig_loaded = True
-                    if self._particle_fwhm_s(p, time_arr, sig) <= max_s:
-                        continue
-                    if (sig is not None and self.saturation_flat_ratio > 0
-                            and self._particle_flat_ratio(p, time_arr, sig)
-                            < self.saturation_flat_ratio):
-                        continue
-                    left = max(0, min(int(p.get('left_idx', 0)), n - 1))
-                    right = max(left, min(int(p.get('right_idx', left)), n - 1))
-                    windows.append((float(time_arr[left]),
-                                    float(time_arr[right])))
-            windows = self._merge_time_windows(windows)
-            self.saturation_windows[sname] = windows
-            self.saturation_excluded_time_s[sname] = float(
-                sum(t1 - t0 for t0, t1 in windows))
-            if not windows:
-                continue
-
-            store = self.saturation_filtered_peaks.setdefault(sname, {})
-            for key, particles in list(detected.items()):
-                if not particles:
-                    continue
-                kept, removed = [], []
-                for p in particles:
-                    if p is None:
-                        continue
-                    t_apex = self._particle_apex_time(p, time_arr)
-                    if any(t0 <= t_apex <= t1 for t0, t1 in windows):
-                        removed.append(p)
-                    else:
-                        kept.append(p)
-                if removed:
-                    detected[key] = kept
-                    store.setdefault(key, []).extend(removed)
-                    n_removed += len(removed)
-
-            if sname == self.current_sample and getattr(self, 'multi_element_particles', None):
-                kept, removed = [], []
-                for mp in self.multi_element_particles:
-                    try:
-                        s = float(mp.get('start_time', 0.0))
-                        e = float(mp.get('end_time', s))
-                    except (TypeError, ValueError):
-                        _itk_log.exception("Handled exception in apply_saturation_filter")
-                        s = e = 0.0
-                    if any(s <= t1 and e >= t0 for t0, t1 in windows):
-                        removed.append(mp)
-                    else:
-                        kept.append(mp)
-                if removed:
-                    self.multi_element_particles = kept
-                    self.saturation_filtered_multi.setdefault(
-                        sname, []).extend(removed)
-                    n_removed += len(removed)
-
-        return n_removed
+        return self.saturation_filter.apply(samples)
 
     def restore_saturation_filtered(self, samples=None):
-        """
-        Merge previously filtered particles back into the detection
-        results in time order. Entries whose isotope is no longer
-        present in the detection results are discarded rather than
-        resurrected.
+        """Bring filtered particles back; see :meth:`app.saturation.SaturationFilter.restore`.
 
         Args:
-            samples (list): Optional list of samples to restore.
-                Defaults to every sample with filtered particles.
+            samples (list | None): Samples to restore; all when None.
 
         Returns:
             int: Number of particle events restored.
         """
-        target = samples if samples is not None else list(self.saturation_filtered_peaks.keys())
-        n_restored = 0
-
-        for sname in list(target):
-            store = self.saturation_filtered_peaks.get(sname)
-            if not store:
-                continue
-            detected = self.sample_detected_peaks.setdefault(sname, {})
-            for key, removed in store.items():
-                if not removed or key not in detected:
-                    continue
-                merged = list(detected.get(key, [])) + list(removed)
-                merged.sort(key=lambda p: p.get('left_idx', 0) if p else 0)
-                detected[key] = merged
-                n_restored += len(removed)
-            self.saturation_filtered_peaks.pop(sname, None)
-            self.saturation_windows.pop(sname, None)
-            self.saturation_excluded_time_s.pop(sname, None)
-
-        for sname in (samples if samples is not None
-        else list(self.saturation_filtered_multi.keys())):
-            removed = self.saturation_filtered_multi.pop(sname, None)
-            if not removed:
-                continue
-            n_restored += len(removed)
-            if sname == self.current_sample:
-                merged = list(getattr(self, 'multi_element_particles', [])) + list(removed)
-                merged.sort(key=lambda mp: mp.get('start_time', 0.0))
-                self.multi_element_particles = merged
-
-        if self.current_sample in self.sample_detected_peaks:
-            self.detected_peaks = self.sample_detected_peaks[self.current_sample]
-
-        return n_restored
+        return self.saturation_filter.restore(samples)
 
     def get_saturation_excluded_time(self, sample_name=None):
-        """
-        Return the total time excluded by the non-linearity filter for a
-        sample, in seconds. This duration is subtracted from the
-        analysis time when computing particle number concentrations so
-        the result stays unbiased.
+        """Analysis time removed by the non-linearity filter, in seconds.
 
         Args:
-            sample_name (str): Sample identifier. Defaults to the
-                current sample.
+            sample_name (str | None): Sample; the current one when None.
 
         Returns:
-            float: Excluded time in seconds, 0.0 when the filter is off.
+            float: Excluded time, 0.0 when the filter is off.
         """
-        sname = sample_name or self.current_sample
-        if not self.saturation_filter_enabled:
-            return 0.0
-        return float(self.saturation_excluded_time_s.get(sname, 0.0))
+        return self.saturation_filter.excluded_time(sample_name)
 
     def _on_isotopes_removed(self, removed_isotopes):
-        """Keep the non-linearity filter consistent after isotopes are
-        removed from the selection: stored filtered particles of the
-        removed isotopes are dropped, and the filter is re-evaluated so
-        windows that were flagged by a removed isotope disappear and the
-        particles of the remaining isotopes inside them are restored.
+        """Keep the non-linearity filter consistent after isotopes are removed.
 
         Args:
-            removed_isotopes (set): Set of (element, isotope) tuples.
+            removed_isotopes (set): ``(element, mass)`` keys removed.
         """
-        if not removed_isotopes:
-            return
-        for store in self.saturation_filtered_peaks.values():
-            for key in list(store.keys()):
-                if key in removed_isotopes:
-                    del store[key]
-        if self.saturation_filter_enabled:
-            n = self.apply_saturation_filter()
+        n = self.saturation_filter.isotopes_removed(removed_isotopes)
+        if n is not None:
             self.status_label.setText(
                 f"Non-linearity filter re-evaluated: {n} particle event(s) excluded")
             self._refresh_after_saturation_change()
 
     def _sync_saturation_filter_ui(self):
-        """Synchronize the non-linearity filter button with the current
-        state, without re-triggering the filter. Used after a project is
-        loaded.
-        """
-        if not hasattr(self, 'saturation_filter_button'):
-            return
-        self.saturation_filter_button.blockSignals(True)
-        self.saturation_filter_button.setChecked(bool(self.saturation_filter_enabled))
-        self.saturation_filter_button.blockSignals(False)
-        self._update_saturation_button_text()
+        """Match the non-linearity filter button to its state, e.g. after loading a project."""
+        saturation_ui.sync_button(self)
 
     def on_saturation_filter_toggled(self, checked):
-        """Toggle the detector non-linearity filter on or off.
+        """Switch the non-linearity filter on or off from its button.
 
         Args:
             checked (bool): New button state.
         """
-        self.saturation_filter_enabled = bool(checked)
-        if checked:
-            n = self.apply_saturation_filter()
-            excl_ms = self.get_saturation_excluded_time() * 1000.0
-            msg = (f"Non-linearity filter ON (FWHM > {self.saturation_filter_ms:g} ms): "
-                   f"{n} particle event(s) excluded, "
-                   f"{excl_ms:.1f} ms removed from the analysis time")
-        else:
-            n = self.restore_saturation_filtered()
-            msg = f"Non-linearity filter OFF: {n} particle event(s) restored"
-        self.status_label.setText(msg)
-        self.user_action_logger.log_action(
-            'ANALYSIS', 'Non-linearity filter toggled',
-            {'enabled': self.saturation_filter_enabled,
-             'threshold_ms': self.saturation_filter_ms,
-             'affected_particles': n})
-        self._update_saturation_button_text()
-        self.unsaved_changes = True
-        self._refresh_after_saturation_change()
+        saturation_ui.on_toggled(self, checked)
 
     def show_saturation_filter_menu(self, pos):
         """Show the right-click menu of the non-linearity filter button.
@@ -8434,164 +7997,11 @@ class MainWindow(QMainWindow):
         Args:
             pos (QPoint): Local position of the context menu request.
         """
-        menu = QMenu(self)
-
-        configure_action = QAction("Configure filter…", self)
-        configure_action.triggered.connect(self.configure_saturation_filter)
-        menu.addAction(configure_action)
-
-        highlight_action = QAction("Highlight filtered particles in plot", self)
-        highlight_action.setCheckable(True)
-        highlight_action.setChecked(self.saturation_highlight)
-
-        def _set_highlight(state):
-            self.saturation_highlight = bool(state)
-            QSettings("IsotopeTrack", "IsotopeTrack").setValue(
-                "filters/saturation_highlight", self.saturation_highlight)
-            self._refresh_after_saturation_change()
-
-        highlight_action.toggled.connect(_set_highlight)
-        menu.addAction(highlight_action)
-
-        menu.addSeparator()
-        n_filtered = sum(
-            len(plist)
-            for store in self.saturation_filtered_peaks.values()
-            for plist in store.values())
-        excl_ms = self.get_saturation_excluded_time() * 1000.0
-        info_action = QAction(
-            f"Excluded: {n_filtered} event(s), "
-            f"{excl_ms:.1f} ms of analysis time (current sample)", self)
-        info_action.setEnabled(False)
-        menu.addAction(info_action)
-
-        menu.exec(self.saturation_filter_button.mapToGlobal(pos))
+        saturation_ui.show_menu(self, pos)
 
     def configure_saturation_filter(self):
-        """Open the settings dialog of the non-linearity filter. The
-        criteria are the maximum peak FWHM, the minimum SNR, the
-        minimum flat-top width ratio and the level at which the top
-        width is measured. The filter is re-evaluated immediately when
-        it is enabled.
-        """
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Detector Non-linearity Filter Settings")
-        layout = QVBoxLayout(dialog)
-
-        info = QLabel(
-            "Events recorded under non-linear detector response are\n"
-            "identified from the peak shape: the response stays wide at\n"
-            "the top instead of narrowing like a normal particle\n"
-            "transient. When any isotope shows such a peak, the whole\n"
-            "time window of the event is excluded for ALL isotopes, and\n"
-            "the excluded time is subtracted from the analysis time used\n"
-            "for particle number concentrations.")
-        info.setWordWrap(True)
-        layout.addWidget(info)
-
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Maximum peak FWHM:"))
-        spin = QDoubleSpinBox()
-        spin.setRange(0.001, 100000.0)
-        spin.setDecimals(3)
-        spin.setSuffix(" ms")
-        spin.setValue(self.saturation_filter_ms)
-        row.addWidget(spin)
-        row.addStretch()
-        layout.addLayout(row)
-
-        row2 = QHBoxLayout()
-        row2.addWidget(QLabel("Minimum peak SNR to flag:"))
-        snr_spin = QDoubleSpinBox()
-        snr_spin.setRange(1.0, 100000.0)
-        snr_spin.setDecimals(1)
-        snr_spin.setToolTip(
-            "Non-linearity events are large by definition. Peaks below\n"
-            "this signal-to-threshold ratio are never flagged, even if\n"
-            "their width estimate is noisy.")
-        snr_spin.setValue(self.saturation_min_snr)
-        row2.addWidget(snr_spin)
-        row2.addStretch()
-        layout.addLayout(row2)
-
-        row3 = QHBoxLayout()
-        row3.addWidget(QLabel("Minimum flat-top ratio (W_top/FWHM):"))
-        flat_spin = QDoubleSpinBox()
-        flat_spin.setRange(0.0, 1.0)
-        flat_spin.setSingleStep(0.05)
-        flat_spin.setDecimals(2)
-        flat_spin.setToolTip(
-            "Healthy transients narrow sharply toward the apex (Gaussian\n"
-            "at the 90 percent level: 0.39); a non-linear response stays\n"
-            "wide at the top (ratio toward 1). Set to 0 to disable.")
-        flat_spin.setValue(self.saturation_flat_ratio)
-        row3.addWidget(flat_spin)
-        row3.addStretch()
-        layout.addLayout(row3)
-
-        row4 = QHBoxLayout()
-        row4.addWidget(QLabel("Top width measured at (% of max):"))
-        frac_spin = QDoubleSpinBox()
-        frac_spin.setRange(50.0, 99.0)
-        frac_spin.setSingleStep(5.0)
-        frac_spin.setDecimals(0)
-        frac_spin.setSuffix(" %")
-        frac_spin.setToolTip(
-            "Level at which the top width is measured. 90 percent gives\n"
-            "the best shape discrimination at short dwell times; lower\n"
-            "levels make the ratio larger and noisier for narrow peaks\n"
-            "(Gaussian reference: 0.39 at 90, 0.57 at 80). Adjust the\n"
-            "flat-top ratio threshold accordingly if you change this.")
-        frac_spin.setValue(self.saturation_top_frac * 100.0)
-        row4.addWidget(frac_spin)
-        row4.addStretch()
-        layout.addLayout(row4)
-
-        highlight_cb = QCheckBox("Highlight filtered particles in the plot")
-        highlight_cb.setChecked(self.saturation_highlight)
-        layout.addWidget(highlight_cb)
-
-        buttons = QHBoxLayout()
-        buttons.addStretch()
-        ok_btn = QPushButton("OK")
-        cancel_btn = QPushButton("Cancel")
-        ok_btn.clicked.connect(dialog.accept)
-        cancel_btn.clicked.connect(dialog.reject)
-        buttons.addWidget(ok_btn)
-        buttons.addWidget(cancel_btn)
-        layout.addLayout(buttons)
-
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-
-        self.saturation_filter_ms = float(spin.value())
-        self.saturation_min_snr = float(snr_spin.value())
-        self.saturation_flat_ratio = float(flat_spin.value())
-        self.saturation_top_frac = float(frac_spin.value()) / 100.0
-        self.saturation_highlight = highlight_cb.isChecked()
-        settings = QSettings("IsotopeTrack", "IsotopeTrack")
-        settings.setValue("filters/saturation_fwhm_ms", self.saturation_filter_ms)
-        settings.setValue("filters/saturation_min_snr", self.saturation_min_snr)
-        settings.setValue("filters/saturation_flat_ratio", self.saturation_flat_ratio)
-        settings.setValue("filters/saturation_top_frac", self.saturation_top_frac)
-        settings.setValue("filters/saturation_highlight", self.saturation_highlight)
-
-        self.user_action_logger.log_action(
-            'ANALYSIS', 'Non-linearity filter configured',
-            {'threshold_ms': self.saturation_filter_ms,
-             'min_snr': self.saturation_min_snr,
-             'flat_ratio': self.saturation_flat_ratio,
-             'top_frac': self.saturation_top_frac,
-             'highlight': self.saturation_highlight})
-
-        if self.saturation_filter_enabled:
-            n = self.apply_saturation_filter()
-            self.status_label.setText(
-                f"Non-linearity filter updated (FWHM > {self.saturation_filter_ms:g} ms): "
-                f"{n} particle event(s) excluded")
-            self.unsaved_changes = True
-        self._update_saturation_button_text()
-        self._refresh_after_saturation_change()
+        """Open the non-linearity filter settings dialog."""
+        saturation_ui.configure(self)
 
     def _refresh_after_saturation_change(self):
         """Refresh the plot, the results tables and the summary of the
@@ -8802,13 +8212,14 @@ class MainWindow(QMainWindow):
         from tools.help_dialogs import AboutDialog
         dialog = AboutDialog(self)
         dialog.exec()
+        release_window(dialog)
 
     def show_log_window(self):
         """Open the application log viewer window."""
         try:
             logging_manager.show_log_window(self)
         except Exception as e:
-            QMessageBox.warning(self, "Error", f"Could not open log window: {str(e)}")
+            QMessageBox.warning(self, "Error", f"Could not open log window: {e!s}")
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------utility functions--------------------------------------------
@@ -8876,32 +8287,6 @@ class MainWindow(QMainWindow):
     def get_snr_color(self, snr):
         """Get color code based on signal-to-noise ratio."""
         return self.peak_detector.get_snr_color(snr)
-
-    def calculate_accuracy(self):
-        """Calculate suspected percentage using SNR criteria.
-
-        Returns:
-            float: Suspected percentage (0-100)
-        """
-        if not hasattr(self, 'detected_peaks') or not self.detected_peaks:
-            return 0
-
-        total_peaks = 0
-        strong_peaks = 0
-
-        for (element, isotope), peaks in self.detected_peaks.items():
-            peak_count = len(peaks)
-            total_peaks += peak_count
-
-            strong_peaks += sum(1 for p in peaks if p.get('SNR', 0) >= 2.5)
-
-        if total_peaks == 0:
-            return 0
-
-        strong_percentage = (strong_peaks / total_peaks * 100)
-        Suspected_percentage = 100 - strong_percentage
-
-        return round(Suspected_percentage, 1)
 
     def clear_all_displays(self):
         """Clear all display elements when no samples available."""

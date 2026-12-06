@@ -84,7 +84,7 @@ SECTIONS = [
       if p.name not in ("canvas_widgets.py", "custom_plot_widget.py", "colors.py")]
      + [ROOT / "tools/help_dialogs.py", ROOT / "tools/tutorial.py",
         ROOT / "tools/element_picker.py", ROOT / "tools/parameters_table.py",
-        ROOT / "tools/Info_table.py", ROOT / "tools/info_file.py",
+        ROOT / "tools/info_file.py",
         ROOT / "tools/signal_selector_dialog.py"]),
     ("Tools & Utilities", "tools_utilities",
      "Support utilities: logging, materials database, filters, updates.",
@@ -92,7 +92,7 @@ SECTIONS = [
       if p.name not in ("cli_utils.py", "progressive_main_window.py",
                         "splash_screen.py", "theme.py", "unit.py",
                         "help_dialogs.py", "tutorial.py", "element_picker.py",
-                        "parameters_table.py", "Info_table.py", "info_file.py",
+                        "parameters_table.py", "info_file.py",
                         "signal_selector_dialog.py", "mass_fraction_service.py")]),
     ("Services", "services",
      "Data managers and validators at the service of the user.",
@@ -250,7 +250,7 @@ def main():
     # ── rewrite nav: block in mkdocs.yml ─────────────────────────────────────
     cfg = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
     new_nav = "\n".join(nav_lines) + "\n"
-    m = re.search(r"^nav:\n(?:[-\s].*\n?)*", cfg, re.M)
+    m = re.search(r"^nav:\n(?:[-\s].*\n?)*", cfg, re.MULTILINE)
     if m:
         cfg = cfg[:m.start()] + new_nav + cfg[m.end():]
     else:

@@ -556,7 +556,7 @@ _RESULT_PHRASE_RE = re.compile(
     r'\b(?:figure|plot|table|histogram|chart|graph|heatmap|box ?plot)\s+(?:above|below)\b'
     r'|\b(?:shown|see|displayed|plotted)\s+(?:above|below)\b'
     r'|\bonce the (?:code|figure|plot|table)\b|\bwhen the code (?:runs|has run)\b'
-    r'|\bwill (?:appear|be shown)\b|\bthe (?:figure|plot|chart) (?:shows|above)\b', re.I)
+    r'|\bwill (?:appear|be shown)\b|\bthe (?:figure|plot|chart) (?:shows|above)\b', re.IGNORECASE)
 
 
 def _number_values(text):

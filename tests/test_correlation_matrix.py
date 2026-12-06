@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for ``results/results_matrix.py`` (Correlation Matrix).
 
 Currently covers the **triviality marker** (2026-08-26): a correlation that

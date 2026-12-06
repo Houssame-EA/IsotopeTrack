@@ -26,7 +26,7 @@ class NumpyEncoder(json.JSONEncoder):
             return float(obj)
         if isinstance(obj, (np.bool_, bool)):
             return bool(obj)
-        return super(NumpyEncoder, self).default(obj)
+        return super().default(obj)
 
 def convert_numpy_types(obj):
     """Recursively convert NumPy types to Python native types.
@@ -49,7 +49,7 @@ def convert_numpy_types(obj):
     else:
         return obj
 
-def save_session_to_csv(file_path: str, session_data: Dict[str, Any], ionic_window=None) -> None:
+def save_session_to_csv(file_path: str, session_data: dict[str, Any], ionic_window=None) -> None:
     """Save session data to CSV format including summary statistics for first 5 seconds.
 
     Args:
@@ -91,9 +91,9 @@ def save_session_to_csv(file_path: str, session_data: Dict[str, Any], ionic_wind
         _itk_log.debug(f"Session saved successfully to {main_csv_path}")
         
     except Exception as e:
-        raise Exception(f"Failed to save session: {str(e)}")
+        raise Exception(f"Failed to save session: {e!s}")
 
-def extract_5sec_summary_stats(ionic_window) -> Dict[str, Any]:
+def extract_5sec_summary_stats(ionic_window) -> dict[str, Any]:
     """
     Extract summary statistics for first 5 seconds for each selected isotope.
     
@@ -134,7 +134,7 @@ def extract_5sec_summary_stats(ionic_window) -> Dict[str, Any]:
                 'dwell_time': float(dwell_time),
                 'total_points': int(total_points),
                 'five_sec_points': five_sec_points,
-                'five_sec_duration': float(5.0)
+                'five_sec_duration': 5.0
             }
             
             masses = folder_data['masses']
@@ -165,19 +165,19 @@ def extract_5sec_summary_stats(ionic_window) -> Dict[str, Any]:
                         'min_cps': float(np.min(cps_5sec)),
                         'max_cps': float(np.max(cps_5sec)),
                         'median_cps': float(np.median(cps_5sec)),
-                        'rsd_percent': float((np.std(cps_5sec) / np.mean(cps_5sec) * 100)) if np.mean(cps_5sec) > 0 else 0.0,
+                        'rsd_percent': float(np.std(cps_5sec) / np.mean(cps_5sec) * 100) if np.mean(cps_5sec) > 0 else 0.0,
                         'total_counts_5sec': float(np.sum(counts_5sec)),
                         'data_points_5sec': len(counts_5sec)
                     }
         
     except Exception as e:
         _itk_log.exception("Handled exception in extract_5sec_summary_stats")
-        _itk_log.error(f"Error extracting summary statistics: {str(e)}")
+        _itk_log.error(f"Error extracting summary statistics: {e!s}")
         return {}
     
     return summary_stats
 
-def save_summary_csv(base_file_path: str, summary_stats: Dict[str, Any]) -> None:
+def save_summary_csv(base_file_path: str, summary_stats: dict[str, Any]) -> None:
     """Save summary statistics to a separate CSV file.
 
     Args:
@@ -227,9 +227,9 @@ def save_summary_csv(base_file_path: str, summary_stats: Dict[str, Any]) -> None
         
     except Exception as e:
         _itk_log.exception("Handled exception in save_summary_csv")
-        _itk_log.error(f"Error saving summary statistics: {str(e)}")
+        _itk_log.error(f"Error saving summary statistics: {e!s}")
 
-def load_session_from_csv(file_path: str) -> Dict[str, Any]:
+def load_session_from_csv(file_path: str) -> dict[str, Any]:
     """
     Load session data from CSV format.
     
@@ -262,9 +262,9 @@ def load_session_from_csv(file_path: str) -> Dict[str, Any]:
         return session_data
         
     except Exception as e:
-        raise Exception(f"Failed to load session: {str(e)}")
+        raise Exception(f"Failed to load session: {e!s}")
 
-def load_summary_stats_from_csv(base_file_path: str) -> Dict[str, Any]:
+def load_summary_stats_from_csv(base_file_path: str) -> dict[str, Any]:
     """
     Load summary statistics from CSV file.
     
@@ -297,5 +297,5 @@ def load_summary_stats_from_csv(base_file_path: str) -> Dict[str, Any]:
         
     except Exception as e:
         _itk_log.exception("Handled exception in load_summary_stats_from_csv")
-        _itk_log.error(f"Error loading summary statistics: {str(e)}")
+        _itk_log.error(f"Error loading summary statistics: {e!s}")
         return {}

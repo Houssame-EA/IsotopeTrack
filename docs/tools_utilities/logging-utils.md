@@ -28,7 +28,7 @@ Routes Python log records to the GUI log window via Qt signals.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, log_window: 'EnhancedLogWindow \| None'=None)` |  |
+| `__init__` | `(self, log_window: EnhancedLogWindow \| None=None)` |  |
 | `emit` | `(self, record: logging.LogRecord) → None` |  |
 
 ### `JsonlFileHandler` *(extends `logging.Handler`)*
@@ -43,11 +43,11 @@ Appends structured JSON-lines to a .jsonl log file.
 
 ### `_BufferHandler` *(extends `logging.Handler`)*
 
-Fills a shared list with entry dicts until the GUI window takes over.
+Fills a shared buffer with entry dicts until the GUI window takes over.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, buffer: list)` |  |
+| `__init__` | `(self, buffer)` |  |
 | `emit` | `(self, record: logging.LogRecord) → None` |  |
 
 ### `_LogStatsBar` *(extends `QFrame`)*
@@ -126,6 +126,7 @@ Tracks user interactions and analysis workflow steps.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, logger: logging.Logger)` |  |
+| `add_listener` | `(self, listener) → None` | Call *listener(action_type, description)* after every logged action. |
 | `log_action` | `(self, action_type: str, description: str, context: dict \| None=None) ` |  |
 | `log_click` | `(self, widget_name: str, widget_type: str='', extra: dict \| None=None)` |  |
 | `log_menu_action` | `(self, menu: str, action: str) → None` |  |
@@ -142,7 +143,9 @@ Pre-window buffer
 -----------------
 All log records emitted before ``create_log_window`` is called are
 stored in ``_pre_window_buffer``.  When the window is first opened the
-buffer is replayed so no startup messages are ever lost.
+buffer is replayed so no startup messages are ever lost. It keeps the
+same number of entries the window shows, so a session that never opens
+the window does not hold every log record in memory.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|

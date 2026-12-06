@@ -26,6 +26,20 @@ and :func:`make_insights_toggle_button`.
 
 ## Classes
 
+### `_WorkerKeeper` *(extends `QObject`)*
+
+Holds every analysis worker until its thread has ended.
+
+A panel can be freed while a search is still running, for example when
+its window closes. The worker must outlive it: freeing a QThread whose
+thread is still running makes Qt abort the application.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `__init__` | `(self)` |  |
+| `keep` | `(self, worker)` | Hold *worker* until it reports that its thread has finished. |
+| `_release` | `(self)` | Drop the worker that just finished, once its thread has fully exited. |
+
 ### `_IsotopeTile` *(extends `QWidget`)*
 
 A small periodic-table tile: mass number above the element symbol.
@@ -109,7 +123,7 @@ instantiating this directly.
 | `scan` | `(self, force: bool=False)` | Search for whatever the picked plot types still need. |
 | `_refresh_clicked` | `(self)` | Search again from scratch after the refresh button is pressed. |
 | `_pick_filter` | `(self, node_type: str \| None)` | Show the plot type picked from the menu, and log the choice. |
-| `_node_entries` | `(self) → tuple` | ``(number, title, checked samples)`` of every numbered selector node on the canvas. |
+| `_node_entries` | `(self) → tuple` | ``(number, title, size)`` of every numbered node on the canvas. |
 | `_sync_nodes` | `(self) → bool` | Follow the numbered nodes on the canvas; return whether the searched node changed. |
 | `_fill_node_menu` | `(self)` | List "All" (every loaded sample) and every numbered node. |
 | `_refill_node_menu_later` | `(self)` | Rebuild the node menu once it has closed, if nodes changed while it was open. |
@@ -158,12 +172,13 @@ instantiating this directly.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
+| `_keep_worker` | `(worker)` | Hold *worker* on the GUI thread until its thread has ended (see :class:`_WorkerKeeper`). |
 | `_find_source_node` | `(scene) → object \| None` | Find the node a newly added plot node should be wired to. |
 | `_occupied_rects` | `(scene) → list[tuple[float, float, float, float]]` | List the space every node on the canvas already takes up. |
 | `_free_position` | `(scene, preferred)` | Find a spot for a new node that no existing node is sitting on. |
 | `_item_box` | `(scene, item) → tuple[float, float, float, float]` | The ``(left, top, right, bottom)`` of a node item, by the scene's own rule when it has one. |
 | `_place_branch` | `(scene, nodes, source=None) → None` | Put a freshly added branch on the first free row beside its source. |
-| `_raw_pool_for` | `(scene, parent_window) → dict` | Every loaded particle by sample, as the engine reads it. |
+| `_raw_pool_for` | `(scene, parent_window, scope=None) → dict` | Every loaded particle by sample, as the engine reads it for *scope*. |
 | `_isotope_entries` | `(parent_window, scene, labels) → list[dict]` | Resolve element labels into the isotope records a selector expects. |
 | `isotope_markup` | `(text: str) → str` | Write isotope labels in text with a superscript mass number. |
 | `section_of` | `(category: str) → str` | Return the section heading a finding of *category* is listed under. |
@@ -177,6 +192,7 @@ instantiating this directly.
 | `describe_scope` | `(scope: AnalysisScope) → tuple[str, str]` | Two plain sentences describing what Insights searches. |
 | `_load_filter` | `() → str \| None` | Read the plot type the user last chose to show, or ``None`` for all. |
 | `_save_filter` | `(node_type: str \| None) → None` | Remember which plot type the user chose to show. |
+| `_exclusive_group` | `(menu)` | The exclusive action group of *menu*, made once and reused on every refill. |
 | `_discard` | `(widget: QWidget)` | Take a widget off the screen now and delete it once Qt is idle. |
 | `log_click` | `(description: str, context: dict \| None=None)` | Record a click in Insights in the user-action log. |
 | `element_symbols` | `(particles) → list[str]` | Element symbols detected in *particles*, lightest first. |

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the fine-tuning data generator.
 
 The built-in reference answers stand in for the teacher model, so the

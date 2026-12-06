@@ -70,12 +70,12 @@ scrolling page the frame grew a little every time the view was switched.
 | `initialize_help_manager` | `(self)` | Initialize help dialog manager. |
 | `center_on_screen` | `(self)` | Center window on screen. |
 | `reset_data_structures` | `(self)` | Reset all data structures before loading a saved project. |
-| `open_isobaric_correction` | `(self)` | Open the isobaric correction dialog, reusing a single instance. |
+| `open_isobaric_correction` | `(self)` | Open the isobaric correction dialog (see :mod:`ui.dialogs.isobaric`). |
 | `create_central_widget` | `(self)` | Create and configure the central widget with main UI layout. |
-| `compute_isobaric_corrections` | `(self)` | Derive every applicable correction from self.selected_isotopes. |
-| `preview_isobaric_correction` | `(self, sample_name=None, corrections=None)` | Return per-channel before/after for the in/out plot. No mutation. |
-| `apply_isobaric_correction` | `(self, sample_names=None, corrections=None)` | Overwrite the working signal with the corrected signal. |
-| `revert_isobaric_correction` | `(self)` | Restore the raw signal everywhere a correction was applied. |
+| `compute_isobaric_corrections` | `(self)` | Corrections that apply to the selected isotopes; see :meth:`app.isobaric.IsobaricCorrector.corrections`. |
+| `preview_isobaric_correction` | `(self, sample_name=None, corrections=None)` | Raw and corrected signals of one sample, without changing anything. |
+| `apply_isobaric_correction` | `(self, sample_names=None, corrections=None)` | Replace the working signals with the corrected ones. |
+| `revert_isobaric_correction` | `(self, sample_names=None)` | Restore the raw signals; see :meth:`app.isobaric.IsobaricCorrector.revert`. |
 | `_invalidate_particle_detection` | `(self, sample_names=None)` | Clear stale particle-detection results after the signal changed. |
 | `_set_results_attention` | `(self, on)` | Highlight or un-highlight the sidebar Results button. |
 | `_mark_results_changed` | `(self)` | Flag that the stored results are now out of date. |
@@ -107,8 +107,6 @@ scrolling page the frame grew a little every time the view was switched.
 | `_apply_pending_grip_width` | `(self)` | Apply the most recent width requested during a grip drag. |
 | `_sidebar_grip_release` | `(self, event)` | End a sidebar resize drag and remember the chosen width. |
 | `on_animation_finished` | `(self)` | Clean up after sidebar animation completes. |
-| `toggle_info` | `(self)` | Toggle visibility of sample information tooltip. |
-| `hide_info_tooltip` | `(self, event)` | Hide the information tooltip. |
 | `toggle_fullscreen` | `(self)` | Toggle fullscreen mode. |
 | `exit_fullscreen` | `(self)` | Exit fullscreen mode. |
 | `keyPressEvent` | `(self, event)` | Handle keyboard events. |
@@ -127,6 +125,7 @@ scrolling page the frame grew a little every time the view was switched.
 | `select_folder` | `(self)` | Show dialog to select data source type and load data. |
 | `expand_nu_replicate_folders` | `(self, selected_paths)` | Expand selected folders into Nu run folders, descending into replicate subfolders. |
 | `get_unique_sample_name` | `(self, base_name)` | Generate a unique sample name by appending a number if name already exists. |
+| `_window_alive` | `(self)` | Return whether this window still exists on the Qt side. |
 | `select_folders` | `(self)` | Select NU folders for data loading. |
 | `check_data_source_accessible` | `(self, path)` | Check if a data source path is still accessible. |
 | `verify_all_data_sources` | `(self, samples=None)` | Verify that loaded data sources are still accessible. |
@@ -209,11 +208,15 @@ scrolling page the frame grew a little every time the view was switched.
 | `_update_results_tabs` | `(self)` | Refresh the result counts in the tab names and the element/sample caption. |
 | `restore_results_tables` | `(self, sample_name)` | Restore results tables for selected sample. |
 | `update_element_summary` | `(self, element, isotope, detected_particles)` | Update summary statistics for selected element. |
+| `_rebuild_all_particle_data` | `(self)` | Rebuild every sample's multi-element particles from its detected peaks. |
 | `rebuild_particle_data` | `(self, sample_name=None)` | Rebuild the multi-element particle list of a sample from the |
 | `show_results` | `(self)` | Display particle detection results in canvas dialog. |
 | `update_sample_mean_signal` | `(self)` | Store the mean signal of every selected isotope of every sample. |
+| `_time_axis_for` | `(self, signal)` | Return the time axis that belongs to *signal*, or None when there is none. |
 | `plot_results` | `(self, mass, signal, particles, lambda_bkgd, threshold, preserve_view_` | Plot detection results with peaks and thresholds. |
 | `_raw_spectrum_for` | `(self, sample_name)` | Return the resolved spectrum of a sample, reading its .raw files once. |
+| `load_raw_spectrum_on_request` | `(self, sample_name)` | Read the spectrum of a sample from an older project from its run folder, when asked. |
+| `_spectrum_request_message` | `(self, sample)` | The message and button the Spectrum view shows for a sample whose spectrum waits for the user. |
 | `_fit_plot_view` | `(self)` | Fit the time plot to its data now, not at the next repaint. |
 | `_refresh_spectrum_view` | `(self)` | Redraw the Spectrum view when it is shown, after the sample or element changed. |
 | `_update_spectrum_plot` | `(self)` | Show the resolved spectrum of the current sample, zoomed onto the selected isotope. |
@@ -260,19 +263,15 @@ scrolling page the frame grew a little every time the view was switched.
 | `_do_undo` | `(self)` | Step back to the previous editable-input state (Cmd/Ctrl+Z). |
 | `_do_redo` | `(self)` | Step forward again after an undo (Cmd/Ctrl+Shift+Z). |
 | `load_project` | `(self, filepath: str \| None=None)` | Load project from file. |
-| `_update_saturation_button_text` | `(self)` | Refresh the non-linearity filter button caption with the current |
-| `_particle_fwhm_s` | `(self, particle, time_arr, signal=None)` | Return the FWHM of a particle event in seconds. |
-| `_particle_apex_time` | `(self, particle, time_arr)` | Return the apex time of a particle event in seconds. |
-| `_particle_flat_ratio` | `(self, particle, time_arr, signal)` | Return the flat-top index of a peak: the width at the configured |
-| `_merge_time_windows` | `(windows)` | Merge overlapping time intervals into their sorted union. |
-| `apply_saturation_filter` | `(self, samples=None)` | Particle-level filtering of detector non-linearity events, |
-| `restore_saturation_filtered` | `(self, samples=None)` | Merge previously filtered particles back into the detection |
-| `get_saturation_excluded_time` | `(self, sample_name=None)` | Return the total time excluded by the non-linearity filter for a |
-| `_on_isotopes_removed` | `(self, removed_isotopes)` | Keep the non-linearity filter consistent after isotopes are |
-| `_sync_saturation_filter_ui` | `(self)` | Synchronize the non-linearity filter button with the current |
-| `on_saturation_filter_toggled` | `(self, checked)` | Toggle the detector non-linearity filter on or off. |
+| `_update_saturation_button_text` | `(self)` | Show the non-linearity filter's state on its button (see :mod:`ui.dialogs.saturation`). |
+| `apply_saturation_filter` | `(self, samples=None)` | Re-evaluate the non-linearity filter; see :meth:`app.saturation.SaturationFilter.apply`. |
+| `restore_saturation_filtered` | `(self, samples=None)` | Bring filtered particles back; see :meth:`app.saturation.SaturationFilter.restore`. |
+| `get_saturation_excluded_time` | `(self, sample_name=None)` | Analysis time removed by the non-linearity filter, in seconds. |
+| `_on_isotopes_removed` | `(self, removed_isotopes)` | Keep the non-linearity filter consistent after isotopes are removed. |
+| `_sync_saturation_filter_ui` | `(self)` | Match the non-linearity filter button to its state, e.g. after loading a project. |
+| `on_saturation_filter_toggled` | `(self, checked)` | Switch the non-linearity filter on or off from its button. |
 | `show_saturation_filter_menu` | `(self, pos)` | Show the right-click menu of the non-linearity filter button. |
-| `configure_saturation_filter` | `(self)` | Open the settings dialog of the non-linearity filter. The |
+| `configure_saturation_filter` | `(self)` | Open the non-linearity filter settings dialog. |
 | `_refresh_after_saturation_change` | `(self)` | Refresh the plot, the results tables and the summary of the |
 | `export_data` | `(self)` | Export all data using external export utility. |
 | `_offer_crash_recovery` | `(self)` | Offer to reload an autosave snapshot left behind by a crashed session. |
@@ -284,7 +283,6 @@ scrolling page the frame grew a little every time the view was switched.
 | `show_log_window` | `(self)` | Open the application log viewer window. |
 | `eventFilter` | `(self, obj, event)` | Handle keyboard navigation for tables. |
 | `get_snr_color` | `(self, snr)` | Get color code based on signal-to-noise ratio. |
-| `calculate_accuracy` | `(self)` | Calculate suspected percentage using SNR criteria. |
 | `clear_all_displays` | `(self)` | Clear all display elements when no samples available. |
 
 ## Functions

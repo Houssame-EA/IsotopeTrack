@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for tools/unit.py (ExportUnits value object).
 
 ExportUnits converts the app's internal units (fg / fmol / nm) into whatever

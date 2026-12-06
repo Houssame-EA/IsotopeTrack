@@ -930,7 +930,7 @@ class CalibrationInfoDialog(QDialog):
             )
         except Exception as e:
             from PySide6.QtWidgets import QMessageBox
-            QMessageBox.critical(self, "Export Error", f"Error exporting data: {str(e)}")
+            QMessageBox.critical(self, "Export Error", f"Error exporting data: {e!s}")
 
     def refresh_data(self):
         """Refresh all calibration data without showing notification."""

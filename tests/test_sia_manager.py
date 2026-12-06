@@ -45,6 +45,7 @@ def mw(monkeypatch, tmp_path):
     w.sample_parameters = {"S1": {"Fe-55.9349": {"sigma": 0.55}, "Tb-158.9254": {"sigma": 0.55}}}
     w.mark_element_changed = lambda *a, **k: None
     yield w
+    w.unsaved_changes = False
     w.close()
 
 

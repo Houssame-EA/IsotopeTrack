@@ -6,17 +6,45 @@ with a readable message when the panel cannot be drawn.
 """
 
 from results.figure_builder.charts.categorical import (
-    draw_bar, draw_combinations, draw_composition, draw_pie)
-from results.figure_builder.charts.matrices import (
-    draw_cooccurrence, draw_corr_matrix, draw_heatmap, draw_pairs)
-from results.figure_builder.charts.distributions import draw_distribution, draw_histogram
+    draw_bar,
+    draw_combinations,
+    draw_composition,
+    draw_pie,
+)
+from results.figure_builder.charts.clusters import draw_cluster_tree
+from results.figure_builder.charts.distributions import (
+    draw_distribution,
+    draw_histogram,
+)
+from results.figure_builder.charts.estimate import draw_estimate
 from results.figure_builder.charts.extra import (
-    draw_contour, draw_hexbin, draw_parallel, draw_radar, draw_ridgeline, draw_strip)
+    draw_contour,
+    draw_hexbin,
+    draw_parallel,
+    draw_radar,
+    draw_ridgeline,
+    draw_strip,
+)
+from results.figure_builder.charts.matrices import (
+    draw_cooccurrence,
+    draw_corr_matrix,
+    draw_heatmap,
+    draw_pairs,
+)
 from results.figure_builder.charts.more import (
-    draw_ecdf, draw_lollipop, draw_timeline, draw_treemap)
+    draw_ecdf,
+    draw_lollipop,
+    draw_timeline,
+    draw_treemap,
+)
 from results.figure_builder.charts.network import draw_network, draw_pca
+from results.figure_builder.charts.ordered import draw_ordered_map
 from results.figure_builder.charts.special import (
-    draw_code, draw_spectrum, draw_ternary, draw_text)
+    draw_code,
+    draw_spectrum,
+    draw_ternary,
+    draw_text,
+)
 from results.figure_builder.charts.xy import draw_density, draw_line, draw_scatter
 
 DRAWERS = {
@@ -42,6 +70,7 @@ DRAWERS = {
     'radar': draw_radar,
     'parallel': draw_parallel,
     'ecdf': draw_ecdf,
+    'estimate': draw_estimate,
     'lollipop': draw_lollipop,
     'treemap': draw_treemap,
     'timeline': draw_timeline,
@@ -50,4 +79,6 @@ DRAWERS = {
     'text': draw_text,
     'code': draw_code,
     'spectrum': draw_spectrum,
+    'ordered_map': draw_ordered_map,
+    'cluster_tree': draw_cluster_tree,
 }

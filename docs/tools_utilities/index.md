@@ -42,7 +42,7 @@ Interactive user-guide framework.
 ### [`logging_utils.py`](logging-utils.md)
 
 
-**10** classes &nbsp;·&nbsp; **9** functions &nbsp;·&nbsp; **61** methods
+**10** classes &nbsp;·&nbsp; **9** functions &nbsp;·&nbsp; **62** methods
 
 ### [`mass_fraction_calculator.py`](mass-fraction-calculator.md)
 Mass-fraction calculator dialog is the widget that handles mass fraction
@@ -84,10 +84,15 @@ The functions of this module are there to help with formula manipulations
 
 **0** classes &nbsp;·&nbsp; **10** functions &nbsp;·&nbsp; **0** methods
 
+### [`memory_probe.py`](memory-probe.md)
+Memory readings of the app, written to the log after canvas actions.
+
+**1** classes &nbsp;·&nbsp; **17** functions &nbsp;·&nbsp; **0** methods
+
 ### [`particle_classifier_dialog.py`](particle-classifier-dialog.md)
 Particle Classifier configuration dialog (Stage 3).
 
-**2** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **65** methods
+**2** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **66** methods
 
 ### [`particle_classifier_expr.py`](particle-classifier-expr.md)
 Core expression-logic engine for the Particle Classifier node.
@@ -117,7 +122,7 @@ Simple Particle Classifier dialog, in the shared application look.
 ### [`particle_filter.py`](particle-filter.md)
 Particle Filter node for the Workflow Canvas.
 
-**3** classes &nbsp;·&nbsp; **37** functions &nbsp;·&nbsp; **63** methods
+**3** classes &nbsp;·&nbsp; **37** functions &nbsp;·&nbsp; **64** methods
 
 ### [`periodic_table_info.py`](periodic-table-info.md)
 This file contains a readonly service (info) for periodic table data.

@@ -34,6 +34,7 @@ from calibration_methods.te_common import (
     run_all_fits_on_subset, compute_outlier_indices,
 )
 from tools.theme import theme
+from results.shared_plot_utils import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.TE_mass")
 from tools.logging_utils import log_context
@@ -63,7 +64,7 @@ class CollapsibleSection(QWidget):
 
         self._header = QWidget()
         self._header.setObjectName("collapsibleHeader")
-        self._header.setCursor(Qt.PointingHandCursor)
+        self._header.setCursor(Qt.CursorShape.PointingHandCursor)
         self._header.mousePressEvent = lambda _e: self.toggle()
         hrow = QHBoxLayout(self._header)
         hrow.setContentsMargins(12, 8, 12, 8)
@@ -223,7 +224,7 @@ class MassMethodWidget(QMainWindow):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
 
         page = QWidget()
         page_layout = QVBoxLayout(page)
@@ -294,7 +295,7 @@ class MassMethodWidget(QMainWindow):
 
         self.folder_list = QListWidget()
         self.folder_list.setAlternatingRowColors(True)
-        self.folder_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.folder_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.folder_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.folder_list.customContextMenuRequested.connect(self._show_particle_list_menu)
         self.folder_list.itemClicked.connect(self.on_folder_selected)
@@ -382,11 +383,11 @@ class MassMethodWidget(QMainWindow):
 
         for i, w_col in enumerate([150, 120, 130, 120, 100, 100, 75, 75, 175, 140, 130, 105]):
             self.detection_params_table.setColumnWidth(i, w_col)
-        self.detection_params_table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.detection_params_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.detection_params_table.setAlternatingRowColors(True)
         self.detection_params_table.setMinimumHeight(150)
-        self.detection_params_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.detection_params_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.detection_params_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.detection_params_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.detection_params_table.itemSelectionChanged.connect(self.on_detection_params_selection_changed)
         layout.addWidget(self.detection_params_table)
 
@@ -434,7 +435,7 @@ class MassMethodWidget(QMainWindow):
         layout.setContentsMargins(12, 8, 12, 10)
         layout.setSpacing(8)
 
-        splitter = QSplitter(Qt.Horizontal)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
 
         left = QWidget()
@@ -455,7 +456,7 @@ class MassMethodWidget(QMainWindow):
         ll.addWidget(self.results_table)
         export_btn = QPushButton("Export Data to CSV")
         export_btn.clicked.connect(self.export_to_csv)
-        ll.addWidget(export_btn, alignment=Qt.AlignRight)
+        ll.addWidget(export_btn, alignment=Qt.AlignmentFlag.AlignRight)
 
         right = QWidget()
         rl = QVBoxLayout(right)
@@ -530,7 +531,7 @@ class MassMethodWidget(QMainWindow):
             "Particle Calibration Slope", "Ionic Calibration Slope",
             "Calibrated Transport Rate (μL/s)", "R² (Ionic Calibration)",
         ])
-        self.transport_rate_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.transport_rate_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.transport_rate_table.setAlternatingRowColors(True)
         layout.addWidget(self.transport_rate_table)
 
@@ -831,7 +832,7 @@ class MassMethodWidget(QMainWindow):
         
         progress = QProgressDialog("Loading element data for all samples...", "Cancel", 
                                 0, len(self.particle_folder_paths), self)
-        progress.setWindowModality(Qt.WindowModal)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(500)
         quiet_progress(self, progress)
         
@@ -902,7 +903,7 @@ class MassMethodWidget(QMainWindow):
                         })
                         
                     except Exception as load_error:
-                        raise ValueError(f"Error loading TOFWERK data: {str(load_error)}")
+                        raise ValueError(f"Error loading TOFWERK data: {load_error!s}")
                 
                 else:
                     masses, signals, run_info = loading.vitesse_loading.read_nu_directory(
@@ -932,7 +933,7 @@ class MassMethodWidget(QMainWindow):
                     
             except Exception as e:
                 QMessageBox.warning(self, "Data Loading Error", 
-                                f"Error loading data for {sample_name}: {str(e)}")
+                                f"Error loading data for {sample_name}: {e!s}")
         
         progress.setValue(len(self.particle_folder_paths))
         
@@ -1228,7 +1229,7 @@ class MassMethodWidget(QMainWindow):
         self.results_table.clear_rows()
         
         progress = QProgressDialog("Detecting particles...", "Cancel", 0, len(valid_samples), self)
-        progress.setWindowModality(Qt.WindowModal)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(500)
         quiet_progress(self, progress)
         
@@ -1300,7 +1301,7 @@ class MassMethodWidget(QMainWindow):
                 
             except Exception as e:
                 QMessageBox.warning(self, "Detection Error", 
-                                  f"Error processing {sample_name}: {str(e)}")
+                                  f"Error processing {sample_name}: {e!s}")
                 continue
         
         progress.setValue(len(valid_samples))
@@ -1519,7 +1520,7 @@ class MassMethodWidget(QMainWindow):
         rows = self._result_rows(current)
         self.results_table.set_table(self._RESULT_HEADERS, rows, self._RESULT_FORMATS)
         if self.results_table.horizontalHeader().sortIndicatorSection() < 0:
-            self.results_table.sortByColumn(0, Qt.AscendingOrder)
+            self.results_table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
 
         if hasattr(self, 'results_section'):
             n = self.results_table.rowCount()
@@ -1703,7 +1704,7 @@ class MassMethodWidget(QMainWindow):
             
         except Exception as e:
             _itk_log.exception("Handled exception in update_file_info_table")
-            _itk_log.error(f"Error updating file info table: {str(e)}")
+            _itk_log.error(f"Error updating file info table: {e!s}")
         finally:
             self.file_info_table.blockSignals(False)
 
@@ -1778,6 +1779,7 @@ class MassMethodWidget(QMainWindow):
             return
 
         progress_dialog = QDialog(self)
+        progress_dialog.setAttribute(Qt.WA_DeleteOnClose)
         progress_dialog.setWindowTitle("Calculating Regression")
         progress_layout = QVBoxLayout(progress_dialog)
         progress_label = QLabel("Processing folder data...")
@@ -1847,7 +1849,7 @@ class MassMethodWidget(QMainWindow):
 
         except Exception as e:
             progress_dialog.close()
-            QMessageBox.critical(self, "Regression Error", f"Error during regression calculation: {str(e)}")
+            QMessageBox.critical(self, "Regression Error", f"Error during regression calculation: {e!s}")
 
     def _draw_regression(self):
         """Draw the mass calibration: one mean ± SD point per diameter and the fit line."""
@@ -1920,19 +1922,21 @@ class MassMethodWidget(QMainWindow):
         """
         try:
             file_dialog = QFileDialog(self)
-            file_dialog.setFileMode(QFileDialog.Directory)
-            file_dialog.setOption(QFileDialog.DontUseNativeDialog, True)
+            file_dialog.setFileMode(QFileDialog.FileMode.Directory)
+            file_dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
             file_dialog.setWindowTitle("Select Calibration Data Folders")
             
             list_view = file_dialog.findChild(QListView)
             tree_view = file_dialog.findChild(QTreeView)
             
             if list_view:
-                list_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+                list_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             if tree_view:
-                tree_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+                tree_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             
-            if file_dialog.exec() == QDialog.Accepted:
+            result = file_dialog.exec()
+            release_window(file_dialog)
+            if result == QDialog.DialogCode.Accepted:
                 selected_paths = file_dialog.selectedFiles()
                 
                 if not selected_paths:
@@ -1951,7 +1955,7 @@ class MassMethodWidget(QMainWindow):
                     self.process_calibration_folder_selection(valid_paths)
                         
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting folders: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting folders: {e!s}")
             
     def select_calibration_data_files(self):
         """
@@ -1972,7 +1976,7 @@ class MassMethodWidget(QMainWindow):
                 self.process_calibration_csv_selection(file_paths)
                     
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting data files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting data files: {e!s}")
 
     def select_calibration_tofwerk_files(self):
         """
@@ -1993,7 +1997,7 @@ class MassMethodWidget(QMainWindow):
                 self.handle_calibration_tofwerk_import(h5_files)
                     
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
 
     def handle_calibration_tofwerk_import(self, h5_file_paths):
         """
@@ -2006,6 +2010,7 @@ class MassMethodWidget(QMainWindow):
         """
         try:
             progress = QProgressDialog("Processing TOFWERK calibration files...", "Cancel", 0, 100, self)
+            progress.setAttribute(Qt.WA_DeleteOnClose)
             progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.setMinimumDuration(0)
             progress.show()
@@ -2071,13 +2076,13 @@ class MassMethodWidget(QMainWindow):
                     self.calibration_folder_paths.append(virtual_path)
                     
                     self.calibration_data_cache[virtual_path] = {
-                        'status': f'Error: {str(e)}',
+                        'status': f'Error: {e!s}',
                         'sample_name': sample_name,
                         'source_type': 'tofwerk',
                         'is_tofwerk': True
                     }
                     QMessageBox.warning(self, "TOFWERK Loading Error", 
-                                    f"Error loading {h5_file.name}: {str(e)}")
+                                    f"Error loading {h5_file.name}: {e!s}")
             
             progress.setValue(90)
             progress.setLabelText("Updating concentration table...")
@@ -2092,7 +2097,7 @@ class MassMethodWidget(QMainWindow):
             if 'progress' in locals():
                 progress.close()
             QMessageBox.critical(self, "TOFWERK Import Error", 
-                            f"Error importing TOFWERK calibration files: {str(e)}")
+                            f"Error importing TOFWERK calibration files: {e!s}")
             self.calibration_folder_paths = []
             self.calibration_data_cache = {}
 
@@ -2116,7 +2121,8 @@ class MassMethodWidget(QMainWindow):
                 selected_paths = valid_folders
 
             progress = QProgressDialog("Processing calibration data folders...", "Cancel", 0, 100, self)
-            progress.setWindowModality(Qt.WindowModal)
+            progress.setAttribute(Qt.WA_DeleteOnClose)
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.setMinimumDuration(0)
             progress.show()
 
@@ -2157,12 +2163,12 @@ class MassMethodWidget(QMainWindow):
                 except Exception as e:
                     sample_name = Path(path).name
                     self.calibration_data_cache[path] = {
-                        'status': f'Error: {str(e)}',
+                        'status': f'Error: {e!s}',
                         'sample_name': sample_name,
                         'source_type': 'folder'
                     }
                     QMessageBox.warning(self, "Loading Error", 
-                                    f"Error loading {folder_name}: {str(e)}")
+                                    f"Error loading {folder_name}: {e!s}")
 
             progress.setValue(90)
             progress.setLabelText("Updating concentration table...")
@@ -2176,7 +2182,7 @@ class MassMethodWidget(QMainWindow):
         except Exception as e:
             if 'progress' in locals():
                 progress.close()
-            QMessageBox.critical(self, "Error", f"Error processing calibration folders: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error processing calibration folders: {e!s}")
             self.calibration_folder_paths = []
             self.calibration_data_cache = {}
 
@@ -2208,7 +2214,8 @@ class MassMethodWidget(QMainWindow):
         """
         try:
             progress = QProgressDialog("Importing calibration CSV data...", "Cancel", 0, 100, self)
-            progress.setWindowModality(Qt.WindowModal)
+            progress.setAttribute(Qt.WA_DeleteOnClose)
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.show()
             
             self.calibration_folder_paths = []
@@ -2283,12 +2290,12 @@ class MassMethodWidget(QMainWindow):
                     self.calibration_folder_paths.append(virtual_path)
                     
                     self.calibration_data_cache[virtual_path] = {
-                        'status': f'Error: {str(e)}',
+                        'status': f'Error: {e!s}',
                         'sample_name': sample_name,
                         'source_type': 'csv'
                     }
                     QMessageBox.warning(self, "CSV Loading Error", 
-                                    f"Error loading {file_name}: {str(e)}")
+                                    f"Error loading {file_name}: {e!s}")
 
             progress.setValue(90)
             progress.setLabelText("Updating concentration table...")
@@ -2302,7 +2309,7 @@ class MassMethodWidget(QMainWindow):
         except Exception as e:
             if 'progress' in locals():
                 progress.close()
-            QMessageBox.critical(self, "CSV Import Error", f"Error importing calibration CSV: {str(e)}")
+            QMessageBox.critical(self, "CSV Import Error", f"Error importing calibration CSV: {e!s}")
             self.calibration_folder_paths = []
             self.calibration_data_cache = {}
         
@@ -2330,19 +2337,21 @@ class MassMethodWidget(QMainWindow):
         """
         try:
             file_dialog = QFileDialog(self)
-            file_dialog.setFileMode(QFileDialog.Directory)
-            file_dialog.setOption(QFileDialog.DontUseNativeDialog, True)
+            file_dialog.setFileMode(QFileDialog.FileMode.Directory)
+            file_dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
             file_dialog.setWindowTitle("Select Particle Data Folders")
             
             list_view = file_dialog.findChild(QListView)
             tree_view = file_dialog.findChild(QTreeView)
             
             if list_view:
-                list_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+                list_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             if tree_view:
-                tree_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+                tree_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             
-            if file_dialog.exec() == QDialog.Accepted:
+            result = file_dialog.exec()
+            release_window(file_dialog)
+            if result == QDialog.DialogCode.Accepted:
                 selected_paths = file_dialog.selectedFiles()
                 
                 if not selected_paths:
@@ -2351,7 +2360,7 @@ class MassMethodWidget(QMainWindow):
                 self.process_folder_selection(selected_paths)
                     
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting folders: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting folders: {e!s}")
             
     def select_tofwerk_files(self):
         """
@@ -2372,7 +2381,7 @@ class MassMethodWidget(QMainWindow):
                 self.handle_tofwerk_import(h5_files)
                     
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
             
     def handle_tofwerk_import(self, h5_file_paths):
         """
@@ -2385,6 +2394,7 @@ class MassMethodWidget(QMainWindow):
         """
         try:
             progress = QProgressDialog("Processing TOFWERK files...", "Cancel", 0, 100, self)
+            progress.setAttribute(Qt.WA_DeleteOnClose)
             progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.setMinimumDuration(0)
             progress.show()
@@ -2435,14 +2445,14 @@ class MassMethodWidget(QMainWindow):
                     _itk_log.exception("Handled exception in handle_tofwerk_import")
                     sample_name = h5_file.stem
                     self.folder_data[h5_path] = {
-                        'status': f'Error: {str(e)}',
+                        'status': f'Error: {e!s}',
                         'sample_name': sample_name,
                         'data_loaded': False,
                         'is_tofwerk': True
                     }
                     self.sample_name_to_folder[sample_name] = h5_path
                     
-                    _itk_log.error(f"Warning: Error loading {sample_name}: {str(e)}")
+                    _itk_log.error(f"Warning: Error loading {sample_name}: {e!s}")
                     continue
             
             progress.setValue(80)
@@ -2476,7 +2486,7 @@ class MassMethodWidget(QMainWindow):
             QMessageBox.critical(
                 self,
                 "Import Error",
-                f"Error importing TOFWERK files: {str(e)}"
+                f"Error importing TOFWERK files: {e!s}"
             )
 
     def process_folder_selection(self, selected_paths):
@@ -2490,7 +2500,8 @@ class MassMethodWidget(QMainWindow):
         """
         try:
             progress = QProgressDialog("Processing particle data folders...", "Cancel", 0, 100, self)
-            progress.setWindowModality(Qt.WindowModal)
+            progress.setAttribute(Qt.WA_DeleteOnClose)
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.setMinimumDuration(0)
             progress.show()
             
@@ -2537,12 +2548,12 @@ class MassMethodWidget(QMainWindow):
                 except Exception as e:
                     sample_name = Path(path).name
                     self.folder_data[path] = {
-                        'status': f'Error: {str(e)}',
+                        'status': f'Error: {e!s}',
                         'sample_name': sample_name
                     }
                     self.sample_name_to_folder[sample_name] = path
                     QMessageBox.warning(self, "Loading Error", 
-                                    f"Error loading {folder_name}: {str(e)}")
+                                    f"Error loading {folder_name}: {e!s}")
 
             progress.setValue(90)
             progress.setLabelText("Validating mass consistency...")
@@ -2571,7 +2582,7 @@ class MassMethodWidget(QMainWindow):
         except Exception as e:
             if 'progress' in locals():
                 progress.close()
-            QMessageBox.critical(self, "Error", f"Error processing folders: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Error processing folders: {e!s}")
             self.particle_folder_paths = []
             self.folder_data = {}
             self.sample_name_to_folder = {}
@@ -2602,8 +2613,12 @@ class MassMethodWidget(QMainWindow):
         Starts background thread to process CSV files and handle results.
         """
         try:
+            previous = getattr(self, '_csv_progress', None)
+            if previous is not None:
+                previous.deleteLater()
             progress = QProgressDialog("Importing CSV data...", "Cancel", 0, 100, self)
-            progress.setWindowModality(Qt.WindowModal)
+            self._csv_progress = progress
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.show()
             
             from loading.csv import CSVDataProcessThread
@@ -2616,7 +2631,7 @@ class MassMethodWidget(QMainWindow):
             
         except Exception as e:
             progress.setVisible(False)
-            QMessageBox.critical(self, "Import Error", f"Error importing CSV: {str(e)}")
+            QMessageBox.critical(self, "Import Error", f"Error importing CSV: {e!s}")
 
     def handle_csv_import_finished(self, data, run_info, time_array, sample_name, analysis_datetime):
         """
@@ -2657,7 +2672,7 @@ class MassMethodWidget(QMainWindow):
             self.folder_status_label.setText(f"Successfully imported CSV data for {sample_name}")
             
         except Exception as e:
-            QMessageBox.critical(self, "CSV Import Error", f"Error processing CSV import: {str(e)}")
+            QMessageBox.critical(self, "CSV Import Error", f"Error processing CSV import: {e!s}")
 
     def handle_error(self, error_message):
         """
@@ -2880,7 +2895,7 @@ class MassMethodWidget(QMainWindow):
             
         except Exception as e:
             _itk_log.exception("Handled exception in show_calibration_sample_raw_data")
-            self.calibration_sample_label.setText(f"Error displaying data: {str(e)}")
+            self.calibration_sample_label.setText(f"Error displaying data: {e!s}")
             import traceback
             traceback.print_exc()
                                 
@@ -2966,7 +2981,7 @@ class MassMethodWidget(QMainWindow):
             
             sample_item = QTableWidgetItem(sample_name)
             sample_item.setFlags(sample_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            sample_item.setData(Qt.UserRole, folder_path)
+            sample_item.setData(Qt.ItemDataRole.UserRole, folder_path)
             self.concentration_table.setItem(i, 0, sample_item)
             
             self.concentration_table.setItem(i, 1, QTableWidgetItem("-1"))
@@ -3023,7 +3038,7 @@ class MassMethodWidget(QMainWindow):
             return
 
         progress = QProgressDialog("Calculating calibration...", None, 0, 100, self)
-        progress.setWindowModality(Qt.WindowModal)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(500)
         quiet_progress(self, progress)
         progress.setValue(10)
@@ -3127,11 +3142,11 @@ class MassMethodWidget(QMainWindow):
 
                 except ValueError as e:
                     progress.close()
-                    QMessageBox.warning(self, "Error", f"Invalid concentration for row {i+1}: {str(e)}")
+                    QMessageBox.warning(self, "Error", f"Invalid concentration for row {i+1}: {e!s}")
                     return
                 except Exception as e:
                     progress.close()
-                    QMessageBox.warning(self, "Error", f"Failed to process cached data from row {i+1}: {str(e)}")
+                    QMessageBox.warning(self, "Error", f"Failed to process cached data from row {i+1}: {e!s}")
                     import traceback
                     traceback.print_exc()
                     return
@@ -3189,7 +3204,7 @@ class MassMethodWidget(QMainWindow):
         except Exception as e:
             if 'progress' in locals():
                 progress.close()
-            QMessageBox.critical(self, "Calibration Error", f"Error during calibration: {str(e)}")
+            QMessageBox.critical(self, "Calibration Error", f"Error during calibration: {e!s}")
             import traceback
             _itk_log.error("Full error traceback:")
             traceback.print_exc()
@@ -3283,6 +3298,7 @@ class MassMethodWidget(QMainWindow):
             return
 
         progress_dialog = QDialog(self)
+        progress_dialog.setAttribute(Qt.WA_DeleteOnClose)
         progress_dialog.setWindowTitle("Calculating Transport Rate")
         progress_layout = QVBoxLayout(progress_dialog)
         
@@ -3401,7 +3417,7 @@ class MassMethodWidget(QMainWindow):
             
         except Exception as e:
             progress_dialog.close()
-            QMessageBox.critical(self, "Transport Rate Error", f"Error calculating transport rate: {str(e)}")
+            QMessageBox.critical(self, "Transport Rate Error", f"Error calculating transport rate: {e!s}")
 
     def plot_multiple_diameter_distributions(self, all_diameters):
         """
@@ -3904,7 +3920,7 @@ class MassMethodWidget(QMainWindow):
         """Export detection results to CSV file."""
         table = ResultsTableView()
         table.set_table(self._RESULT_HEADERS, self._result_rows(), self._RESULT_FORMATS)
-        table.sortByColumn(0, Qt.AscendingOrder)
+        table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         export_table_to_csv(table, self)
         table.deleteLater()
     

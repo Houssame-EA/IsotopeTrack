@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Core expression-logic engine for the Particle Classifier node.
 
 Implements the strict composition-logic grammar from

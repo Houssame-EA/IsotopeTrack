@@ -87,6 +87,26 @@ class SaveProjectThread(QThread):
             self.failed.emit(str(exc))
 
 
+def samples_waiting_for_spectrum(mw) -> set:
+    """Samples of a just-opened project whose resolved spectrum was not saved with it.
+
+    Projects saved before spectra were stored, or saved while a run folder
+    was out of reach, have none. Their spectrum is read from the run folder
+    only when the user asks for it in the Spectrum view, never on its own:
+    the folder may be on a drive that is gone, and reading every snapshot of
+    a run takes a while.
+
+    Args:
+        mw: The main window, after the project's data was restored.
+
+    Returns:
+        set: Names of the samples whose spectrum waits for the user.
+    """
+    stored = getattr(mw, 'sample_raw_spectrum', None) or {}
+    return {name for name in (getattr(mw, 'sample_to_folder_map', None) or {})
+            if (stored.get(name) or {}).get('spectrum') is None}
+
+
 class ProjectManager:
     """
     Handles saving and loading of IsotopeTrack project files.
@@ -100,7 +120,7 @@ class ProjectManager:
             main_window (object): Reference to the MainWindow instance
         """
         self.main_window: MainWindow = main_window
-        self.project_version = '1.13.2'
+        self.project_version = '1.14.0'
         
         if getattr(sys, 'frozen', False):
             base_path = sys._MEIPASS
@@ -135,7 +155,7 @@ class ProjectManager:
                 return self._set_icon_linux(file_path)
         except Exception as e:
             _itk_log.exception("Handled exception in _set_file_icon_cross_platform")
-            _itk_log.error(f"Error setting file icon: {str(e)}")
+            _itk_log.error(f"Error setting file icon: {e!s}")
             return False
     
     def _set_icon_macos(self, file_path):
@@ -171,7 +191,7 @@ class ProjectManager:
             use framework "AppKit"
             
             set sourcePath to "{self.icon_path}"
-            set destPath to "{str(file_path)}"
+            set destPath to "{file_path!s}"
             
             set sourceImage to current application's NSImage's alloc()'s initWithContentsOfFile:sourcePath
             if sourceImage is not missing value then
@@ -194,7 +214,7 @@ class ProjectManager:
             
         except Exception as e:
             _itk_log.exception("Handled exception in _set_icon_macos")
-            _itk_log.error(f"macOS icon setting error: {str(e)}")
+            _itk_log.error(f"macOS icon setting error: {e!s}")
             return False
     
     def _set_icon_windows(self, file_path):
@@ -233,7 +253,7 @@ class ProjectManager:
             
         except Exception as e:
             _itk_log.exception("Handled exception in _set_icon_windows")
-            _itk_log.error(f"Windows icon setting error: {str(e)}")
+            _itk_log.error(f"Windows icon setting error: {e!s}")
             return False
     
     def _set_icon_linux(self, file_path):
@@ -250,7 +270,7 @@ class ProjectManager:
             desktop_file = Path(file_path).with_suffix('.desktop')
             
             desktop_content = f"""[Desktop Entry]
-Version=1.13.2
+Version=1.14.0
 Type=Application
 Name=IsotopeTrack Project
 Icon={self.icon_path}
@@ -265,7 +285,7 @@ Terminal=false
             
         except Exception as e:
             _itk_log.exception("Handled exception in _set_icon_linux")
-            _itk_log.error(f"Linux icon setting error: {str(e)}")
+            _itk_log.error(f"Linux icon setting error: {e!s}")
             return False
     
     def save_project(self, on_complete=None, blocking=False, save_as=False):
@@ -431,7 +451,7 @@ Terminal=false
             _itk_log.exception("Handled exception in _save_blocking")
             QMessageBox.critical(
                 self.main_window if _alive(self.main_window) else None, "Save Error",
-                f"Error saving project: {str(e)}"
+                f"Error saving project: {e!s}"
             )
             if on_complete:
                 on_complete(False)
@@ -504,13 +524,15 @@ Terminal=false
             QMessageBox.critical(
                 self.main_window if _alive(self.main_window) else None,
                 "Load Error",
-                f"Error loading project: {str(e)}"
+                f"Error loading project: {e!s}"
             )
             return False
         
     def _finalize_load(self):
         """Common post-load setup for both v1 and v2 formats."""
         mw = self.main_window
+        mw._raw_spectrum_missing = set()
+        mw._raw_spectrum_on_request = samples_waiting_for_spectrum(mw)
 
         mw.update_sample_table()
 
@@ -683,7 +705,7 @@ Terminal=false
             
             'version': self.project_version,
             'save_timestamp': datetime.datetime.now().isoformat(),
-            'application_version': '1.13.2',
+            'application_version': '1.14.0',
         }
     
     def _restore_project_data(self, project_data):
@@ -1008,7 +1030,7 @@ Terminal=false
             QMessageBox.warning(
                 self.main_window,
                 "Canvas Import Error",
-                f"Could not import canvas components: {str(e)}\n"
+                f"Could not import canvas components: {e!s}\n"
                 "Canvas workflow will not be restored."
             )
             return
@@ -1018,11 +1040,7 @@ Terminal=false
         
         scene = self.main_window.canvas_results_dialog.canvas.scene
         
-        scene.workflow_nodes.clear()
-        scene.workflow_links.clear()
-        scene.node_items.clear()
-        scene.link_items.clear()
-        scene.clear()
+        scene.clear_workflow()
         
         scene_rect = canvas_state.get('scene_rect', {})
         if scene_rect:
@@ -1347,5 +1365,5 @@ Terminal=false
             }
         except Exception as e:
             _itk_log.exception("Handled exception in get_project_info")
-            _itk_log.error(f"Error reading project info: {str(e)}")
+            _itk_log.error(f"Error reading project info: {e!s}")
             return None

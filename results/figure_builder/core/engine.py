@@ -19,11 +19,12 @@ from results.figure_builder.core import massbias
 from results.figure_builder.core.isotopes import counts_for_isotope_ratios
 from results.figure_builder.core.common import (
     CBAR_LOCATIONS, Group, RenderReport, annotate, candidate_groups, draw_shapes, fit_decorations,
-    fit_outside_legend, merge_legend, place_colorbar, resolve_groups)
+    fit_outside_legend, merge_legend, place_colorbar, raise_isotopes, resolve_groups,
+    tidy_log_ticks)
 
 SHAPE_KINDS = {'scatter', 'line', 'density', 'hexbin', 'contour', 'histogram', 'box', 'violin',
                'strip', 'bar', 'combinations', 'composition', 'ridgeline', 'code', 'ecdf',
-               'lollipop', 'timeline', 'pca'}
+               'lollipop', 'timeline', 'pca', 'estimate'}
 """Panel kinds that can carry grey areas and reference lines."""
 from results.figure_builder.core.expressions import ExpressionError, ParticleTable
 from results.figure_builder.core.spec import (
@@ -37,12 +38,37 @@ from results.figure_builder.core.styles import (
 from results.figure_builder.core import textstyle
 
 __all__ = [
-    'CBAR_LOCATIONS', 'CODE_EXAMPLE', 'CORRECTIONS', 'DRAWERS', 'FIGURE_DEFAULTS', 'GROUP_MODES', 'Group',
-    'OTHER_COLOR', 'PAIRWISE_TESTS', 'PALETTE', 'PALETTES', 'PANEL_DEFAULTS', 'PANEL_KINDS',
-    'RenderReport', 'STAT_TESTS', 'STYLE_PRESETS', 'TEMPLATES', 'apply_style_preset',
-    'apply_template', 'candidate_groups', 'correct', 'default_spec', 'make_panel',
-    'new_panel_id', 'normalise_spec', 'p_text', 'panel_letter', 'render', 'resolve_groups',
-    'run_tests', 'strip_spec',
+    'CBAR_LOCATIONS',
+    'CODE_EXAMPLE',
+    'CORRECTIONS',
+    'DRAWERS',
+    'FIGURE_DEFAULTS',
+    'GROUP_MODES',
+    'OTHER_COLOR',
+    'PAIRWISE_TESTS',
+    'PALETTE',
+    'PALETTES',
+    'PANEL_DEFAULTS',
+    'PANEL_KINDS',
+    'STAT_TESTS',
+    'STYLE_PRESETS',
+    'TEMPLATES',
+    'Group',
+    'RenderReport',
+    'apply_style_preset',
+    'apply_template',
+    'candidate_groups',
+    'correct',
+    'default_spec',
+    'make_panel',
+    'new_panel_id',
+    'normalise_spec',
+    'p_text',
+    'panel_letter',
+    'render',
+    'resolve_groups',
+    'run_tests',
+    'strip_spec',
 ]
 
 
@@ -98,6 +124,8 @@ def _inner_rect(rect, fig_w, fig_h, panel):
             mr += 0.75
         if kind == 'composition':
             mb += 0.15
+        if kind == 'ordered_map':
+            ml += 0.2
         if kind == 'lollipop' and not panel.get('lolli_vertical'):
             ml += 0.3
         if kind == 'pairs':
@@ -134,6 +162,26 @@ def ensure_ternary_projection():
         return False
 
 
+def release_font_memory() -> None:
+    """Free the glyphs matplotlib piles up in the fonts it keeps open.
+
+    matplotlib keeps each font open for the whole session, and a font keeps
+    every glyph it loaded for a formatted label such as an isotope name.
+    Only the last 50 distinct labels are remembered, so a figure with more
+    of them loads their glyphs again at every redraw, a few kilobytes per
+    label that are never given back. Dropping the remembered labels and the
+    open fonts frees all of it; the fonts are opened again on the next draw.
+    """
+    try:
+        from matplotlib import font_manager
+        from matplotlib.mathtext import MathTextParser
+        MathTextParser._parse_cached.cache_clear()
+        font_manager._get_font.cache_clear()
+    except Exception:
+        logging.getLogger("IsotopeTrack.results.figure_builder").debug(
+            "matplotlib font memory was not released", exc_info=True)
+
+
 def render(fig, spec: dict, table: ParticleTable) -> RenderReport:
     """Draw ``spec`` onto ``fig`` (which is cleared first).
 
@@ -148,6 +196,7 @@ def render(fig, spec: dict, table: ParticleTable) -> RenderReport:
     """
     import matplotlib
     from matplotlib.patches import Rectangle
+    release_font_memory()
     spec = normalise_spec(spec)
     figcfg = spec['figure']
     report = RenderReport()
@@ -232,11 +281,12 @@ def _show_units(fig) -> None:
                 put(shown)
 
 
-NO_FACET = {'text', 'code', 'pairs', 'spectrum'}
+NO_FACET = {'text', 'code', 'pairs', 'spectrum', 'ordered_map', 'cluster_tree'}
 """Panel kinds that cannot be split into one small plot per group."""
 
 SHARED_LIMIT_KINDS = {'scatter', 'line', 'density', 'hexbin', 'contour', 'histogram', 'box', 'violin',
-                      'strip', 'bar', 'ridgeline', 'ecdf', 'lollipop', 'timeline', 'combinations', 'pca'}
+                      'strip', 'bar', 'ridgeline', 'ecdf', 'lollipop', 'timeline', 'combinations', 'pca',
+                      'estimate'}
 """Kinds whose small multiples can share their axis ranges."""
 
 
@@ -331,6 +381,9 @@ def _category_axes(panel) -> tuple[bool, bool]:
     if kind == 'lollipop':
         vertical = bool(panel.get('lolli_vertical'))
         return vertical, not vertical
+    if kind == 'estimate':
+        vertical = bool(panel.get('est_vertical'))
+        return vertical, not vertical
     if kind == 'ridgeline':
         return False, True
     return False, False
@@ -395,6 +448,10 @@ def _render_panel(fig, index, panel, spec, table, report, style, fw, fh, bg, Rec
         if kind in SHAPE_KINDS:
             merge_legend(ax, panel, draw_shapes(ax, panel))
         annotate(ax, panel)
+        if kind not in ('text', 'code'):
+            tidy_log_ticks(ax)
+            if (panel.get('label_style') or style) == 'isotope':
+                raise_isotopes(ax, ptable.labels)
         textstyle.apply_panel(report.artists[panel['id']], panel, figcfg)
         hd = report.artists[panel['id']]
         if hd.get('cbar') is not None:

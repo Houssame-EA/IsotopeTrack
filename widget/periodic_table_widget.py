@@ -1733,13 +1733,12 @@ class PeriodicTableWidget(QDialog):
                     
                     sorted_selections = sorted(selected_isotopes, key=lambda x: (x[0], x[1]))
                     
-                    for symbol, mass in sorted_selections:
-                        f.write(f"{symbol}:{mass}\n")
+                    f.writelines(f"{symbol}:{mass}\n" for symbol, mass in sorted_selections)
                         
                 QMessageBox.information(self, "Success", 
                     f"Selections saved successfully!\n\nSaved {len(selected_isotopes)} isotopes to:\n{file_name}")
             except Exception as e:
-                QMessageBox.critical(self, "Error", f"Failed to save selections: {str(e)}")
+                QMessageBox.critical(self, "Error", f"Failed to save selections: {e!s}")
                 
     def load_selections(self):
         """Load selected isotopes from a simple text file.
@@ -1807,7 +1806,7 @@ class PeriodicTableWidget(QDialog):
                 QMessageBox.information(self, "Load Complete", success_msg)
                 
             except Exception as e:
-                QMessageBox.critical(self, "Error", f"Failed to load selections: {str(e)}")
+                QMessageBox.critical(self, "Error", f"Failed to load selections: {e!s}")
 
     def update_selection(self, selections_by_element: dict[str, list[float]]) -> tuple[int, list[str]]:
         """

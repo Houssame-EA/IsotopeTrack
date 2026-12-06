@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the filled log-normal histograms that are the default for sizes and masses."""
 import re
 

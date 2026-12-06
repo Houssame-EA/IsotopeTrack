@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the raw signal and per-sample results handed to the AI assistant.
 
 A small fake main window holds two runs with known traces, a known

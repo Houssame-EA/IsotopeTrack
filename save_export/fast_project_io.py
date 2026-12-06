@@ -4,14 +4,17 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from mainwindow import MainWindow
 
+import hashlib
 import io
 import json
+import os
 import pickle
 import gzip
 import zipfile
 import time
 import logging
 import numbers
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -21,7 +24,7 @@ from save_export.calibration_store import snapshot_state, te_snapshot_state, wri
 from save_export.te_store import write_te_data
 _itk_log = logging.getLogger("IsotopeTrack.save_export.fast_project_io")
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("IsotopeTrack.save_export.fast_project_io")
 
 
 FORMAT_V2_MAGIC = b"ITPROJ_V2\n"
@@ -322,6 +325,168 @@ def _read_spectrum(folder_path):
         return None
 
 
+ARRAY_FINGERPRINT_VERSION = 1
+
+
+def _array_digest(arr):
+    """Checksum of one array's dtype, shape and bytes.
+
+    Args:
+        arr (array-like): Signal or time array.
+
+    Returns:
+        str | None: Hex digest, or None for arrays whose bytes cannot be read
+        directly (object arrays), which are then always written again.
+    """
+    a = np.ascontiguousarray(np.asarray(arr))
+    if a.dtype.hasobject:
+        return None
+    h = hashlib.blake2b(digest_size=16)
+    h.update(f"{a.dtype.str}|{a.shape}|".encode())
+    h.update(memoryview(a.reshape(-1)).cast('B'))
+    return h.hexdigest()
+
+
+def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample):
+    """Checksum of everything each sample stores in ``arrays/<sample>.npz``.
+
+    Two saves of a sample with the same checksum write the same arrays, so
+    the second one can copy the stored entry instead of compressing again.
+    The arrays of all samples are hashed in parallel threads.
+
+    Args:
+        sample_names (list[str]): Samples to fingerprint.
+        data_by_sample (dict): ``{sample: {mass: signal}}``.
+        time_array_by_sample (dict): ``{sample: time array}``.
+
+    Returns:
+        dict[str, str]: ``{sample: checksum}`` for samples whose arrays can
+        all be fingerprinted.
+    """
+    jobs = []
+    for name in sample_names:
+        time_arr = time_array_by_sample.get(name)
+        if time_arr is not None:
+            jobs.append((name, '__time__', time_arr))
+        for mass_key, arr in (data_by_sample.get(name) or {}).items():
+            jobs.append((name, f"mass_{mass_key:.6f}", arr))
+    if not jobs:
+        return {}
+    workers = max(1, min(len(jobs), os.cpu_count() or 4))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        digests = list(pool.map(lambda job: _array_digest(job[2]), jobs))
+    parts = {}
+    for (name, key, _), digest in zip(jobs, digests):
+        parts.setdefault(name, []).append((key, digest))
+    out = {}
+    for name, items in parts.items():
+        if any(d is None for _, d in items):
+            continue
+        h = hashlib.blake2b(digest_size=16)
+        h.update(f"v{ARRAY_FINGERPRINT_VERSION}".encode())
+        for key, digest in items:
+            h.update(f"\n{key}:{digest}".encode())
+        out[name] = h.hexdigest()
+    return out
+
+
+def _write_sample_arrays(zf, entry, sample_data, time_arr):
+    """Compress one sample's time array and signals into ``arrays/<sample>.npz``.
+
+    Args:
+        zf (zipfile.ZipFile): Destination archive opened for writing.
+        entry (str): Entry path inside the zip.
+        sample_data (dict): ``{mass: signal}`` of the sample.
+        time_arr (np.ndarray | None): Time array of the sample.
+    """
+    if not sample_data and time_arr is None:
+        return
+    arrays_dict = {}
+    if time_arr is not None:
+        arrays_dict['__time__'] = np.asarray(time_arr)
+    mass_keys = []
+    for mass_key, arr in sample_data.items():
+        safe_key = f"mass_{mass_key:.6f}"
+        arrays_dict[safe_key] = np.asarray(arr)
+        mass_keys.append((safe_key, float(mass_key)))
+    arrays_dict['__mass_keys__'] = np.array([mk for _, mk in mass_keys], dtype=np.float64)
+    arrays_dict['__mass_safe_keys__'] = np.array([sk for sk, _ in mass_keys], dtype='U50')
+    buf = io.BytesIO()
+    np.savez_compressed(buf, **arrays_dict)
+    zf.writestr(entry, buf.getvalue())
+
+
+def _archive_part_sizes(zf):
+    """Stored size and entry count of each top-level part of an archive.
+
+    Args:
+        zf (zipfile.ZipFile): Archive being written.
+
+    Returns:
+        dict[str, tuple[int, int]]: ``{part: (bytes, entries)}``, where the part
+        is the first folder of the entry path, or the entry name itself.
+    """
+    parts = {}
+    for info in zf.infolist():
+        part = info.filename.split('/', 1)[0]
+        size, count = parts.get(part, (0, 0))
+        parts[part] = (size + info.compress_size, count + 1)
+    return parts
+
+
+def _report_sample_memory(mw, reason):
+    """Log the samples' memory; never lets a measuring error reach the save or load."""
+    try:
+        from tools.memory_probe import report_samples
+        report_samples(mw, reason)
+    except Exception:
+        logger.exception("Could not measure the samples' memory")
+
+
+class _SaveTimer:
+    """Time spent in each stage of a project save, written to the log.
+
+    Each call to :meth:`mark` closes the stage running since the previous
+    mark. Stages with the same name add up.
+    """
+
+    def __init__(self):
+        self._last = time.perf_counter()
+        self.stages = {}
+
+    def mark(self, name):
+        """Close the running stage under *name*.
+
+        Args:
+            name (str): Stage name.
+        """
+        now = time.perf_counter()
+        self.stages[name] = self.stages.get(name, 0.0) + (now - self._last)
+        self._last = now
+
+    def report(self, filepath, include_reserve):
+        """One log line with each stage's time, its share, and the file size.
+
+        Args:
+            filepath (Path): Saved project.
+            include_reserve (bool): Whether this was a full save or an autosave.
+
+        Returns:
+            str: The line written to the log.
+        """
+        total = sum(self.stages.values()) or 1e-9
+        parts = ", ".join(f"{k} {v:.2f}s ({100 * v / total:.0f}%)"
+                          for k, v in sorted(self.stages.items(), key=lambda kv: -kv[1]))
+        try:
+            size = f"{Path(filepath).stat().st_size / 1e6:.1f} MB"
+        except OSError:
+            size = "unknown size"
+        kind = "full save" if include_reserve else "autosave"
+        line = f"Save timing ({kind}, {total:.2f}s, {size}): {parts}"
+        logger.info(line)
+        return line
+
+
 def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_reserve=True):
     """
     Save project in optimized v2 format.
@@ -351,9 +516,11 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
         if progress_callback:
             progress_callback(pct, msg)
 
+    timer = _SaveTimer()
     _progress(0, "Preparing metadata...")
 
     metadata = build_metadata(mw)
+    timer.mark("build metadata")
 
     _progress(10, "Compressing metadata...")
 
@@ -371,6 +538,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
         meta_compressed = buf.getvalue()
         compression_lib = 'gzip'
 
+    timer.mark("compress metadata")
     sample_names = list(mw.data_by_sample.keys())
     total_samples = len(sample_names)
 
@@ -381,37 +549,35 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
             zf.writestr('__format__', 'ITPROJ_V2')
 
             zf.writestr('metadata.dat', meta_compressed)
+            timer.mark("write metadata")
 
-            for idx, sample_name in enumerate(sample_names):
-                pct = 15 + int(25 * idx / max(total_samples, 1))
-                _progress(pct, f"Saving arrays: {sample_name}")
-
-                sample_data = mw.data_by_sample.get(sample_name, {})
-                time_arr = mw.time_array_by_sample.get(sample_name)
-
-                if sample_data or time_arr is not None:
-                    arrays_dict = {}
-                    
-                    if time_arr is not None:
-                        arrays_dict['__time__'] = np.asarray(time_arr)
-                    
-                    mass_keys = []
-                    for mass_key, arr in sample_data.items():
-                        safe_key = f"mass_{mass_key:.6f}"
-                        arrays_dict[safe_key] = np.asarray(arr)
-                        mass_keys.append((safe_key, float(mass_key)))
-                    
-                    arrays_dict['__mass_keys__'] = np.array(
-                        [mk for _, mk in mass_keys], dtype=np.float64
-                    )
-                    arrays_dict['__mass_safe_keys__'] = np.array(
-                        [sk for sk, _ in mass_keys], dtype='U50'
-                    )
-
-                    buf = io.BytesIO()
-                    np.savez_compressed(buf, **arrays_dict)
+            _progress(13, "Checking which samples changed...")
+            array_fingerprints = fingerprint_sample_arrays(
+                sample_names, mw.data_by_sample, mw.time_array_by_sample)
+            timer.mark("raw signals checksum")
+            array_source = ReserveSource(getattr(mw, '_project_filepath', None))
+            saved_fingerprints = array_source.manifest.get('array_fingerprints') or {}
+            copied_arrays = []
+            try:
+                for idx, sample_name in enumerate(sample_names):
+                    pct = 15 + int(25 * idx / max(total_samples, 1))
                     safe_name = sample_name.replace('/', '_').replace('\\', '_')
-                    zf.writestr(f'arrays/{safe_name}.npz', buf.getvalue())
+                    entry = f'arrays/{safe_name}.npz'
+                    fingerprint = array_fingerprints.get(sample_name)
+                    if (fingerprint and saved_fingerprints.get(sample_name) == fingerprint
+                            and array_source.has_entry(entry)):
+                        _progress(pct, f"Keeping unchanged arrays: {sample_name}")
+                        array_source.copy_entry(zf, entry)
+                        copied_arrays.append(sample_name)
+                        continue
+                    _progress(pct, f"Saving arrays: {sample_name}")
+                    _write_sample_arrays(zf, entry, mw.data_by_sample.get(sample_name, {}),
+                                         mw.time_array_by_sample.get(sample_name))
+            finally:
+                array_source.close()
+            logger.info(f"Raw signals: {len(copied_arrays)} unchanged sample(s) kept as stored, "
+                        f"{total_samples - len(copied_arrays)} compressed")
+            timer.mark("raw signals")
 
             for idx, sample_name in enumerate(sample_names):
                 pct = 40 + int(15 * idx / max(total_samples, 1))
@@ -426,11 +592,13 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                     
                     safe_name = sample_name.replace('/', '_').replace('\\', '_')
                     zf.writestr(f'particles/{safe_name}.pkl', buf.getvalue())
+            timer.mark("particles")
 
             raw_spectra = {}
             for sample_name in sample_names:
                 entry = (getattr(mw, 'sample_raw_spectrum', None) or {}).get(sample_name)
-                if (not entry or entry.get('spectrum') is None) and include_reserve:
+                waiting = sample_name in (getattr(mw, '_raw_spectrum_on_request', None) or ())
+                if (not entry or entry.get('spectrum') is None) and include_reserve and not waiting:
                     _progress(54, f"Saving resolved spectrum: {sample_name}")
                     entry = _read_spectrum(mw.sample_to_folder_map.get(sample_name))
                 if not entry or entry.get('spectrum') is None:
@@ -441,6 +609,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                 zf.writestr(f'spectra/{safe_name}.npy', buf.getvalue(),
                             compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
                 raw_spectra[sample_name] = int(entry.get('n_snapshots') or 0)
+            timer.mark("spectra")
 
             reserve_index = {}
             reserve_sources = {}
@@ -455,11 +624,13 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                         ionic_entries = write_ionic_data(zf, mw, source)
                     except Exception:
                         logger.exception("Could not save the sensitivity calibration standards")
+                    timer.mark("sensitivity calibration")
                     _progress(56, "Saving transport efficiency calibration...")
                     try:
                         te_entries = write_te_data(zf, mw, source)
                     except Exception:
                         logger.exception("Could not save the transport efficiency samples")
+                    timer.mark("TE calibration")
                     for idx, sample_name in enumerate(sample_names):
                         pct = 55 + int(38 * idx / max(total_samples, 1))
                         _progress(pct, f"Saving unselected isotopes: {sample_name}")
@@ -479,6 +650,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                             reserve_sources[sample_name] = str(folder_path or '')
                 finally:
                     source.close()
+                timer.mark("unselected isotopes")
             mw._last_save_reserve_report = reserve_report
 
             manifest = {
@@ -492,14 +664,19 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                 'ionic_entries': ionic_entries,
                 'te_entries': te_entries,
                 'raw_spectra': raw_spectra,
+                'array_fingerprints': array_fingerprints,
             }
             zf.writestr('manifest.json', json.dumps(manifest, indent=2))
+            timer.mark("manifest")
+            part_sizes = _archive_part_sizes(zf)
+        timer.mark("close archive")
 
         _progress(95, "Finalizing...")
 
         if filepath.exists():
             filepath.unlink()
         tmp_path.rename(filepath)
+        timer.mark("replace file")
         if include_reserve:
             mw.sample_reserve_masses = reserve_index
             mw._ionic_saved_entries = ionic_entries
@@ -509,6 +686,11 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
         elapsed = time.time() - t0
         _progress(100, f"Saved in {elapsed:.1f}s")
         logger.info(f"Project saved (v2) in {elapsed:.1f}s: {filepath}")
+        timer.report(filepath, include_reserve)
+        _report_sample_memory(mw, "project saved")
+        logger.info("Save sizes: " + ", ".join(
+            f"{part} {size / 1e6:.1f} MB ({count})"
+            for part, (size, count) in sorted(part_sizes.items(), key=lambda kv: -kv[1][0])))
         return True
 
     except Exception as e:
@@ -637,6 +819,7 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
     elapsed = time.time() - t0
     _progress(100, f"Loaded in {elapsed:.1f}s")
     logger.info(f"Project loaded (v2) in {elapsed:.1f}s: {filepath}")
+    _report_sample_memory(mw, "project loaded")
     return True
 
 
@@ -713,7 +896,7 @@ def _restore_metadata(mw: MainWindow, metadata):
     mw._formatted_label_cache = {}
     mw._element_data_cache = {}
 
-    if 'canvas_workflow' in metadata and metadata['canvas_workflow']:
+    if metadata.get('canvas_workflow'):
         mw._pending_canvas_workflow = metadata['canvas_workflow']
 
     sia_manager = getattr(mw, 'sia_manager', None)

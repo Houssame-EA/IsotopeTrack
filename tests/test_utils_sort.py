@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for results/utils_sort.py.
 
 These helpers decide the order isotopes appear in tables, legends and plots.

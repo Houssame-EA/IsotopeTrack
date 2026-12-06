@@ -36,8 +36,8 @@ Depends only on NumPy.
 |------|-------|
 | `SCALINGS` | `['None', 'CLR', 'Robust Z-score', 'Standardize']` |
 | `_SUPERSCRIPT` | `str.maketrans('0123456789-', '⁰¹²³⁴⁵⁶⁷⁸⁹⁻')` |
-| `_METRICS` | `['euclidean', 'manhattan', 'cosine', 'l1', 'l2']` |
-| `ALGORITHMS` | `{'K-Means': {'blurb': 'Partition into k blobs by repeated…` |
+| `BLURBS` | `{'K-Means': 'Partition into k blobs by repeatedly reassig…` |
+| `ALGORITHMS` | `{name: {'blurb': blurb, 'params': _params.panel_params(na…` |
 
 ## Functions
 
@@ -59,5 +59,4 @@ Depends only on NumPy.
 | `_inset` | `(kind, title, subtitle='', **payload)` | Build the algorithm-specific *detail view* payload for the UI inset. |
 | `_n` | `(v, p=3)` | Format one number for a worked example (compact, never NaN/inf). |
 | `_eq` | `(title, formula, lines, result=None, note='')` | Build the *worked example* payload shown in the equation box. |
-| `_p` | `(key, label, typ, default, mn=None, mx=None, step=None, options=None, ` | Build one parameter-spec dict for the algorithm panel schema. |
 | `algorithm_schema` | `()` | JSON-friendly description of every algorithm + params (drives the UI). |

@@ -21,6 +21,8 @@ from pathlib import Path
 
 import numpy as np
 
+from save_export.zip_copy import copy_raw_entry
+
 _itk_log = logging.getLogger("IsotopeTrack.save_export.isotope_reserve")
 
 RESERVE_DIR = "reserve"
@@ -278,6 +280,45 @@ class ReserveSource:
         """
         return self._zf.read(entry_name(sample_name, mass))
 
+    def copy_channel(self, zf, sample_name, mass):
+        """Copy one stored channel into *zf* as it is, still compressed.
+
+        The channel's bytes do not change between saves, so they are carried
+        over without being decompressed and compressed again.
+
+        Args:
+            zf (zipfile.ZipFile): Destination archive opened for writing.
+            sample_name (str): Sample name.
+            mass (float): Channel mass.
+        """
+        copy_raw_entry(self._zf, zf, entry_name(sample_name, mass))
+
+    def has_entry(self, name):
+        """Whether the open project holds entry *name*.
+
+        Args:
+            name (str): Entry path inside the zip.
+
+        Returns:
+            bool: True when the entry exists.
+        """
+        if self._zf is None:
+            return False
+        try:
+            self._zf.getinfo(name)
+        except KeyError:
+            return False
+        return True
+
+    def copy_entry(self, zf, name):
+        """Copy any entry of the open project into *zf* as it is, still compressed.
+
+        Args:
+            zf (zipfile.ZipFile): Destination archive opened for writing.
+            name (str): Entry path inside the zip.
+        """
+        copy_raw_entry(self._zf, zf, name)
+
     def read_entry(self, name):
         """Return the bytes of any entry of the open project.
 
@@ -341,7 +382,7 @@ def _write_stored_reserve(zf, sample_name, selected_masses, folder_path, source)
         for idx, mass in enumerate(stored):
             if idx in used:
                 continue
-            _write_channel(zf, sample_name, mass, source.read_payload(sample_name, mass))
+            source.copy_channel(zf, sample_name, mass)
             written.append(mass)
         return written, SOURCE_PROJECT
 

@@ -51,8 +51,8 @@ from results.shared_plot_utils import (
     _apply_box, _add_shaded_region_hist, _add_stat_lines_hist,
     _add_det_limit_v, _add_det_limit_h, format_per_ml as _shared_format_per_ml, apply_sci_y_axis as _shared_apply_sci_y_axis,
     compute_bin_edges_fixed_geo as _compute_bin_edges,
-    compute_global_bin_edges_fixed_geo as _compute_global_bin_edges,
-)
+    compute_global_bin_edges_fixed_geo as _compute_global_bin_edges, release_window,
+    delete_on_close, clear_plot_layout)
 try:
     from widget.custom_plot_widget import (
         PlotSettingsDialog as _PlotSettingsDialog,
@@ -65,7 +65,7 @@ except Exception:
     _get_system_font_families = lambda: FONT_FAMILIES[:]
     _CUSTOM_PLOT_AVAILABLE = False
 from results.utils_sort import (
-    sort_elements_by_mass, sort_element_dict_by_mass, element_alphabetical_key,
+    sort_elements_by_mass, sort_element_dict_by_mass, element_alphabetical_key, sort_isotopes_by_mass,
 )
 
 _AXIS_NAMES = ('left', 'bottom', 'right', 'top')
@@ -640,8 +640,7 @@ def _finalize_broken_panels(panels, cuts, cfg=None):
     """
     y_max = 0.0
     for _cx, _hw, top in _iter_bar_tops(panels[0]):
-        if top > y_max:
-            y_max = top
+        y_max = max(y_max, top)
     if y_max <= 0:
         try:
             rect = panels[0].getViewBox().childrenBoundingRect()
@@ -1249,7 +1248,9 @@ class EnhancedGraphicsLayoutWidget(pg.GraphicsLayoutWidget):
                     if legend.mapRectToScene(
                             legend.boundingRect()).contains(scene_pos):
                         adapter.legend = legend
-                        LegendEditorDialog(adapter, dlg_parent).exec()
+                        dialog = LegendEditorDialog(adapter, dlg_parent)
+                        dialog.exec()
+                        release_window(dialog)
                         self._persist_inline_edit(adapter)
                         event.accept(); return
                 except Exception:
@@ -1264,12 +1265,16 @@ class EnhancedGraphicsLayoutWidget(pg.GraphicsLayoutWidget):
                     if new_c.isValid():
                         self._persist_element_color(scat, new_c)
                 else:
-                    ScatterEditorDialog(scat, adapter, dlg_parent).exec()
+                    dialog = ScatterEditorDialog(scat, adapter, dlg_parent)
+                    dialog.exec()
+                    release_window(dialog)
                 event.accept(); return
 
             curve = self._closest_curve(pi, scene_pos)
             if curve is not None:
-                TraceEditorDialog(curve, adapter, dlg_parent).exec()
+                dialog = TraceEditorDialog(curve, adapter, dlg_parent)
+                dialog.exec()
+                release_window(dialog)
                 event.accept(); return
 
             bar_item = self._bar_at(pi, scene_pos)
@@ -1313,7 +1318,9 @@ class EnhancedGraphicsLayoutWidget(pg.GraphicsLayoutWidget):
                     self._persist_element_color(tagged, new_c)
                 event.accept(); return
 
-            BackgroundEditorDialog(adapter, dlg_parent).exec()
+            dialog = BackgroundEditorDialog(adapter, dlg_parent)
+            dialog.exec()
+            release_window(dialog)
             self._persist_inline_edit(adapter)
             event.accept()
 
@@ -1662,9 +1669,9 @@ def _tag_element_color_item(item, raw_element_key, trace_name):
     """
     if item is None or not raw_element_key:
         return
-    setattr(item, '_color_identity_role', 'element')
-    setattr(item, '_raw_element_key', raw_element_key)
-    setattr(item, '_trace_name', trace_name)
+    item._color_identity_role = 'element'
+    item._raw_element_key = raw_element_key
+    item._trace_name = trace_name
 
 
 def _get_legend_sample_graphics_item(legend_sample_item):
@@ -3124,6 +3131,7 @@ class HistogramDisplayDialog(QDialog):
             y_scale=y_scale,
             parent=self,
         )
+        delete_on_close(child)
         child.destroyed.connect(
             lambda *_: self._decomposition_windows.remove(child)
             if child in self._decomposition_windows else None)
@@ -3225,7 +3233,7 @@ class HistogramDisplayDialog(QDialog):
             for p in data.get('particle_data', []):
                 elems.update(label for label, _val in
                             cv.composition_items_for_role(p, dk, role, scope))
-            return sorted(elems)
+            return sort_isotopes_by_mass(elems)
         except Exception:
             _itk_log.exception("Handled exception in _get_available_elements")
             return []
@@ -3254,7 +3262,9 @@ class HistogramDisplayDialog(QDialog):
             self.node.config.update(cfg), self._refresh(),
             warn_if_values_swallowed(
                 self.pw, _get_broken_cuts(self.node.config), self)))
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
             warn_if_values_swallowed(
@@ -3282,7 +3292,9 @@ class HistogramDisplayDialog(QDialog):
             available_elements=self._get_available_elements(),
         )
         dlg.preview_requested.connect(lambda cfg: (self.node.config.update(cfg), self._refresh()))
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
         else:
@@ -3329,6 +3341,7 @@ class HistogramDisplayDialog(QDialog):
                 except Exception:
                     _itk_log.exception("Handled exception in _open_plot_settings")
             dlg.exec()
+            release_window(dlg)
 
     def _download_figure(self):
         """Export histogram figure and CSV via existing PyQtGraph helper."""
@@ -3427,7 +3440,7 @@ class HistogramDisplayDialog(QDialog):
             decomposition are rebuilt fresh on every redraw.
         """
         try:
-            self.pw.clear()
+            clear_plot_layout(self.pw)
             self.pw.setBackground('w')
             self._histogram_panel_contexts = {}
 
@@ -3934,9 +3947,11 @@ class HistogramDecompositionDialog(QDialog):
         """
         dlg = HistogramFormatSettingsDialog(
             self._cfg, False, [], self,
-            available_elements=sorted(self._element_data.keys()))
+            available_elements=sort_isotopes_by_mass(self._element_data.keys()))
         dlg.setWindowTitle("Histogram plot format settings")
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self._cfg.update(dlg.collect())
             self._refresh()
 
@@ -3951,7 +3966,7 @@ class HistogramDecompositionDialog(QDialog):
         """
         dlg = HistogramSettingsDialog(
             self._cfg, False, [], self,
-            available_elements=sorted(self._element_data.keys()),
+            available_elements=sort_isotopes_by_mass(self._element_data.keys()),
             lock_data_type=True,
             data_type_lock_message=(
                 "Data type inherited from parent for decomposed histograms. "
@@ -3959,7 +3974,9 @@ class HistogramDecompositionDialog(QDialog):
             ),
         )
         dlg.setWindowTitle("Histogram plot quantities configuration")
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self._cfg.update(dlg.collect())
             self._cfg['data_type_display'] = self._inherited_data_type
             self._refresh()
@@ -4151,7 +4168,7 @@ class HistogramDecompositionDialog(QDialog):
             is requested but unavailable for a panel, a small in-panel note is
             shown instead of modal warnings.
         """
-        self.pw.clear()
+        clear_plot_layout(self.pw)
         self.pw.setBackground('w')
         self._subplot_context_by_plotitem = {}
 
@@ -5847,7 +5864,9 @@ class ElementBarChartDisplayDialog(QDialog):
             te_available=_meta_te_available(self.node.input_data),
             available_elements=self._get_available_bar_elements(),
             input_data=self.node.input_data)
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
             warn_if_values_swallowed(
@@ -5870,7 +5889,9 @@ class ElementBarChartDisplayDialog(QDialog):
             te_available=_meta_te_available(self.node.input_data),
             available_elements=self._get_available_bar_elements())
         dlg.preview_requested.connect(lambda cfg: (self.node.config.update(cfg), self._refresh()))
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
         else:
@@ -5891,7 +5912,9 @@ class ElementBarChartDisplayDialog(QDialog):
             self.node.config.update(cfg), self._refresh(),
             warn_if_values_swallowed(
                 self.pw, _get_broken_cuts(self.node.config), self)))
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
             warn_if_values_swallowed(
@@ -5958,6 +5981,7 @@ class ElementBarChartDisplayDialog(QDialog):
                     _itk_log.exception("Handled exception in _open_plot_settings")
             try:
                 result = dlg.exec()
+                release_window(dlg)
                 if result == QDialog.Accepted:
                     self._propagate_plot_format_text_settings(pi)
             finally:
@@ -6404,7 +6428,7 @@ class ElementBarChartDisplayDialog(QDialog):
             plot identifiers stored in node config.
         """
         try:
-            self.pw.clear()
+            clear_plot_layout(self.pw)
             self.pw.setBackground('w')
             self.pw.setContextMenuPolicy(Qt.CustomContextMenu)
             self.pw.customContextMenuRequested.connect(self._ctx_menu)
@@ -6632,8 +6656,7 @@ class ElementBarChartDisplayDialog(QDialog):
                 if log_y:
                     heights = [np.log10(h + 1) for h in heights]
                 cur_max = max(heights) if heights else 0
-                if cur_max > global_max:
-                    global_max = cur_max
+                global_max = max(global_max, cur_max)
 
                 offsets = x + (visible_index - n_visible_samples / 2 + 0.5) * bar_w
                 visible_index += 1
@@ -6882,8 +6905,7 @@ class ElementBarChartDisplayDialog(QDialog):
                 if log_y:
                     heights = [np.log10(h + 1) for h in heights]
                 cur_max = max(heights) if heights else 0.0
-                if cur_max > global_max:
-                    global_max = cur_max
+                global_max = max(global_max, cur_max)
 
                 offsets = x + (visible_index - n_visible_elems / 2 + 0.5) * bar_w
                 visible_index += 1

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the transport-efficiency calculations in
 calibration_methods/te_common.py.
 

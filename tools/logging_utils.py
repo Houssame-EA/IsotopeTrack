@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import collections
 import contextvars
 import json
 import logging
@@ -248,7 +249,7 @@ class _LogSignaller(QObject):
 class EnhancedQtLogHandler(logging.Handler):
     """Routes Python log records to the GUI log window via Qt signals."""
 
-    def __init__(self, log_window: "EnhancedLogWindow | None" = None):
+    def __init__(self, log_window: EnhancedLogWindow | None = None):
         super().__init__()
         self._signaller  = _LogSignaller()
         self._log_window = log_window
@@ -325,9 +326,9 @@ class JsonlFileHandler(logging.Handler):
 # ---------------------------------------------------------------------------
 
 class _BufferHandler(logging.Handler):
-    """Fills a shared list with entry dicts until the GUI window takes over."""
+    """Fills a shared buffer with entry dicts until the GUI window takes over."""
 
-    def __init__(self, buffer: list):
+    def __init__(self, buffer):
         super().__init__()
         self._buffer = buffer
 
@@ -1224,8 +1225,7 @@ class EnhancedLogWindow(QDialog):
         if not fname:
             return
         with open(fname, "w", encoding="utf-8") as fh:
-            for e in self._entries:
-                fh.write(json.dumps(e, default=str) + "\n")
+            fh.writelines(json.dumps(e, default=str) + "\n" for e in self._entries)
 
     # ------------------------------------------------------------------
     #  Close → hide (preserves every log entry across show/hide cycles)
@@ -1280,6 +1280,19 @@ class UserActionLogger:
         self._logger        = logger
         self._session_start = datetime.now()
         self._action_count  = 0
+        self._listeners     = []
+
+    def add_listener(self, listener) -> None:
+        """Call *listener(action_type, description)* after every logged action.
+
+        Adding the same listener again has no effect. A listener that raises
+        is logged and does not stop the others.
+
+        Args:
+            listener (callable): Function taking the action type and description.
+        """
+        if listener not in self._listeners:
+            self._listeners.append(listener)
 
     # -- generic -----------------------------------------------------------
 
@@ -1304,6 +1317,11 @@ class UserActionLogger:
         )
         record.context = ctx
         self._logger.handle(record)
+        for listener in list(self._listeners):
+            try:
+                listener(action_type, description)
+            except Exception:
+                _itk_log.exception("User action listener failed")
 
     # -- convenience wrappers ──────────────────────────────────────────
 
@@ -1349,10 +1367,12 @@ class EnhancedLoggingManager:
     -----------------
     All log records emitted before ``create_log_window`` is called are
     stored in ``_pre_window_buffer``.  When the window is first opened the
-    buffer is replayed so no startup messages are ever lost.
+    buffer is replayed so no startup messages are ever lost. It keeps the
+    same number of entries the window shows, so a session that never opens
+    the window does not hold every log record in memory.
     """
 
-    _pre_window_buffer: list[dict] = []
+    _pre_window_buffer: collections.deque = collections.deque(maxlen=_MAX_GUI_ENTRIES)
 
     def __init__(self) -> None:
         self._log_window:         EnhancedLogWindow | None  = None
@@ -1520,6 +1540,7 @@ class EnhancedLoggingManager:
                 self._buffer_handler = None
                 for entry in self._pre_window_buffer:
                     self._log_window._receive_entry(entry)
+                self._pre_window_buffer.clear()
 
         return self._log_window
 

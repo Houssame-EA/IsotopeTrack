@@ -104,7 +104,7 @@ class Theme(dict):
 THEME = Theme()
 
 
-_HEX_RE = re.compile(r'^#?([0-9a-f]{6})$', re.I)
+_HEX_RE = re.compile(r'^#?([0-9a-f]{6})$', re.IGNORECASE)
 
 
 def hex_to_rgb(h):
@@ -483,8 +483,9 @@ class LiveState:
     def raw_matrix(self):
         """Return the raw composition matrix as an array, built once per state.
 
-        ``data['raw']`` arrives from the controller as nested Python lists.
-        Converting it costs about as much as one pass over the whole dataset,
+        ``data['raw']`` arrives from the controller as a NumPy array, which is
+        returned as-is. Converting nested lists, when given them, costs about
+        as much as one pass over the whole dataset,
         and the legend asks for it once per cluster — with a thousand clusters
         that conversion alone dominated the redraw. The result is cached against
         the identity of the list it came from, so a new state rebuilds it and

@@ -67,26 +67,26 @@ its Poisson uncertainty.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `sup` | `(number) → str` | Return a number written in superscript digits. |
-| `load_reference` | `(path: Optional[str]=None) → dict` | Read the measured MO+, MOH+, M2+ and MH+ rates. |
-| `isotope_table` | `(elements: Sequence[dict]) → Dict[str, List[Tuple[int, float, float]]]` | Return ``{symbol: [(nominal, exact mass, fraction), ...]}`` for natural isotopes. |
-| `nominal_spectrum` | `(masses, values) → Dict[int, float]` | Sum signals by nominal mass. |
-| `nominal_spectrum_from_raw` | `(masses, spectrum, windows, single_ion_area=None) → Dict[int, float]` | Sum a resolved spectrum inside each integration window. |
+| `load_reference` | `(path: str \| None=None) → dict` | Read the measured MO+, MOH+, M2+ and MH+ rates. |
+| `isotope_table` | `(elements: Sequence[dict]) → dict[str, list[tuple[int, float, float]]]` | Return ``{symbol: [(nominal, exact mass, fraction), ...]}`` for natural isotopes. |
+| `nominal_spectrum` | `(masses, values) → dict[int, float]` | Sum signals by nominal mass. |
+| `nominal_spectrum_from_raw` | `(masses, spectrum, windows, single_ion_area=None) → dict[int, float]` | Sum a resolved spectrum inside each integration window. |
 | `_nnls` | `(A: np.ndarray, b: np.ndarray, max_iter: int=5000) → np.ndarray` | Solve min \|\|Ax - b\|\| with x >= 0 (Lawson-Hanson active set). |
 | `_rate` | `(reference: dict, symbol: str, kind: str) → float` | Return the reference rate of one species, or the default. |
 | `_species_signals` | `(symbol, amount, isotopes, reference, oxide_scale, usable)` | Yield ``(nominal, label, kind, signal)`` for every species of one element. |
 | `_design_parts` | `(usable, table, symbols, reference)` | Return the element patterns split into a fixed part and the oxide part. |
 | `_fit` | `(values, variance, usable, table, symbols, reference, molecular_error=` | Fit element patterns to a spectrum and return the oxide scales, amounts and z-scores. |
 | `_doubly_charged` | `(usable, table, symbols, reference)` | Return the doubly charged part of the element patterns. |
-| `identify_elements` | `(measured: Dict[int, float], elements: Sequence[dict], reference: Opti` | Find which elements explain a nominal-mass spectrum, without prior knowledge. |
-| `contributions` | `(ident: Identification, nominal: int) → List[Tuple[str, str, str, floa` | Return ``(element, label, kind, share)`` of every species at a nominal mass. |
-| `database_species` | `(nominal: int, present: Optional[Sequence[str]]=None) → List[Tuple[str` | Polyatomic ions of the interference database at a nominal mass. |
-| `candidate_species` | `(nominal: int, table: Dict[str, List[Tuple[int, float, float]]], prese` | List every ion that can sit at a nominal mass, with its exact m/z. |
+| `identify_elements` | `(measured: dict[int, float], elements: Sequence[dict], reference: dict` | Find which elements explain a nominal-mass spectrum, without prior knowledge. |
+| `contributions` | `(ident: Identification, nominal: int) → list[tuple[str, str, str, floa` | Return ``(element, label, kind, share)`` of every species at a nominal mass. |
+| `database_species` | `(nominal: int, present: Sequence[str] \| None=None) → list[tuple[str, f` | Polyatomic ions of the interference database at a nominal mass. |
+| `candidate_species` | `(nominal: int, table: dict[str, list[tuple[int, float, float]]], prese` | List every ion that can sit at a nominal mass, with its exact m/z. |
 | `is_blank_name` | `(name: str) → bool` | Whether a sample name says it is a blank (Blank, Blanc, MQW, Milli-Q). |
-| `analysis_time` | `(run_info: Optional[dict]) → Optional[float]` | Return the run's analysis time from ``run.info`` as a timestamp, or None. |
-| `pick_blank` | `(sample: str, run_infos: Dict[str, dict]) → Optional[str]` | Choose the blank to compare a sample with: the blank run closest in time. |
-| `default_elements` | `() → List[dict]` | Element data of the app's periodic table, read once. |
-| `identify_run` | `(entry: Optional[dict], run_info: dict, elements: Optional[Sequence[di` | Identify the elements of one Nu run from its summed raw snapshots. |
+| `analysis_time` | `(run_info: dict \| None) → float \| None` | Return the run's analysis time from ``run.info`` as a timestamp, or None. |
+| `pick_blank` | `(sample: str, run_infos: dict[str, dict]) → str \| None` | Choose the blank to compare a sample with: the blank run closest in time. |
+| `default_elements` | `() → list[dict]` | Element data of the app's periodic table, read once. |
+| `identify_run` | `(entry: dict \| None, run_info: dict, elements: Sequence[dict] \| None=N` | Identify the elements of one Nu run from its summed raw snapshots. |
 | `peak_centre` | `(masses, spectrum, target, half_width=0.4, single_ion_area=None)` | Return ``(centre, ions)`` of the strongest peak near a mass, or None. |
 | `mass_offset` | `(masses, spectrum, ident: Identification, table, single_ion_area=None,` | Measure the calibration offset of the resolved spectrum on clean peaks. |
-| `position_match` | `(centre: float, offset: float, candidates) → List[Tuple[str, float, st` | Rank candidate ions by distance between their m/z and the corrected centre. |
-| `check_isotope` | `(symbol: str, isotope_mass: float, ident: Optional[Identification], el` | Build the interference check of one isotope. |
+| `position_match` | `(centre: float, offset: float, candidates) → list[tuple[str, float, st` | Rank candidate ions by distance between their m/z and the corrected centre. |
+| `check_isotope` | `(symbol: str, isotope_mass: float, ident: Identification \| None, eleme` | Build the interference check of one isotope. |

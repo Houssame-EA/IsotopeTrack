@@ -21,8 +21,7 @@ from results.shared_plot_utils import (
     single_sample_name, apply_sci_y_axis, HtmlAxisItem, pick_color_hex,
     get_font_config,
     compute_bin_edges_width_geo as _mr_compute_bin_edges,
-    compute_global_bin_edges_width_geo as _mr_compute_global_bin_edges,
-)
+    compute_global_bin_edges_width_geo as _mr_compute_global_bin_edges, release_window, clear_plot_layout)
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
 import logging
@@ -768,8 +767,8 @@ def _draw_histogram_bars(plot_item, ratios, cfg, color, y_scale=1.0, bin_edges=N
                           brush=pg.mkBrush(co.red(), co.green(), co.blue(), alpha),
                           pen=pg.mkPen(color=pc, width=pw))
     if sample_key is not None:
-        setattr(bar, '_color_identity_role', 'sample')
-        setattr(bar, '_color_identity_key', sample_key)
+        bar._color_identity_role = 'sample'
+        bar._color_identity_key = sample_key
     plot_item.addItem(bar)
 
     # Optional count labels above each non-zero bin.
@@ -1037,7 +1036,7 @@ def _add_stats_text(plot_item, ratios, cfg):
     q1, q3 = np.percentile(vals, [25, 75])
 
     lines = [
-        f"Molar Ratio Statistics:",
+        "Molar Ratio Statistics:",
         f"Ratio: {num}/{den}",
         f"Particles: {n}",
         f"Mean: {mu:.3f} ± {sd:.3f}",
@@ -1280,7 +1279,9 @@ class MolarRatioDisplayDialog(QDialog):
 
         dlg.preview_requested.connect(lambda cfg: (
             self.node.config.update(cfg), self._refresh(), _maybe_warn_swallowed()))
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
             _maybe_warn_swallowed()
@@ -1347,7 +1348,7 @@ class MolarRatioDisplayDialog(QDialog):
             Annotation shelf/attach behavior is intentionally removed.
         """
         try:
-            self.pw.clear()
+            clear_plot_layout(self.pw)
             self.pw.setBackground('w')
 
             cfg = self.node.config

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the concentration math in utils/dilution.py.
 
 These convert a raw particle count into particles-per-millilitre, via the

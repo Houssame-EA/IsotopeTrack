@@ -121,6 +121,7 @@ nav:
     - "isotope_reserve.py": project_io/isotope-reserve.md
     - "project_manager.py": project_io/project-manager.md
     - "te_store.py": project_io/te-store.md
+    - "zip_copy.py": project_io/zip-copy.md
     - "unit.py": project_io/unit.md
 - Peak Detection:
     - Overview: peak_detection/index.md
@@ -170,6 +171,7 @@ nav:
     - "panel.py": insights/panel.md
     - "replicates.py": insights/replicates.md
     - "robustness.py": insights/robustness.md
+    - "series.py": insights/series.md
 - Clustering:
     - Overview: cluster/index.md
     - "detail.py": cluster/detail.md
@@ -177,8 +179,11 @@ nav:
     - "export_workbook.py": cluster/export-workbook.md
     - "live.py": cluster/live.md
     - "live_engine.py": cluster/live-engine.md
+    - "output.py": cluster/output.md
     - "palette.py": cluster/palette.md
+    - "params.py": cluster/params.md
     - "prep.py": cluster/prep.md
+    - "safe_switch.py": cluster/safe-switch.md
     - "tools.py": cluster/tools.md
 - AI Assistant:
     - Overview: ai/index.md
@@ -223,7 +228,6 @@ nav:
     - "tutorial.py": widgets_ui/tutorial.md
     - "element_picker.py": widgets_ui/element-picker.md
     - "parameters_table.py": widgets_ui/parameters-table.md
-    - "Info_table.py": widgets_ui/info-table.md
     - "info_file.py": widgets_ui/info-file.md
     - "signal_selector_dialog.py": widgets_ui/signal-selector-dialog.md
 - Tools & Utilities:
@@ -244,6 +248,7 @@ nav:
     - "compound_database.py": tools_utilities/compound-database.md
     - "formula_editor.py": tools_utilities/formula-editor.md
     - "formula_utils.py": tools_utilities/formula-utils.md
+    - "memory_probe.py": tools_utilities/memory-probe.md
     - "particle_classifier_dialog.py": tools_utilities/particle-classifier-dialog.md
     - "particle_classifier_expr.py": tools_utilities/particle-classifier-expr.md
     - "particle_classifier_node.py": tools_utilities/particle-classifier-node.md

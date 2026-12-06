@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the in-app updater in tools/update_checker.py.
 
 The updater now downloads the installer itself instead of handing the URL to

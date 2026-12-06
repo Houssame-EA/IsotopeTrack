@@ -100,27 +100,27 @@ Example:
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `_nominal` | `(mass: float) → int` | Return the nominal (integer) mass by rounding to the nearest integer. |
-| `equation_text_for` | `(analyte_label: str, analyte_mass: float, terms: List['IsobaricCorrect` | Full multi-term equation text for one analyte channel. |
-| `term_to_dict` | `(c: 'IsobaricCorrection') → dict` | Serialize one term for the overrides file. |
+| `equation_text_for` | `(analyte_label: str, analyte_mass: float, terms: list[IsobaricCorrecti` | Full multi-term equation text for one analyte channel. |
+| `term_to_dict` | `(c: IsobaricCorrection) → dict` | Serialize one term for the overrides file. |
 | `term_from_dict` | `(analyte_symbol: str, analyte_mass: float, analyte_label: str, d: dict` | Deserialize one term from the overrides file. |
-| `_channel_nominal_from_name` | `(name: str) → Optional[int]` | Nominal mass encoded in a channel token, or None if not a channel token. |
-| `_walk_expression` | `(expr: str) → Tuple[ast.Expression, List[str]]` | Parse an expression and verify every node is whitelisted. |
-| `validate_expression` | `(expr: str, available_nominals: Optional[set]=None) → Tuple[bool, str,` | Check an equation expression for syntax and channel availability. |
-| `_eval_node` | `(node, env: Dict[str, np.ndarray])` | Recursively evaluate a whitelisted AST node against the channel env. |
-| `evaluate_equation` | `(eq: EquationCorrection, sample_data: Dict[float, np.ndarray], find_cl` | Evaluate a free-text equation for one sample. |
-| `expression_from_terms` | `(terms: List[IsobaricCorrection]) → str` | Render a list of term objects as an editable expression string. |
-| `_isotopes` | `(element_data: dict) → List[dict]` | Return the list of isotope dicts for an element, or an empty list if unavailable. |
+| `_channel_nominal_from_name` | `(name: str) → int \| None` | Nominal mass encoded in a channel token, or None if not a channel token. |
+| `_walk_expression` | `(expr: str) → tuple[ast.Expression, list[str]]` | Parse an expression and verify every node is whitelisted. |
+| `validate_expression` | `(expr: str, available_nominals: set \| None=None) → tuple[bool, str, li` | Check an equation expression for syntax and channel availability. |
+| `_eval_node` | `(node, env: dict[str, np.ndarray])` | Recursively evaluate a whitelisted AST node against the channel env. |
+| `evaluate_equation` | `(eq: EquationCorrection, sample_data: dict[float, np.ndarray], find_cl` | Evaluate a free-text equation for one sample. |
+| `expression_from_terms` | `(terms: list[IsobaricCorrection]) → str` | Render a list of term objects as an editable expression string. |
+| `_isotopes` | `(element_data: dict) → list[dict]` | Return the list of isotope dicts for an element, or an empty list if unavailable. |
 | `_abundance_at` | `(element_data: dict, mass: float, tol: float=0.3) → float` | Abundance (percent) of the isotope nearest `mass`, by nominal mass. |
-| `_isotope_dict_at` | `(element_data: dict, mass: float) → Optional[dict]` | Return the isotope dict whose nominal mass matches *mass*, or None if not found. |
+| `_isotope_dict_at` | `(element_data: dict, mass: float) → dict \| None` | Return the isotope dict whose nominal mass matches *mass*, or None if not found. |
 | `correction_factor` | `(interferent_symbol: str, overlap_mass: float, monitor_mass: float, ge` | R = abundance(interferent @ overlap) / abundance(interferent @ monitor). |
 | `apply_to_signal` | `(analyte_signal: np.ndarray, monitor_signal: np.ndarray, factor: float` | corrected = analyte - factor * monitor, clamped at 0. |
-| `correct_sample_channels` | `(sample_data: Dict[float, np.ndarray], corrections: List[IsobaricCorre` | Return corrected copies of the analyte channels for one sample. |
+| `correct_sample_channels` | `(sample_data: dict[float, np.ndarray], corrections: list[IsobaricCorre` | Return corrected copies of the analyte channels for one sample. |
 | `_find_table_path` | `() → str` | Locate the bundled interference table (read-only app data). |
 | `_user_overrides_path` | `() → str` | Writable location for user-saved overrides (mirrors the log-dir logic). |
-| `load_overrides` | `(path: str=_OVERRIDES_PATH) → Dict[str, dict]` | Load persisted user overrides. |
-| `save_overrides` | `(overrides: Dict[str, dict], path: str=_OVERRIDES_PATH) → None` | Persist user overrides to disk (atomic-ish write). |
+| `load_overrides` | `(path: str=_OVERRIDES_PATH) → dict[str, dict]` | Load persisted user overrides. |
+| `save_overrides` | `(overrides: dict[str, dict], path: str=_OVERRIDES_PATH) → None` | Persist user overrides to disk (atomic-ish write). |
 | `monitor_candidates` | `(interferent_symbol: str, analyte_mass: float, get_element_by_symbol: ` | All isotopes of the interfering element usable as a monitor. |
-| `load_table_corrections` | `(path: str=_TABLE_PATH) → List[dict]` | Load the empirical interference correction table from a JSON file. |
-| `lookup_table_entry` | `(analyte_nominal: int, element_symbol: Optional[str]=None, path: str=_` | Return the table record for *analyte_nominal* mass, or None. |
-| `build_table_corrections` | `(selected_isotopes: Dict[str, List[float]], available_masses: Optional` | Build IsobaricCorrection objects from the empirical reference table. |
-| `default_table_terms` | `(analyte_symbol: str, analyte_mass: float, path: str=_TABLE_PATH) → Li` | The pristine table terms for one analyte (used by 'Reset to default'). |
+| `load_table_corrections` | `(path: str=_TABLE_PATH) → list[dict]` | Load the empirical interference correction table from a JSON file. |
+| `lookup_table_entry` | `(analyte_nominal: int, element_symbol: str \| None=None, path: str=_TAB` | Return the table record for *analyte_nominal* mass, or None. |
+| `build_table_corrections` | `(selected_isotopes: dict[str, list[float]], available_masses: list[flo` | Build IsobaricCorrection objects from the empirical reference table. |
+| `default_table_terms` | `(analyte_symbol: str, analyte_mass: float, path: str=_TABLE_PATH) → li` | The pristine table terms for one analyte (used by 'Reset to default'). |

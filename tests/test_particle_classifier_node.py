@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the Particle Classifier node's Stage 2 connectivity rules
 (tools/particle_classifier_node.py + the validate_classifier_link hook in
 widget/canvas_widgets.py). A bug here would let the canvas silently wire up
@@ -637,7 +636,7 @@ class TestClassifierPropagatesDownstream:
         wired, sinks = [], {'VizIconNodeItem', 'AIAssistantNodeItem'}
         for path in ('widget/canvas_widgets.py', 'tools/particle_filter.py',
                      'tools/particle_classifier_node.py'):
-            lines = io.open(path, encoding='utf-8').read().split('\n')
+            lines = open(path, encoding='utf-8').read().split('\n')
             hits = [(i, m.group(1)) for i, l in enumerate(lines)
                     for m in [re.match(
                         r'\s*class (\w+)\((?:[^)]*NodeItem[^)]*)\):', l)] if m]

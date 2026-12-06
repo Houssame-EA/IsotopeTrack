@@ -22,13 +22,13 @@ import pandas as pd
 from collections import defaultdict
 
 from results.shared_plot_utils import copy_figure_to_clipboard
+from results.utils_sort import sort_isotopes_by_mass
 from results.shared_plot_utils import (
     make_font_properties, apply_font_to_matplotlib, declutter_pie_labels,
     FontSettingsGroup, LegendGroup, ExportSettingsGroup,
     MplDraggableCanvas, get_display_name, download_matplotlib_figure, LABEL_MODES,
     format_combination_label, Renderer,
-    pick_color_hex,
-)
+    pick_color_hex, release_window)
 from widget.colors import default_colors, colorheatmap
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
@@ -429,8 +429,8 @@ class SingleMultipleElementHelper:
                 all_multi.add(SingleMultipleElementHelper.format_clean(c, label_mode, cfg))
 
         names = list(results_dict.keys())
-        s_part = pd.DataFrame(0.0, index=sorted(all_single), columns=names)
-        s_pct = pd.DataFrame(0.0, index=sorted(all_single), columns=names)
+        s_part = pd.DataFrame(0.0, index=sort_isotopes_by_mass(all_single), columns=names)
+        s_pct = pd.DataFrame(0.0, index=sort_isotopes_by_mass(all_single), columns=names)
 
         def _basis_for(sample_result):
             return normalize_quantity_basis(
@@ -1092,7 +1092,9 @@ class SingleMultipleElementDisplayDialog(QDialog):
         """
         ad = self.node.extract_analysis_data()
         dlg = SingleMultipleSettingsDialog(self.node.config, self.node.input_data, ad, self)
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
 
@@ -1108,7 +1110,9 @@ class SingleMultipleElementDisplayDialog(QDialog):
         dlg = SingleMultipleSettingsDialog(
             self.node.config, self.node.input_data, ad, self, scope='format')
         dlg.preview_requested.connect(lambda cfg: (self.node.config.update(cfg), self._refresh()))
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
         else:
@@ -1128,7 +1132,9 @@ class SingleMultipleElementDisplayDialog(QDialog):
         dlg = SingleMultipleSettingsDialog(
             self.node.config, self.node.input_data, ad, self, scope='quantities')
         dlg.preview_requested.connect(lambda cfg: (self.node.config.update(cfg), self._refresh()))
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        release_window(dlg)
+        if result == QDialog.Accepted:
             self.node.config.update(dlg.collect())
             self._refresh()
         else:
@@ -1660,6 +1666,7 @@ class SingleMultipleElementPlotNode(QObject):
     def configure(self, parent_window):
         dlg = SingleMultipleElementDisplayDialog(self, parent_window)
         dlg.exec()
+        release_window(dlg)
         return True
 
     def process_data(self, input_data):

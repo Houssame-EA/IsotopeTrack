@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Tests for the classifier -> viz "one size fits most" foundation:
 
 - ``results/classifier_view.py`` — the shared reader API every viz node
@@ -372,7 +371,7 @@ class TestBuildElementMatrix:
         from results.shared_plot_utils import build_element_matrix
         out = _relabel([_particle({'60Ni': 10, '107Ag': 4})], [_def('60Ni')])
         df = build_element_matrix(out, 'elements', raw=True)
-        assert list(df.columns) == ['107Ag', '60Ni']
+        assert list(df.columns) == ['60Ni', '107Ag']
 
     def test_dedupe_prevents_double_weighting(self):
         from results.shared_plot_utils import build_element_matrix
