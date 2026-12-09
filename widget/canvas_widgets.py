@@ -5129,12 +5129,17 @@ class EnhancedCanvasScene(QGraphicsScene):
         it is restored (see :meth:`undo`). Only what arrived through a link,
         the windows built from it and what was computed from it are dropped,
         never a node's own settings: a Clustering node also loses its saved
-        clustering, so an undone one has to be run again, and the Insights
-        caches are emptied.
+        clustering, so an undone one has to be run again. The Insights caches
+        are emptied only when the node held data Insights reads (a selector's
+        batch particles, a saved clustering or its own Insights pool), so
+        deleting a plot leaves the findings as they are.
 
         Args:
             node: The workflow node just removed from the canvas.
         """
+        feeds_insights = any(
+            getattr(node, name, None) is not None
+            for name in ('batch_particle_data', 'saved_cluster_state', '_insights_pool'))
         if getattr(node, 'input_data', None) is not None:
             node.input_data = None
         try:
@@ -5159,6 +5164,8 @@ class EnhancedCanvasScene(QGraphicsScene):
             node.saved_cluster_state = None
         if getattr(node, '_insights_pool', None) is not None:
             node._insights_pool = None
+        if not feeds_insights:
+            return
         try:
             from results.insights.engine import invalidate_context_cache
             invalidate_context_cache()
