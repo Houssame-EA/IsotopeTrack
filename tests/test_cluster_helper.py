@@ -83,3 +83,19 @@ def test_a_dead_helper_is_reported():
     h.proc.join(2)
     with pytest.raises(fit_helper.HelperFailed):
         h.call("fit", ("K-Means", 2, np.zeros((10, 2)), {}))
+
+
+@pytest.mark.parametrize("key", ["silhouette_scores", "calinski_harabasz_scores", "davies_bouldin_scores"])
+def test_helper_scores_match_the_app(helper, data, key):
+    """A validity index computed in the helper equals the one computed in the app."""
+    labels = in_app("K-Means", 3, data)
+    assert helper.metric(key, data, labels) == pytest.approx(D.CVI_FUNCS[key](data, labels))
+
+
+def test_same_matrix_is_sent_once(helper, data):
+    """Requests on the same array reuse the copy the helper already holds."""
+    helper.fit("K-Means", 3, data, {})
+    assert helper._pack(data) == fit_helper.SAME_DATA
+    other = data.copy()
+    labels, _, _ = helper.fit("K-Means", 3, other, {})
+    assert np.array_equal(labels, in_app("K-Means", 3, other))

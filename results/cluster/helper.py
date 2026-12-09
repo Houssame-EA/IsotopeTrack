@@ -11,6 +11,10 @@ The helper runs the app's own fitting code
 so results are the same as fitting in the app. Each fit sends back the labels
 and the fitted model, which the ③ Clusters tab reads.
 
+Fits and validity indices of one job usually share the same particle matrix,
+so it is sent once and the helper keeps it; later requests refer to it with
+``SAME_DATA`` instead of sending it again.
+
 One helper is kept ready in the background, so a run does not wait for a new
 process to start; after Stop a fresh one is started straight away. Processes
 are started with ``spawn`` (fork is unsafe with Qt on macOS), and the packaged
@@ -28,6 +32,7 @@ _log = logging.getLogger("IsotopeTrack.results.cluster.helper")
 
 POLL_SECONDS = 0.05
 READY_TIMEOUT = 120.0
+SAME_DATA = "__same_data__"
 
 
 class StopRequested(BaseException):
@@ -60,6 +65,14 @@ def _child_main(conn):
                                  _fit_estimators={}, _last_gmm=None)
     for name in ("_keep_fit", "_fit_one", "_run_som"):
         setattr(host, name, types.MethodType(getattr(D.ClusteringDisplayDialog, name), host))
+    stored = [None]
+
+    def data_of(x):
+        if isinstance(x, str) and x == SAME_DATA:
+            return stored[0]
+        stored[0] = x
+        return x
+
     conn.send(("ready", os.getpid()))
     while True:
         try:
@@ -69,13 +82,18 @@ def _child_main(conn):
         try:
             if kind == "fit":
                 name, k, data, cfg = payload
+                data = data_of(data)
                 host.node.config = cfg
                 host._fit_estimators = {}
                 host._last_gmm = None
                 labels = host._fit_one(name, k, data)
                 reply = (labels, host._fit_estimators.get(name), host._last_gmm)
+            elif kind == "metric":
+                key, data, labels = payload
+                reply = (D.CVI_FUNCS[key](data_of(data), labels),)
             elif kind == "reduce":
                 method, matrix, params = payload
+                matrix = data_of(matrix)
                 fitted = {}
                 out = apply_reduction(method, matrix, params, keep=fitted)
                 reply = (out, fitted)
@@ -100,6 +118,45 @@ class Helper:
         self.proc.start()
         child.close()
         self._ready = False
+        self._sent = None
+
+    def _pack(self, data):
+        """Send the matrix once; later requests with the same array refer to it.
+
+        Args:
+            data (np.ndarray): Particle matrix of the request.
+
+        Returns:
+            np.ndarray or str: The array, or ``SAME_DATA``.
+        """
+        if data is not None and data is self._sent:
+            return SAME_DATA
+        self._sent = data
+        return data
+
+    def fit(self, name, k, data, cfg, stop_event=None):
+        """Fit one algorithm in the helper.
+
+        Returns:
+            tuple: ``(labels, fitted model, last Gaussian mixture)``.
+        """
+        return self.call("fit", (name, k, self._pack(data), cfg), stop_event)
+
+    def metric(self, key, data, labels, stop_event=None):
+        """Compute one validity index in the helper.
+
+        Returns:
+            float: The index value.
+        """
+        return self.call("metric", (key, self._pack(data), labels), stop_event)[0]
+
+    def reduce(self, method, matrix, params, stop_event=None):
+        """Run t-SNE, UMAP or PCA in the helper.
+
+        Returns:
+            tuple: ``(reduced matrix, fitted dict)``.
+        """
+        return self.call("reduce", (method, self._pack(matrix), params), stop_event)
 
     def alive(self):
         """Whether the process is still running."""
@@ -158,6 +215,7 @@ class Helper:
         try:
             self._conn.send((kind, payload))
         except (BrokenPipeError, EOFError, OSError) as exc:
+            self._sent = None
             raise HelperFailed("the clustering helper stopped unexpectedly") from exc
         status, value = self._receive(stop_event)
         if status != "ok":

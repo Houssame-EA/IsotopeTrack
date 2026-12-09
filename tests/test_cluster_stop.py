@@ -130,3 +130,83 @@ def test_stop_ends_a_long_cluster_fit_at_once(dlg):
     assert finished_runs == []
     assert d.final_results == before
     assert d.status.text().startswith("Stopped by you")
+
+
+def test_evaluate_k_is_the_same_with_the_helper(dlg):
+    """Scoring every K in the helper gives the same table as in the app."""
+    import threading
+    app, d = dlg
+    data = d._prepare_data(d._get_elements())
+    d.node.config["max_clusters"] = 6
+    plain = d._evaluate_data(data, collect_som=False)
+    out = {}
+    t = threading.Thread(target=lambda: d._run_with_helper(
+        lambda: out.setdefault("r", d._evaluate_data(data, collect_som=False))))
+    t.start()
+    t.join(120)
+    helped = out["r"]
+    assert set(helped) == set(plain)
+    for algo, res in plain.items():
+        assert helped[algo]["k_values"] == res["k_values"]
+        for key, vals in res.items():
+            if key != "k_values":
+                assert np.allclose(helped[algo][key], vals, equal_nan=True), (algo, key)
+
+
+def _slow_dataset(d, n=6000):
+    """Swap in enough particles that a Mean Shift fit takes several seconds."""
+    rng = np.random.default_rng(3)
+    d.node.config["enabled_algorithms"] = ["Mean Shift"]
+    d.node.input_data["particle_data"] = [
+        {"elements": {"Fe": float(rng.lognormal(3, 0.6)), "Si": float(rng.lognormal(2, 0.6)),
+                      "Ti": float(rng.lognormal(2.5, 0.6))}, "source_sample": "S1"}
+        for _ in range(n)]
+    d._data_matrix_cache = None
+
+
+def _pump(app, seconds):
+    import time
+    t_end = time.perf_counter() + seconds
+    while time.perf_counter() < t_end:
+        app.processEvents()
+        time.sleep(0.02)
+
+
+def test_stop_ends_evaluate_k_in_the_middle_of_a_fit(dlg):
+    """Stop during a slow ① Evaluate K fit ends it within a second."""
+    import time
+    app, d = dlg
+    _slow_dataset(d)
+    d.node.config["min_clusters"], d.node.config["max_clusters"] = 2, 3
+    d._run_evaluation()
+    _pump(app, 4.0)
+    assert d._eval_worker is not None and d._eval_worker.isRunning()
+    t0 = time.perf_counter()
+    d._stop_current()
+    _wait(app, d._eval_worker)
+    assert time.perf_counter() - t0 < 1.5
+    assert not d.eval_results
+
+
+def test_stop_ends_bootstrap_at_once_and_keeps_finished_passes(dlg):
+    """Stop during Bootstrap K ends the fit in progress; passes already done are reported."""
+    import time
+    app, d = dlg
+    d.node.config["max_clusters"] = 4
+    d._run_evaluation()
+    _wait(app, d._eval_worker)
+    assert d.eval_results
+    _slow_dataset(d, n=4000)
+    d._data_matrix_cache = d._prepare_data(d._get_elements())
+    d.node.config["enabled_algorithms"] = ["K-Means", "Mean Shift"]
+    d.node.config["bootstrap_n"] = 20
+    got = []
+    d._on_bootstrap_done = lambda payload: got.append(payload)
+    d._run_bootstrap()
+    _pump(app, 5.0)
+    assert d._bootstrap_worker is not None and d._bootstrap_worker.isRunning()
+    t0 = time.perf_counter()
+    d._stop_current()
+    _wait(app, d._bootstrap_worker)
+    assert time.perf_counter() - t0 < 1.5
+    assert got and got[0].get("cancelled")

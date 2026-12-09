@@ -3037,21 +3037,7 @@ class _ClusterWorker(QThread):
 
     def run(self):
         """Execute the pipeline on the worker thread, its fits in the helper process."""
-        dlg = self._dlg
-        h = None
-        try:
-            h = fit_helper.acquire()
-        except Exception:
-            _itk_log.exception("Handled exception starting the clustering helper")
-        dlg._helper = h
-        dlg._helper_thread = threading.get_ident()
-        try:
-            self._run()
-        finally:
-            used = dlg._helper
-            dlg._helper = None
-            dlg._helper_thread = None
-            fit_helper.release(used)
+        self._dlg._run_with_helper(self._run)
 
     def _run(self):
         """The clustering pipeline itself."""
@@ -3164,6 +3150,10 @@ class _EvalWorker(QThread):
         self._elements = elements
 
     def run(self):
+        """Run the job with its own helper process, so Stop ends it at once."""
+        self._dlg._run_with_helper(self._run)
+
+    def _run(self):
         """Run preparation and K-evaluation, emitting progress and results."""
         try:
             dlg = self._dlg
@@ -3251,6 +3241,10 @@ class _BootstrapWorker(QThread):
         self._cancel = True
 
     def run(self):
+        """Run the job with its own helper process, so Stop ends it at once."""
+        self._dlg._run_with_helper(self._run)
+
+    def _run(self):
         """Execute the bootstrap loop on the worker thread and emit results."""
         try:
             dlg = self._dlg
@@ -3270,6 +3264,8 @@ class _BootstrapWorker(QThread):
                         data_b, enabled_algos=self._enabled_algos,
                         enabled_metrics=self._metrics, collect_som=False)
                     picks = dlg._pick_optimal_per_metric(eb)
+                except _StopRequested:
+                    break
                 except Exception:
                     _itk_log.exception("Handled exception in run")
                     picks = {}
@@ -3356,6 +3352,10 @@ class _StabilityWorker(QThread):
         self._cancel = True
 
     def run(self):
+        """Run the job with its own helper process, so Stop ends it at once."""
+        self._dlg._run_with_helper(self._run)
+
+    def _run(self):
         """Execute the stability bootstrap loop and emit aggregated results."""
         try:
             dlg = self._dlg
@@ -3379,7 +3379,10 @@ class _StabilityWorker(QThread):
                 u = np.unique(idx)
                 if len(u) < 10:
                     continue
-                lb = dlg._run_algo(self._algo, self._sel_k, data[u])
+                try:
+                    lb = dlg._run_algo(self._algo, self._sel_k, data[u])
+                except _StopRequested:
+                    break
                 if lb is None:
                     continue
                 lb = np.asarray(lb)
@@ -4698,16 +4701,13 @@ class ClusteringDisplayDialog(QDialog):
     def _helper_for_this_thread(self):
         """The helper process of the job running on this thread, if any.
 
-        Only the thread of the ② Cluster run that took the helper may use it;
-        any other work keeps fitting in the app.
+        Each clustering job takes its own helper for its thread (see
+        :meth:`_run_with_helper`); work on any other thread fits in the app.
 
         Returns:
             fit_helper.Helper or None: The helper, or None.
         """
-        h = getattr(self, '_helper', None)
-        if h is None or threading.get_ident() != getattr(self, '_helper_thread', None):
-            return None
-        return h
+        return (getattr(self, '_helpers', None) or {}).get(threading.get_ident())
 
     def _drop_helper(self, exc):
         """Fall back to fitting in the app when the helper fails.
@@ -4716,16 +4716,35 @@ class ClusteringDisplayDialog(QDialog):
             exc (Exception): What went wrong with the helper.
         """
         _itk_log.warning("Clustering helper unavailable, fitting in the app instead: %s", exc)
-        h = getattr(self, '_helper', None)
-        self._helper = None
+        h = (getattr(self, '_helpers', None) or {}).pop(threading.get_ident(), None)
         if h is not None:
             h.kill()
 
-    def _fit_where_stoppable(self, name, k, data):
-        """Fit in the helper process during ② Cluster, so Stop ends it at once.
+    def _run_with_helper(self, job):
+        """Run a clustering job on this thread with its own helper process.
 
-        Elsewhere, for SOM, or when the helper cannot run, the fit happens in
-        the app as before. The helper runs the same code with the same
+        Args:
+            job (callable): The worker's pipeline.
+        """
+        h = None
+        try:
+            h = fit_helper.acquire()
+        except Exception:
+            _itk_log.exception("Handled exception starting the clustering helper")
+        helpers = self.__dict__.setdefault('_helpers', {})
+        tid = threading.get_ident()
+        if h is not None:
+            helpers[tid] = h
+        try:
+            job()
+        finally:
+            fit_helper.release(helpers.pop(tid, None))
+
+    def _fit_where_stoppable(self, name, k, data):
+        """Fit in the job's helper process, so Stop ends it at once.
+
+        Outside a clustering job, for SOM, or when the helper cannot run, the
+        fit happens in the app as before. The helper runs the same code with the same
         settings, and its fitted model is kept for the ③ Clusters tab.
 
         Args:
@@ -4740,8 +4759,7 @@ class ClusteringDisplayDialog(QDialog):
         if h is None or name == 'SOM':
             return self._fit_one(name, k, data)
         try:
-            labels, est, gmm = h.call('fit', (name, k, data, dict(self.node.config)),
-                                      self._stop_event)
+            labels, est, gmm = h.fit(name, k, data, dict(self.node.config), self._stop_event)
         except fit_helper.HelperFailed as exc:
             self._drop_helper(exc)
             return self._fit_one(name, k, data)
@@ -4752,7 +4770,7 @@ class ClusteringDisplayDialog(QDialog):
         return labels
 
     def _reduce_where_stoppable(self, method, matrix, params, fitted):
-        """Run the t-SNE, UMAP or PCA step in the helper during ② Cluster.
+        """Run the t-SNE, UMAP or PCA step in the job's helper process.
 
         Args:
             method (str): Reduction name.
@@ -4766,7 +4784,7 @@ class ClusteringDisplayDialog(QDialog):
         h = self._helper_for_this_thread()
         if h is not None and method not in (None, '', 'None'):
             try:
-                out, got = h.call('reduce', (method, matrix, params), self._stop_event)
+                out, got = h.reduce(method, matrix, params, self._stop_event)
                 fitted.update(got or {})
                 return out
             except fit_helper.HelperFailed as exc:
@@ -4797,7 +4815,7 @@ class ClusteringDisplayDialog(QDialog):
             self._cancel_bootstrap()
         elif getattr(self, '_stability_worker', None) is not None:
             self._cancel_stability()
-        elif job.label == "② Cluster":
+        elif job.label in ("② Cluster", "① Evaluate K"):
             self.status.setText("Stopping…")
         else:
             self.status.setText("Stopping after the current fit…")
@@ -4824,7 +4842,7 @@ class ClusteringDisplayDialog(QDialog):
         self._stop_raises = raises
 
     def _timed_metric(self, key, data, labels):
-        """Compute one validity index and teach the time estimate how long it took.
+        """Compute one validity index, in the job's helper when there is one, and time it.
 
         Args:
             key (str): Metric key in ``CVI_FUNCS``.
@@ -4835,7 +4853,16 @@ class ClusteringDisplayDialog(QDialog):
             float: The index value.
         """
         t0 = time.perf_counter()
-        value = CVI_FUNCS[key](data, labels)
+        value = None
+        h = self._helper_for_this_thread()
+        if h is not None:
+            try:
+                value = h.metric(key, data, labels, self._stop_event)
+            except fit_helper.HelperFailed as exc:
+                self._drop_helper(exc)
+                h = None
+        if h is None:
+            value = CVI_FUNCS[key](data, labels)
         eta.learn('metric:' + key, len(data), time.perf_counter() - t0)
         return value
 
