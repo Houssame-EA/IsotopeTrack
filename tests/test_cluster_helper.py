@@ -1,0 +1,85 @@
+"""The clustering helper process gives the same results as fitting in the app."""
+
+from __future__ import annotations
+
+import threading
+import time
+import types
+
+import numpy as np
+import pytest
+
+from results.cluster import dialog as D
+from results.cluster import helper as fit_helper
+
+ALGOS = ["K-Means", "MiniBatch K-Means", "Hierarchical", "DBSCAN", "HDBSCAN", "OPTICS",
+         "Gaussian Mixture", "Birch", "Mean Shift", "Spectral"]
+
+
+@pytest.fixture(scope="module")
+def helper():
+    """One helper process shared by the tests in this file."""
+    h = fit_helper.Helper()
+    yield h
+    h.kill()
+
+
+@pytest.fixture(scope="module")
+def data():
+    """Three well-separated groups in four dimensions."""
+    rng = np.random.default_rng(0)
+    return np.vstack([rng.normal(c, 0.3, (60, 4)) for c in (0, 3, 6)])
+
+
+def in_app(name, k, x):
+    """Fit in this process with the app's own code and empty settings."""
+    host = types.SimpleNamespace(node=types.SimpleNamespace(config={}),
+                                 _fit_estimators={}, _last_gmm=None)
+    for m in ("_keep_fit", "_fit_one", "_run_som"):
+        setattr(host, m, types.MethodType(getattr(D.ClusteringDisplayDialog, m), host))
+    return host._fit_one(name, k, x)
+
+
+@pytest.mark.parametrize("name", ALGOS)
+def test_helper_labels_match_the_app(helper, data, name):
+    """Same data, same settings: identical labels, and the fitted model comes back."""
+    labels, est, gmm = helper.call("fit", (name, 3, data, {}))
+    expected = in_app(name, 3, data)
+    if expected is None:
+        assert labels is None
+        return
+    assert np.array_equal(labels, expected)
+    if name == "Gaussian Mixture":
+        assert gmm is not None
+
+
+def test_helper_reduction_matches_the_app(helper, data):
+    """PCA in the helper gives the same matrix as in the app."""
+    from results.cluster.prep import apply_reduction
+    out, fitted = helper.call("reduce", ("PCA", data, None))
+    assert np.allclose(out, apply_reduction("PCA", data, None, keep={}))
+
+
+def test_stop_ends_a_long_fit_at_once():
+    """Stop during a long fit ends the helper within a fraction of a second."""
+    h = fit_helper.Helper()
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(6000, 6))
+    h.call("fit", ("K-Means", 2, x[:50], {}))
+    stop = threading.Event()
+    threading.Timer(1.0, stop.set).start()
+    t0 = time.perf_counter()
+    with pytest.raises(fit_helper.StopRequested):
+        h.call("fit", ("Mean Shift", 3, x, {}), stop)
+    assert time.perf_counter() - t0 < 2.0
+    assert not h.alive()
+
+
+def test_a_dead_helper_is_reported():
+    """If the helper process dies, the call fails instead of hanging."""
+    h = fit_helper.Helper()
+    h.call("fit", ("K-Means", 2, np.random.default_rng(2).normal(size=(30, 3)), {}))
+    h.proc.kill()
+    h.proc.join(2)
+    with pytest.raises(fit_helper.HelperFailed):
+        h.call("fit", ("K-Means", 2, np.zeros((10, 2)), {}))

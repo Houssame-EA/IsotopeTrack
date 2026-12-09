@@ -100,3 +100,33 @@ def test_k_picker_changes_the_k_used(dlg):
     assert d.optimal_label.text().startswith("K: 6  (optimal 4)")
     suggested = next(a for a in d._k_menu.actions() if "suggested" in a.text())
     assert suggested.text().startswith("4")
+
+
+def test_stop_ends_a_long_cluster_fit_at_once(dlg):
+    """Stop in the middle of a slow ② Cluster fit ends it within a second."""
+    import time
+    app, d = dlg
+    d.node.config["enabled_algorithms"] = ["Mean Shift"]
+    rng = np.random.default_rng(3)
+    d.node.input_data["particle_data"] = [
+        {"elements": {"Fe": float(rng.lognormal(3, 0.6)), "Si": float(rng.lognormal(2, 0.6)),
+                      "Ti": float(rng.lognormal(2.5, 0.6))}, "source_sample": "S1"}
+        for _ in range(6000)]
+    d._data_matrix_cache = None
+    before = dict(d.final_results)
+    finished_runs = []
+    d._on_cluster_done = lambda payload: finished_runs.append(payload)
+    d.k_combo.setCurrentText("3")
+    d._run_clustering()
+    t_end = time.perf_counter() + 4.0
+    while time.perf_counter() < t_end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert d._cluster_worker is not None and d._cluster_worker.isRunning()
+    t0 = time.perf_counter()
+    d._stop_current()
+    _wait(app, d._cluster_worker)
+    assert time.perf_counter() - t0 < 1.5
+    assert finished_runs == []
+    assert d.final_results == before
+    assert d.status.text().startswith("Stopped by you")

@@ -669,14 +669,6 @@ DENSITY_BASED_ALGOS = {'DBSCAN', 'HDBSCAN', 'OPTICS', 'Mean Shift'}
 DEFAULT_K_RANGE = list(range(2, 16))
 
 
-class _StopRequested(BaseException):
-    """Raised inside a worker when the user presses Stop.
-
-    A ``BaseException`` so the many ``except Exception`` blocks around single
-    fits let it through: the worker stops instead of carrying on with the next
-    fit or reporting a half-finished result.
-    """
-
 
 
 
@@ -796,6 +788,9 @@ except ImportError:
 from results.cluster.output import reduction_info, tree_info
 from results.cluster import safe_switch
 from results.cluster import eta
+from results.cluster import helper as fit_helper
+
+_StopRequested = fit_helper.StopRequested
 
 try:
     from tools.theme import theme as _app_theme
@@ -3041,7 +3036,25 @@ class _ClusterWorker(QThread):
         return self._decision
 
     def run(self):
-        """Execute the pipeline on the worker thread and emit results."""
+        """Execute the pipeline on the worker thread, its fits in the helper process."""
+        dlg = self._dlg
+        h = None
+        try:
+            h = fit_helper.acquire()
+        except Exception:
+            _itk_log.exception("Handled exception starting the clustering helper")
+        dlg._helper = h
+        dlg._helper_thread = threading.get_ident()
+        try:
+            self._run()
+        finally:
+            used = dlg._helper
+            dlg._helper = None
+            dlg._helper_thread = None
+            fit_helper.release(used)
+
+    def _run(self):
+        """The clustering pipeline itself."""
         try:
             dlg = self._dlg
             data = self._data
@@ -3486,6 +3499,7 @@ class ClusteringDisplayDialog(QDialog):
             _itk_log.exception("Handled exception in __init__")
 
         QTimer.singleShot(0, self._restore_saved_results)
+        QTimer.singleShot(0, fit_helper.warm)
 
     def _on_app_theme_changed(self, _name=None):
         """Re-theme the dialog and redraw figures when the app theme changes.
@@ -4653,7 +4667,7 @@ class ClusteringDisplayDialog(QDialog):
         dr = cfg.get('dim_reduction', 'None')
         fitted = {}
         t_red = time.perf_counter()
-        matrix = apply_reduction(dr, matrix, cfg.get('dim_reduction_params'), keep=fitted)
+        matrix = self._reduce_where_stoppable(dr, matrix, cfg.get('dim_reduction_params'), fitted)
         if dr not in (None, '', 'None'):
             eta.learn('reduce:' + dr, len(matrix), time.perf_counter() - t_red)
 
@@ -4681,6 +4695,84 @@ class ClusteringDisplayDialog(QDialog):
             _itk_log.exception("Handled exception keeping the fitted estimator")
         return labels
 
+    def _helper_for_this_thread(self):
+        """The helper process of the job running on this thread, if any.
+
+        Only the thread of the ② Cluster run that took the helper may use it;
+        any other work keeps fitting in the app.
+
+        Returns:
+            fit_helper.Helper or None: The helper, or None.
+        """
+        h = getattr(self, '_helper', None)
+        if h is None or threading.get_ident() != getattr(self, '_helper_thread', None):
+            return None
+        return h
+
+    def _drop_helper(self, exc):
+        """Fall back to fitting in the app when the helper fails.
+
+        Args:
+            exc (Exception): What went wrong with the helper.
+        """
+        _itk_log.warning("Clustering helper unavailable, fitting in the app instead: %s", exc)
+        h = getattr(self, '_helper', None)
+        self._helper = None
+        if h is not None:
+            h.kill()
+
+    def _fit_where_stoppable(self, name, k, data):
+        """Fit in the helper process during ② Cluster, so Stop ends it at once.
+
+        Elsewhere, for SOM, or when the helper cannot run, the fit happens in
+        the app as before. The helper runs the same code with the same
+        settings, and its fitted model is kept for the ③ Clusters tab.
+
+        Args:
+            name (str): Algorithm name.
+            k (int): Cluster count.
+            data (np.ndarray): The prepared matrix.
+
+        Returns:
+            np.ndarray or None: Integer labels, or None when unavailable.
+        """
+        h = self._helper_for_this_thread()
+        if h is None or name == 'SOM':
+            return self._fit_one(name, k, data)
+        try:
+            labels, est, gmm = h.call('fit', (name, k, data, dict(self.node.config)),
+                                      self._stop_event)
+        except fit_helper.HelperFailed as exc:
+            self._drop_helper(exc)
+            return self._fit_one(name, k, data)
+        if est is not None:
+            self._fit_estimators[name] = est
+        if name == 'Gaussian Mixture':
+            self._last_gmm = gmm
+        return labels
+
+    def _reduce_where_stoppable(self, method, matrix, params, fitted):
+        """Run the t-SNE, UMAP or PCA step in the helper during ② Cluster.
+
+        Args:
+            method (str): Reduction name.
+            matrix (np.ndarray): Scaled particle matrix.
+            params (dict or None): Reduction settings.
+            fitted (dict): Receives the fitted reduction model.
+
+        Returns:
+            np.ndarray: The reduced matrix.
+        """
+        h = self._helper_for_this_thread()
+        if h is not None and method not in (None, '', 'None'):
+            try:
+                out, got = h.call('reduce', (method, matrix, params), self._stop_event)
+                fitted.update(got or {})
+                return out
+            except fit_helper.HelperFailed as exc:
+                self._drop_helper(exc)
+        return apply_reduction(method, matrix, params, keep=fitted)
+
     def _check_stop(self):
         """Stop the running ② Cluster or ① Evaluate K if the user pressed Stop.
 
@@ -4705,6 +4797,8 @@ class ClusteringDisplayDialog(QDialog):
             self._cancel_bootstrap()
         elif getattr(self, '_stability_worker', None) is not None:
             self._cancel_stability()
+        elif job.label == "② Cluster":
+            self.status.setText("Stopping…")
         else:
             self.status.setText("Stopping after the current fit…")
         self._stopped_after = job.elapsed()
@@ -4758,7 +4852,7 @@ class ClusteringDisplayDialog(QDialog):
         """
         self._check_stop()
         t0 = time.perf_counter()
-        labels = self._fit_one(name, k, data)
+        labels = self._fit_where_stoppable(name, k, data)
         if labels is not None and data is not None:
             eta.learn(name, len(data), time.perf_counter() - t0)
         return labels
