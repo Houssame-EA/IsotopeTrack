@@ -14,7 +14,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QPainter, QPen, QBrush, QColor, QDrag, QPixmap, QPainterPath, QCursor,
-    QLinearGradient, QFont, QPainterPathStroker, QRadialGradient,QFontMetrics,
+    QLinearGradient, QFont, QPainterPathStroker, QFontMetrics,
     QShortcut, QKeySequence, QIcon, QTransform, QCursor, QWheelEvent
 )
 import numpy as np
@@ -229,6 +229,9 @@ class DS:
     NODE_RADIUS     = 12
     NODE_HEADER_H   = 36
     ANCHOR_R        = 8
+    PORT_R          = 5
+    PORT_NEAR_R     = 30
+    PORT_NEAR_SCALE = 1.9
     GRID_SIZE       = 24
     GRID_DOT_ALPHA  = 35
 
@@ -397,8 +400,9 @@ class AnchorPoint(QGraphicsEllipseItem):
         r = self.radius
         self.setRect(QRectF(-r, -r, r * 2, r * 2))
 
-        self._base_color = QColor(DS.SUCCESS) if is_input else QColor(DS.ORANGE)
-        self._apply_style(hover=False)
+        self._state = 'none'
+        self.setPen(QPen(Qt.NoPen))
+        self.setBrush(Qt.NoBrush)
 
         self.setAcceptHoverEvents(True)
         self.setFlag(QGraphicsItem.ItemSendsScenePositionChanges, True)
@@ -406,14 +410,41 @@ class AnchorPoint(QGraphicsEllipseItem):
         self.setCursor(QCursor(Qt.CrossCursor))
 
     def _apply_style(self, hover=False):
-        c = self._base_color
-        r = self.radius * (1.2 if hover else 1.0)
-        grad = QRadialGradient(0, 0, r)
-        grad.setColorAt(0, c.lighter(150 if hover else 120))
-        grad.setColorAt(1, c)
-        self.setBrush(QBrush(grad))
-        border = c.darker(130)
-        self.setPen(QPen(border, 2.0 if hover else 1.5))
+        self._state = 'hover' if hover else 'none'
+        self.update()
+
+    def set_near(self, on):
+        """Grow the port while the pointer is close to it, so it is easy to grab.
+
+        Ignored while a connection is being dragged, when the drop-target
+        states take over.
+
+        Args:
+            on (bool): Whether the pointer is within ``DS.PORT_NEAR_R``.
+        """
+        if self._state in ('candidate', 'snap'):
+            return
+        self._state = 'near' if on else 'none'
+        self.setScale(DS.PORT_NEAR_SCALE if on else 1.0)
+        self.update()
+
+    def paint(self, painter, option, widget=None):
+        """Draw the port as a small grey dot: hollow for an input, filled for an output.
+
+        Having the pointer close by, or being a valid drop target while a
+        connection is dragged, draws it in the accent colour; the port the
+        wire will snap to is filled with it.
+        """
+        p = _app_theme.palette
+        ring = QColor(DS.ACCENT) if self._state != 'none' else QColor(p.text_muted)
+        if self._state == 'snap' or not self.is_input:
+            fill = ring
+        else:
+            fill = QColor(p.bg_primary)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(ring, 2.0 if self._state != 'none' else 1.5))
+        painter.setBrush(fill)
+        painter.drawEllipse(QPointF(0, 0), DS.PORT_R, DS.PORT_R)
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemScenePositionHasChanged:
@@ -421,22 +452,22 @@ class AnchorPoint(QGraphicsEllipseItem):
         return super().itemChange(change, value)
     
     def shape(self):
-        """Creates an invisible, larger hitbox for easier clicking and dragging."""
+        """Creates an invisible, larger hitbox for easier clicking and dragging.
+
+        The hitbox keeps the same size on screen when the port grows, so a
+        grown port does not reach further over its node.
+        """
         path = QPainterPath()
-        hitbox_radius = self.radius + 12
+        hitbox_radius = (self.radius + 12) / max(self.scale(), 1.0)
         path.addEllipse(QRectF(-hitbox_radius, -hitbox_radius, hitbox_radius * 2, hitbox_radius * 2))
         return path
 
     def hoverEnterEvent(self, event):
-        self._apply_style(hover=True)
-        self.setScale(1.3)
         label = "Input (Connect here)" if self.is_input else "Output (Drag to connect to multiple nodes)"
         QToolTip.showText(event.screenPos(), label)
         super().hoverEnterEvent(event)
 
     def hoverLeaveEvent(self, event):
-        self._apply_style(hover=False)
-        self.setScale(1.0)
         super().hoverLeaveEvent(event)
 
     def set_drag_target(self, state):
@@ -445,24 +476,9 @@ class AnchorPoint(QGraphicsEllipseItem):
         state: 'none', 'candidate' (a valid drop target), or 'snap' (the wire
         is about to connect here).
         """
-        c = self._base_color
-        if state == 'snap':
-            grad = QRadialGradient(0, 0, self.radius * 1.7)
-            grad.setColorAt(0, c.lighter(185))
-            grad.setColorAt(1, c)
-            self.setBrush(QBrush(grad))
-            self.setPen(QPen(c.lighter(160), 2.8))
-            self.setScale(1.6)
-        elif state == 'candidate':
-            grad = QRadialGradient(0, 0, self.radius * 1.35)
-            grad.setColorAt(0, c.lighter(165))
-            grad.setColorAt(1, c)
-            self.setBrush(QBrush(grad))
-            self.setPen(QPen(c.lighter(140), 2.2))
-            self.setScale(1.28)
-        else:
-            self._apply_style(hover=False)
-            self.setScale(1.0)
+        self._state = state if state in ('candidate', 'snap') else 'none'
+        self.setScale({'snap': DS.PORT_NEAR_SCALE, 'candidate': 1.4}.get(self._state, 1.0))
+        self.update()
 
 class NodeItem(QGraphicsWidget):
 
@@ -490,6 +506,10 @@ class NodeItem(QGraphicsWidget):
                         badge_text="", badge_color=None):
         """Paint a circular icon node with its label.
 
+        The circle is one flat, slightly muted fill of the node's colour with a
+        white icon. Hovering draws a faint ring and selecting a solid one, both
+        in the theme's text colour; there is no shadow, shine or glow.
+
         When ``badge_text`` is given it is drawn as a small rounded pill on the
         upper-right of the circle (used to show how many figures a viz node has
         open).
@@ -501,58 +521,19 @@ class NodeItem(QGraphicsWidget):
         cy = d / 2 + 4
         r = d / 2
 
-        for i in range(5):
-            s = 6 - i
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(0, 0, 0, 6 + i * 4))
-            painter.drawEllipse(QPointF(cx + 1, cy + 2), r + s, r + s)
-
+        fill = QColor(grad_colors[1])
+        fill.setHsl(fill.hslHue(), int(fill.hslSaturation() * 0.55), fill.lightness())
+        self.link_colour = QColor(fill)
+        ring = QColor(_app_theme.palette.text_primary)
         if self.isSelected():
-            painter.setPen(Qt.NoPen)
-            glow = QRadialGradient(cx, cy, r + 10)
-            glow.setColorAt(0.7, QColor(DS.ACCENT).lighter(120))
-            glow.setColorAt(1.0, QColor(0, 0, 0, 0))
-            painter.setBrush(QBrush(glow))
-            painter.drawEllipse(QPointF(cx, cy), r + 10, r + 10)
+            painter.setPen(QPen(ring, 2.0))
         elif self.is_hovered:
-            painter.setPen(Qt.NoPen)
-            glow = QRadialGradient(cx, cy, r + 7)
-            gc = QColor(grad_colors[0])
-            gc.setAlpha(80)
-            glow.setColorAt(0.7, gc)
-            glow.setColorAt(1.0, QColor(0, 0, 0, 0))
-            painter.setBrush(QBrush(glow))
-            painter.drawEllipse(QPointF(cx, cy), r + 7, r + 7)
-
-        # ── main circle with gradient ──────────────────────────────────────
-        grad = QRadialGradient(cx - r * 0.3, cy - r * 0.3, d * 0.8)
-        grad.setColorAt(0.0, QColor(grad_colors[0]).lighter(130))
-        grad.setColorAt(0.5, QColor(grad_colors[0]))
-        grad.setColorAt(1.0, QColor(grad_colors[1]).darker(120))
-        painter.setBrush(QBrush(grad))
-
-        if self.isSelected():
-            painter.setPen(QPen(QColor(DS.ACCENT), 2.5))
-        elif self.is_hovered:
-            painter.setPen(QPen(QColor(grad_colors[0]).lighter(160), 2.0))
+            ring.setAlpha(140)
+            painter.setPen(QPen(ring, 1.5))
         else:
-            painter.setPen(QPen(QColor(grad_colors[1]).darker(140), 1.5))
-
+            painter.setPen(Qt.NoPen)
+        painter.setBrush(fill)
         painter.drawEllipse(QPointF(cx, cy), r, r)
-
-        highlight = QPainterPath()
-        hr = r * 0.85
-        highlight.addEllipse(QPointF(cx, cy - r * 0.1), hr, hr * 0.7)
-        clip_rect = QRectF(cx - r, cy - r, d, r * 0.8)
-        clip_path = QPainterPath()
-        clip_path.addRect(clip_rect)
-        shine = highlight & clip_path
-        painter.setPen(Qt.NoPen)
-        shine_grad = QLinearGradient(cx, cy - r, cx, cy)
-        shine_grad.setColorAt(0.0, QColor(255, 255, 255, 55))
-        shine_grad.setColorAt(1.0, QColor(255, 255, 255, 0))
-        painter.setBrush(QBrush(shine_grad))
-        painter.drawPath(shine)
 
         icon_size = int(d * 0.48)
         cache_key = f"{icon_name}_{icon_size}"
@@ -576,7 +557,7 @@ class NodeItem(QGraphicsWidget):
         label_y = cy + r + 8
         label_color = _app_theme.palette.text_primary
         painter.setPen(QPen(QColor(label_color)))
-        painter.setFont(DS.font(DS.FONT_SMALL, bold=True))
+        painter.setFont(DS.font(DS.FONT_SMALL, bold=False))
         label_rect = QRectF(0, label_y, self.width, 20)
         painter.drawText(label_rect, Qt.AlignHCenter | Qt.AlignTop, label_text)
 
@@ -616,7 +597,7 @@ class NodeItem(QGraphicsWidget):
         size = max(18, QFontMetrics(f).horizontalAdvance(t) + 10)
         rect = QRectF(cx - r * 0.62 - size / 2, cy - r * 0.62 - 9, size, 18)
         painter.setPen(QPen(QColor(_app_theme.palette.bg_primary), 2))
-        painter.setBrush(QColor("#1F2937"))
+        painter.setBrush(QColor(_app_theme.palette.text_muted))
         painter.drawRoundedRect(rect, 9, 9)
         painter.setPen(QColor("#FFFFFF"))
         painter.setFont(f)
@@ -816,35 +797,27 @@ class LinkCurveItem(QGraphicsWidget):
         return stroke.createStroke(self.__curve_path).boundingRect()
 
     def paint(self, painter, option, widget=None):
+        """Draw the link and three small dots that keep moving along it.
+
+        The dots stop when the app is busy, so they double as a sign that
+        the interface is still responding.
+        """
         if self.__curve_path.isEmpty():
             return
         painter.setRenderHint(QPainter.Antialiasing)
-
-        shadow = QPainterPath(self.__curve_path)
-        shadow.translate(1.5, 2)
-        painter.setPen(QPen(QColor(0, 0, 0, 40), self.__pen.widthF() + 2))
-        painter.drawPath(shadow)
-
-        if self.hover:
-            grad = QLinearGradient(
-                self.__curve_path.pointAtPercent(0),
-                self.__curve_path.pointAtPercent(1))
-            grad.setColorAt(0, QColor(DS.ACCENT))
-            grad.setColorAt(1, QColor(DS.PURPLE))
-            pen = QPen(QBrush(grad), 3.5)
-        else:
-            pen = QPen(self.__pen)
-        pen.setCapStyle(Qt.RoundCap)
+        parent = self.parentItem()
+        pen = parent.current_pen() if isinstance(parent, LinkItem) else QPen(self.__pen)
         painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
         painter.drawPath(self.__curve_path)
 
-        dot_color = QColor(DS.TEXT_PRIMARY) if not self.hover else QColor("#FFF")
+        dot = QColor(pen.color())
+        dot.setAlpha(255)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(dot_color)
+        painter.setBrush(dot)
         for i in range(3):
             t = (self._dot_offset + i * 0.33) % 1.0
-            pt = self.__curve_path.pointAtPercent(t)
-            painter.drawEllipse(pt, 2.5, 2.5)
+            painter.drawEllipse(self.__curve_path.pointAtPercent(t), 2.2, 2.2)
 
     def hoverEnterEvent(self, event):
         self.hover = True
@@ -927,17 +900,33 @@ class LinkItem(QGraphicsWidget):
 
             self.curve_item.set_curve_path(path)
 
-            if self.isSelected():
-                pen = QPen(QColor(DS.WARNING), 3.5)
-            elif self.is_hovered:
-                pen = QPen(QColor(DS.ACCENT_HOVER), 3.0)
-            else:
-                pen = QPen(QColor(DS.ACCENT), 2.5)
-            pen.setCapStyle(Qt.RoundCap)
-            self.curve_item.set_pen(pen)
+            self.curve_item.set_pen(self.current_pen())
         except Exception as e:
             _itk_log.exception("Handled exception in __update_curve")
             _itk_log.error(f"Link update error: {e}")
+
+    def current_pen(self):
+        """Pen for the link in its current state.
+
+        A link takes the muted colour of the node it feeds (a little lighter
+        on a dark canvas), faint when idle and solid when hovered; a selected
+        link is drawn in the accent
+        colour. A link not yet attached to a node (one being dragged) is grey.
+        """
+        node = self.sink_anchor.parentItem() if self.sink_anchor else None
+        colour = getattr(node, 'link_colour', None)
+        c = QColor(colour) if colour is not None else QColor(_app_theme.palette.text_muted)
+        if colour is not None and _app_theme.is_dark:
+            c = c.lighter(135)
+        if self.isSelected():
+            pen = QPen(QColor(DS.ACCENT), 2.5)
+        elif self.is_hovered or self.curve_item.hover:
+            pen = QPen(c, 2.4)
+        else:
+            c.setAlpha(170)
+            pen = QPen(c, 1.6)
+        pen.setCapStyle(Qt.RoundCap)
+        return pen
 
     def boundingRect(self):
         return self.curve_item.boundingRect()
@@ -5896,7 +5885,34 @@ class EnhancedCanvasScene(QGraphicsScene):
                 if self.temp_link_item.sink_anchor:
                     self.temp_link_item.sink_anchor.setPos(pos)
         else:
+            self._update_near_port(event.scenePos())
             super().mouseMoveEvent(event)
+
+    def _update_near_port(self, pos):
+        """Grow the port closest to the pointer, and shrink the one it left.
+
+        Args:
+            pos (QPointF): Pointer position in scene coordinates.
+        """
+        r = DS.PORT_NEAR_R
+        best, bestd = None, float(r) * float(r)
+        for it in self.items(QRectF(pos.x() - r, pos.y() - r, 2 * r, 2 * r)):
+            if isinstance(it, AnchorPoint) and it.parentItem() is not None:
+                ap = it.scenePos()
+                d = (ap.x() - pos.x()) ** 2 + (ap.y() - pos.y()) ** 2
+                if d < bestd:
+                    best, bestd = it, d
+        old = getattr(self, '_near_port', None)
+        if best is old:
+            return
+        if old is not None:
+            try:
+                old.set_near(False)
+            except RuntimeError:
+                _itk_log.debug("Near port was already deleted")
+        if best is not None:
+            best.set_near(True)
+        self._near_port = best
 
     def mouseReleaseEvent(self, event):
         if self.dragging_connection:
@@ -5924,6 +5940,7 @@ class EnhancedCanvasScene(QGraphicsScene):
         Every valid input anchor on other nodes is highlighted as a candidate
         drop target so the connection is easy to land.
         """
+        self._update_near_port(QPointF(-1e9, -1e9))
         self.dragging_connection = True
         self.drag_start_anchor = anchor
         self.temp_link_item = LinkItem()
