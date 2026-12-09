@@ -29,7 +29,8 @@ scipy_hidden   = _runtime_submodules('scipy')
 numba_hidden   = _runtime_submodules('numba')
 
 pandas_meta = []
-for _pkg in ('pytz', 'tzdata', 'pandas', 'numpy', 'python-dateutil', 'six'):
+for _pkg in ('pytz', 'tzdata', 'pandas', 'numpy', 'python-dateutil', 'six',
+             'umap-learn', 'pynndescent'):
     try:
         pandas_meta += copy_metadata(_pkg)
     except Exception:
@@ -483,6 +484,7 @@ a = Analysis(
         'pytest',
         'sphinx',
         'docutils',
+        'django',
     ],
     noarchive=False,
     optimize=0,
