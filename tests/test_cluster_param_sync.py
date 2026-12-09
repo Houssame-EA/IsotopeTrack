@@ -141,7 +141,7 @@ def test_settings_dialog_control(settings, algo, p):
 def _fit_with_empty_config(algo):
     host = types.SimpleNamespace(node=types.SimpleNamespace(config={}),
                                  _fit_estimators={}, _last_gmm=None)
-    for name in ('_keep_fit', '_run_algo', '_run_som'):
+    for name in ('_keep_fit', '_run_algo', '_fit_one', '_check_stop', '_run_som'):
         setattr(host, name, types.MethodType(getattr(D.ClusteringDisplayDialog, name), host))
     rng = np.random.default_rng(0)
     x = np.vstack([rng.normal(c, 0.3, (30, 4)) for c in (0, 3, 6)])

@@ -96,6 +96,7 @@ class LiveView(QWidget):
             parent (QWidget | None): Parent widget.
         """
         super().__init__(parent)
+        self.host_progress = False
         self.S = LiveState()
         self._state_seq = None
         self._run_timer = QTimer(self)
@@ -853,13 +854,15 @@ class LiveView(QWidget):
 
         Projections and the scikit-learn fit run on worker threads with no
         progress to report, so an indeterminate bar says "working" without
-        pretending to know how far along it is.
+        pretending to know how far along it is. Inside the clustering window
+        (``host_progress``) the window's own bar shows the work and its time,
+        so this one stays hidden and only the message is shown.
 
         Args:
             on (bool): Whether work is in progress.
             text (str): Optional message to show beside the bar.
         """
-        self.busy.setVisible(bool(on))
+        self.busy.setVisible(bool(on) and not self.host_progress)
         if text:
             self.note.setText(text)
         elif not on:

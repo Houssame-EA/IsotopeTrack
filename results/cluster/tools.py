@@ -51,6 +51,7 @@ from sklearn.metrics import (
 )
 import logging
 from results.utils_sort import sort_isotopes_by_mass
+from results.cluster import eta
 _itk_log = logging.getLogger("IsotopeTrack.results.cluster.tools")
 
 try:
@@ -2020,7 +2021,7 @@ try:
         QTableView, QApplication,
     )
     from PySide6.QtCore import (Qt, Signal, QThread, QAbstractTableModel,
-                                QModelIndex)
+                                QModelIndex, QTimer)
     from PySide6.QtGui import QColor, QFont
     _QT_OK = True
 except Exception:
@@ -2845,9 +2846,17 @@ if _QT_OK:
             ctl.addWidget(self.run_btn)
             outer.addLayout(ctl)
 
+            self._job = None
             self.progress = QProgressBar()
-            self.progress.setVisible(False)
+            self.progress.setRange(0, 1000)
+            self.progress.setFixedHeight(22)
+            self.progress.setTextVisible(True)
             outer.addWidget(self.progress)
+            self._bar_timer = QTimer(self)
+            self._bar_timer.setInterval(500)
+            self._bar_timer.timeout.connect(self._refresh_bar)
+            self._bar_timer.start()
+            self._refresh_bar()
 
             self.progress_detail = QLabel("")
             self.progress_detail.setVisible(False)
@@ -3106,9 +3115,9 @@ if _QT_OK:
             self._last_min_type = kw['min_type_count']
             self.run_btn.setEnabled(False)
             self.cancel_btn.setEnabled(True)
-            self.progress.setVisible(True)
-            self.progress.setRange(0, 100)
-            self.progress.setValue(0)
+            self._job = eta.Progress("Sweep", None)
+            self._job.report(0.0, "Starting", count=(0, n))
+            self._refresh_bar()
             self.progress_detail.setText("")
             self.progress_detail.setVisible(False)
             self._worker = _SweepWorker(kw)
@@ -3123,12 +3132,23 @@ if _QT_OK:
                 self._worker.cancel_event.set()
                 self.cancel_btn.setEnabled(False)
 
+        def _refresh_bar(self):
+            """Redraw the bar from the running sweep, in the same words as the clustering window."""
+            job = self._job
+            if job is None:
+                self.progress.setValue(0)
+                self.progress.setFormat("Ready")
+                return
+            self.progress.setValue(int(round(job.fraction() * 1000)))
+            self.progress.setFormat(job.text())
+
         def _on_progress(self, done, total, msg):
             """Update the progress bar from worker progress signals."""
-            pct = int(100 * done / total) if total else 0
-            self.progress.setValue(pct)
             head, _, detail = msg.partition(' · params: ')
-            self.progress.setFormat(f"{done}/{total} — {head}")
+            if self._job is not None:
+                self._job.report(done / total if total else 0.0, head,
+                                 count=(done, total))
+            self._refresh_bar()
             self.progress.setToolTip(msg.replace(' · params: ', '\n'))
             self.progress_detail.setVisible(bool(detail))
             self.progress_detail.setText(detail)
@@ -3137,7 +3157,8 @@ if _QT_OK:
             """Restore controls and report a sweep failure."""
             self.run_btn.setEnabled(True)
             self.cancel_btn.setEnabled(False)
-            self.progress.setVisible(False)
+            self._job = None
+            self._refresh_bar()
             self.progress_detail.setVisible(False)
             QMessageBox.critical(self, "Sweep failed", msg)
 
@@ -3145,7 +3166,8 @@ if _QT_OK:
             """Store and display results once the sweep finishes."""
             self.run_btn.setEnabled(True)
             self.cancel_btn.setEnabled(False)
-            self.progress.setVisible(False)
+            self._job = None
+            self._refresh_bar()
             self.progress_detail.setVisible(False)
             self._detail_pre = None
             if payload.get('error'):
@@ -3765,7 +3787,7 @@ if _QT_OK:
     def attach_to_dialog(host_dialog):
         """Add a 'Custom Test' button to an existing clustering dialog.
 
-        Inserts a button next to the host's Export button that opens the
+        Inserts a button after the host's ② Cluster button that opens the
         :class:`CustomClusterTestDialog`.  Returns the created button, or
         ``None`` if the host layout could not be found.
 
@@ -3776,10 +3798,8 @@ if _QT_OK:
             QPushButton or None: The created button.
         """
         btn = QPushButton("Everything at once")
-        try:
-            btn.setStyleSheet(host_dialog._btn_style("#2D839A"))
-        except Exception:
-            _itk_log.exception("Handled exception in attach_to_dialog")
+        btn.setObjectName("toolBtn")
+        btn.setFixedHeight(30)
 
         def _open():
             """Open the custom-test dialog wired to the host's data and SOM."""
@@ -3796,8 +3816,13 @@ if _QT_OK:
         btn.clicked.connect(_open)
         try:
             export = getattr(host_dialog, 'export_btn', None)
-            if export is not None and export.parent() is not None:
+            lay = getattr(host_dialog, '_toolbar_row', None)
+            if lay is None and export is not None and export.parent() is not None:
                 lay = export.parent().layout()
+            after = getattr(host_dialog, 'cluster_btn', None)
+            if lay is not None and after is not None and lay.indexOf(after) >= 0:
+                lay.insertWidget(lay.indexOf(after) + 1, btn)
+            elif lay is not None and export is not None:
                 idx = lay.indexOf(export)
                 lay.insertWidget(max(idx, 0), btn)
         except Exception:

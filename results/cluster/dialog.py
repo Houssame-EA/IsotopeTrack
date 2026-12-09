@@ -23,16 +23,17 @@ from PySide6.QtWidgets import (
     QSpinBox, QDoubleSpinBox, QCheckBox, QGroupBox, QPushButton,
     QFrame, QScrollArea, QWidget, QMenu, QTabWidget,
     QDialogButtonBox, QMessageBox, QProgressBar, QStackedWidget,
-    QSlider,
+    QSlider, QSizePolicy, QToolButton,
 )
 from PySide6.QtCore import Qt, Signal, QObject, QThread, QTimer
-from PySide6.QtGui import QCursor
+from PySide6.QtGui import QCursor, QColor
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 import matplotlib.ticker as mticker
 import numpy as np
 import math
 import threading
+import time
 import warnings
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
@@ -668,6 +669,15 @@ DENSITY_BASED_ALGOS = {'DBSCAN', 'HDBSCAN', 'OPTICS', 'Mean Shift'}
 DEFAULT_K_RANGE = list(range(2, 16))
 
 
+class _StopRequested(BaseException):
+    """Raised inside a worker when the user presses Stop.
+
+    A ``BaseException`` so the many ``except Exception`` blocks around single
+    fits let it through: the worker stops instead of carrying on with the next
+    fit or reporting a half-finished result.
+    """
+
+
 
 
 PROGRESS_RESOLUTION = 1000
@@ -785,6 +795,7 @@ except ImportError:
 
 from results.cluster.output import reduction_info, tree_info
 from results.cluster import safe_switch
+from results.cluster import eta
 
 try:
     from tools.theme import theme as _app_theme
@@ -2980,13 +2991,31 @@ class _ClusterWorker(QThread):
     decision_needed = Signal(object)
     cancelled = Signal()
 
-    def __init__(self, dialog, sel_k, elements, data, enabled, parent=None):
+    def __init__(self, dialog, sel_k, elements, data, enabled, parent=None, plan=None):
         super().__init__(parent)
         self._dlg = dialog
         self._sel_k = sel_k
         self._elements = elements
         self._data = data
         self._enabled = enabled
+        self._plan = list(plan or [])
+
+    def _at(self, stage, fallback):
+        """Percent of the run done when ``stage`` starts, weighted by its expected time.
+
+        Args:
+            stage (str): ``prepare``, an algorithm name or ``characterise``.
+            fallback (float): Percent to use when the stage is not in the plan.
+
+        Returns:
+            float: Percent complete.
+        """
+        names = [k for k, _ in self._plan]
+        if stage not in names:
+            return fallback
+        total = sum(w for _, w in self._plan) or 1.0
+        before = sum(w for _, w in self._plan[:names.index(stage)])
+        return 100.0 * before / total
         self._decision_event = threading.Event()
         self._decision = False
 
@@ -3017,7 +3046,7 @@ class _ClusterWorker(QThread):
             dlg = self._dlg
             data = self._data
             if data is None:
-                self.progressed.emit(10, "Preparing data…")
+                self.progressed.emit(self._at('prepare', 10), "Preparing data…")
                 data = dlg._prepare_data(self._elements)
             if data is None:
                 self.failed.emit("No data available after preparation.")
@@ -3025,7 +3054,8 @@ class _ClusterWorker(QThread):
 
             elements_eff = dlg._elements_filtered or self._elements
 
-            self.progressed.emit(15, "Checking memory…")
+            first = self._enabled[0] if self._enabled else None
+            self.progressed.emit(self._at(first, 15), "Checking memory…")
             entries = dlg._safe_switch_plan(self._enabled, data)
             if entries:
                 accepted = self._ask(entries)
@@ -3039,7 +3069,8 @@ class _ClusterWorker(QThread):
             final_results = {}
             n_algos = max(len(self._enabled), 1)
             for i, algo in enumerate(self._enabled):
-                pct = 20 + int(50 * i / n_algos)
+                dlg._check_stop()
+                pct = self._at(algo, 20 + int(50 * i / n_algos))
                 switch = switches.get(algo)
                 if switch is not None:
                     self.progressed.emit(
@@ -3077,16 +3108,19 @@ class _ClusterWorker(QThread):
                         final_results[algo]['ambiguous'] = int(
                             (max_p < thr).sum())
 
+            dlg._check_stop()
             dlg.final_results = final_results
-            self.progressed.emit(75, "Characterising clusters…")
+            self.progressed.emit(self._at('characterise', 75), "Characterising clusters…")
             dlg._characterise(elements_eff, data)
 
-            self.progressed.emit(95, "Rendering…")
+            self.progressed.emit(99, "Rendering…")
             self.done.emit({
                 'data': data,
                 'elements_eff': elements_eff,
                 'sel_k': self._sel_k,
             })
+        except _StopRequested:
+            _itk_log.info("② Cluster stopped by the user")
         except Exception as exc: 
             _itk_log.exception("Handled exception in run")
             self.failed.emit(str(exc))
@@ -3150,6 +3184,8 @@ class _EvalWorker(QThread):
                 'per_sample_eval': per_sample_eval,
                 'per_sample_optk': per_sample_optk,
             })
+        except _StopRequested:
+            _itk_log.info("① Evaluate K stopped by the user")
         except Exception as exc: 
             _itk_log.exception("Handled exception in run")
             self.failed.emit(str(exc))
@@ -3489,6 +3525,11 @@ class ClusteringDisplayDialog(QDialog):
         p = self._pal
         self.node.config['_theme'] = dict(p)
         self.node.config['_dark'] = self._dark
+        ac = QColor(p['accent'])
+        soft = f"rgba({ac.red()}, {ac.green()}, {ac.blue()}, 0.15)"
+        strong = ac.darker(115).name()
+        dc = QColor(p['danger'])
+        danger_soft = f"rgba({dc.red()}, {dc.green()}, {dc.blue()}, 0.12)"
         self.setStyleSheet(f"""
             QDialog, QWidget {{
                 background: {p['bg']};
@@ -3592,12 +3633,42 @@ class ClusteringDisplayDialog(QDialog):
                 background: {p['accent']}; color: white;
             }}
             QScrollArea {{ background: {p['bg']}; border: none; }}
+            QPushButton#toolBtn {{
+                background: {p['surface_alt']}; color: {p['text']};
+                border: 1px solid {p['border_str']}; border-radius: 6px;
+                padding: 4px 12px; font-weight: 600; font-size: 12px;
+            }}
+            QPushButton#toolBtn:hover {{ background: {soft}; border-color: {p['accent']}; }}
+            QPushButton#toolBtn:disabled {{
+                color: {p['text_muted']}; border-color: {p['border']};
+            }}
+            QPushButton#primaryBtn {{
+                background: {p['accent']}; color: white;
+                border: 1px solid {p['accent']}; border-radius: 6px;
+                padding: 4px 14px; font-weight: 700; font-size: 12px;
+            }}
+            QPushButton#primaryBtn:hover {{ background: {strong}; }}
+            QPushButton#primaryBtn:disabled {{
+                background: {p['surface_alt']}; color: {p['text_muted']};
+                border-color: {p['border']};
+            }}
+            QPushButton#stopBtn {{
+                background: transparent; color: {p['danger']};
+                border: 1px solid {p['danger']}; border-radius: 6px;
+                padding: 2px 14px; font-weight: 700; font-size: 12px;
+            }}
+            QPushButton#stopBtn:hover {{ background: {danger_soft}; }}
+            QPushButton#stopBtn:disabled {{
+                color: {p['text_muted']}; border-color: {p['border']};
+            }}
         """)
 
         if hasattr(self, 'optimal_label'):
             self.optimal_label.setStyleSheet(
-                f"font-weight: bold; color: {p['accent']}; "
-                f"padding: 0 8px; font-size: 12px; background: transparent;")
+                f"QToolButton {{ font-weight: bold; color: {p['accent']}; padding: 4px 8px; "
+                f"font-size: 12px; background: transparent; border: none; border-radius: 6px; }}"
+                f"QToolButton:hover {{ background: {soft}; }}"
+                f"QToolButton::menu-indicator {{ image: none; width: 0; }}")
         if hasattr(self, 'status'):
             self.status.setStyleSheet(
                 f"color: {p['text_muted']}; font-size: 11px; "
@@ -3674,9 +3745,19 @@ class ClusteringDisplayDialog(QDialog):
 
         toolbar = QFrame()
         toolbar.setObjectName("toolbar")
-        toolbar.setFixedHeight(48)
-        tl = QHBoxLayout(toolbar)
-        tl.setContentsMargins(8, 4, 8, 4)
+        toolbar.setFixedHeight(84)
+        tv = QVBoxLayout(toolbar)
+        tv.setContentsMargins(8, 6, 8, 6)
+        tv.setSpacing(6)
+        tl = QHBoxLayout()
+        tl.setSpacing(6)
+        tv.addLayout(tl)
+        self._toolbar_row = tl
+        bl = QHBoxLayout()
+        bl.setSpacing(8)
+        tv.addLayout(bl)
+        self._stop_event = threading.Event()
+        self._stop_raises = False
 
         self.eval_btn = self._make_btn("① Evaluate K", '#2563EB', self._run_evaluation)
         tl.addWidget(self.eval_btn)
@@ -3698,16 +3779,27 @@ class ClusteringDisplayDialog(QDialog):
             "assignment is (cluster-wise Jaccard, Hennig 2007).")
         tl.addWidget(self.stab_btn)
 
-        self.optimal_label = QLabel("Optimal K: —")
+        self.optimal_label = QToolButton()
+        self.optimal_label.setObjectName("kPicker")
+        self.optimal_label.setText("Optimal K: —")
+        self.optimal_label.setPopupMode(QToolButton.InstantPopup)
+        self.optimal_label.setToolTip("K used by ② Cluster. Click to choose another K.")
+        self._k_menu = QMenu(self.optimal_label)
+        self._k_menu.aboutToShow.connect(self._fill_k_menu)
+        self.optimal_label.setMenu(self._k_menu)
         tl.addWidget(self.optimal_label)
 
         self.metric_picks_widget = QWidget()
+        self.metric_picks_widget.setAttribute(Qt.WA_StyledBackground, True)
+        self.metric_picks_widget.setStyleSheet("background: transparent;")
         self.metric_picks_layout = QHBoxLayout(self.metric_picks_widget)
         self.metric_picks_layout.setContentsMargins(0, 0, 8, 0)
         self.metric_picks_layout.setSpacing(4)
         tl.addWidget(self.metric_picks_widget)
 
-        tl.addWidget(QLabel("K:"))
+        k_title = QLabel("K:")
+        k_title.setVisible(False)
+        tl.addWidget(k_title)
         start_k = int((getattr(self.node, 'config', {}) or {}).get('live_k', 4))
         start_k = max(DEFAULT_K_RANGE[0], min(DEFAULT_K_RANGE[-1], start_k))
         self.k_combo = QComboBox()
@@ -3718,6 +3810,8 @@ class ClusteringDisplayDialog(QDialog):
         self.k_combo.setCurrentText(str(start_k))
         self.k_combo.blockSignals(False)
         self.k_combo.currentTextChanged.connect(self._on_k_combo_changed)
+        self.k_combo.currentTextChanged.connect(lambda *_: self._update_optimal_label())
+        self.k_combo.setVisible(False)
         tl.addWidget(self.k_combo)
 
         self.k_slider = QSlider(Qt.Horizontal)
@@ -3729,6 +3823,7 @@ class ClusteringDisplayDialog(QDialog):
         self.k_slider.setToolTip(
             "Drag to change K live (Hierarchical / K-Means only)")
         self.k_slider.valueChanged.connect(self._on_k_slider_changed)
+        self.k_slider.setVisible(False)
         tl.addWidget(self.k_slider)
 
         self.live_k_check = QCheckBox("Live")
@@ -3737,9 +3832,10 @@ class ClusteringDisplayDialog(QDialog):
             "Hierarchical recuts its tree instantly; K-Means refits fast.\n"
             "Other algorithms stay on the Cluster button.")
         self.live_k_check.setEnabled(False)
+        self.live_k_check.setVisible(False)
         tl.addWidget(self.live_k_check)
 
-        self.color_by_label = QLabel("Color by:")
+        self.color_by_label = QLabel("Color by")
         tl.addWidget(self.color_by_label)
         self.color_by_combo = QComboBox()
         self.color_by_combo.addItems(['Cluster', 'Sample'])
@@ -3750,7 +3846,9 @@ class ClusteringDisplayDialog(QDialog):
         tl.addWidget(self.color_by_combo)
 
         self.cluster_btn = self._make_btn("② Cluster", '#2563EB', self._run_clustering)
+        self.cluster_btn.setObjectName("primaryBtn")
         tl.addWidget(self.cluster_btn)
+        self._update_optimal_label()
 
         tl.addStretch()
 
@@ -3765,14 +3863,26 @@ class ClusteringDisplayDialog(QDialog):
             "JSON describing this analysis.")
         tl.addWidget(self.methods_btn)
 
+        self._job = None
         self.progress = QProgressBar()
-        self.progress.setFixedWidth(200)
-        self.progress.setFixedHeight(20)
+        self.progress.setMinimumWidth(200)
+        self.progress.setFixedHeight(24)
+        self.progress.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.progress.setRange(0, PROGRESS_RESOLUTION)
         self.progress.setTextVisible(True)
-        self._set_progress(0.0)
-        self.progress.setVisible(False)
-        tl.addWidget(self.progress)
+        bl.addWidget(self.progress, 1)
+        self.stop_btn = QPushButton("■  Stop")
+        self.stop_btn.setObjectName("stopBtn")
+        self.stop_btn.setFixedHeight(28)
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.setToolTip("Stop the clustering work that is running")
+        self.stop_btn.clicked.connect(self._stop_current)
+        bl.addWidget(self.stop_btn)
+        self._bar_timer = QTimer(self)
+        self._bar_timer.setInterval(500)
+        self._bar_timer.timeout.connect(self._refresh_bar)
+        self._bar_timer.start()
+        self._refresh_bar()
 
         layout.addWidget(toolbar)
 
@@ -3813,8 +3923,22 @@ class ClusteringDisplayDialog(QDialog):
         )
 
     def _make_btn(self, text, color, slot):
+        """Make a toolbar button in the app's style.
+
+        The look comes from the dialog's theme stylesheet (``#toolBtn``), so it
+        follows light and dark mode; ``color`` is kept for older callers.
+
+        Args:
+            text (str): Button label.
+            color (str): Unused; the theme decides the colour.
+            slot (callable): Called when the button is clicked.
+
+        Returns:
+            QPushButton: The button.
+        """
         btn = QPushButton(text)
-        btn.setStyleSheet(self._btn_style(color))
+        btn.setObjectName("toolBtn")
+        btn.setFixedHeight(30)
         btn.clicked.connect(slot)
         return btn
 
@@ -4528,7 +4652,10 @@ class ClusteringDisplayDialog(QDialog):
 
         dr = cfg.get('dim_reduction', 'None')
         fitted = {}
+        t_red = time.perf_counter()
         matrix = apply_reduction(dr, matrix, cfg.get('dim_reduction_params'), keep=fitted)
+        if dr not in (None, '', 'None'):
+            eta.learn('reduce:' + dr, len(matrix), time.perf_counter() - t_red)
 
         cfg['_matrix_mode'] = dr if dr != 'UMAP' or _UMAP_OK else 'None'
         self._reduction_info = reduction_info(cfg['_matrix_mode'], fitted.get('model'),
@@ -4554,7 +4681,89 @@ class ClusteringDisplayDialog(QDialog):
             _itk_log.exception("Handled exception keeping the fitted estimator")
         return labels
 
+    def _check_stop(self):
+        """Stop the running ② Cluster or ① Evaluate K if the user pressed Stop.
+
+        Called before every fit, so the work ends after the fit in progress.
+
+        Raises:
+            _StopRequested: When Stop was pressed for a job that stops this way.
+        """
+        ev = getattr(self, '_stop_event', None)
+        if ev is not None and ev.is_set() and getattr(self, '_stop_raises', False):
+            raise _StopRequested()
+
+    def _stop_current(self):
+        """Stop whatever clustering work is running, from the one Stop button."""
+        job = getattr(self, '_job', None)
+        if job is None:
+            return
+        self._stop_event.set()
+        self.stop_btn.setEnabled(False)
+        job.report(job.done, "Stopping")
+        if getattr(self, '_bootstrap_worker', None) is not None:
+            self._cancel_bootstrap()
+        elif getattr(self, '_stability_worker', None) is not None:
+            self._cancel_stability()
+        else:
+            self.status.setText("Stopping after the current fit…")
+        self._stopped_after = job.elapsed()
+        self._refresh_bar()
+
+    def _after_stop(self):
+        """Tell the user the work stopped, once its thread has ended."""
+        if self._stop_event.is_set():
+            secs = getattr(self, '_stopped_after', 0.0) or 0.0
+            self.status.setText(
+                f"Stopped by you after {eta.clock_text(secs)} — earlier results kept")
+            self._stop_event.clear()
+
+    def _prepare_stop(self, raises):
+        """Arm the Stop button for a job that is about to start.
+
+        Args:
+            raises (bool): True for jobs stopped between fits (② Cluster,
+                ① Evaluate K); False for those with their own cancel flag
+                (Bootstrap K, Stability).
+        """
+        self._stop_event.clear()
+        self._stop_raises = raises
+
+    def _timed_metric(self, key, data, labels):
+        """Compute one validity index and teach the time estimate how long it took.
+
+        Args:
+            key (str): Metric key in ``CVI_FUNCS``.
+            data (np.ndarray): The prepared matrix.
+            labels (np.ndarray): Cluster labels.
+
+        Returns:
+            float: The index value.
+        """
+        t0 = time.perf_counter()
+        value = CVI_FUNCS[key](data, labels)
+        eta.learn('metric:' + key, len(data), time.perf_counter() - t0)
+        return value
+
     def _run_algo(self, name, k, data):
+        """Fit one algorithm and teach the time estimate how long it took.
+
+        Args:
+            name (str): Algorithm name.
+            k (int): Cluster count.
+            data (np.ndarray): The prepared matrix.
+
+        Returns:
+            np.ndarray or None: Integer labels, or None when unavailable.
+        """
+        self._check_stop()
+        t0 = time.perf_counter()
+        labels = self._fit_one(name, k, data)
+        if labels is not None and data is not None:
+            eta.learn(name, len(data), time.perf_counter() - t0)
+        return labels
+
+    def _fit_one(self, name, k, data):
         """Fit one algorithm on the prepared matrix and return its labels.
 
         The fitted estimator is kept on ``self._fit_estimators`` so the ③
@@ -4859,6 +5068,14 @@ class ClusteringDisplayDialog(QDialog):
             total_steps += 1 if algo in DENSITY_BASED_ALGOS else (max_k - min_k + 1)
         total_steps = max(total_steps, 1)
         step = 0
+        n_rows = len(data)
+        metric_keys = [METRIC_REGISTRY[m]['key'] for m in enabled_metrics
+                       if m in METRIC_REGISTRY]
+        per_fit = sum(eta.predict('metric:' + k, n_rows) for k in metric_keys)
+        step_w = {a: eta.predict(a, n_rows) + per_fit + 1e-3 for a in enabled_algos}
+        total_w = sum(step_w[a] * (1 if a in DENSITY_BASED_ALGOS else (max_k - min_k + 1))
+                      for a in enabled_algos) or 1.0
+        done_w = 0.0
 
         results = {}
         for algo in enabled_algos:
@@ -4877,15 +5094,16 @@ class ClusteringDisplayDialog(QDialog):
                                 if metric not in METRIC_REGISTRY:
                                     continue
                                 key = METRIC_REGISTRY[metric]['key']
-                                pending[key] = CVI_FUNCS[key](data, labels)
+                                pending[key] = self._timed_metric(key, data, labels)
                             res['k_values'].append(n_clusters)
                             for mk, sv in pending.items():
                                 res[mk].append(sv)
                         except Exception:
                             _itk_log.exception("Handled exception in _evaluate_data")
                 step += 1
+                done_w += step_w[algo]
                 if progress_cb is not None:
-                    progress_cb(step / total_steps)
+                    progress_cb(done_w / total_w)
                 results[algo] = res
                 continue
 
@@ -4893,8 +5111,9 @@ class ClusteringDisplayDialog(QDialog):
                 labels = self._run_algo(algo, k, data)
                 if labels is None or len(np.unique(labels)) < 2:
                     step += 1
+                    done_w += step_w[algo]
                     if progress_cb is not None:
-                        progress_cb(step / total_steps)
+                        progress_cb(done_w / total_w)
                     continue
                 pending = {}
                 try:
@@ -4902,7 +5121,7 @@ class ClusteringDisplayDialog(QDialog):
                         if metric not in METRIC_REGISTRY:
                             continue
                         key = METRIC_REGISTRY[metric]['key']
-                        pending[key] = CVI_FUNCS[key](data, labels)
+                        pending[key] = self._timed_metric(key, data, labels)
                     if (algo == 'Gaussian Mixture'
                             and getattr(self, '_last_gmm', None) is not None):
                         pending['gmm_bic'] = float(self._last_gmm.bic(data))
@@ -4910,15 +5129,17 @@ class ClusteringDisplayDialog(QDialog):
                 except Exception:
                     _itk_log.exception("Handled exception in _evaluate_data")
                     step += 1
+                    done_w += step_w[algo]
                     if progress_cb is not None:
-                        progress_cb(step / total_steps)
+                        progress_cb(done_w / total_w)
                     continue
                 res['k_values'].append(k)
                 for mk, sv in pending.items():
                     res.setdefault(mk, []).append(sv)
                 step += 1
+                done_w += step_w[algo]
                 if progress_cb is not None:
-                    progress_cb(step / total_steps)
+                    progress_cb(done_w / total_w)
             results[algo] = res
 
         if not collect_som:
@@ -5032,8 +5253,15 @@ class ClusteringDisplayDialog(QDialog):
             return
 
         self.status.setText("Evaluating cluster numbers…")
-        self.progress.setVisible(True)
-        self._set_progress(0.0)
+        cfg = self.node.config
+        prior = self._eval_seconds(
+            cfg.get('enabled_algorithms', ['K-Means', 'Hierarchical', 'DBSCAN']),
+            cfg.get('enabled_metrics', list(DEFAULT_METRICS)),
+            self._particle_count(), include_prepare=True)
+        if self._is_multi():
+            prior *= 1.5
+        self._prepare_stop(raises=True)
+        self._start_job("① Evaluate K", prior, message="Preparing data…")
         self.eval_btn.setEnabled(False)
         self.bootstrap_results = {}
         self.bootstrap_stability = {}
@@ -5120,7 +5348,8 @@ class ClusteringDisplayDialog(QDialog):
 
     def _on_eval_thread_finished(self):
         """Clean up after the evaluation worker terminates."""
-        self.progress.setVisible(False)
+        self._end_job("① Evaluate K")
+        self._after_stop()
         self.eval_btn.setEnabled(True)
         self._eval_worker = None
 
@@ -5177,16 +5406,13 @@ class ClusteringDisplayDialog(QDialog):
                 "cheaper index (e.g. Silhouette, S_Dbw, Xie-Beni) to bootstrap.")
             return
 
-        self.bs_btn.setText("✕ Stop")
-        self.bs_btn.setStyleSheet(self._btn_style('#DC2626'))
-        try:
-            self.bs_btn.clicked.disconnect()
-        except (RuntimeError, TypeError):
-            _itk_log.exception("Handled exception in _run_bootstrap")
-        self.bs_btn.clicked.connect(self._cancel_bootstrap)
-
-        self.progress.setVisible(True)
-        self._set_progress(0.0)
+        self._prepare_stop(raises=False)
+        self.bs_btn.setEnabled(False)
+        self.stab_btn.setEnabled(False)
+        per_pass = self._eval_seconds(enabled_algos, bootstrap_metrics,
+                                      n_rows, include_prepare=False)
+        self._start_job("↻ Bootstrap K", per_pass * n_boot, show_detail=False,
+                        message=f"0/{n_boot}")
         self.eval_btn.setEnabled(False)
         self.cluster_btn.setEnabled(False)
         self.status.setText(f"Bootstrapping K stability (n={n_boot})…")
@@ -5239,14 +5465,10 @@ class ClusteringDisplayDialog(QDialog):
 
     def _on_bootstrap_thread_finished(self):
         """Restore the toolbar and progress state after the worker terminates."""
-        try:
-            self.bs_btn.clicked.disconnect()
-        except (RuntimeError, TypeError):
-            _itk_log.exception("Handled exception in _on_bootstrap_thread_finished")
-        self.bs_btn.setText("↻ Bootstrap K")
-        self.bs_btn.setStyleSheet(self._btn_style('#7C3AED'))
-        self.bs_btn.clicked.connect(self._run_bootstrap)
-        self.progress.setVisible(False)
+        self.bs_btn.setEnabled(True)
+        self.stab_btn.setEnabled(bool(self.final_results))
+        self._end_job("↻ Bootstrap K")
+        self._after_stop()
         self.eval_btn.setEnabled(True)
         self.cluster_btn.setEnabled(True)
         self._bootstrap_worker = None
@@ -5336,15 +5558,43 @@ class ClusteringDisplayDialog(QDialog):
         return k_vals[int(np.argmax(dists))]
 
     def _update_optimal_label(self):
-        if self.optimal_k:
-            txt = f"Optimal K: {self.optimal_k}"
-            if self.selected_metric:
-                txt += f"  [{self.selected_metric}]"
-            if self.optimal_algo:
-                txt += f"  ({self.optimal_algo})"
-            self.optimal_label.setText(txt)
+        """Show the K that ② Cluster will use, marking whether it is the suggested one."""
+        if not hasattr(self, 'optimal_label'):
+            return
+        opt = getattr(self, 'optimal_k', None)
+        metric = getattr(self, 'selected_metric', None)
+        algo = getattr(self, 'optimal_algo', None)
+        k_text = self.k_combo.currentText() if hasattr(self, 'k_combo') else ''
+        if opt and k_text == str(opt):
+            txt = f"Optimal K: {opt}  ▾"
+        elif opt and k_text:
+            txt = f"K: {k_text}  (optimal {opt})  ▾"
+        elif k_text:
+            txt = f"K: {k_text}  ▾"
         else:
-            self.optimal_label.setText("Optimal K: —")
+            txt = "Optimal K: —"
+        self.optimal_label.setText(txt)
+        tip = "K used by ② Cluster. Click to choose another K."
+        if opt:
+            why = " ".join(x for x in (
+                f"via {metric}" if metric else "",
+                f"({algo})" if algo else "") if x)
+            tip = f"Suggested K = {opt} {why}".rstrip() + "\n" + tip
+        self.optimal_label.setToolTip(tip)
+
+    def _fill_k_menu(self):
+        """List the K values to choose from, with the suggested one marked."""
+        menu = self._k_menu
+        menu.clear()
+        current = self.k_combo.currentText()
+        opt = getattr(self, 'optimal_k', None)
+        for i in range(self.k_combo.count()):
+            k = self.k_combo.itemText(i)
+            label = f"{k}   · suggested" if opt and k == str(opt) else k
+            act = menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(k == current)
+            act.triggered.connect(lambda _=False, v=k: self.k_combo.setCurrentText(v))
 
     def _update_metric_picks_ui(self):
         """Rebuild the per-metric K-pick chips in the toolbar.
@@ -5474,12 +5724,15 @@ class ClusteringDisplayDialog(QDialog):
                                        ['K-Means', 'Hierarchical', 'DBSCAN'])
 
         self.status.setText(f"Clustering with K={sel_k}…")
-        self.progress.setVisible(True)
-        self._set_progress(0.0)
+        plan = eta.cluster_plan(enabled, self._particle_count(),
+                                self.node.config.get('dim_reduction', 'None'),
+                                prepare=self._data_matrix_cache is None)
+        self._prepare_stop(raises=True)
+        self._start_job("② Cluster", eta.plan_seconds(plan), message="Starting…")
         self.cluster_btn.setEnabled(False)
 
         worker = _ClusterWorker(self, sel_k, elements,
-                                self._data_matrix_cache, enabled)
+                                self._data_matrix_cache, enabled, plan=plan)
         worker.progressed.connect(self._on_cluster_progress)
         worker.done.connect(self._on_cluster_done)
         worker.failed.connect(self._on_cluster_failed)
@@ -5560,8 +5813,122 @@ class ClusteringDisplayDialog(QDialog):
             pct (float): Completion percentage in the range 0-100.
         """
         pct = max(0.0, min(100.0, float(pct)))
-        self.progress.setValue(int(round(pct / 100.0 * PROGRESS_RESOLUTION)))
-        self.progress.setFormat("%.1f%%" % pct)
+        job = getattr(self, '_job', None)
+        if job is not None:
+            job.report(pct / 100.0)
+        self._refresh_bar()
+
+    def _particle_count(self):
+        """Number of particles the next run will cluster, as far as is known.
+
+        Returns:
+            int: Rows of the prepared matrix, or the input particles before it
+            has been prepared, or 0.
+        """
+        data = getattr(self, '_data_matrix_cache', None)
+        if data is not None:
+            return len(data)
+        try:
+            return len((self.node.input_data or {}).get('particle_data', []) or [])
+        except Exception:
+            _itk_log.exception("Handled exception counting the particles")
+            return 0
+
+    def _idle_text(self):
+        """What the bar says when nothing runs: how long ② Cluster would take."""
+        cfg = getattr(getattr(self, 'node', None), 'config', None)
+        if not cfg:
+            return "Ready"
+        n = self._particle_count()
+        algos = cfg.get('enabled_algorithms', ['K-Means', 'Hierarchical', 'DBSCAN'])
+        if not n or not algos:
+            return "Ready"
+        plan = eta.cluster_plan(algos, n, cfg.get('dim_reduction', 'None'),
+                                prepare=getattr(self, '_data_matrix_cache', None) is None)
+        what = algos[0] if len(algos) == 1 else f"{len(algos)} algorithms"
+        return (f"Ready · ② Cluster with {what} on {n:,} particles: "
+                f"{eta.rough_text(eta.plan_seconds(plan))}")
+
+    def _eval_seconds(self, algos, metric_names, n, include_prepare):
+        """Seconds one pass of ① Evaluate K is expected to take.
+
+        Args:
+            algos (list[str]): Algorithms scored.
+            metric_names (list[str]): Metrics computed for every fit.
+            n (int): Number of particles.
+            include_prepare (bool): Add the data preparation and reduction.
+
+        Returns:
+            float: Predicted seconds.
+        """
+        cfg = self.node.config
+        lo = int(cfg.get('min_clusters', 2))
+        hi = int(cfg.get('max_clusters', 20))
+        keys = [METRIC_REGISTRY[m]['key'] for m in metric_names if m in METRIC_REGISTRY]
+        per_fit = sum(eta.predict('metric:' + k, n) for k in keys)
+        total = 0.0
+        for algo in algos:
+            steps = 1 if algo in DENSITY_BASED_ALGOS else max(hi - lo + 1, 1)
+            total += steps * (eta.predict(algo, n) + per_fit)
+        dr = cfg.get('dim_reduction', 'None')
+        if include_prepare and dr not in (None, '', 'None'):
+            total += eta.predict('reduce:' + dr, n)
+        return total
+
+    def _start_job(self, label, prior=None, show_detail=False, message=None):
+        """Put a new job in the toolbar bar.
+
+        The job's step messages ("Fitting HDBSCAN…") already show in the
+        status line, so by default the bar keeps to what · done · elapsed ·
+        time left and fits the toolbar.
+
+        Args:
+            label (str): What is running, for example ``"② Cluster"``.
+            prior (float or None): Seconds expected before the start.
+            show_detail (bool): Also show the job's messages in the bar.
+            message (str or None): First message to show.
+        """
+        self._job = eta.Progress(label, prior, show_detail=show_detail)
+        if message:
+            self._job.report(0.0, message)
+        self._refresh_bar()
+
+    def _end_job(self, label=None):
+        """Take a job off the bar and return it.
+
+        Args:
+            label (str or None): Only end the job if it is this one, so a job
+                that has already been replaced is left alone.
+
+        Returns:
+            eta.Progress or None: The job that ended.
+        """
+        job = getattr(self, '_job', None)
+        if job is not None and (label is None or job.label == label):
+            self._job = None
+            self._refresh_bar()
+            return job
+        self._refresh_bar()
+        return None
+
+    def _refresh_bar(self):
+        """Redraw the toolbar bar from the running job, or the idle estimate."""
+        bar = getattr(self, 'progress', None)
+        if bar is None or not self.isVisible():
+            return
+        try:
+            job = getattr(self, '_job', None)
+            stop = getattr(self, 'stop_btn', None)
+            if stop is not None:
+                stop.setEnabled(job is not None and not self._stop_event.is_set())
+            if job is None:
+                bar.setValue(0)
+                bar.setFormat(self._idle_text())
+            else:
+                bar.setValue(int(round(job.fraction() * PROGRESS_RESOLUTION)))
+                bar.setFormat(job.text())
+        except Exception:
+            _itk_log.exception("Handled exception refreshing the progress bar")
 
     def _on_cluster_progress(self, pct, message):
         """Update the progress bar and status text from worker signals.
@@ -5571,7 +5938,10 @@ class ClusteringDisplayDialog(QDialog):
                 rendered at one-decimal resolution.
             message (str): Status message to display.
         """
-        self._set_progress(pct)
+        job = getattr(self, '_job', None)
+        if job is not None:
+            job.report(max(0.0, min(100.0, float(pct))) / 100.0, message)
+        self._refresh_bar()
         self.status.setText(message)
 
 
@@ -5835,7 +6205,8 @@ class ClusteringDisplayDialog(QDialog):
 
     def _on_cluster_thread_finished(self):
         """Clean up after the worker thread terminates (success or failure)."""
-        self.progress.setVisible(False)
+        self._end_job("② Cluster")
+        self._after_stop()
         self.cluster_btn.setEnabled(True)
         self._cluster_worker = None
 
@@ -6249,16 +6620,12 @@ class ClusteringDisplayDialog(QDialog):
         sel_k = int(self.final_results[algo].get('n_clusters')
                     or cfg.get('min_clusters', 2))
 
-        self.stab_btn.setText("✕ Stop")
-        self.stab_btn.setStyleSheet(self._btn_style('#DC2626'))
-        try:
-            self.stab_btn.clicked.disconnect()
-        except (RuntimeError, TypeError):
-            _itk_log.exception("Handled exception in _run_stability")
-        self.stab_btn.clicked.connect(self._cancel_stability)
-
-        self.progress.setVisible(True)
-        self._set_progress(0.0)
+        self._prepare_stop(raises=False)
+        self.stab_btn.setEnabled(False)
+        self.bs_btn.setEnabled(False)
+        self._start_job("↻ Stability",
+                        n_boot * eta.predict(algo, len(self._data_matrix_cache)),
+                        show_detail=False, message=f"0/{n_boot}")
         self.eval_btn.setEnabled(False)
         self.cluster_btn.setEnabled(False)
         self.status.setText(
@@ -6314,15 +6681,10 @@ class ClusteringDisplayDialog(QDialog):
 
     def _on_stability_thread_finished(self):
         """Restore the toolbar and progress state after the worker exits."""
-        try:
-            self.stab_btn.clicked.disconnect()
-        except (RuntimeError, TypeError):
-            _itk_log.exception(
-                "Handled exception in _on_stability_thread_finished")
-        self.stab_btn.setText("↻ Stability")
-        self.stab_btn.setStyleSheet(self._btn_style('#2563EB'))
-        self.stab_btn.clicked.connect(self._run_stability)
-        self.progress.setVisible(False)
+        self.stab_btn.setEnabled(True)
+        self.bs_btn.setEnabled(bool(self.eval_results))
+        self._end_job("↻ Stability")
+        self._after_stop()
         self.eval_btn.setEnabled(True)
         self.cluster_btn.setEnabled(True)
         self._stability_worker = None

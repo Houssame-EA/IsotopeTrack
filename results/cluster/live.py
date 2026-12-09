@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 
 import numpy as np
 
@@ -38,6 +39,11 @@ try:
     from results.cluster import live_engine as engine
 except Exception:
     from . import live_engine as engine
+
+try:
+    from results.cluster import eta
+except Exception:
+    from . import eta
 
 try:
     from results.cluster import detail
@@ -856,6 +862,7 @@ class ClusterLiveController(QObject):
             view (LiveView): The widget that state and results are pushed to.
         """
         self._view_widget = view
+        view.host_progress = hasattr(self._dialog, "_start_job")
 
     def rebuild(self):
         """Synchronous rebuild (used for the fast PCA path / fallbacks)."""
@@ -906,8 +913,10 @@ class ClusterLiveController(QObject):
             return
         if self._view_widget is not None:
             self._view_widget.projecting(self._proj, self._dims)
+        precomputed = self._clustered_embedding()
+        self._proj_job_start(precomputed)
         w = _ProjWorker(input_data, cfg, elements, self._proj, self._dims,
-                        precomputed=self._clustered_embedding())
+                        precomputed=precomputed)
         w.done.connect(self._on_projected)
         self._proj_worker = w
         w.start()
@@ -1019,8 +1028,41 @@ class ClusterLiveController(QObject):
             _log.exception("waiting on a retired projection worker failed")
         self._retired_projs.discard(worker)
 
+    def _proj_job_start(self, precomputed):
+        """Show the projection being computed in the clustering window's progress bar.
+
+        Args:
+            precomputed: The clustering's own embedding when it is reused, in
+                which case nothing is computed and nothing is learned.
+        """
+        start = getattr(self._dialog, "_start_job", None)
+        if start is None:
+            return
+        try:
+            n = self._dialog._particle_count()
+        except Exception:
+            _log.exception("Handled exception counting particles for the projection")
+            n = 0
+        key = "display:" + str(self._proj)
+        slow = precomputed is None and self._proj not in (None, "None")
+        self._proj_learn = (key, n, time.perf_counter()) if slow else None
+        start("③ Clusters", eta.predict(key, n) if slow else None,
+              message=f"{self._proj} {self._dims}D projection")
+
+    def _proj_job_end(self):
+        """Take the projection off the progress bar and learn how long it took."""
+        end = getattr(self._dialog, "_end_job", None)
+        if end is not None:
+            end("③ Clusters")
+        learn = getattr(self, "_proj_learn", None)
+        self._proj_learn = None
+        if learn:
+            key, n, t0 = learn
+            eta.learn(key, n, time.perf_counter() - t0)
+
     def _on_projected(self, view):
         """Store the finished view and hand the new state to the widget."""
+        self._proj_job_end()
         self._view = view
         self._last_labels = None
         self._state_seq += 1
