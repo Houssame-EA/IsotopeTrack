@@ -676,6 +676,8 @@ PROGRESS_RESOLUTION = 1000
 
 from results.cluster.params import (
     METRIC_ALIASES, METRIC_OPTIONS, ON_OFF, SOM_FINAL_ALGO_OPTIONS,
+    SOM_INIT_LINEAR, SOM_INIT_OPTIONS, SOM_INIT_RANDOM, SOM_LEGACY,
+    SOM_MAX_SIDE, SOM_SIZE_AUTO, SOM_SIZE_OPTIONS,
     SPECTRAL_AFFINITY_OPTIONS,
 )
 
@@ -902,8 +904,68 @@ def _filter_rare_particle_types(matrix, sample_labels, original_indices, min_cou
     return matrix[keep], sample_labels[keep], original_indices[keep]
 
 
+def _principal_axes(X):
+    """Return the mean and the first two principal axes of ``X``.
+
+    Args:
+        X (np.ndarray): Data matrix (n_samples, n_features).
+
+    Returns:
+        tuple: ``(mean, variances, axes)`` where ``variances`` holds the two
+            largest eigenvalues of the covariance matrix (zero when the data
+            has fewer directions) and ``axes`` is a (2, n_features) array of
+            the matching unit eigenvectors, each signed so its largest
+            component is positive and the result is the same on every machine.
+    """
+    X = np.asarray(X, dtype=np.float64)
+    n, d = X.shape
+    mean = X.mean(axis=0) if n else np.zeros(d)
+    variances = np.zeros(2)
+    axes = np.zeros((2, d))
+    if n < 2 or d < 1:
+        return mean, variances, axes
+    cov = np.atleast_2d(np.cov(X, rowvar=False))
+    vals, vecs = np.linalg.eigh(cov)
+    order = np.argsort(vals)[::-1][:2]
+    for i, j in enumerate(order):
+        v = vecs[:, j]
+        if v[np.argmax(np.abs(v))] < 0:
+            v = -v
+        variances[i] = max(float(vals[j]), 0.0)
+        axes[i] = v
+    return mean, variances, axes
+
+
+def som_auto_shape(X):
+    """Choose a map's rows and columns from the data (SOM Toolbox rule).
+
+    The map gets about 5·√n neurons for n particles, and its sides are in the
+    ratio of the spread along the first two principal components, so the long
+    side follows the direction the particles vary most. Each side is kept
+    between 3 and :data:`SOM_MAX_SIDE`.
+
+    Args:
+        X (np.ndarray): Data matrix (n_samples, n_features).
+
+    Returns:
+        tuple[int, int]: ``(rows, cols)`` with ``rows >= cols``.
+    """
+    n = len(X)
+    units = 5.0 * np.sqrt(max(n, 1))
+    _, variances, _ = _principal_axes(X)
+    ratio = 1.0
+    if variances[1] > 0:
+        ratio = float(np.sqrt(variances[0] / variances[1]))
+    cols = int(round(np.sqrt(units / ratio)))
+    cols = min(max(cols, 3), SOM_MAX_SIDE)
+    rows = int(round(units / cols))
+    rows = min(max(rows, 3), SOM_MAX_SIDE)
+    return max(rows, cols), min(rows, cols)
+
+
 class _SOM:
-    def __init__(self, rows, cols, n_features, sigma=1.0, lr=0.5, n_iter=2000, random_state=42):
+    def __init__(self, rows, cols, n_features, sigma=1.0, lr=0.5, n_iter=2000,
+                 random_state=42, init=SOM_INIT_RANDOM):
         rng = np.random.RandomState(random_state)
         self.weights = rng.randn(rows * cols, n_features).astype(np.float32)
         self.rows = rows
@@ -911,6 +973,7 @@ class _SOM:
         self.sigma = sigma
         self.lr = lr
         self.n_iter = n_iter
+        self.init = init
         ri, ci = np.meshgrid(np.arange(rows), np.arange(cols), indexing='ij')
         self._coords = np.column_stack([ri.ravel(), ci.ravel()]).astype(np.float32)
 
@@ -931,6 +994,8 @@ class _SOM:
             _SOM: self.
         """
         X = np.asarray(X, dtype=np.float32)
+        if str(self.init).startswith('Linear'):
+            self.weights = self.linear_weights(X)
         n = len(X)
         rng = np.random.RandomState(42)
         idx_seq = rng.randint(0, n, self.n_iter)
@@ -950,6 +1015,31 @@ class _SOM:
         if progress_cb is not None:
             progress_cb(self.n_iter, self.n_iter, self.weights.copy())
         return self
+
+    def linear_weights(self, X):
+        """Lay the grid flat on the plane of the first two principal components.
+
+        Each neuron starts at the data mean plus its grid position times the
+        spread along each component: grid positions run from -1 to 1 along
+        each side, and each component is scaled by its standard deviation.
+        The longer side of the map follows the first component. With only one
+        direction in the data, the map is laid along it alone.
+
+        Args:
+            X (np.ndarray): Training data (n_samples, n_features).
+
+        Returns:
+            np.ndarray: Starting weights, shape (rows * cols, n_features).
+        """
+        mean, variances, axes = _principal_axes(X)
+        spans = axes * np.sqrt(variances)[:, None]
+        r = np.linspace(-1.0, 1.0, self.rows) if self.rows > 1 else np.zeros(1)
+        c = np.linspace(-1.0, 1.0, self.cols) if self.cols > 1 else np.zeros(1)
+        rr, cc = np.meshgrid(r, c, indexing='ij')
+        rr, cc = rr.ravel(), cc.ravel()
+        long_pos, short_pos = (rr, cc) if self.rows >= self.cols else (cc, rr)
+        w = mean[None, :] + long_pos[:, None] * spans[0] + short_pos[:, None] * spans[1]
+        return w.astype(np.float32)
 
     def predict(self, X):
         X = np.asarray(X, dtype=np.float32)
@@ -1025,7 +1115,7 @@ def _contrast_text_for(cmap_name, norm_value):
 class ClusteringSettingsDialog(QDialog):
     """Full settings dialog opened from right-click → Configure."""
 
-    def __init__(self, config, parent=None, input_data=None):
+    def __init__(self, config, parent=None, input_data=None, som_shape=None):
         """Initialise the dialog and build the UI from the supplied config.
 
         Args:
@@ -1035,12 +1125,16 @@ class ClusteringSettingsDialog(QDialog):
             parent (QWidget | None): Optional parent widget.
             input_data (dict | None): Node input payload, used to detect whether
                 a transport rate is available for particles-per-mL output.
+            som_shape (tuple | None): ``(rows, cols, n_particles)`` an Auto map
+                gets on the current data, shown under Map size while it is set
+                to Auto.
         """
         super().__init__(parent)
         self.setWindowTitle("Clustering Analysis Settings")
         self.setMinimumWidth(480)
         self._cfg = dict(config)
         self._input_data = input_data
+        self._som_shape = som_shape
         self._build_ui()
 
     def _build_ui(self):
@@ -1256,10 +1350,29 @@ class ClusteringSettingsDialog(QDialog):
         self._algo_pages['Spectral'] = self.algo_stack.addWidget(p3)
 
         p9 = QWidget(); f9 = QFormLayout(p9); f9.setContentsMargins(4, 4, 4, 4)
-        self.som_rows = QSpinBox(); self.som_rows.setRange(3, 30)
+        self.som_size = QComboBox()
+        self.som_size.addItems(SOM_SIZE_OPTIONS)
+        self.som_size.setCurrentText(self._cfg.get('som_size', SOM_SIZE_AUTO))
+        self.som_size.setToolTip(
+            "Auto sizes the map from the data each time it is trained: about "
+            "5·√n neurons for n particles, with the sides in the ratio of the "
+            "spread along the first two principal components.")
+        self.som_size_hint = QLabel()
+        self.som_size_hint.setObjectName("somSizeHint")
+        self.som_size_hint.setStyleSheet(
+            f"font-size: 11px; color: {_current_plot_palette()['text_muted']};")
+        self.som_rows = QSpinBox(); self.som_rows.setRange(3, SOM_MAX_SIDE)
         self.som_rows.setValue(self._cfg.get('som_rows', 10))
-        self.som_cols = QSpinBox(); self.som_cols.setRange(3, 30)
+        self.som_cols = QSpinBox(); self.som_cols.setRange(3, SOM_MAX_SIDE)
         self.som_cols.setValue(self._cfg.get('som_cols', 10))
+        self._som_manual = (self.som_rows.value(), self.som_cols.value())
+        self.som_init = QComboBox()
+        self.som_init.addItems(SOM_INIT_OPTIONS)
+        self.som_init.setCurrentText(self._cfg.get('som_init', SOM_INIT_LINEAR))
+        self.som_init.setToolTip(
+            "Linear lays the grid flat on the plane of the first two principal "
+            "components, spread over the data. Random starts from random "
+            "numbers unrelated to the data.")
         self.som_sigma = QDoubleSpinBox(); self.som_sigma.setRange(0.1, 10.0)
         self.som_sigma.setSingleStep(0.1); self.som_sigma.setDecimals(2)
         self.som_sigma.setValue(self._cfg.get('som_sigma', 1.0))
@@ -1273,13 +1386,18 @@ class ClusteringSettingsDialog(QDialog):
         self.som_final_algo.addItems(SOM_FINAL_ALGO_OPTIONS)
         self.som_final_algo.setCurrentText(
             self._cfg.get('som_final_algo', 'Hierarchical (Ward)'))
+        f9.addRow("Map size:", self.som_size)
+        f9.addRow("", self.som_size_hint)
         f9.addRow("Grid rows:", self.som_rows)
         f9.addRow("Grid cols:", self.som_cols)
+        f9.addRow("Start:", self.som_init)
         f9.addRow("Sigma (σ):", self.som_sigma)
         f9.addRow("Learning rate:", self.som_lr)
         f9.addRow("Iterations:", self.som_n_iter)
         f9.addRow("Final clustering:", self.som_final_algo)
         self._algo_pages['SOM'] = self.algo_stack.addWidget(p9)
+        self.som_size.currentTextChanged.connect(self._sync_som_size)
+        self._sync_som_size()
 
         p4 = QWidget(); f4 = QFormLayout(p4); f4.setContentsMargins(4, 4, 4, 4)
         self.mbkm_n_init = QSpinBox(); self.mbkm_n_init.setRange(1, 50)
@@ -1545,6 +1663,42 @@ class ClusteringSettingsDialog(QDialog):
         return {p: get() for p, get in
                 getattr(self, 'dr_param_widgets', {}).items()}
 
+    def _som_is_auto(self):
+        """Return True when the map size is chosen from the data."""
+        return self.som_size.currentText().startswith('Auto')
+
+    def _sync_som_size(self, *_):
+        """Lock Grid rows and Grid cols while Map size is Auto, and say why.
+
+        While Auto is chosen the two boxes show the size an Auto map gets on
+        the current data, when that is known; the values typed for Manual are
+        kept aside and put back when Manual is chosen again.
+        """
+        auto = self._som_is_auto()
+        rows, cols = self.som_rows, self.som_cols
+        if auto:
+            if rows.isEnabled():
+                self._som_manual = (rows.value(), cols.value())
+            if self._som_shape:
+                r, c, n = self._som_shape
+                for box, v in ((rows, r), (cols, c)):
+                    box.blockSignals(True)
+                    box.setValue(int(v))
+                    box.blockSignals(False)
+                self.som_size_hint.setText(
+                    f"For this data: {r} × {c} = {r * c:,} neurons ({n:,} particles)")
+            else:
+                self.som_size_hint.setText(
+                    "Set from the data each time the map is trained (≈ 5·√n neurons)")
+        else:
+            if not rows.isEnabled():
+                rows.setValue(self._som_manual[0])
+                cols.setValue(self._som_manual[1])
+            self.som_size_hint.setText("")
+        rows.setEnabled(not auto)
+        cols.setEnabled(not auto)
+        self.som_size_hint.setVisible(auto)
+
     def collect(self) -> dict:
         """Collect all widget values into a configuration dictionary.
 
@@ -1613,8 +1767,13 @@ class ClusteringSettingsDialog(QDialog):
         out['hdbscan_max_cluster_size'] = self.hdbscan_max_size.value()
         out['hdbscan_allow_single_cluster'] = self.hdbscan_single.isChecked()
 
-        out['som_rows']       = self.som_rows.value()
-        out['som_cols']       = self.som_cols.value()
+        out['som_size']       = self.som_size.currentText()
+        out['som_init']       = self.som_init.currentText()
+        if self._som_is_auto():
+            out['som_rows'], out['som_cols'] = self._som_manual
+        else:
+            out['som_rows']   = self.som_rows.value()
+            out['som_cols']   = self.som_cols.value()
         out['som_sigma']      = self.som_sigma.value()
         out['som_lr']         = self.som_lr.value()
         out['som_n_iter']     = self.som_n_iter.value()
@@ -2811,7 +2970,12 @@ def _algo_params_str(cfg, algo):
             ('branching_factor', g('birch_branching_factor', 50)),
         ],
         'SOM': [
-            ('grid', f"{g('som_rows', 10)} x {g('som_cols', 10)}"),
+            ('grid', 'auto (5·√n neurons)'
+             if str(g('som_size', SOM_SIZE_AUTO)).startswith('Auto')
+             else f"{g('som_rows', 10)} x {g('som_cols', 10)}"),
+            ('init', 'linear (PC1 × PC2)'
+             if str(g('som_init', SOM_INIT_LINEAR)).startswith('Linear')
+             else 'random'),
             ('sigma', g('som_sigma', 1.0)),
             ('learning_rate', g('som_lr', 0.5)),
             ('n_iter', g('som_n_iter', 2000)),
@@ -4533,9 +4697,46 @@ class ClusteringDisplayDialog(QDialog):
 
 
 
+    def _predicted_som_shape(self):
+        """Return ``(rows, cols, n_particles)`` an Auto map gets, or None.
+
+        Uses the matrix ② Cluster clusters when it is prepared. Before any run
+        it builds the filtered, scaled matrix itself, which is the same matrix
+        unless a reduction is applied before clustering; PCA keeps the
+        particles and the spread along the first two components, so the size
+        is the same then too. The answer is remembered until the data or the
+        settings that shape the matrix change.
+
+        Returns:
+            tuple | None: The shape and particle count, or None without data.
+        """
+        data = getattr(self, '_data_matrix_cache', None)
+        if data is not None:
+            key = ('cache', id(data))
+        else:
+            cfg = self.node.config
+            particles = (self.node.input_data or {}).get('particle_data') or []
+            elements = tuple(self._get_elements())
+            key = ('preview', id(particles), len(particles), elements,
+                   cfg.get('data_type_display'), cfg.get('filter_zeros', True),
+                   cfg.get('min_particle_type_count', 5), cfg.get('scaling', 'CLR'))
+        memo = getattr(self, '_som_shape_memo', None)
+        if memo is not None and memo[0] == key:
+            return memo[1]
+        if data is None:
+            scaled = self._scaled_matrix(list(key[3]))
+            data = None if scaled is None else scaled[0]
+        shape = None
+        if data is not None and len(data) >= 2:
+            rows, cols = som_auto_shape(data)
+            shape = (int(rows), int(cols), int(len(data)))
+        self._som_shape_memo = (key, shape)
+        return shape
+
     def _open_settings(self):
         dlg = ClusteringSettingsDialog(self.node.config, self,
-                                       input_data=self.node.input_data)
+                                       input_data=self.node.input_data,
+                                       som_shape=self._predicted_som_shape())
         result = dlg.exec()
         release_window(dlg)
         if result == QDialog.Accepted:
@@ -4598,8 +4799,43 @@ class ClusteringDisplayDialog(QDialog):
 
     def _prepare_data(self, elements):
         """Prepare data matrix — identical logic to original."""
-        if not self.node.input_data or not elements:
+        scaled = self._scaled_matrix(elements)
+        if scaled is None:
             self._elements_filtered = list(elements) if elements else []
+            return None
+        matrix, sample_labels, original_indices, raw, filtered_elements = scaled
+        cfg = self.node.config
+        self._elements_filtered = filtered_elements
+        self._particle_indices = original_indices
+        self._raw_matrix = raw
+        self._particle_samples = sample_labels
+
+        dr = cfg.get('dim_reduction', 'None')
+        fitted = {}
+        t_red = time.perf_counter()
+        matrix = self._reduce_where_stoppable(dr, matrix, cfg.get('dim_reduction_params'), fitted)
+        if dr not in (None, '', 'None'):
+            eta.learn('reduce:' + dr, len(matrix), time.perf_counter() - t_red)
+
+        cfg['_matrix_mode'] = dr if dr != 'UMAP' or _UMAP_OK else 'None'
+        self._reduction_info = reduction_info(cfg['_matrix_mode'], fitted.get('model'),
+                                              filtered_elements)
+        return matrix
+
+    def _scaled_matrix(self, elements):
+        """Build the filtered, scaled particle matrix, before any reduction.
+
+        Changes nothing on the dialog, so it can also be used to preview the
+        data, e.g. to say how big an Auto SOM map will be.
+
+        Args:
+            elements (list[str]): Element columns, in order.
+
+        Returns:
+            tuple | None: ``(matrix, sample_labels, original_indices, raw,
+                elements)``, or None when there is no data.
+        """
+        if not self.node.input_data or not elements:
             return None
 
         cfg = self.node.config
@@ -4607,7 +4843,6 @@ class ClusteringDisplayDialog(QDialog):
         dk = DATA_KEY_MAP.get(dt, 'elements')
         particles = self.node.input_data.get('particle_data', [])
         if not particles:
-            self._elements_filtered = list(elements)
             return None
 
         is_multi = self.node.input_data.get('type') == 'multiple_sample_data'
@@ -4653,11 +4888,7 @@ class ClusteringDisplayDialog(QDialog):
             matrix, sample_labels, original_indices = _filter_rare_particle_types(
                 matrix, sample_labels, original_indices, min_count
             )
-
-        self._elements_filtered = filtered_elements
-        self._particle_indices = original_indices
-        self._raw_matrix = matrix.copy()
-        self._particle_samples = sample_labels
+        raw = matrix.copy()
 
         scaling = cfg.get('scaling', 'CLR')
         if scaling == 'CLR':
@@ -4666,18 +4897,7 @@ class ClusteringDisplayDialog(QDialog):
             matrix = _apply_ilr(matrix)
         elif scaling == 'Robust Z-score':
             matrix = _apply_robust_zscore(matrix)
-
-        dr = cfg.get('dim_reduction', 'None')
-        fitted = {}
-        t_red = time.perf_counter()
-        matrix = self._reduce_where_stoppable(dr, matrix, cfg.get('dim_reduction_params'), fitted)
-        if dr not in (None, '', 'None'):
-            eta.learn('reduce:' + dr, len(matrix), time.perf_counter() - t_red)
-
-        cfg['_matrix_mode'] = dr if dr != 'UMAP' or _UMAP_OK else 'None'
-        self._reduction_info = reduction_info(cfg['_matrix_mode'], fitted.get('model'),
-                                              filtered_elements)
-        return matrix
+        return matrix, sample_labels, original_indices, raw, filtered_elements
 
 
     def _keep_fit(self, name, est, data):
@@ -5108,14 +5328,19 @@ class ClusteringDisplayDialog(QDialog):
             * The input data is cached on the SOM as ``som._fit_X`` so
               hit-count and quantisation-error queries don't need it re-passed.
         """
-        rows = cfg.get('som_rows', 10)
-        cols = cfg.get('som_cols', 10)
+        if str(cfg.get('som_size', SOM_SIZE_AUTO)).startswith('Auto'):
+            rows, cols = som_auto_shape(data)
+        else:
+            rows = cfg.get('som_rows', 10)
+            cols = cfg.get('som_cols', 10)
+        init = cfg.get('som_init', SOM_INIT_LINEAR)
         sigma = cfg.get('som_sigma', 1.0)
         lr = cfg.get('som_lr', 0.5)
         n_iter = cfg.get('som_n_iter', 2000)
         final_algo = cfg.get('som_final_algo', 'Hierarchical (Ward)')
 
-        som = _SOM(rows, cols, data.shape[1], sigma=sigma, lr=lr, n_iter=n_iter)
+        som = _SOM(rows, cols, data.shape[1], sigma=sigma, lr=lr, n_iter=n_iter,
+                   init=init)
         snap_every = max(n_iter // 40, 1) if progress_cb is not None else 0
         som.fit(data, progress_cb=progress_cb, snapshot_every=snap_every)
         som._fit_X = data
@@ -7120,6 +7345,8 @@ class ClusteringPlotNode(QObject):
         'optics_metric': 'euclidean',
         'optics_cluster_method': 'xi',
         'gmm_covariance_type': 'full',
+        'som_size': SOM_SIZE_AUTO,
+        'som_init': SOM_INIT_LINEAR,
         'som_rows': 10,
         'som_cols': 10,
         'som_sigma': 1.0,
@@ -7168,6 +7395,25 @@ class ClusteringPlotNode(QObject):
         if self.position != pos:
             self.position = pos
             self.position_changed.emit(pos)
+
+    def upgrade_restored_config(self):
+        """Keep a project saved before Auto map size and Linear start as it was.
+
+        Such a project has no ``som_size`` or ``som_init``; it is given the
+        Manual size and Random start it was fitted with, in the node settings
+        and in a saved sweep set-up, so its maps come out exactly as before.
+        New nodes start from :attr:`DEFAULT_CONFIG`, which picks Auto and
+        Linear.
+        """
+        cfg = self.config if isinstance(self.config, dict) else None
+        if cfg is not None:
+            for key, value in SOM_LEGACY.items():
+                cfg.setdefault(key, value)
+        state = getattr(self, '_cluster_test_state', None)
+        som = ((state or {}).get('algos') or {}).get('SOM') if isinstance(state, dict) else None
+        if isinstance(som, dict) and isinstance(som.get('params'), dict):
+            for key, value in SOM_LEGACY.items():
+                som['params'].setdefault(key, [value])
 
     def configure(self, parent_window):
         self._active_dialog = ClusteringDisplayDialog(self, parent_window)

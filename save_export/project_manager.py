@@ -1179,6 +1179,13 @@ Terminal=false
                     value = set(value)
                 setattr(workflow_node, attr, value)
 
+        upgrade = getattr(workflow_node, 'upgrade_restored_config', None)
+        if callable(upgrade):
+            try:
+                upgrade()
+            except Exception:
+                _itk_log.exception("Handled exception upgrading a restored node config")
+
         figures = node_data.get('figures')
         if figures:
             workflow_node._restored_figure_configs = [

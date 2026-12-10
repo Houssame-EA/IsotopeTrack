@@ -182,7 +182,8 @@ ALGO_PARAM_MAP = {
                 'alpha': 'hdbscan_alpha',
                 'max_cluster_size': 'hdbscan_max_cluster_size',
                 'allow_single_cluster': 'hdbscan_allow_single_cluster'},
-    'SOM': {'som_rows': 'som_rows', 'som_cols': 'som_cols',
+    'SOM': {'som_size': 'som_size', 'som_init': 'som_init',
+            'som_rows': 'som_rows', 'som_cols': 'som_cols',
             'som_iter': 'som_n_iter', 'som_n_iter': 'som_n_iter',
             'som_sigma': 'som_sigma', 'som_lr': 'som_lr',
             'som_final_algo': 'som_final_algo'},
@@ -749,6 +750,10 @@ def describe_fit(cfg, k, labels, info, xy=None, som=None):
         return {}
     out = detail.build(algo, _sklearn_params(algo, cfg or {}, k), X, labels, k,
                        estimator=(info or {}).get("estimator"), som=som)
+    if (algo == "SOM" and som is not None
+            and str((cfg or {}).get("som_size", "Auto")).startswith("Auto")):
+        out = dict(out)
+        out["auto_params"] = {"som_rows": int(som.rows), "som_cols": int(som.cols)}
     if algo == "SOM" and xy is not None:
         grid = detail.som_overlay(som, X, xy)
         if grid:
@@ -1185,7 +1190,8 @@ class ClusterLiveController(QObject):
                 "sample_shapes": sample_shape_overrides(cfg),
                 "overlay_colormap": overlay_colormap(cfg),
                 "algorithm": self._cfg_snapshot()["algorithm"], "seq": self._state_seq,
-                "param_values": self._param_values(), "theme": _theme_vars()}
+                "param_values": self._param_values(), "theme": _theme_vars(),
+                "auto_params": self._auto_params()}
         if v is None:
             base.update({
                 "n": 0, "n_total": 0, "empty": True,
@@ -1210,6 +1216,24 @@ class ClusterLiveController(QObject):
                          else np.round(np.asarray(v["loadings"], float), 5)),
         })
         return base
+
+    def _auto_params(self):
+        """Return the grid an Auto SOM map gets on the current data, if known.
+
+        Returns:
+            dict: ``{'som_rows', 'som_cols'}``, or empty when not known.
+        """
+        predict = getattr(self._dialog, "_predicted_som_shape", None)
+        if predict is None:
+            return {}
+        try:
+            shape = predict()
+        except Exception:
+            _log.exception("Handled exception predicting the SOM map size")
+            return {}
+        if not shape:
+            return {}
+        return {"som_rows": shape[0], "som_cols": shape[1]}
 
     def get_schema(self):
         """Return algorithms, scalings, data types and projections."""

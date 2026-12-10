@@ -450,6 +450,7 @@ class LiveState:
         self.algo = 'K-Means'
         self.params = {}
         self.param_values = {}
+        self.auto_values = {}
         self.result = None
         self.running = False
 

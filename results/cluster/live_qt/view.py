@@ -284,6 +284,10 @@ class LiveView(QWidget):
         else:
             S.result = res
             self.note.setText(res.get('note') or '')
+        fitted = ((res or {}).get('extra') or {}).get('auto_params')
+        if fitted:
+            S.auto_values = dict(fitted)
+            self.panel.params.sync_availability()
         self.scatter.fit()
         self._redraw()
 
@@ -322,6 +326,8 @@ class LiveView(QWidget):
             THEME.apply(state['theme'])
             self.apply_theme()
         S.param_values = state.get('param_values') or S.param_values
+        if state.get('auto_params'):
+            S.auto_values = dict(state['auto_params'])
         if state.get('algorithm'):
             S.algo = state['algorithm']
         if state.get('sample_shapes'):

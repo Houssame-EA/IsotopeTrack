@@ -103,6 +103,10 @@ except ImportError:
 from results.compositional import (
     _apply_clr, _apply_ilr, _apply_robust_zscore,
 )
+from results.cluster.params import (
+    SOM_INIT_LINEAR, SOM_INIT_OPTIONS, SOM_MAX_SIDE, SOM_SIZE_AUTO,
+    SOM_SIZE_OPTIONS,
+)
 
 try:
     from results.cluster.dialog import (
@@ -430,15 +434,21 @@ ALGO_PARAM_SPECS = {
     },
     'SOM': {
         'density': False, 'needs_k': True, 'needs_som': True,
-        'som_param_keys': ('som_rows', 'som_cols', 'som_sigma', 'som_lr',
-                           'som_n_iter', 'som_final_algo'),
+        'som_param_keys': ('som_size', 'som_init', 'som_rows', 'som_cols',
+                           'som_sigma', 'som_lr', 'som_n_iter', 'som_final_algo'),
         'params': {
             'k':              {'kind': 'int_range', 'label': 'Final clusters (K)',
                               'default': list(range(2, 11)), 'min': 2, 'max': 100},
-            'som_rows':       {'kind': 'int_range', 'label': 'Grid rows',
-                              'default': [10], 'min': 3, 'max': 30},
-            'som_cols':       {'kind': 'int_range', 'label': 'Grid cols',
-                              'default': [10], 'min': 3, 'max': 30},
+            'som_size':       {'kind': 'choice', 'label': 'Map size',
+                              'options': SOM_SIZE_OPTIONS,
+                              'default': [SOM_SIZE_AUTO]},
+            'som_rows':       {'kind': 'int_range', 'label': 'Grid rows (Manual size)',
+                              'default': [10], 'min': 3, 'max': SOM_MAX_SIDE},
+            'som_cols':       {'kind': 'int_range', 'label': 'Grid cols (Manual size)',
+                              'default': [10], 'min': 3, 'max': SOM_MAX_SIDE},
+            'som_init':       {'kind': 'choice', 'label': 'Start',
+                              'options': SOM_INIT_OPTIONS,
+                              'default': [SOM_INIT_LINEAR]},
             'som_sigma':      {'kind': 'float_range', 'label': 'Sigma (σ)',
                               'default': [1.0], 'min': 0.1, 'max': 10.0},
             'som_lr':         {'kind': 'float_range', 'label': 'Learning rate',
@@ -1348,6 +1358,10 @@ def build_param_grid(name, selections):
     ``metric='euclidean'`` and de-duplicated here, so one Ward configuration
     yields exactly one fit. Every other linkage keeps the full metric list.
 
+    A SOM with an Auto map size ignores Grid rows and Grid cols, so those
+    combinations are collapsed onto the first rows and columns selected and
+    de-duplicated the same way.
+
     Args:
         name (str): Algorithm key.
         selections (dict): ``{param_name: [values...]}``; missing parameters use
@@ -1366,11 +1380,15 @@ def build_param_grid(name, selections):
         keys.append(pname)
         value_lists.append(list(vals))
     grid = [dict(zip(keys, combo)) for combo in itertools.product(*value_lists)]
-    if name == 'Hierarchical':
+    if name in ('Hierarchical', 'SOM'):
+        first = {k: v[0] for k, v in zip(keys, value_lists) if v}
         seen, deduped = set(), []
         for params in grid:
             if params.get('linkage') == 'ward':
                 params = dict(params, metric='euclidean')
+            if str(params.get('som_size', '')).startswith('Auto'):
+                params = dict(params, som_rows=first.get('som_rows'),
+                              som_cols=first.get('som_cols'))
             sig = tuple(sorted(params.items()))
             if sig in seen:
                 continue

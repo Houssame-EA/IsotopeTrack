@@ -53,6 +53,7 @@ SETTINGS_WIDGETS = {
     'hdbscan_cluster_selection_epsilon': 'hdbscan_sel_eps', 'hdbscan_alpha': 'hdbscan_alpha',
     'hdbscan_max_cluster_size': 'hdbscan_max_size',
     'hdbscan_allow_single_cluster': 'hdbscan_single',
+    'som_size': 'som_size', 'som_init': 'som_init',
     'som_rows': 'som_rows', 'som_cols': 'som_cols', 'som_sigma': 'som_sigma',
     'som_lr': 'som_lr', 'som_n_iter': 'som_n_iter', 'som_final_algo': 'som_final_algo',
 }

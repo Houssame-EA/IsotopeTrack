@@ -45,6 +45,41 @@ SOM_FINAL_ALGO_OPTIONS = ['Hierarchical (Ward)', 'Hierarchical (Average)',
                           'K-Means', 'MiniBatch K-Means', 'Spectral']
 """Algorithms available for grouping a trained map's neurons."""
 
+SOM_SIZE_AUTO = 'Auto (5·√n)'
+SOM_SIZE_MANUAL = 'Manual'
+SOM_SIZE_OPTIONS = [SOM_SIZE_AUTO, SOM_SIZE_MANUAL]
+"""How the map's grid is chosen.
+
+``Auto`` sizes the map from the data each time it is trained: about 5·√n
+neurons for n particles, with the sides in the ratio of the spread along the
+first two principal components (the SOM Toolbox rule). ``Manual`` uses the
+Grid rows and Grid cols settings.
+"""
+
+SOM_INIT_LINEAR = 'Linear (PC1 × PC2)'
+SOM_INIT_RANDOM = 'Random'
+SOM_INIT_OPTIONS = [SOM_INIT_LINEAR, SOM_INIT_RANDOM]
+"""Where the map's neurons start before training.
+
+``Linear`` lays the grid flat on the plane of the first two principal
+components, spread over the data's range, so training starts from an ordered
+map inside the real compositions. ``Random`` is the original start: normal
+random numbers unrelated to the data.
+"""
+
+SOM_LEGACY = {'som_size': SOM_SIZE_MANUAL, 'som_init': SOM_INIT_RANDOM}
+"""SOM settings that reproduce maps from projects saved before Auto and Linear.
+
+A project saved before these settings existed has neither key; opening it fills
+them with these values, so its maps come out exactly as they were.
+"""
+
+SOM_MAX_SIDE = 100
+"""Largest number of rows or columns a map may have."""
+
+SOM_AUTO_WHY = 'Set automatically — choose Manual to edit'
+"""Shown under Grid rows and Grid cols while Map size is Auto."""
+
 K_LABELS = {
     'K-Means': 'Clusters (k)',
     'MiniBatch K-Means': 'Clusters (k)',
@@ -174,8 +209,12 @@ ALGO_SETTINGS = {
               'allow_single_cluster', False),
     ],
     'SOM': [
-        _int('som_rows', 'som_rows', 'Grid rows', 10, 3, 30),
-        _int('som_cols', 'som_cols', 'Grid cols', 10, 3, 30),
+        _choice('som_size', 'som_size', 'Map size', SOM_SIZE_AUTO, SOM_SIZE_OPTIONS),
+        _int('som_rows', 'som_rows', 'Grid rows', 10, 3, SOM_MAX_SIDE,
+             only_if={'key': 'som_size', 'not': [SOM_SIZE_AUTO], 'why': SOM_AUTO_WHY}),
+        _int('som_cols', 'som_cols', 'Grid cols', 10, 3, SOM_MAX_SIDE,
+             only_if={'key': 'som_size', 'not': [SOM_SIZE_AUTO], 'why': SOM_AUTO_WHY}),
+        _choice('som_init', 'som_init', 'Start', SOM_INIT_LINEAR, SOM_INIT_OPTIONS),
         _float('som_sigma', 'som_sigma', 'Sigma (σ)', 1.0, 0.1, 10.0, 0.1, 2),
         _float('som_lr', 'som_lr', 'Learning rate', 0.5, 0.01, 1.0, 0.05, 3),
         _int('som_n_iter', 'som_n_iter', 'Iterations', 2000, 100, 20000, 500),
