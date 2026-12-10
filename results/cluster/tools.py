@@ -52,6 +52,7 @@ from sklearn.metrics import (
 import logging
 from results.utils_sort import sort_isotopes_by_mass
 from results.cluster import eta
+from results.cluster import helper as fit_helper
 _itk_log = logging.getLogger("IsotopeTrack.results.cluster.tools")
 
 try:
@@ -933,6 +934,7 @@ class Preprocessor:
         self.elements = list(elements)
         self.tsne_rs = tsne_random_state
         self.min_type_count = max(1, int(min_type_count))
+        self.runner = None
 
         counts = np.array([_row_for_particle(p, 'Counts', self.elements)
                            for p in particle_data], dtype=float)
@@ -1011,8 +1013,11 @@ class Preprocessor:
             return self._reduced_cache[key]
         m = self._scaled(data_type, scaling)
         if m.shape[1] > 1:
-            m = apply_reduction(dim_reduction, m, params,
-                                default_random_state=self.tsne_rs)
+            if self.runner is not None:
+                m = self.runner.reduce(dim_reduction, m, params, self.tsne_rs)
+            else:
+                m = apply_reduction(dim_reduction, m, params,
+                                    default_random_state=self.tsne_rs)
         self._reduced_cache[key] = m
         return m
 
@@ -1490,13 +1495,73 @@ def _params_str(algo, params):
     return ', '.join(f"{k}={params[k]}" for k in order if k in params)
 
 
+class HelperRunner:
+    """Run a sweep's fits, reductions and indices in a helper process.
+
+    Pressing Stop ends the one in progress at once (it raises
+    :class:`results.cluster.helper.StopRequested`), and :func:`run_sweep`
+    returns everything finished before it. A SOM fit uses the clustering
+    window's own SOM there, started from the window's settings; without them,
+    or when the helper cannot run, the work happens in the app.
+
+    Args:
+        helper (results.cluster.helper.Helper): The helper process.
+        stop_event (threading.Event): Set by Stop.
+        host_config (dict or None): The clustering window's settings, for SOM.
+    """
+
+    def __init__(self, helper, stop_event, host_config=None):
+        self.helper = helper
+        self.stop_event = stop_event
+        self.host_config = host_config
+
+    def _failed(self, exc):
+        """Stop using a helper that failed; later work runs in the app."""
+        _itk_log.warning("Sweep helper unavailable, running in the app instead: %s", exc)
+        if self.helper is not None:
+            self.helper.kill()
+        self.helper = None
+
+    def fit(self, algo, params, data, som_runner=None):
+        """Fit one pipeline, as :func:`run_algorithm` would."""
+        som_here = algo == 'SOM' and (self.host_config is None or som_runner is None)
+        if self.helper is not None and not som_here:
+            try:
+                return self.helper.sweep_fit(algo, params, data, self.stop_event,
+                                             cfg=self.host_config if algo == 'SOM' else None)
+            except fit_helper.HelperFailed as exc:
+                self._failed(exc)
+        return run_algorithm(algo, params, data, som_runner=som_runner)
+
+    def reduce(self, method, matrix, params, random_state):
+        """Reduce a matrix, as :func:`apply_reduction` would."""
+        if self.helper is not None:
+            try:
+                out, _ = self.helper.reduce(method, matrix, params, self.stop_event,
+                                            default_random_state=random_state)
+                return out
+            except fit_helper.HelperFailed as exc:
+                self._failed(exc)
+        return apply_reduction(method, matrix, params, default_random_state=random_state)
+
+    def score(self, key, data, labels):
+        """One validity index on the non-noise particles."""
+        if self.helper is not None:
+            try:
+                return self.helper.metric(key, data, labels, self.stop_event, drop_noise=True)
+            except fit_helper.HelperFailed as exc:
+                self._failed(exc)
+        mask = labels >= 0
+        return CVI_FUNCS[key](data[mask], labels[mask])
+
+
 def run_sweep(particle_data, elements, components, *,
               data_types, scalings, dim_reductions=None, dr_selections=None,
               algo_selections, internal_metrics, external_metrics,
               other_flags=None, filter_zeros=True,
               truth_presence_threshold=0.0,
               min_type_count=1, min_clusters=2, max_clusters=30,
-              som_runner=None, progress_cb=None, cancel_event=None):
+              som_runner=None, progress_cb=None, cancel_event=None, runner=None):
     """Run the full pipeline grid and score every result against ground truth.
 
     Args:
@@ -1533,6 +1598,9 @@ def run_sweep(particle_data, elements, components, *,
         som_runner (callable or None): Optional SOM hook.
         progress_cb (callable or None): ``f(done, total, message)``.
         cancel_event (threading.Event or None): Set to abort early.
+        runner (HelperRunner or None): Runs the fits, reductions and indices
+            in a helper process so Stop ends the one in progress at once;
+            None runs them here, between which Stop is checked.
 
     Returns:
         dict: ``{'results', 'truth', 'completed', 'total', 'cancelled',
@@ -1560,6 +1628,7 @@ def run_sweep(particle_data, elements, components, *,
     """
     pre = Preprocessor(particle_data, elements, filter_zeros=filter_zeros,
                        min_type_count=min_type_count)
+    pre.runner = runner
     if pre.n_rows < 2:
         return {'results': [], 'truth': {}, 'completed': 0, 'total': 0,
                 'cancelled': False, 'failures': [], 'attempts': {},
@@ -1600,6 +1669,9 @@ def run_sweep(particle_data, elements, components, *,
             progress_cb(done, total, f"Reducing · {tag}")
         try:
             data = pre.matrix(dt, sc, dr, dr_params)
+        except fit_helper.StopRequested:
+            cancelled = True
+            break
         except Exception:
             _itk_log.exception("Handled exception in run_sweep")
             for a, s in algo_selections.items():
@@ -1638,7 +1710,14 @@ def run_sweep(particle_data, elements, components, *,
                                     + (f" · params: {pstr}" if pstr else ""))
                     continue
                 t0 = time.perf_counter()
-                labels = run_algorithm(algo, params, data, som_runner=som_runner)
+                try:
+                    if runner is not None:
+                        labels = runner.fit(algo, params, data, som_runner=som_runner)
+                    else:
+                        labels = run_algorithm(algo, params, data, som_runner=som_runner)
+                except fit_helper.StopRequested:
+                    cancelled = True
+                    break
                 elapsed = time.perf_counter() - t0
                 done += 1
                 attempts[algo] += 1
@@ -1700,11 +1779,18 @@ def run_sweep(particle_data, elements, components, *,
                         mask = labels >= 0
                         if len(np.unique(labels[mask])) < 2:
                             row[m] = float('nan')
+                        elif runner is not None:
+                            row[m] = runner.score(spec['key'], data, labels)
                         else:
                             row[m] = CVI_FUNCS[spec['key']](data[mask], labels[mask])
+                    except fit_helper.StopRequested:
+                        cancelled = True
+                        break
                     except Exception:
                         _itk_log.exception("Handled exception in run_sweep")
                         row[m] = float('nan')
+                if cancelled:
+                    break
                 results.append(row)
             if cancelled:
                 break
@@ -2551,17 +2637,30 @@ if _QT_OK:
             self.cancel_event = threading.Event()
 
         def run(self):
-            """Execute the sweep and emit progress, result or failure."""
+            """Execute the sweep, its fits in a helper process, and emit the outcome.
+
+            Stop ends the fit, reduction or index in progress at once; the
+            sweep then returns everything finished before it.
+            """
+            h = None
+            try:
+                h = fit_helper.acquire()
+            except Exception:
+                _itk_log.exception("Handled exception starting the sweep helper")
+            runner = (HelperRunner(h, self.cancel_event, getattr(self, 'host_config', None))
+                      if h is not None else None)
             try:
                 def cb(done, total, msg):
                     """Forward engine progress to the GUI thread."""
                     self.progressed.emit(done, total, msg)
                 res = run_sweep(progress_cb=cb, cancel_event=self.cancel_event,
-                                **self._kwargs)
+                                runner=runner, **self._kwargs)
                 self.done.emit(res)
             except Exception as exc:
                 _itk_log.exception("Handled exception in run")
                 self.failed.emit(str(exc))
+            finally:
+                fit_helper.release(runner.helper if runner is not None else h)
 
     class CustomClusterTestDialog(QDialog):
         """Configure, run, and review a custom pipeline sweep against truth.
@@ -2837,12 +2936,14 @@ if _QT_OK:
             est_btn.clicked.connect(self._update_estimate)
             self.run_btn = QPushButton("▶ Run sweep")
             self.run_btn.clicked.connect(self._run)
-            self.cancel_btn = QPushButton("Cancel")
+            self.cancel_btn = QPushButton("■  Stop")
+            self.cancel_btn.setObjectName("stopBtn")
+            self.cancel_btn.setFixedHeight(28)
+            self.cancel_btn.setToolTip("Stop the sweep at once; the results finished so far are kept")
             self.cancel_btn.setEnabled(False)
             self.cancel_btn.clicked.connect(self._cancel)
             ctl.addWidget(est_btn)
             ctl.addWidget(self.estimate_lbl, 1)
-            ctl.addWidget(self.cancel_btn)
             ctl.addWidget(self.run_btn)
             outer.addLayout(ctl)
 
@@ -2851,7 +2952,11 @@ if _QT_OK:
             self.progress.setRange(0, 1000)
             self.progress.setFixedHeight(22)
             self.progress.setTextVisible(True)
-            outer.addWidget(self.progress)
+            bar_row = QHBoxLayout()
+            bar_row.setSpacing(8)
+            bar_row.addWidget(self.progress, 1)
+            bar_row.addWidget(self.cancel_btn)
+            outer.addLayout(bar_row)
             self._bar_timer = QTimer(self)
             self._bar_timer.setInterval(500)
             self._bar_timer.timeout.connect(self._refresh_bar)
@@ -3121,6 +3226,8 @@ if _QT_OK:
             self.progress_detail.setText("")
             self.progress_detail.setVisible(False)
             self._worker = _SweepWorker(kw)
+            self._worker.host_config = (dict(self.node.config)
+                                        if self.node is not None else None)
             self._worker.progressed.connect(self._on_progress)
             self._worker.done.connect(self._on_done)
             self._worker.failed.connect(self._on_failed)

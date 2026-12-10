@@ -3083,7 +3083,7 @@ class _ClusterWorker(QThread):
                 else:
                     self.progressed.emit(pct, f"Fitting {algo}…")
                     if algo == 'SOM':
-                        labels = dlg._run_som(
+                        labels = dlg._som_where_stoppable(
                             self._sel_k, data, dlg.node.config,
                         )
                     else:
@@ -4743,8 +4743,8 @@ class ClusteringDisplayDialog(QDialog):
     def _fit_where_stoppable(self, name, k, data):
         """Fit in the job's helper process, so Stop ends it at once.
 
-        Outside a clustering job, for SOM, or when the helper cannot run, the
-        fit happens in the app as before. The helper runs the same code with the same
+        Outside a clustering job, or when the helper cannot run, the fit
+        happens in the app as before. The helper runs the same code with the same
         settings, and its fitted model is kept for the ③ Clusters tab.
 
         Args:
@@ -4756,8 +4756,10 @@ class ClusteringDisplayDialog(QDialog):
             np.ndarray or None: Integer labels, or None when unavailable.
         """
         h = self._helper_for_this_thread()
-        if h is None or name == 'SOM':
+        if h is None:
             return self._fit_one(name, k, data)
+        if name == 'SOM':
+            return self._som_where_stoppable(k, data, self.node.config)
         try:
             labels, est, gmm = h.fit(name, k, data, dict(self.node.config), self._stop_event)
         except fit_helper.HelperFailed as exc:
@@ -4768,6 +4770,53 @@ class ClusteringDisplayDialog(QDialog):
         if name == 'Gaussian Mixture':
             self._last_gmm = gmm
         return labels
+
+    def _som_where_stoppable(self, k, data, cfg):
+        """Train the SOM in the job's helper process, so Stop ends it at once.
+
+        The trained map and its neuron labels come back to
+        ``_som_obj`` / ``_som_neuron_labels``, as :meth:`_run_som` leaves them,
+        so the SOM tab draws the same maps.
+
+        Args:
+            k (int): Number of final clusters.
+            data (np.ndarray): Preprocessed data matrix.
+            cfg (dict): Configuration dictionary.
+
+        Returns:
+            np.ndarray or None: Cluster label per data point.
+        """
+        h = self._helper_for_this_thread()
+        if h is not None:
+            try:
+                labels, som, neuron_labels = h.som(k, data, dict(cfg), self._stop_event)
+                self._som_obj = som
+                self._som_neuron_labels = neuron_labels
+                return labels
+            except fit_helper.HelperFailed as exc:
+                self._drop_helper(exc)
+        return self._run_som(k, data, cfg)
+
+    def _embed_where_stoppable(self, xs, projection, n_dims, params):
+        """Compute a ③ Clusters display projection in the job's helper process.
+
+        Args:
+            xs (np.ndarray): Scaled particle matrix shown in the tab.
+            projection (str): ``PCA``, ``t-SNE`` or ``UMAP``.
+            n_dims (int): 2 or 3.
+            params (dict or None): Reduction settings.
+
+        Returns:
+            tuple: ``(points, variance ratios, projection used, loadings)``.
+        """
+        from results.cluster.live import _embed
+        h = self._helper_for_this_thread()
+        if h is not None:
+            try:
+                return h.embed(xs, projection, n_dims, params, self._stop_event)
+            except fit_helper.HelperFailed as exc:
+                self._drop_helper(exc)
+        return _embed(xs, projection, n_dims, params)
 
     def _reduce_where_stoppable(self, method, matrix, params, fitted):
         """Run the t-SNE, UMAP or PCA step in the job's helper process.
@@ -4815,7 +4864,7 @@ class ClusteringDisplayDialog(QDialog):
             self._cancel_bootstrap()
         elif getattr(self, '_stability_worker', None) is not None:
             self._cancel_stability()
-        elif job.label in ("② Cluster", "① Evaluate K"):
+        elif job.label in ("② Cluster", "① Evaluate K", "③ Clusters"):
             self.status.setText("Stopping…")
         else:
             self.status.setText("Stopping after the current fit…")

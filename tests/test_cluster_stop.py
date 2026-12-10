@@ -210,3 +210,50 @@ def test_stop_ends_bootstrap_at_once_and_keeps_finished_passes(dlg):
     _wait(app, d._bootstrap_worker)
     assert time.perf_counter() - t0 < 1.5
     assert got and got[0].get("cancelled")
+
+
+def test_stop_ends_a_clusters_tab_projection_at_once(dlg):
+    """Stop during a ③ Clusters t-SNE ends it within a second; no new view is drawn."""
+    import time
+    from results.cluster import live
+    app, d = dlg
+    _slow_dataset(d, n=6000)
+    d._prepare_stop(raises=True)
+    d._start_job("③ Clusters", 30.0)
+    got = {"done": [], "stopped": 0}
+    w = live._ProjWorker(d.node.input_data, d.node.config, d._get_elements(), "t-SNE", 2,
+                         dialog=d)
+    w.done.connect(lambda v: got["done"].append(v))
+    w.stopped.connect(lambda: got.__setitem__("stopped", got["stopped"] + 1))
+    w.start()
+    _pump(app, 3.0)
+    assert w.isRunning()
+    t0 = time.perf_counter()
+    d._stop_current()
+    _wait(app, w)
+    assert time.perf_counter() - t0 < 1.5
+    assert got["stopped"] == 1 and got["done"] == []
+
+
+def test_som_cluster_fills_the_som_tab_and_stops_at_once(dlg):
+    """② Cluster with SOM keeps the trained map for the SOM tab; a long SOM stops at once."""
+    import time
+    app, d = dlg
+    d.node.config["enabled_algorithms"] = ["SOM"]
+    d.node.config.update({"som_rows": 4, "som_cols": 4, "som_n_iter": 400})
+    d.k_combo.setCurrentText("3")
+    d._run_clustering()
+    _wait(app, d._cluster_worker)
+    assert "SOM" in d.final_results
+    assert d._som_obj is not None and d._som_neuron_labels is not None
+    before = d.final_results["SOM"]["labels"].copy()
+
+    d.node.config.update({"som_rows": 25, "som_cols": 25, "som_n_iter": 3_000_000})
+    d._run_clustering()
+    _pump(app, 4.0)
+    assert d._cluster_worker is not None and d._cluster_worker.isRunning()
+    t0 = time.perf_counter()
+    d._stop_current()
+    _wait(app, d._cluster_worker)
+    assert time.perf_counter() - t0 < 1.5
+    assert np.array_equal(d.final_results["SOM"]["labels"], before)

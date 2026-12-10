@@ -62,7 +62,8 @@ def _child_main(conn):
         conn.send(("error", traceback.format_exc()))
         return
     host = types.SimpleNamespace(node=types.SimpleNamespace(config={}),
-                                 _fit_estimators={}, _last_gmm=None)
+                                 _fit_estimators={}, _last_gmm=None,
+                                 _som_obj=None, _som_neuron_labels=None)
     for name in ("_keep_fit", "_fit_one", "_run_som"):
         setattr(host, name, types.MethodType(getattr(D.ClusteringDisplayDialog, name), host))
     stored = [None]
@@ -89,14 +90,37 @@ def _child_main(conn):
                 labels = host._fit_one(name, k, data)
                 reply = (labels, host._fit_estimators.get(name), host._last_gmm)
             elif kind == "metric":
-                key, data, labels = payload
-                reply = (D.CVI_FUNCS[key](data_of(data), labels),)
+                key, data, labels, drop_noise = payload
+                data = data_of(data)
+                if drop_noise:
+                    mask = labels >= 0
+                    data, labels = data[mask], labels[mask]
+                reply = (D.CVI_FUNCS[key](data, labels),)
             elif kind == "reduce":
-                method, matrix, params = payload
+                method, matrix, params, kw = payload
                 matrix = data_of(matrix)
                 fitted = {}
-                out = apply_reduction(method, matrix, params, keep=fitted)
+                out = apply_reduction(method, matrix, params, keep=fitted, **kw)
                 reply = (out, fitted)
+            elif kind == "som":
+                k, data, cfg = payload
+                host.node.config = cfg
+                host._som_obj = None
+                host._som_neuron_labels = None
+                labels = host._run_som(k, data_of(data), cfg)
+                reply = (labels, host._som_obj, host._som_neuron_labels)
+            elif kind == "sweep_fit":
+                from results.cluster.tools import make_host_som_runner, run_algorithm
+                algo, params, data, cfg = payload
+                som_runner = None
+                if algo == "SOM" and cfg is not None:
+                    host.node.config = cfg
+                    som_runner = make_host_som_runner(host)
+                reply = (run_algorithm(algo, params, data_of(data), som_runner=som_runner),)
+            elif kind == "embed":
+                from results.cluster.live import _embed
+                xs, projection, n_dims, params = payload
+                reply = tuple(_embed(data_of(xs), projection, n_dims, params))
             else:
                 raise ValueError(f"unknown request {kind!r}")
             try:
@@ -142,21 +166,58 @@ class Helper:
         """
         return self.call("fit", (name, k, self._pack(data), cfg), stop_event)
 
-    def metric(self, key, data, labels, stop_event=None):
+    def metric(self, key, data, labels, stop_event=None, drop_noise=False):
         """Compute one validity index in the helper.
+
+        Args:
+            drop_noise (bool): Leave out the particles labelled -1 first, as
+                the sweep does.
 
         Returns:
             float: The index value.
         """
-        return self.call("metric", (key, self._pack(data), labels), stop_event)[0]
+        return self.call("metric", (key, self._pack(data), labels, drop_noise), stop_event)[0]
 
-    def reduce(self, method, matrix, params, stop_event=None):
+    def reduce(self, method, matrix, params, stop_event=None, **kw):
         """Run t-SNE, UMAP or PCA in the helper.
+
+        Args:
+            **kw: Extra arguments for ``apply_reduction``, such as
+                ``default_random_state``.
 
         Returns:
             tuple: ``(reduced matrix, fitted dict)``.
         """
-        return self.call("reduce", (method, self._pack(matrix), params), stop_event)
+        return self.call("reduce", (method, self._pack(matrix), params, kw), stop_event)
+
+    def som(self, k, data, cfg, stop_event=None):
+        """Train the app's SOM and cluster its neurons in the helper.
+
+        Returns:
+            tuple: ``(labels, trained map, neuron cluster labels)``; the map
+            and neuron labels feed the SOM tab.
+        """
+        return self.call("som", (k, self._pack(data), cfg), stop_event)
+
+    def sweep_fit(self, algo, params, data, stop_event=None, cfg=None):
+        """Fit one sweep pipeline with :func:`results.cluster.tools.run_algorithm`.
+
+        Args:
+            cfg (dict or None): The clustering window's settings, which a SOM
+                fit starts from before its own sweep parameters are applied.
+
+        Returns:
+            np.ndarray or None: The labels.
+        """
+        return self.call("sweep_fit", (algo, params, self._pack(data), cfg), stop_event)[0]
+
+    def embed(self, xs, projection, n_dims, params, stop_event=None):
+        """Compute a ③ Clusters display projection with :func:`results.cluster.live._embed`.
+
+        Returns:
+            tuple: ``(points, variance ratios, projection used, loadings)``.
+        """
+        return self.call("embed", (self._pack(xs), projection, n_dims, params), stop_event)
 
     def alive(self):
         """Whether the process is still running."""

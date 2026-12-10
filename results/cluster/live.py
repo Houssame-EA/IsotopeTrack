@@ -42,8 +42,10 @@ except Exception:
 
 try:
     from results.cluster import eta
+    from results.cluster.helper import StopRequested
 except Exception:
     from . import eta
+    from .helper import StopRequested
 
 try:
     from results.cluster import detail
@@ -582,7 +584,7 @@ def _raw_axes(Xs, elements, n_dims):
 
 
 def build_view(input_data, cfg, elements, projection="PCA", n_dims=2,
-               max_points=None, precomputed=None):
+               max_points=None, precomputed=None, embed=None):
     """Build an N-D projection view + aligned raw matrix from the dialog's data.
 
     Mirrors ``ClusteringDisplayDialog._prepare_data`` (scaling, zero filter,
@@ -677,7 +679,7 @@ def build_view(input_data, cfg, elements, projection="PCA", n_dims=2,
     elif reused is not None:
         P, var, proj_used = reused, [float("nan")] * reused.shape[1], "t-SNE"
     else:
-        P, var, proj_used, loadings = _embed(
+        P, var, proj_used, loadings = (embed or _embed)(
             Xs, projection, n_dims, (cfg or {}).get("dim_reduction_params"))
 
     # ILR replaces the elements with D-1 balance coordinates, so a loading no
@@ -757,25 +759,44 @@ def describe_fit(cfg, k, labels, info, xy=None, som=None):
 
 
 class _ProjWorker(QThread):
-    """Compute a projection off the UI thread (t-SNE/UMAP can take seconds)."""
+    """Compute a projection off the UI thread (t-SNE/UMAP can take seconds).
+
+    Inside the clustering window the t-SNE or UMAP step runs in a helper
+    process (see :mod:`results.cluster.helper`), so the window's Stop button
+    ends it at once; ``stopped`` is emitted instead of ``done`` and the map
+    already shown stays.
+    """
     done = Signal(object)
+    stopped = Signal()
 
     def __init__(self, input_data, cfg, elements, projection, dims,
-                 precomputed=None, parent=None):
+                 precomputed=None, parent=None, dialog=None):
         """Store the projection arguments."""
         super().__init__(parent)
         self._args = (input_data, cfg, elements, projection, dims, precomputed)
+        self._dialog = dialog
 
-    def run(self):
-        """Build the projection view off the UI thread and emit it."""
+    def _build(self, embed=None):
+        """Build the view and emit it."""
         input_data, cfg, elements, projection, dims, precomputed = self._args
         try:
             v = build_view(input_data, cfg, elements, projection=projection,
-                           n_dims=dims, precomputed=precomputed)
+                           n_dims=dims, precomputed=precomputed, embed=embed)
+        except StopRequested:
+            self.stopped.emit()
+            return
         except Exception:
             _log.exception("projection build failed")
             v = None
         self.done.emit(v)
+
+    def run(self):
+        """Build the projection view off the UI thread, in a helper when possible."""
+        dlg = self._dialog
+        if dlg is None or not hasattr(dlg, "_run_with_helper"):
+            self._build()
+            return
+        dlg._run_with_helper(lambda: self._build(embed=dlg._embed_where_stoppable))
 
 
 class _DetailWorker(QThread):
@@ -916,8 +937,9 @@ class ClusterLiveController(QObject):
         precomputed = self._clustered_embedding()
         self._proj_job_start(precomputed)
         w = _ProjWorker(input_data, cfg, elements, self._proj, self._dims,
-                        precomputed=precomputed)
+                        precomputed=precomputed, dialog=self._dialog)
         w.done.connect(self._on_projected)
+        w.stopped.connect(self._on_projection_stopped)
         self._proj_worker = w
         w.start()
 
@@ -1046,8 +1068,21 @@ class ClusterLiveController(QObject):
         key = "display:" + str(self._proj)
         slow = precomputed is None and self._proj not in (None, "None")
         self._proj_learn = (key, n, time.perf_counter()) if slow else None
+        prepare = getattr(self._dialog, "_prepare_stop", None)
+        if prepare is not None:
+            prepare(raises=True)
         start("③ Clusters", eta.predict(key, n) if slow else None,
               message=f"{self._proj} {self._dims}D projection")
+
+    def _on_projection_stopped(self):
+        """The user stopped the projection: keep the map already shown."""
+        self._proj_learn = None
+        self._proj_job_end()
+        after = getattr(self._dialog, "_after_stop", None)
+        if after is not None:
+            after()
+        if self._view_widget is not None:
+            self._view_widget.set_busy(False)
 
     def _proj_job_end(self):
         """Take the projection off the progress bar and learn how long it took."""

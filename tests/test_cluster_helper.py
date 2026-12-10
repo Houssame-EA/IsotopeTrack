@@ -56,7 +56,7 @@ def test_helper_labels_match_the_app(helper, data, name):
 def test_helper_reduction_matches_the_app(helper, data):
     """PCA in the helper gives the same matrix as in the app."""
     from results.cluster.prep import apply_reduction
-    out, fitted = helper.call("reduce", ("PCA", data, None))
+    out, fitted = helper.reduce("PCA", data, None)
     assert np.allclose(out, apply_reduction("PCA", data, None, keep={}))
 
 
@@ -99,3 +99,47 @@ def test_same_matrix_is_sent_once(helper, data):
     other = data.copy()
     labels, _, _ = helper.fit("K-Means", 3, other, {})
     assert np.array_equal(labels, in_app("K-Means", 3, other))
+
+
+def test_helper_som_matches_the_app(helper, data):
+    """SOM in the helper: same labels, same neuron labels, same trained map."""
+    cfg = {"som_rows": 4, "som_cols": 4, "som_n_iter": 500}
+    labels, som, neuron_labels = helper.som(3, data, cfg)
+    host = types.SimpleNamespace(node=types.SimpleNamespace(config=cfg),
+                                 _fit_estimators={}, _last_gmm=None,
+                                 _som_obj=None, _som_neuron_labels=None)
+    host._run_som = types.MethodType(D.ClusteringDisplayDialog._run_som, host)
+    expected = host._run_som(3, data, cfg)
+    assert np.array_equal(labels, expected)
+    assert np.array_equal(neuron_labels, host._som_neuron_labels)
+    assert np.allclose(som.get_weights(), host._som_obj.get_weights())
+
+
+def test_sweep_som_in_the_helper_matches_the_app(helper, data):
+    """A sweep SOM fit with the window's settings gives the same labels in the helper."""
+    from results.cluster import tools
+    cfg = {"som_rows": 4, "som_cols": 4, "som_n_iter": 500}
+    host = types.SimpleNamespace(node=types.SimpleNamespace(config=dict(cfg)),
+                                 _fit_estimators={}, _last_gmm=None,
+                                 _som_obj=None, _som_neuron_labels=None)
+    host._run_som = types.MethodType(D.ClusteringDisplayDialog._run_som, host)
+    params = tools.build_param_grid("SOM", {})[0]
+    expected = tools.run_algorithm("SOM", params, data,
+                                   som_runner=tools.make_host_som_runner(host))
+    got = helper.sweep_fit("SOM", params, data, cfg=cfg)
+    assert expected is not None
+    assert np.array_equal(got, expected)
+
+
+def test_stop_ends_a_long_som_at_once():
+    """Stop during a long SOM training ends it within a fraction of a second."""
+    h = fit_helper.Helper()
+    x = np.random.default_rng(4).normal(size=(3000, 6))
+    h.som(2, x[:50], {"som_rows": 3, "som_cols": 3, "som_n_iter": 50})
+    stop = threading.Event()
+    threading.Timer(1.0, stop.set).start()
+    t0 = time.perf_counter()
+    with pytest.raises(fit_helper.StopRequested):
+        h.som(3, x, {"som_rows": 20, "som_cols": 20, "som_n_iter": 3_000_000}, stop)
+    assert time.perf_counter() - t0 < 2.0
+    assert not h.alive()
