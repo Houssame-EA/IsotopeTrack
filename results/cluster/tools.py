@@ -472,6 +472,14 @@ ALGORITHMS = list(ALGO_PARAM_SPECS.keys())
 
 SWEEP_SEED = 42
 
+SOM_QUALITY_COLS = ('SOM QE', 'SOM TE')
+"""Sweep columns for a SOM row's quantization error and topographic error.
+
+Both are lower-is-better and only exist for SOM rows; other rows show a dash.
+TE is a fraction (0–1) of particles whose two closest neurons are not grid
+neighbours.
+"""
+
 DATA_TYPES = list(DATA_KEY_MAP.keys())
 SCALINGS = ['None', 'Robust Z-score', 'CLR', 'ILR']
 DIM_REDUCTIONS = ['None', 'PCA', 't-SNE'] + (['UMAP'] if _UMAP_OK else [])
@@ -1273,7 +1281,10 @@ def run_algorithm(name, params, data, som_runner=None, capture=None):
             som_keys = ALGO_PARAM_SPECS['SOM'].get('som_param_keys', ())
             som_params = {key: params[key] for key in som_keys if key in params}
             try:
-                return som_runner(k, data, som_params)
+                labels = som_runner(k, data, som_params)
+                if capture is not None:
+                    capture['som_quality'] = getattr(som_runner, 'last_quality', None)
+                return labels
             except TypeError:
                 _itk_log.exception("Handled exception in run_algorithm")
                 return som_runner(k, data)
@@ -1307,6 +1318,10 @@ def make_host_som_runner(host_dialog):
     can vary the whole map geometry without mutating ``node.config``. Keys the
     sweep does not specify fall back to the host's current configuration values.
 
+    After each call the runner's ``last_quality`` attribute holds the trained
+    map's quantization and topographic errors (``{'qe', 'te'}``), for the
+    sweep table.
+
     Args:
         host_dialog (QDialog): The owning clustering dialog exposing
             ``_run_som`` and ``node.config``.
@@ -1335,12 +1350,17 @@ def make_host_som_runner(host_dialog):
         cfg = dict(host_dialog.node.config)
         if som_params:
             cfg.update(som_params)
+        _runner.last_quality = None
         try:
-            return host_dialog._run_som(k, data, cfg)
+            labels = host_dialog._run_som(k, data, cfg)
+            _runner.last_quality = getattr(getattr(host_dialog, '_som_obj', None),
+                                           'quality', None)
+            return labels
         finally:
             host_dialog._som_obj = obj_backup
             host_dialog._som_neuron_labels = labels_backup
 
+    _runner.last_quality = None
     return _runner
 
 
@@ -1554,16 +1574,21 @@ class HelperRunner:
             self.helper.kill()
         self.helper = None
 
-    def fit(self, algo, params, data, som_runner=None):
-        """Fit one pipeline, as :func:`run_algorithm` would."""
+    def fit(self, algo, params, data, som_runner=None, capture=None):
+        """Fit one pipeline, as :func:`run_algorithm` would.
+
+        Args:
+            capture (dict or None): Receives ``'som_quality'`` for a SOM fit.
+        """
         som_here = algo == 'SOM' and (self.host_config is None or som_runner is None)
         if self.helper is not None and not som_here:
             try:
                 return self.helper.sweep_fit(algo, params, data, self.stop_event,
-                                             cfg=self.host_config if algo == 'SOM' else None)
+                                             cfg=self.host_config if algo == 'SOM' else None,
+                                             capture=capture)
             except fit_helper.HelperFailed as exc:
                 self._failed(exc)
-        return run_algorithm(algo, params, data, som_runner=som_runner)
+        return run_algorithm(algo, params, data, som_runner=som_runner, capture=capture)
 
     def reduce(self, method, matrix, params, random_state):
         """Reduce a matrix, as :func:`apply_reduction` would."""
@@ -1742,11 +1767,14 @@ def run_sweep(particle_data, elements, components, *,
                                     + (f" · params: {pstr}" if pstr else ""))
                     continue
                 t0 = time.perf_counter()
+                captured = {}
                 try:
                     if runner is not None:
-                        labels = runner.fit(algo, params, data, som_runner=som_runner)
+                        labels = runner.fit(algo, params, data, som_runner=som_runner,
+                                            capture=captured)
                     else:
-                        labels = run_algorithm(algo, params, data, som_runner=som_runner)
+                        labels = run_algorithm(algo, params, data, som_runner=som_runner,
+                                               capture=captured)
                 except fit_helper.StopRequested:
                     cancelled = True
                     break
@@ -1796,6 +1824,10 @@ def run_sweep(particle_data, elements, components, *,
                                              if sizes else 0.0),
                     'runtime_s': round(elapsed, 4),
                 }
+                quality = captured.get('som_quality') if algo == 'SOM' else None
+                if quality:
+                    row['SOM QE'] = float(quality.get('qe', float('nan')))
+                    row['SOM TE'] = float(quality.get('te', float('nan')))
                 for m in external_metrics:
                     try:
                         row[m] = EXTERNAL_METRICS[m]['func'](truth_labels, labels)
@@ -3404,6 +3436,8 @@ if _QT_OK:
                     ('K', 'n_clusters', 'int'),
                     ('Noise', 'n_noise', 'int')]
             cols += [(m, m, 'float') for m in ext + intl]
+            cols += [(m, m, 'float') for m in SOM_QUALITY_COLS
+                     if any(m in r for r in self._ranked)]
             if borda_col:
                 cols.append((borda_col, 'borda_score', 'score'))
             self.table.setSortingEnabled(False)
@@ -3771,7 +3805,8 @@ if _QT_OK:
             results = rank_results(self._last['results'], rank_by)
             failures = self._last.get('failures', [])
             metric_cols = ([m for m in EXTERNAL_METRICS if m in results[0]] +
-                           [m for m in METRIC_REGISTRY if m in results[0]])
+                           [m for m in METRIC_REGISTRY if m in results[0]] +
+                           [m for m in SOM_QUALITY_COLS if any(m in r for r in results)])
             n_particles = self._last.get('n_particles', '')
             n_features = self._last.get('n_features', '')
             truth_counts = self._last.get('truth_counts_str', '')

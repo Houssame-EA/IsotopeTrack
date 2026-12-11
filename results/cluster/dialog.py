@@ -1071,6 +1071,52 @@ class _SOM:
         self.weights = w.astype(np.float32)
         return self
 
+    def map_quality(self, X, chunk=2048):
+        """Measure how well the trained map fits ``X`` and whether it is twisted.
+
+        * Quantization error (QE): the mean Euclidean distance from each
+          particle to its closest neuron. Lower means the neurons sit closer
+          to the particles. It is in the units of the clustered matrix, so it
+          compares maps trained on the same data and scaling only.
+        * Topographic error (TE): the share of particles whose closest and
+          second-closest neurons are not next to each other on the grid (the
+          four neighbours above, below, left and right). 0 means the map keeps
+          the data's neighbourhoods everywhere; a high value means it is
+          folded or twisted.
+
+        Args:
+            X (np.ndarray): The data the map was trained on.
+            chunk (int): Rows handled at once, to bound memory.
+
+        Returns:
+            dict: ``{'qe': float, 'te': float}``; NaN when the map has fewer
+                than two neurons or ``X`` is empty.
+        """
+        X = np.asarray(X, dtype=np.float64)
+        w = self.weights.astype(np.float64)
+        if len(X) == 0 or len(w) < 2:
+            return {'qe': float('nan'), 'te': float('nan')}
+        w_sq = np.einsum('ij,ij->i', w, w)
+        wt = np.ascontiguousarray(w.T)
+        dist_sum = 0.0
+        twisted = 0
+        for a in range(0, len(X), chunk):
+            xb = X[a:a + chunk]
+            d = xb @ wt
+            d *= -2.0
+            d += w_sq
+            two = np.argpartition(d, 1, axis=1)[:, :2]
+            pick = np.take_along_axis(d, two, axis=1)
+            order = np.argsort(pick, axis=1)
+            two = np.take_along_axis(two, order, axis=1)
+            best = np.take_along_axis(d, two[:, :1], axis=1)[:, 0]
+            x_sq = np.einsum('ij,ij->i', xb, xb)
+            dist_sum += float(np.sqrt(np.maximum(best + x_sq, 0.0)).sum())
+            r, c = two // self.cols, two % self.cols
+            grid_steps = np.abs(r[:, 0] - r[:, 1]) + np.abs(c[:, 0] - c[:, 1])
+            twisted += int(np.count_nonzero(grid_steps != 1))
+        return {'qe': dist_sum / len(X), 'te': twisted / len(X)}
+
     @staticmethod
     def _nearest(X, w, chunk=2048):
         """Return the closest neuron for every row of ``X``.
@@ -5469,6 +5515,7 @@ class ClusteringDisplayDialog(QDialog):
         snap_every = max(n_iter // 40, 1) if progress_cb is not None else 0
         som.fit(data, progress_cb=progress_cb, snapshot_every=snap_every)
         som._fit_X = data
+        som.quality = som.map_quality(data)
         weights = som.get_weights()
         bmu_labels = som.predict(data)
 

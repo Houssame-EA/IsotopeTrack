@@ -116,7 +116,10 @@ def _child_main(conn):
                 if algo == "SOM" and cfg is not None:
                     host.node.config = cfg
                     som_runner = make_host_som_runner(host)
-                reply = (run_algorithm(algo, params, data_of(data), som_runner=som_runner),)
+                captured = {}
+                labels = run_algorithm(algo, params, data_of(data), som_runner=som_runner,
+                                       capture=captured)
+                reply = (labels, captured.get("som_quality"))
             elif kind == "embed":
                 from results.cluster.live import _embed
                 xs, projection, n_dims, params = payload
@@ -199,17 +202,21 @@ class Helper:
         """
         return self.call("som", (k, self._pack(data), cfg), stop_event)
 
-    def sweep_fit(self, algo, params, data, stop_event=None, cfg=None):
+    def sweep_fit(self, algo, params, data, stop_event=None, cfg=None, capture=None):
         """Fit one sweep pipeline with :func:`results.cluster.tools.run_algorithm`.
 
         Args:
             cfg (dict or None): The clustering window's settings, which a SOM
                 fit starts from before its own sweep parameters are applied.
+            capture (dict or None): Receives ``'som_quality'`` for a SOM fit.
 
         Returns:
             np.ndarray or None: The labels.
         """
-        return self.call("sweep_fit", (algo, params, self._pack(data), cfg), stop_event)[0]
+        reply = self.call("sweep_fit", (algo, params, self._pack(data), cfg), stop_event)
+        if capture is not None and len(reply) > 1:
+            capture['som_quality'] = reply[1]
+        return reply[0]
 
     def embed(self, xs, projection, n_dims, params, stop_event=None):
         """Compute a ③ Clusters display projection with :func:`results.cluster.live._embed`.

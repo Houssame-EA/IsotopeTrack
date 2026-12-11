@@ -124,11 +124,14 @@ def test_sweep_som_in_the_helper_matches_the_app(helper, data):
                                  _som_obj=None, _som_neuron_labels=None)
     host._run_som = types.MethodType(D.ClusteringDisplayDialog._run_som, host)
     params = tools.build_param_grid("SOM", {})[0]
+    in_app, in_helper = {}, {}
     expected = tools.run_algorithm("SOM", params, data,
-                                   som_runner=tools.make_host_som_runner(host))
-    got = helper.sweep_fit("SOM", params, data, cfg=cfg)
+                                   som_runner=tools.make_host_som_runner(host),
+                                   capture=in_app)
+    got = helper.sweep_fit("SOM", params, data, cfg=cfg, capture=in_helper)
     assert expected is not None
     assert np.array_equal(got, expected)
+    assert in_helper["som_quality"] == in_app["som_quality"]
 
 
 def test_stop_ends_a_long_som_at_once():

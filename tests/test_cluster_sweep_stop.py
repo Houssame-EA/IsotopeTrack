@@ -106,3 +106,31 @@ def test_projection_runs_in_the_helper_and_matches():
         assert np.allclose(P, P2)
     finally:
         h.kill()
+
+
+def test_som_rows_carry_qe_and_te_in_the_app_and_the_helper():
+    """A sweep with SOM fills SOM QE and SOM TE for SOM rows only, the same in both places."""
+    import types
+    from results.cluster import dialog as D
+    cfg = {"som_rounds": 4}
+    host = types.SimpleNamespace(node=types.SimpleNamespace(config=dict(cfg)),
+                                 _som_obj=None, _som_neuron_labels=None)
+    host._run_som = types.MethodType(D.ClusteringDisplayDialog._run_som, host)
+    kw = dict(data_types=['Counts'], scalings=['CLR'], dr_selections={'None': {}},
+              algo_selections={'K-Means': {'k': [2]}, 'SOM': {'k': [2]}},
+              som_runner=tools.make_host_som_runner(host))
+    plain = tools.run_sweep(**_kwargs(**kw))
+    h = fit_helper.Helper()
+    try:
+        helped = tools.run_sweep(runner=tools.HelperRunner(h, threading.Event(), cfg),
+                                 **_kwargs(**kw))
+    finally:
+        h.kill()
+    for out in (plain, helped):
+        by_algo = {r['algorithm']: r for r in out['results']}
+        assert set(tools.SOM_QUALITY_COLS) <= set(by_algo['SOM'])
+        assert not set(tools.SOM_QUALITY_COLS) & set(by_algo['K-Means'])
+        assert 0.0 <= by_algo['SOM']['SOM TE'] <= 1.0 and by_algo['SOM']['SOM QE'] > 0
+    a = {r['algorithm']: r for r in plain['results']}['SOM']
+    b = {r['algorithm']: r for r in helped['results']}['SOM']
+    assert a['SOM QE'] == b['SOM QE'] and a['SOM TE'] == b['SOM TE']

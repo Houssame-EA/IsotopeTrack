@@ -442,3 +442,71 @@ def test_sweep_does_not_repeat_batch_maps_for_sequential_settings():
     batch = [g for g in grid if g['som_training'] == params.SOM_TRAIN_BATCH]
     seq = [g for g in grid if g['som_training'] == params.SOM_TRAIN_SEQUENTIAL]
     assert len(batch) == 2 and len(seq) == 2
+
+
+def _brute_quality(som, x):
+    w = som.get_weights().astype(float)
+    d = np.sqrt(np.maximum((x ** 2).sum(1)[:, None] - 2 * x @ w.T + (w ** 2).sum(1)[None], 0))
+    two = np.argsort(d, axis=1)[:, :2]
+    r, c = two // som.cols, two % som.cols
+    steps = abs(r[:, 0] - r[:, 1]) + abs(c[:, 0] - c[:, 1])
+    return d[np.arange(len(x)), two[:, 0]].mean(), np.mean(steps != 1)
+
+
+def test_map_quality_matches_a_direct_count():
+    x = _stretched(3_000)
+    for training in (params.SOM_TRAIN_BATCH, params.SOM_TRAIN_SEQUENTIAL):
+        som = D._SOM(9, 7, x.shape[1], init=params.SOM_INIT_LINEAR, training=training,
+                     rounds=8, n_iter=500).fit(x)
+        q = som.map_quality(x, chunk=700)
+        qe, te = _brute_quality(som, x)
+        assert q['qe'] == pytest.approx(qe, rel=1e-9)
+        assert q['te'] == pytest.approx(te)
+
+
+def test_a_perfect_map_has_no_error():
+    som = D._SOM(1, 3, 2)
+    som.weights = np.array([[0, 0], [1, 0], [2, 0]], np.float32)
+    x = np.array([[0.0, 0.0], [0.9, 0.0], [2.0, 0.0]])
+    q = som.map_quality(x)
+    assert q['qe'] == pytest.approx(0.1 / 3)
+    assert q['te'] == 0.0
+    som.weights = np.array([[0, 0], [2, 0], [1, 0]], np.float32)
+    assert som.map_quality(np.array([[0.4, 0.0]]))['te'] == 1.0
+
+
+def test_cluster_keeps_the_map_quality():
+    x = _stretched(800)
+    host = _host({'som_rounds': 5})
+    host._run_som(3, x, host.node.config)
+    q = host._som_obj.quality
+    assert q == host._som_obj.map_quality(x)
+
+
+def test_som_detail_shows_qe_and_te():
+    from results.cluster import detail
+    x = _stretched(800)
+    host = _host({'som_rounds': 5})
+    labels = host._run_som(3, x, host.node.config)
+    out = detail.build("SOM", host.node.config, x, labels, 3, som=host._som_obj)
+    rows = {line[0]: line[2] for line in out['equation']['lines']}
+    q = host._som_obj.quality
+    assert rows['QE'] == detail._n(q['qe'], 4)
+    assert rows['TE'] == f"{100 * q['te']:.1f}%"
+    assert 'batch' in out['equation']['title']
+    som = host._som_obj
+    del som.quality
+    out = detail.build("SOM", host.node.config, x, labels, 3, som=som)
+    assert {line[0] for line in out['equation']['lines']} >= {'QE', 'TE'}
+
+
+def test_sweep_rows_carry_the_map_quality():
+    x = _stretched(600)
+    host = _host({'som_rounds': 4})
+    runner = tools.make_host_som_runner(host)
+    captured = {}
+    labels = tools.run_algorithm('SOM', {'k': 3, 'som_rounds': 4}, x,
+                                 som_runner=runner, capture=captured)
+    assert labels is not None
+    assert set(captured['som_quality']) == {'qe', 'te'}
+    assert host._som_obj is None
