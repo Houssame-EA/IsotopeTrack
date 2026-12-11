@@ -580,7 +580,104 @@ DEFAULT_METRICS = ['Silhouette', 'Calinski-Harabasz', 'Davies-Bouldin']
 METRIC_COLORS = {name: spec['color'] for name, spec in METRIC_REGISTRY.items()}
 
 
-def _vote_optimal_per_metric(eval_results, elbow_fn, enabled_metrics=None):
+K_RULE_USUAL = "Each metric's usual rule"
+K_RULE_ELBOW = 'Elbow on every metric'
+K_RULE_OPTIONS = [K_RULE_USUAL, K_RULE_ELBOW]
+"""How each metric picks its K from a score curve.
+
+``K_RULE_USUAL`` follows the metric registry: the highest score for
+higher-is-better indices, the lowest for lower-is-better ones, and the elbow
+for Calinski-Harabasz. ``K_RULE_ELBOW`` takes the elbow (Kneedle) of every
+curve: the K after which more clusters stop improving the score much. On the
+Combo_mass benchmark sweeps the usual rule found the true K more often overall,
+while the elbow did better with five or more true groups and cannot pick the
+first or last K tried.
+"""
+
+
+def _kneedle_k(k_vals, scores):
+    """Kneedle: the K at the elbow of a score curve.
+
+    Both axes are scaled to [0, 1] and the K furthest from the straight line
+    joining the first and last points is returned. Flipping the curve upside
+    down gives the same K, so it serves higher- and lower-is-better scores
+    alike. A flat curve returns the first K.
+
+    Args:
+        k_vals (list[int]): K values, ascending.
+        scores (list[float]): Score at each K.
+
+    Returns:
+        int: The elbow K.
+    """
+    k = np.array(k_vals, dtype=float)
+    v = np.array(scores, dtype=float)
+    if len(k) < 3:
+        return k_vals[0]
+    k_n = (k - k.min()) / max(k.max() - k.min(), 1e-10)
+    v_n = (v - v.min()) / max(v.max() - v.min(), 1e-10)
+    p1, p2 = np.array([k_n[0], v_n[0]]), np.array([k_n[-1], v_n[-1]])
+    d = p2 - p1
+    dists = np.abs(
+        d[1] * k_n - d[0] * v_n + p2[0] * p1[1] - p2[1] * p1[0]
+    ) / (np.linalg.norm(d) + 1e-10)
+    return k_vals[int(np.argmax(dists))]
+
+
+def _metric_rule(metric, k_rule=K_RULE_USUAL):
+    """Return the rule a metric picks its K by: ``'max'``, ``'min'`` or ``'elbow'``.
+
+    Args:
+        metric (str): Metric name from :data:`METRIC_REGISTRY`.
+        k_rule (str): One of :data:`K_RULE_OPTIONS`.
+
+    Returns:
+        str: The rule.
+    """
+    if k_rule == K_RULE_ELBOW:
+        return 'elbow'
+    return METRIC_REGISTRY[metric]['rule']
+
+
+def _rule_words(metric, k_rule=K_RULE_USUAL):
+    """Return how a metric's pick is described to the user.
+
+    Args:
+        metric (str): Metric name.
+        k_rule (str): One of :data:`K_RULE_OPTIONS`.
+
+    Returns:
+        str: ``'highest'``, ``'lowest'`` or ``'elbow'``.
+    """
+    return {'max': 'highest', 'min': 'lowest'}.get(_metric_rule(metric, k_rule), 'elbow')
+
+
+def _metric_pick_k(k_vals, scores, metric, elbow_fn=None, k_rule=K_RULE_USUAL):
+    """Return the K one algorithm's curve picks for one metric.
+
+    Args:
+        k_vals (list[int]): K values, ascending.
+        scores (list[float]): The metric at each K.
+        metric (str): Metric name from :data:`METRIC_REGISTRY`.
+        elbow_fn (callable or None): ``(k_vals, scores) -> int``; defaults to
+            :func:`_kneedle_k`.
+        k_rule (str): One of :data:`K_RULE_OPTIONS`.
+
+    Returns:
+        int: The picked K.
+    """
+    elbow_fn = elbow_fn or _kneedle_k
+    rule = _metric_rule(metric, k_rule)
+    direction = METRIC_REGISTRY[metric]['direction']
+    if rule == 'elbow' and len(scores) >= 3:
+        return int(elbow_fn(k_vals, scores))
+    if rule == 'min' or (rule == 'elbow' and direction == 'min'):
+        return int(k_vals[int(np.argmin(scores))])
+    return int(k_vals[int(np.argmax(scores))])
+
+
+def _vote_optimal_per_metric(eval_results, elbow_fn, enabled_metrics=None,
+                             k_rule=K_RULE_USUAL):
     """Select an optimal K per metric by voting across algorithms.
 
     Generic replacement for the previously hard-coded three-metric blocks. For
@@ -608,6 +705,8 @@ def _vote_optimal_per_metric(eval_results, elbow_fn, enabled_metrics=None):
             the elbow/knee K for monotonic-rising metrics.
         enabled_metrics (list|None): Metric names to consider; defaults to all
             metrics present in the registry.
+        k_rule (str): One of :data:`K_RULE_OPTIONS`; with ``K_RULE_ELBOW``
+            every metric uses the elbow instead of its registry rule.
 
     Returns:
         tuple:
@@ -631,14 +730,7 @@ def _vote_optimal_per_metric(eval_results, elbow_fn, enabled_metrics=None):
             scores = res.get(spec['key'], [])
             if not scores or len(scores) != len(k_vals):
                 continue
-            rule = spec['rule']
-            direction = spec['direction']
-            if rule == 'elbow' and len(scores) >= 3:
-                best = elbow_fn(k_vals, scores)
-            elif rule == 'min' or (rule == 'elbow' and direction == 'min'):
-                best = k_vals[int(np.argmin(scores))]
-            else:
-                best = k_vals[int(np.argmax(scores))]
+            best = _metric_pick_k(k_vals, scores, metric, elbow_fn, k_rule)
             votes[metric][best] = votes[metric].get(best, 0) + 1
             for k, s in zip(k_vals, scores):
                 scores_at_k[metric].setdefault(k, []).append(s)
@@ -2706,204 +2798,570 @@ def _draw_detection_panel(ax, char_for_algo, selected_elements, cfg,
     ax.set_axisbelow(True)
 
 
+_METRIC_LINE_COLORS = ['#2563EB', '#E67E22', '#16A085', '#9333EA',
+                       '#DC2626', '#0891B2', '#CA8A04', '#DB2777']
+_METRIC_SHORT = {'Calinski-Harabasz': 'Calinski-H.', 'Davies-Bouldin': 'Davies-B.'}
+
+
+def _eval_font(cfg, role, scale=0.82, bold=False):
+    """Return a font for the ① Evaluation summary, a little smaller than other figures.
+
+    The summary packs a card, a heatmap and one chart per metric into one
+    figure, so its text uses the user's font settings at ``scale`` of their
+    usual size.
+
+    Args:
+        cfg (dict): Node configuration with the font settings.
+        role (str): A role accepted by :func:`_font_scale`.
+        scale (float): Size factor.
+        bold (bool): Use a bold weight.
+
+    Returns:
+        matplotlib.font_manager.FontProperties: The font.
+    """
+    fp = _font_scale(cfg, role)[0].copy()
+    fp.set_size(max(fp.get_size_in_points() * scale, 6.5))
+    if bold:
+        fp.set_weight('bold')
+    return fp
+
+
+def _style_eval_ax(ax, cfg, title='', xlabel=''):
+    """Style one ① Evaluation chart with the summary's smaller fonts."""
+    _style_ax(ax, cfg)
+    th = _plot_theme(cfg)
+    tick = _eval_font(cfg, 'tick')
+    for lab in (*ax.get_xticklabels(), *ax.get_yticklabels()):
+        lab.set_fontproperties(tick)
+    ax.tick_params(labelsize=tick.get_size_in_points(), colors=th['text'])
+    if xlabel:
+        ax.set_xlabel(xlabel, fontproperties=_eval_font(cfg, 'label'), color=th['text'])
+    if title:
+        ax.set_title(title, fontproperties=_eval_font(cfg, 'label', bold=True),
+                     color=th['text'], loc='left', pad=6)
+
+
+def _compact_number(x, _pos=None):
+    """Format an axis value briefly: 6,072 → 6.1k, 1.5e7 → 15M."""
+    a = abs(x)
+    if a >= 1e6:
+        return f"{x / 1e6:.3g}M"
+    if a >= 1e4:
+        return f"{x / 1e3:.3g}k"
+    if a >= 1e3:
+        return f"{x:,.0f}"
+    return f"{x:.3g}"
+
+
+def _k_text(ks):
+    """Describe one or more candidate K values: ``5``, ``4 or 5``, ``2, 3 or 5``, ``3–9``."""
+    ks = sorted(set(int(k) for k in ks))
+    if not ks:
+        return '—'
+    if len(ks) == 1:
+        return str(ks[0])
+    if len(ks) <= 3:
+        return ', '.join(str(k) for k in ks[:-1]) + f" or {ks[-1]}"
+    return f"{ks[0]}–{ks[-1]}"
+
+
+def _scaled_better_up(scores, metric):
+    """Rescale a metric curve to 0–1 with 1 at its best value.
+
+    Args:
+        scores (list[float]): The metric at each K.
+        metric (str): Metric name, for its direction.
+
+    Returns:
+        np.ndarray: Values in [0, 1]; NaN where the score is not finite, and
+            0.5 everywhere when the curve is flat.
+    """
+    v = np.asarray(scores, dtype=float)
+    if METRIC_REGISTRY[metric]['direction'] == 'min':
+        v = -v
+    ok = np.isfinite(v)
+    out = np.full(v.shape, np.nan)
+    if not ok.any():
+        return out
+    lo, hi = np.nanmin(v[ok]), np.nanmax(v[ok])
+    out[ok] = 0.5 if hi - lo <= 1e-12 else (v[ok] - lo) / (hi - lo)
+    return out
+
+
+def _eval_rows(eval_results, algos, metrics):
+    """Return ``[(algo, metric, k_values, scores)]`` for curves with data."""
+    rows = []
+    for algo in algos:
+        res = eval_results.get(algo, {})
+        k_vals = list(res.get('k_values', []))
+        for metric in metrics:
+            scores = res.get(METRIC_REGISTRY[metric]['key'], [])
+            if k_vals and scores and len(scores) == len(k_vals):
+                rows.append((algo, metric, k_vals, list(scores)))
+    return rows
+
+
+def _draw_k_card(ax, cfg, pal, metrics, optimal_per_metric, optimal_k,
+                 selected_metric, k_rule, bootstrap_stability, scope=None):
+    """Draw the "Metrics suggest" card: candidate K, each metric's pick, the K in use.
+
+    Args:
+        scope (str or None): An algorithm name when the card shows only that
+            algorithm's picks; None when it shows the picks voted across all
+            algorithms.
+    """
+    from matplotlib.patches import FancyBboxPatch
+    ax.set_axis_off()
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    accent = pal.get('accent', '#2563EB')
+    text = pal.get('text', '#1E293B')
+    muted = pal.get('text_muted', '#64748B')
+    ax.add_patch(FancyBboxPatch((0.01, 0.01), 0.98, 0.98,
+                                boxstyle='round,pad=0,rounding_size=0.03',
+                                transform=ax.transAxes, fc=pal.get('plot_bg', '#FFFFFF'),
+                                ec=accent, lw=1.4, clip_on=False))
+    fp_label = _eval_font(cfg, 'label')
+    fp_small = _eval_font(cfg, 'legend', 0.9)
+    big = _eval_font(cfg, 'title', 1.9, bold=True)
+    picks = {m: optimal_per_metric[m] for m in metrics if m in (optimal_per_metric or {})}
+    ax.text(0.07, 0.92, f"Metrics suggest{f' for {scope}' if scope else ''}",
+            fontproperties=fp_label, color=muted, va='top', transform=ax.transAxes)
+    ax.text(0.07, 0.80, f"K = {_k_text(picks.values())}", fontproperties=big,
+            color=accent, va='top', transform=ax.transAxes)
+    agree = len(set(picks.values()))
+    note = ('all metrics agree' if agree == 1 and picks
+            else f"{len(picks)} metrics, {agree} answers" if picks else 'no metric could pick')
+    ax.text(0.07, 0.63, note, fontproperties=fp_small, color=muted, va='top',
+            transform=ax.transAxes)
+    y = 0.54
+    step = min(0.075, 0.24 / max(len(picks), 1))
+    for m, k in picks.items():
+        bold = fp_small.copy()
+        if optimal_k is not None and k == optimal_k:
+            bold.set_weight('bold')
+        ax.text(0.07, y, f"{_METRIC_SHORT.get(m, m)} · {_rule_words(m, k_rule)}",
+                fontproperties=fp_small, color=text, va='top', transform=ax.transAxes)
+        ax.text(0.93, y, f"K = {k}", fontproperties=bold, color=text, va='top',
+                ha='right', transform=ax.transAxes)
+        y -= step
+    if optimal_k is not None:
+        used = f"② Cluster uses K = {optimal_k}"
+        if selected_metric and picks.get(selected_metric) == optimal_k:
+            used += f" ({_METRIC_SHORT.get(selected_metric, selected_metric)})"
+        bold = fp_small.copy()
+        bold.set_weight('bold')
+        ax.text(0.07, 0.27, used, fontproperties=bold, color=text, va='top',
+                transform=ax.transAxes)
+    stab = (bootstrap_stability or {}).get(selected_metric) if selected_metric else None
+    if stab and stab.get('n'):
+        hint = (f"Bootstrap: K = {stab['mode_k']} in {stab['mode_frac']:.0%} "
+                f"of {stab['n']} resamples")
+    elif agree > 1:
+        hint = 'They disagree: Bootstrap K shows\nwhich K is more stable'
+    else:
+        hint = 'Click a point or a column\nto use another K'
+    ax.text(0.07, 0.17, hint, fontproperties=fp_small, color=muted, va='top',
+            transform=ax.transAxes, linespacing=1.3)
+
+
+def _draw_k_heatmap(fig, spec, cfg, pal, rows, picks, used_k, k_rule):
+    """Draw every algorithm × metric as a row coloured from worst to best, plus a vote row."""
+    from matplotlib.colors import LinearSegmentedColormap
+    from matplotlib.patches import Rectangle
+    all_k = sorted({k for _, _, ks, _ in rows for k in ks})
+    grid = np.full((len(rows), len(all_k)), np.nan)
+    stars = []
+    for r, (algo, metric, ks, scores) in enumerate(rows):
+        scaled = _scaled_better_up(scores, metric)
+        for k, v in zip(ks, scaled):
+            grid[r, all_k.index(k)] = v
+        stars.append(all_k.index(picks[(algo, metric)]))
+    votes = np.zeros(len(all_k))
+    for c in stars:
+        votes[c] += 1
+    sub = spec.subgridspec(2, 1, height_ratios=[max(len(rows), 1), 1.3], hspace=0.08)
+    ax = fig.add_subplot(sub[0])
+    vx = fig.add_subplot(sub[1], sharex=ax)
+    face = pal.get('plot_bg', '#FFFFFF')
+    accent = pal.get('accent', '#2563EB')
+    text = pal.get('text', '#1E293B')
+    cmap = LinearSegmentedColormap.from_list('better', [face, accent]).with_extremes(
+        bad=pal.get('surface_alt', '#F1F5F9'))
+    img = ax.imshow(np.ma.masked_invalid(grid), aspect='auto', cmap=cmap, vmin=0, vmax=1,
+                    interpolation='nearest', picker=True)
+    img._eval_k_values = list(all_k)
+    fp_tick = _eval_font(cfg, 'tick')
+    fp_cell = _eval_font(cfg, 'legend', 0.75 if len(rows) > 14 else 0.9)
+    for r, c in enumerate(stars):
+        val = grid[r, c]
+        ax.text(c, r, '★', ha='center', va='center', fontproperties=fp_cell,
+                color='white' if np.isfinite(val) and val > 0.55 else text)
+    prev = None
+    for r, (algo, _, _, _) in enumerate(rows):
+        if prev is not None and algo != prev:
+            ax.axhline(r - 0.5, color=pal.get('bg', '#FFFFFF'), lw=2.5)
+        prev = algo
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([f"{a} · {_METRIC_SHORT.get(m, m)}" for a, m, _, _ in rows],
+                       fontproperties=fp_cell, color=text)
+    ax.tick_params(axis='x', bottom=False, labelbottom=False)
+    ax.tick_params(axis='y', length=0)
+    vimg = vx.imshow(votes[None, :], aspect='auto', cmap=cmap, vmin=0,
+                     vmax=max(votes.max(), 1), interpolation='nearest', picker=True)
+    vimg._eval_k_values = list(all_k)
+    bold = fp_cell.copy()
+    bold.set_weight('bold')
+    for c, v in enumerate(votes):
+        if v:
+            vx.text(c, 0, f"{int(v)}", ha='center', va='center', fontproperties=bold,
+                    color='white' if v > votes.max() / 2 else text)
+    vx.set_yticks([0])
+    vx.set_yticklabels(['Votes'], fontproperties=bold, color=text)
+    vx.set_xticks(range(len(all_k)))
+    vx.set_xticklabels([str(k) for k in all_k], fontproperties=fp_tick, color=text)
+    vx.tick_params(length=0)
+    vx.set_xlabel('Number of clusters (K)', fontproperties=_eval_font(cfg, 'label'),
+                  color=text)
+    for a in (ax, vx):
+        for sp in a.spines.values():
+            sp.set_visible(False)
+    if used_k in all_k:
+        c = all_k.index(used_k)
+        for a, n in ((ax, len(rows)), (vx, 1)):
+            a.add_patch(Rectangle((c - 0.5, -0.5), 1, n, fill=False, ec=accent, lw=2,
+                                  zorder=5))
+    ax.set_title("Every algorithm and metric  ·  darker = better  ·  ★ = each row's pick",
+                 fontproperties=_eval_font(cfg, 'label', bold=True), color=text, loc='left',
+                 pad=6)
+
+
+def _draw_k_single(fig, spec, cfg, pal, rows, picks, used_k, algo):
+    """Draw one algorithm's metrics on a shared 0–1 'higher is better' scale."""
+    ax = fig.add_subplot(spec)
+    _style_eval_ax(ax, cfg, xlabel='Number of clusters (K)',
+                   title=f"{algo}  ·  every metric scaled 0–1, higher = better")
+    for i, (_, metric, ks, scores) in enumerate(rows):
+        color = _METRIC_LINE_COLORS[i % len(_METRIC_LINE_COLORS)]
+        g = _scaled_better_up(scores, metric)
+        ax.plot(ks, g, '-o', color=color, lw=cfg.get('eval_line_width', 1.8) + 0.4,
+                ms=cfg.get('eval_marker_size', 5), label=metric, picker=5)
+        k = picks[(algo, metric)]
+        if k in ks:
+            ax.plot([k], [g[ks.index(k)]], marker='*', ms=15, color=color,
+                    mec=pal.get('plot_bg', '#FFFFFF'), zorder=6)
+    if used_k is not None:
+        ax.axvspan(used_k - 0.4, used_k + 0.4, color=pal.get('accent', '#2563EB'),
+                   alpha=0.12, lw=0)
+    ax.set_ylim(-0.06, 1.1)
+    ax.set_yticks([0, 0.5, 1])
+    ax.set_yticklabels(['worst', '', 'best'])
+    ax.xaxis.set_major_locator(mticker.MaxNLocator(integer=True))
+    leg = ax.legend(prop=_eval_font(cfg, 'legend'), loc='best', framealpha=0.9,
+                    facecolor=pal.get('plot_bg', '#FFFFFF'),
+                    edgecolor=pal.get('border_str', '#CBD5E1'),
+                    labelcolor=pal.get('text', '#1E293B'))
+    if leg:
+        leg.get_frame().set_linewidth(0.5)
+
+
 def _draw_evaluation(fig, eval_results, cfg, optimal_k=None,
                      view_algo='All Algorithms',
-                     optimal_per_metric=None, selected_metric=None):
-    """Draw evaluation metric curves on a matplotlib Figure.
+                     optimal_per_metric=None, selected_metric=None,
+                     bootstrap_stability=None):
+    """Draw the ① Evaluation summary on a matplotlib Figure.
+
+    The top row answers "which K?": a card with the K the metrics suggest
+    (a range when they disagree), each metric's own pick and rule, and the K
+    ② Cluster will use. Next to it, with every algorithm shown, a heatmap has
+    one row per algorithm and metric scaled from worst to best, a ★ at each
+    row's pick and a row counting the votes per K; with one algorithm shown,
+    its metrics share one 0–1 "higher is better" chart instead. The bottom row
+    keeps one chart per metric with the raw values. Clicking a point, a heatmap
+    cell or a vote sets K.
+
     Args:
-        fig (Any): The fig.
-        eval_results (Any): The eval results.
-        cfg (Any): The cfg.
-        optimal_k (Any): Currently-selected K (kept for backward compat).
-        view_algo (Any): Algorithm filter.
-        optimal_per_metric (dict|None): {metric_label: k} suggested per metric.
-        selected_metric (str|None): Which metric's K is the user-active choice.
+        fig (matplotlib.figure.Figure): Figure to draw on.
+        eval_results (dict): ``{algo: {'k_values': [...], '<key>': [...]}}``.
+        cfg (dict): Node configuration (metrics, fonts, theme, ``k_rule``).
+        optimal_k (int or None): The K ② Cluster will use.
+        view_algo (str): ``'All Algorithms'`` or a single algorithm name.
+        optimal_per_metric (dict or None): ``{metric: k}`` picked per metric.
+        selected_metric (str or None): The metric whose K is in use.
+        bootstrap_stability (dict or None): Bootstrap summary per metric.
     """
     fig.clear()
-
-    enabled_metrics = cfg.get('enabled_metrics',
-                              list(DEFAULT_METRICS))
-    active = [(m, METRIC_KEYS[m][0], METRIC_KEYS[m][1])
-              for m in enabled_metrics if m in METRIC_KEYS]
-
-    if not active:
-        ax = fig.add_subplot(111)
-        ax.text(0.5, 0.5, 'No metrics selected', ha='center', va='center',
-                fontproperties=_font_scale(cfg, 'label')[0],
-                color=_muted_color(cfg), transform=ax.transAxes)
-        ax.set_xticks([])
-        ax.set_yticks([])
+    pal = cfg.get('_theme') or _current_plot_palette()
+    k_rule = cfg.get('k_rule', K_RULE_USUAL)
+    enabled_metrics = cfg.get('enabled_metrics', list(DEFAULT_METRICS))
+    metrics = [m for m in enabled_metrics if m in METRIC_REGISTRY]
+    if not metrics:
+        _empty_message(fig.add_subplot(111), cfg, 'No metrics selected')
         return
-
     algos = list(eval_results.keys()) if view_algo == 'All Algorithms' else (
         [view_algo] if view_algo in eval_results else [])
-
-    if not algos:
-        ax = fig.add_subplot(111)
-        ax.text(0.5, 0.5, 'No algorithm data', ha='center', va='center',
-                fontproperties=_font_scale(cfg, 'label')[0],
-                color=_muted_color(cfg), transform=ax.transAxes)
-        ax.set_xticks([])
-        ax.set_yticks([])
+    rows = _eval_rows(eval_results, algos, metrics)
+    if not rows:
+        _empty_message(fig.add_subplot(111), cfg, 'No algorithm data')
         return
-
+    picks = {(a, m): _metric_pick_k(ks, sc, m, k_rule=k_rule) for a, m, ks, sc in rows}
+    shown_metrics = [m for m in metrics if any(r[1] == m for r in rows)]
     gmm_res = (eval_results.get('Gaussian Mixture', {})
                if 'Gaussian Mixture' in algos else {})
     has_bic = bool(gmm_res.get('gmm_bic'))
-    n = len(active) + (1 if has_bic else 0)
-    cols = min(2, n)
-    rows = math.ceil(n / cols)
-
-    axes = []
-    for i in range(n):
-        ax = fig.add_subplot(rows, cols, i + 1)
-        axes.append(ax)
-
-    for i, (metric_label, metric_name, metric_key) in enumerate(active):
-        ax = axes[i]
-
-        for algo_name in algos:
-            res = eval_results.get(algo_name, {})
-            k_vals = res.get('k_values', [])
-            scores = res.get(metric_key, [])
-            if not k_vals or not scores or len(k_vals) != len(scores):
+    n_panels = len(shown_metrics) + (1 if has_bic else 0)
+    cols = min(n_panels, 4)
+    n_rows = math.ceil(n_panels / cols)
+    fig.set_layout_engine('none')
+    fig.subplots_adjust(left=0.055, right=0.985, top=0.965, bottom=0.075)
+    outer = fig.add_gridspec(2, 1, height_ratios=[1.15, 0.95 * n_rows], hspace=0.3)
+    many = len(algos) > 1
+    top = outer[0].subgridspec(1, 3, width_ratios=[1.0, 0.78 if many else 0.24, 2.45],
+                               wspace=0.0)
+    card_ax = fig.add_subplot(top[0])
+    if many:
+        _draw_k_card(card_ax, cfg, pal, shown_metrics, optimal_per_metric, optimal_k,
+                     selected_metric, k_rule, bootstrap_stability)
+    else:
+        own = {m: picks[(algos[0], m)] for m in shown_metrics if (algos[0], m) in picks}
+        _draw_k_card(card_ax, cfg, pal, shown_metrics, own, optimal_k,
+                     selected_metric, k_rule, bootstrap_stability, scope=algos[0])
+    if many:
+        _draw_k_heatmap(fig, top[2], cfg, pal, rows, picks, optimal_k, k_rule)
+    else:
+        _draw_k_single(fig, top[2], cfg, pal, rows, picks, optimal_k, algos[0])
+    bottom = outer[1].subgridspec(n_rows, cols, hspace=0.55, wspace=0.28)
+    legend_done = False
+    for i, metric in enumerate(shown_metrics):
+        ax = fig.add_subplot(bottom[i // cols, i % cols])
+        for algo, m, ks, scores in rows:
+            if m != metric:
                 continue
-
-            style = ALGO_LINE_STYLES.get(algo_name,
-                                         dict(color='#64748B', ls='-', marker='o'))
-            ax.plot(k_vals, scores,
-                    color=style['color'], linestyle=style['ls'],
-                    marker=style['marker'],
-                    markersize=cfg.get('eval_marker_size', 5),
-                    linewidth=cfg.get('eval_line_width', 1.8),
-                    label=algo_name, alpha=0.85, picker=5)
-
-        panel_opt_k = None
-        if optimal_per_metric and metric_label in optimal_per_metric:
-            panel_opt_k = optimal_per_metric[metric_label]
-            is_active = (metric_label == selected_metric)
-            ax.axvline(
-                panel_opt_k,
-                color='#DC2626' if is_active else '#94A3B8',
-                linestyle='--',
-                linewidth=2.0 if is_active else 1.0,
-                alpha=0.9 if is_active else 0.55,
-                label=(f'{metric_label} K={panel_opt_k}'
-                       + ('  ★ selected' if is_active else '')),
-            )
-        elif optimal_k is not None:
-            ax.axvline(optimal_k, color='#DC2626', linestyle='--',
-                       linewidth=1.5, alpha=0.7,
-                       label=f'Optimal K={optimal_k}')
-
-        title = metric_name + (f'  →  K={panel_opt_k}' if panel_opt_k is not None else '')
-        _style_ax(ax, cfg, xlabel='Number of Clusters (K)',
-                  ylabel=metric_name, title=title)
-
-        leg = ax.legend(prop=_font_scale(cfg, 'legend')[0],
-                        loc='best', framealpha=0.9, edgecolor='#CBD5E1')
-        if leg:
-            leg.get_frame().set_linewidth(0.5)
-
+            style = ALGO_LINE_STYLES.get(algo, dict(color='#64748B', ls='-', marker='o'))
+            ax.plot(ks, scores, color=style['color'], linestyle=style['ls'],
+                    marker=style['marker'], markersize=cfg.get('eval_marker_size', 5) - 1,
+                    linewidth=cfg.get('eval_line_width', 1.8), label=algo, alpha=0.9,
+                    picker=5)
+            if k_rule == K_RULE_ELBOW or _metric_rule(metric, k_rule) == 'elbow':
+                if len(algos) == 1 and len(ks) >= 3:
+                    ax.plot([ks[0], ks[-1]], [scores[0], scores[-1]], ls=':', lw=1,
+                            color=pal.get('text_muted', '#64748B'))
+            k = picks[(algo, metric)]
+            if k in ks:
+                ax.plot([k], [scores[ks.index(k)]], marker='*', ms=11,
+                        color=style['color'], mec=pal.get('plot_bg', '#FFFFFF'), zorder=6)
+        if many:
+            k_metric = (optimal_per_metric or {}).get(metric)
+        else:
+            k_metric = picks.get((algos[0], metric))
+        if k_metric is not None:
+            active = metric == selected_metric and k_metric == optimal_k
+            ax.axvline(k_metric, color=pal.get('accent', '#2563EB') if active
+                       else pal.get('text_muted', '#94A3B8'),
+                       linestyle='--', linewidth=1.6 if active else 1.0,
+                       alpha=0.9 if active else 0.6)
+        arrow = '↓' if METRIC_REGISTRY[metric]['direction'] == 'min' else '↑'
+        _style_eval_ax(ax, cfg, xlabel='K',
+                       title=f"{_METRIC_SHORT.get(metric, metric)} {arrow}  ·  "
+                             f"{_rule_words(metric, k_rule)}"
+                             + (f" → {k_metric}" if k_metric is not None else ''))
         ax.xaxis.set_major_locator(mticker.MaxNLocator(integer=True))
-
+        ax.yaxis.set_major_formatter(mticker.FuncFormatter(_compact_number))
+        if len(algos) > 1 and not legend_done:
+            leg = ax.legend(prop=_eval_font(cfg, 'legend'), loc='best',
+                            framealpha=0.9, facecolor=pal.get('plot_bg', '#FFFFFF'),
+                            edgecolor=pal.get('border_str', '#CBD5E1'),
+                            labelcolor=pal.get('text', '#1E293B'))
+            if leg:
+                leg.get_frame().set_linewidth(0.5)
+            legend_done = True
     if has_bic:
-        ax = axes[len(active)]
+        i = len(shown_metrics)
+        ax = fig.add_subplot(bottom[i // cols, i % cols])
         k_vals = gmm_res.get('k_values', [])
         bic = gmm_res.get('gmm_bic', [])
         aic = gmm_res.get('gmm_aic', [])
         if k_vals and len(bic) == len(k_vals):
             ax.plot(k_vals, bic, color='#9333EA', marker='o',
-                    markersize=cfg.get('eval_marker_size', 5),
-                    linewidth=cfg.get('eval_line_width', 1.8),
-                    label='BIC', alpha=0.85)
+                    markersize=cfg.get('eval_marker_size', 5) - 1,
+                    linewidth=cfg.get('eval_line_width', 1.8), label='BIC', picker=5)
             if len(aic) == len(k_vals):
-                ax.plot(k_vals, aic, color='#F59E0B', marker='s',
-                        linestyle='--',
-                        markersize=cfg.get('eval_marker_size', 5) - 1,
-                        linewidth=cfg.get('eval_line_width', 1.8) - 0.2,
-                        label='AIC', alpha=0.85)
+                ax.plot(k_vals, aic, color='#F59E0B', marker='s', linestyle='--',
+                        markersize=cfg.get('eval_marker_size', 5) - 2,
+                        linewidth=cfg.get('eval_line_width', 1.8) - 0.2, label='AIC',
+                        picker=5)
             best_k = k_vals[int(np.argmin(bic))]
-            ax.axvline(best_k, color='#DC2626', linestyle='--',
-                       linewidth=1.5, alpha=0.7,
-                       label=f'min BIC K={best_k}')
-            _style_ax(ax, cfg, xlabel='Number of Clusters (K)',
-                      ylabel='Information criterion',
-                      title=f'BIC / AIC (GMM)  →  K={best_k}')
-            leg = ax.legend(prop=_font_scale(cfg, 'legend')[0],
-                            loc='best', framealpha=0.9,
-                            edgecolor='#CBD5E1')
+            ax.axvline(best_k, color=pal.get('text_muted', '#94A3B8'), linestyle='--',
+                       linewidth=1.0)
+            _style_eval_ax(ax, cfg, xlabel='K',
+                           title=f"BIC / AIC (GMM) ↓  ·  lowest → {best_k}")
+            ax.xaxis.set_major_locator(mticker.MaxNLocator(integer=True))
+            ax.yaxis.set_major_formatter(mticker.FuncFormatter(_compact_number))
+            leg = ax.legend(prop=_eval_font(cfg, 'legend'), loc='best', framealpha=0.9,
+                            facecolor=pal.get('plot_bg', '#FFFFFF'),
+                            edgecolor=pal.get('border_str', '#CBD5E1'),
+                            labelcolor=pal.get('text', '#1E293B'))
             if leg:
                 leg.get_frame().set_linewidth(0.5)
-            ax.xaxis.set_major_locator(
-                mticker.MaxNLocator(integer=True))
 
-    total = rows * cols
-    for j in range(n, total):
-        fig.add_subplot(rows, cols, j + 1).set_visible(False)
 
-    fig.tight_layout(pad=1.5)
+def _draw_ps_card(ax, cfg, pal, used_k, sample_picks, k_rule):
+    """Draw the per-sample card: the pooled K ② Cluster uses and what each sample alone suggests."""
+    from matplotlib.patches import FancyBboxPatch
+    ax.set_axis_off()
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    accent = pal.get('accent', '#2563EB')
+    text = pal.get('text', '#1E293B')
+    muted = pal.get('text_muted', '#64748B')
+    ax.add_patch(FancyBboxPatch((0.01, 0.01), 0.98, 0.98,
+                                boxstyle='round,pad=0,rounding_size=0.03',
+                                transform=ax.transAxes, fc=pal.get('plot_bg', '#FFFFFF'),
+                                ec=accent, lw=1.4, clip_on=False))
+    fp_label = _eval_font(cfg, 'label')
+    fp_small = _eval_font(cfg, 'legend', 0.9)
+    big = _eval_font(cfg, 'title', 1.9, bold=True)
+    ax.text(0.07, 0.92, '② Cluster uses the pooled K', fontproperties=fp_label,
+            color=muted, va='top', transform=ax.transAxes)
+    ax.text(0.07, 0.80, f"K = {used_k}" if used_k is not None else 'K = —',
+            fontproperties=big, color=accent, va='top', transform=ax.transAxes)
+    ax.text(0.07, 0.62, 'all samples in one fit, so a cluster is the\nsame particle type in every sample',
+            fontproperties=fp_small, color=muted, va='top', transform=ax.transAxes,
+            linespacing=1.25)
+    ax.text(0.07, 0.45, 'Each sample alone suggests', fontproperties=fp_small,
+            color=text, va='top', transform=ax.transAxes)
+    names = list(sample_picks)
+    shown = names[:5]
+    step = min(0.075, 0.27 / max(len(shown), 1))
+    y = 0.37
+    for name in shown:
+        ks = list((sample_picks[name] or {}).values())
+        bold = fp_small.copy()
+        if used_k is not None and used_k in ks:
+            bold.set_weight('bold')
+        label = str(name) if len(str(name)) <= 22 else str(name)[:21] + '…'
+        ax.text(0.07, y, label, fontproperties=fp_small, color=text, va='top',
+                transform=ax.transAxes)
+        ax.text(0.93, y, f"K = {_k_text(ks)}" if ks else '—', fontproperties=bold,
+                color=text, va='top', ha='right', transform=ax.transAxes)
+        y -= step
+    if len(names) > len(shown):
+        ax.text(0.07, y, f"+ {len(names) - len(shown)} more in the table",
+                fontproperties=fp_small, color=muted, va='top', transform=ax.transAxes)
+    agree = sum(1 for n in names if used_k in (sample_picks[n] or {}).values())
+    ax.text(0.07, 0.07, f"{agree} of {len(names)} samples include K = {used_k}"
+            if used_k is not None else '', fontproperties=fp_small, color=muted,
+            va='bottom', transform=ax.transAxes)
+
+
+def _draw_ps_table(fig, spec, cfg, pal, metrics, pooled_picks, sample_picks, used_k,
+                   k_rule):
+    """Draw the K each metric picks, pooled and for each sample, as a clickable table."""
+    from matplotlib.colors import ListedColormap
+    rows = ['Pooled (used by ② Cluster)'] + [str(s) for s in sample_picks]
+    sources = [pooled_picks or {}] + [sample_picks[s] or {} for s in sample_picks]
+    ks = np.full((len(rows), len(metrics)), np.nan)
+    for r, src in enumerate(sources):
+        for c, m in enumerate(metrics):
+            if src.get(m) is not None:
+                ks[r, c] = src[m]
+    match = np.where(np.isnan(ks), np.nan, (ks == used_k).astype(float))
+    ax = fig.add_subplot(spec)
+    accent = pal.get('accent', '#2563EB')
+    text = pal.get('text', '#1E293B')
+    cmap = ListedColormap([pal.get('surface_alt', '#F1F5F9'), accent]).with_extremes(
+        bad=pal.get('plot_bg', '#FFFFFF'))
+    img = ax.imshow(np.ma.masked_invalid(match), aspect='auto', cmap=cmap, vmin=0, vmax=1,
+                    interpolation='nearest', picker=True)
+    img._eval_k_grid = ks
+    fp = _eval_font(cfg, 'legend', 0.95 if len(rows) <= 8 else 0.8)
+    bold = fp.copy()
+    bold.set_weight('bold')
+    for r in range(len(rows)):
+        for c in range(len(metrics)):
+            if np.isfinite(ks[r, c]):
+                on = match[r, c] == 1
+                ax.text(c, r, f"{int(ks[r, c])}", ha='center', va='center',
+                        fontproperties=bold if on else fp,
+                        color='white' if on else text)
+    ax.axhline(0.5, color=pal.get('bg', '#FFFFFF'), lw=4)
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels(rows, fontproperties=fp, color=text)
+    ax.set_xticks(range(len(metrics)))
+    ax.set_xticklabels([f"{_METRIC_SHORT.get(m, m)}\n{_rule_words(m, k_rule)}" for m in metrics],
+                       fontproperties=fp, color=text)
+    ax.xaxis.tick_top()
+    ax.tick_params(length=0)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    ax.set_title(f"K each metric picks  ·  filled = the K in use ({used_k})",
+                 fontproperties=_eval_font(cfg, 'label', bold=True), color=text,
+                 loc='left', pad=34)
 
 
 def _draw_evaluation_per_sample(fig, per_sample_eval, cfg,
                                 per_sample_optk=None,
                                 view_algo='All Algorithms',
-                                selected_metric=None):
-    """Draw per-sample evaluation curves as a single metric × sample grid.
+                                selected_metric=None, used_k=None,
+                                pooled_picks=None):
+    """Draw the per-sample check of ① Evaluation.
 
-    Multi-sample verification view. Layout: one COLUMN per sample, one ROW per
-    enabled metric. Inside each cell, one line per algorithm (same colours and
-    markers as the pooled :func:`_draw_evaluation`) plus a dashed vertical line
-    at *that sample's own* optimal K for the row's metric. A single shared
-    legend lists the algorithms. Everything lands in this one figure.
-
-    Cells auto-scale their y-axis independently — the point of comparison is the
-    shape of each curve and where each sample's K lands, not absolute values
-    across samples (the metrics aren't on a common scale between subsets).
+    ② Cluster always fits every sample together with one K, so this view
+    compares each sample on its own against that pooled K. The top row has a
+    card with the pooled K and what each sample alone suggests, and a table of
+    the K every metric picks, pooled and per sample, filled where it matches
+    the K in use; clicking a cell sets K. Below, one column per sample and one
+    row per metric show the raw curves, one line per algorithm, with a dashed
+    line at that sample's own pick and a shaded band at the K in use. Cells
+    scale their y-axis independently: the shape of each curve and where each
+    sample's K lands matter, not values across samples.
 
     Args:
         fig (Figure): Target figure (cleared and redrawn).
         per_sample_eval (dict): ``{sample_name: eval_results_dict}``.
-        cfg (dict): Config (fonts, metric set, line/marker sizing).
+        cfg (dict): Config (fonts, metric set, line/marker sizing, ``k_rule``).
         per_sample_optk (dict|None): ``{sample_name: {metric_label: k}}``.
         view_algo (str): ``'All Algorithms'`` or a single algorithm name.
-        selected_metric (str|None): Reserved for parity with _draw_evaluation.
+        selected_metric (str|None): The metric whose K is in use.
+        used_k (int|None): The K ② Cluster will use.
+        pooled_picks (dict|None): ``{metric: k}`` from the pooled evaluation.
     """
     fig.clear()
     per_sample_optk = per_sample_optk or {}
-
-    enabled_metrics = cfg.get('enabled_metrics',
-                              list(DEFAULT_METRICS))
+    pal = cfg.get('_theme') or _current_plot_palette()
+    k_rule = cfg.get('k_rule', K_RULE_USUAL)
+    enabled_metrics = cfg.get('enabled_metrics', list(DEFAULT_METRICS))
     active = [(m, METRIC_KEYS[m][0], METRIC_KEYS[m][1])
               for m in enabled_metrics if m in METRIC_KEYS]
     samples = list(per_sample_eval.keys())
-
     if not active or not samples:
-        ax = fig.add_subplot(111)
-        msg = 'No metrics selected' if not active else 'No per-sample data'
-        ax.text(0.5, 0.5, msg, ha='center', va='center',
-                fontproperties=_font_scale(cfg, 'label')[0],
-                color=_muted_color(cfg), transform=ax.transAxes)
-        ax.set_xticks([])
-        ax.set_yticks([])
+        _empty_message(fig.add_subplot(111), cfg,
+                       'No metrics selected' if not active else 'No per-sample data')
         return
-
-    fc = get_font_config(cfg)
-    base = fc['size']
-    fp_annot, _acol = _font_scale(cfg, 'annot')
+    metrics = [m for m, _, _ in active]
+    sample_picks = {s: {m: k for m, k in (per_sample_optk.get(s) or {}).items()
+                        if m in metrics} for s in samples}
+    fig.set_layout_engine('none')
+    fig.subplots_adjust(left=0.07, right=0.985, top=0.94, bottom=0.1)
     n_rows = len(active)
     n_cols = len(samples)
-
+    outer = fig.add_gridspec(2, 1, height_ratios=[1.4, max(1.6, 0.75 * n_rows)],
+                             hspace=0.32)
+    top = outer[0].subgridspec(1, 3, width_ratios=[1.0, 0.62, 2.45], wspace=0.0)
+    _draw_ps_card(fig.add_subplot(top[0]), cfg, pal, used_k, sample_picks, k_rule)
+    _draw_ps_table(fig, top[2], cfg, pal, metrics, pooled_picks, sample_picks, used_k,
+                   k_rule)
+    grid = outer[1].subgridspec(n_rows, n_cols, hspace=0.85 if n_rows > 1 else 0.5,
+                                wspace=0.3)
     legend_handles = {}
-
+    accent = pal.get('accent', '#2563EB')
+    muted = pal.get('text_muted', '#64748B')
     for r, (metric_label, metric_name, metric_key) in enumerate(active):
         for c, sname in enumerate(samples):
-            ax = fig.add_subplot(n_rows, n_cols, r * n_cols + c + 1)
+            ax = fig.add_subplot(grid[r, c])
             ev = per_sample_eval.get(sname, {}) or {}
-
             algos = (list(ev.keys()) if view_algo == 'All Algorithms'
                      else ([view_algo] if view_algo in ev else []))
-
             drew_any = False
             for algo_name in algos:
                 res = ev.get(algo_name, {})
@@ -2914,51 +3372,44 @@ def _draw_evaluation_per_sample(fig, per_sample_eval, cfg,
                 style = ALGO_LINE_STYLES.get(
                     algo_name, dict(color='#64748B', ls='-', marker='o'))
                 line, = ax.plot(
-                    k_vals, scores,
-                    color=style['color'], linestyle=style['ls'],
+                    k_vals, scores, color=style['color'], linestyle=style['ls'],
                     marker=style['marker'],
-                    markersize=cfg.get('eval_marker_size', 4),
+                    markersize=cfg.get('eval_marker_size', 4) - 1,
                     linewidth=cfg.get('eval_line_width', 1.6),
-                    alpha=0.85, label=algo_name)
+                    alpha=0.9, label=algo_name, picker=5)
                 legend_handles.setdefault(algo_name, line)
                 drew_any = True
-
+            if used_k is not None:
+                ax.axvspan(used_k - 0.4, used_k + 0.4, color=accent, alpha=0.12, lw=0)
             opt_k = (per_sample_optk.get(sname, {}) or {}).get(metric_label)
             if opt_k is not None:
-                ax.axvline(opt_k, color='#DC2626', linestyle='--',
-                           linewidth=1.5, alpha=0.8)
-                ax.annotate(f'K={opt_k}', xy=(0.97, 0.05),
-                            xycoords='axes fraction', ha='right', va='bottom',
-                            fontproperties=fp_annot, color='#DC2626')
-
+                same = opt_k == used_k
+                ax.axvline(opt_k, color=accent if same else muted, linestyle='--',
+                           linewidth=1.4 if same else 1.1, alpha=0.9)
             if not drew_any:
-                ax.text(0.5, 0.5, 'insufficient\ndata', ha='center',
-                        va='center', fontproperties=fp_annot,
-                        color='#9CA3AF', transform=ax.transAxes)
-
-            top_title = str(sname) if r == 0 else ''
-            y_label = metric_name if c == 0 else ''
-            x_label = 'Number of Clusters (K)' if r == n_rows - 1 else ''
-            _style_ax(ax, cfg, xlabel=x_label, ylabel=y_label, title=top_title)
+                ax.text(0.5, 0.5, 'not enough\nparticles', ha='center', va='center',
+                        fontproperties=_eval_font(cfg, 'legend'), color=muted,
+                        transform=ax.transAxes)
+            arrow = '↓' if METRIC_REGISTRY[metric_label]['direction'] == 'min' else '↑'
+            title = (f"{_METRIC_SHORT.get(metric_label, metric_label)} {arrow}"
+                     + (f" → {opt_k}" if opt_k is not None else ''))
+            _style_eval_ax(ax, cfg, title=title,
+                           xlabel='K' if r == n_rows - 1 else '')
+            if r == 0:
+                ax.annotate(str(sname), xy=(0.5, 1.0), xycoords='axes fraction',
+                            xytext=(0, 22), textcoords='offset points', ha='center',
+                            va='bottom', color=pal.get('text', '#1E293B'),
+                            fontproperties=_eval_font(cfg, 'label', 1.05, bold=True))
             ax.xaxis.set_major_locator(mticker.MaxNLocator(integer=True))
-
+            ax.yaxis.set_major_formatter(mticker.FuncFormatter(_compact_number))
     if legend_handles:
         fig.legend(list(legend_handles.values()), list(legend_handles.keys()),
                    loc='lower center', ncol=min(len(legend_handles), 6),
-                   prop=_font_scale(cfg, 'legend')[0], framealpha=0.9,
-                   edgecolor='#CBD5E1', bbox_to_anchor=(0.5, 0.0))
-        fig.tight_layout(rect=(0, 0.06, 1, 1), pad=1.2)
-    else:
-        fig.tight_layout(pad=1.2)
-
-
-
-
-
-
-
-
-
+                   prop=_eval_font(cfg, 'legend'), framealpha=0.9,
+                   facecolor=pal.get('plot_bg', '#FFFFFF'),
+                   edgecolor=pal.get('border_str', '#CBD5E1'),
+                   labelcolor=pal.get('text', '#1E293B'),
+                   bbox_to_anchor=(0.5, 0.005))
 
 
 def _draw_stability(fig, stab, cfg):
@@ -3269,10 +3720,21 @@ def build_methods_paragraph(cfg, optimal_k=None, algorithm=None,
         metrics = g('enabled_metrics') or []
         metric_txt = (', '.join(metrics) if metrics
                       else 'the enabled internal validity indices')
+        if g('k_rule', K_RULE_USUAL) == K_RULE_ELBOW:
+            rule_txt = ("each index proposed the k at the elbow of its curve "
+                        "(Kneedle; Satopää et al., 2011)")
+            refs.append("Satopää, V., Albrecht, J., Irwin, D. & Raghavan, B. "
+                        "(2011). Finding a \"Kneedle\" in a haystack: detecting "
+                        "knee points in system behavior. 31st International "
+                        "Conference on Distributed Computing Systems Workshops, "
+                        "166-171.")
+        else:
+            rule_txt = ("each index proposed the k at its best value, or at the "
+                        "elbow of its curve for Calinski-Harabasz")
         lines.append(f"The number of clusters was evaluated over "
                      f"k = {g('min_clusters', 2)}-{g('max_clusters', 10)} "
-                     f"using {metric_txt}, and the optimal k was chosen by "
-                     f"majority vote across indices.")
+                     f"using {metric_txt}; {rule_txt}, and the k proposed most "
+                     f"often across algorithms was kept for each index.")
         bs_n = g('bootstrap_n', 0)
         if bs_n:
             lines.append(f"Stability of the selected k was assessed with "
@@ -4161,6 +4623,7 @@ class ClusteringDisplayDialog(QDialog):
         self.k_combo.blockSignals(False)
         self.k_combo.currentTextChanged.connect(self._on_k_combo_changed)
         self.k_combo.currentTextChanged.connect(lambda *_: self._update_optimal_label())
+        self.k_combo.currentTextChanged.connect(lambda *_: self._refresh_eval_plot_later())
         self.k_combo.setVisible(False)
         tl.addWidget(self.k_combo)
 
@@ -4311,6 +4774,20 @@ class ClusteringDisplayDialog(QDialog):
         self.eval_scope_combo.setCurrentText('Per-sample')
         self.eval_scope_combo.currentTextChanged.connect(self._refresh_eval_plot)
         hl.addWidget(self.eval_scope_combo)
+        hl.addSpacing(12)
+        hl.addWidget(QLabel("Pick K by:"))
+        self.k_rule_combo = QComboBox()
+        self.k_rule_combo.addItems(K_RULE_OPTIONS)
+        self.k_rule_combo.setCurrentText(self._k_rule())
+        self.k_rule_combo.setToolTip(
+            "Each metric's usual rule: the highest Silhouette, the elbow of "
+            "Calinski-Harabasz, the lowest Davies-Bouldin, and so on.\n"
+            "Elbow on every metric: the K after which more clusters stop "
+            "improving each metric much. On the Combo_mass benchmark it did "
+            "better with five or more true groups, worse overall, and it never "
+            "picks the first or last K tried.")
+        self.k_rule_combo.currentTextChanged.connect(self._on_k_rule_changed)
+        hl.addWidget(self.k_rule_combo)
         hl.addStretch()
         po = self._make_popout_btn(lambda: self._pop_out_figure('eval'))
         hl.addWidget(po)
@@ -4419,12 +4896,14 @@ class ClusteringDisplayDialog(QDialog):
                 _draw_evaluation_per_sample(
                     new_fig, self.per_sample_eval, self.node.config,
                     per_sample_optk=self.per_sample_optk, view_algo=view,
-                    selected_metric=self.selected_metric)
+                    selected_metric=self.selected_metric, used_k=self._k_in_use(),
+                    pooled_picks=self.optimal_per_metric)
             else:
                 _draw_evaluation(new_fig, self.eval_results, self.node.config,
-                                 self.optimal_k, view,
+                                 self._k_in_use(), view,
                                  optimal_per_metric=self.optimal_per_metric,
-                                 selected_metric=self.selected_metric)
+                                 selected_metric=self.selected_metric,
+                                 bootstrap_stability=self.bootstrap_stability)
         elif tab == 'overview':
             self._draw_overview_into(new_fig)
 
@@ -4850,13 +5329,32 @@ class ClusteringDisplayDialog(QDialog):
 
 
     def _on_eval_pick(self, event):
-        """Click a point on an evaluation curve to set K directly."""
-        if not hasattr(event, 'ind') or len(event.ind) == 0:
-            return
-        line = event.artist
-        xdata = line.get_xdata()
-        idx = event.ind[0]
-        k = int(round(float(xdata[idx])))
+        """Click a point on an evaluation curve, or a heatmap column, to set K."""
+        k_values = getattr(event.artist, '_eval_k_values', None)
+        k_grid = getattr(event.artist, '_eval_k_grid', None)
+        if k_grid is not None:
+            x = getattr(event.mouseevent, 'xdata', None)
+            y = getattr(event.mouseevent, 'ydata', None)
+            if x is None or y is None:
+                return
+            r, c = int(round(float(y))), int(round(float(x)))
+            if not (0 <= r < k_grid.shape[0] and 0 <= c < k_grid.shape[1]) \
+                    or not np.isfinite(k_grid[r, c]):
+                return
+            k = int(k_grid[r, c])
+        elif k_values is not None:
+            x = getattr(event.mouseevent, 'xdata', None)
+            if x is None:
+                return
+            col = int(round(float(x)))
+            if not 0 <= col < len(k_values):
+                return
+            k = int(k_values[col])
+        else:
+            if not hasattr(event, 'ind') or len(event.ind) == 0:
+                return
+            xdata = event.artist.get_xdata()
+            k = int(round(float(xdata[event.ind[0]])))
         combo_idx = self.k_combo.findText(str(k))
         if combo_idx >= 0:
             self.k_combo.setCurrentIndex(combo_idx)
@@ -5736,8 +6234,14 @@ class ClusteringDisplayDialog(QDialog):
             return {}
         enabled = self.node.config.get('enabled_metrics', list(DEFAULT_METRICS))
         enabled = [m for m in enabled if m in METRIC_REGISTRY]
-        picks, _ = _vote_optimal_per_metric(eval_results, self._elbow_k, enabled)
+        picks, _ = _vote_optimal_per_metric(eval_results, self._elbow_k, enabled,
+                                            k_rule=self._k_rule())
         return picks
+
+    def _k_rule(self):
+        """Return the node's K selection rule, one of :data:`K_RULE_OPTIONS`."""
+        rule = self.node.config.get('k_rule', K_RULE_USUAL)
+        return rule if rule in K_RULE_OPTIONS else K_RULE_USUAL
 
 
     def _evaluate_per_sample(self, data):
@@ -6004,6 +6508,7 @@ class ClusteringDisplayDialog(QDialog):
         self.bootstrap_results = payload.get('results', {})
         self.bootstrap_stability = payload.get('stability', {})
         self._update_metric_picks_ui()
+        self._refresh_eval_plot()
 
         completed = payload.get('completed', 0)
         n_boot = payload.get('n_boot', 0)
@@ -6075,7 +6580,7 @@ class ClusteringDisplayDialog(QDialog):
         enabled = [m for m in enabled if m in METRIC_REGISTRY]
 
         picks, _ = _vote_optimal_per_metric(
-            self.eval_results, self._elbow_k, enabled)
+            self.eval_results, self._elbow_k, enabled, k_rule=self._k_rule())
 
         for metric, chosen_k in picks.items():
             self.optimal_per_metric[metric] = int(chosen_k)
@@ -6107,22 +6612,8 @@ class ClusteringDisplayDialog(QDialog):
 
     @staticmethod
     def _elbow_k(k_vals: list, scores: list) -> int:
-        """Kneedle algorithm: find the K at the elbow of a monotone curve.
-        Normalises both axes to [0,1] and returns the point furthest from
-        the straight line joining the first and last points.
-        """
-        k = np.array(k_vals, dtype=float)
-        v = np.array(scores, dtype=float)
-        if len(k) < 3:
-            return k_vals[0]
-        k_n = (k - k.min()) / max(k.max() - k.min(), 1e-10)
-        v_n = (v - v.min()) / max(v.max() - v.min(), 1e-10)
-        p1, p2 = np.array([k_n[0], v_n[0]]), np.array([k_n[-1], v_n[-1]])
-        d = p2 - p1
-        dists = np.abs(
-            d[1] * k_n - d[0] * v_n + p2[0] * p1[1] - p2[1] * p1[0]
-        ) / (np.linalg.norm(d) + 1e-10)
-        return k_vals[int(np.argmax(dists))]
+        """Kneedle algorithm: find the K at the elbow of a curve (see :func:`_kneedle_k`)."""
+        return _kneedle_k(k_vals, scores)
 
     def _update_optimal_label(self):
         """Show the K that ② Cluster will use, marking whether it is the suggested one."""
@@ -6261,13 +6752,63 @@ class ClusteringDisplayDialog(QDialog):
             _draw_evaluation_per_sample(
                 self.eval_fig, self.per_sample_eval, self.node.config,
                 per_sample_optk=self.per_sample_optk, view_algo=view,
-                selected_metric=self.selected_metric)
+                selected_metric=self.selected_metric, used_k=self._k_in_use(),
+                pooled_picks=self.optimal_per_metric)
         else:
             _draw_evaluation(self.eval_fig, self.eval_results, self.node.config,
-                             self.optimal_k, view,
+                             self._k_in_use(), view,
                              optimal_per_metric=self.optimal_per_metric,
-                             selected_metric=self.selected_metric)
+                             selected_metric=self.selected_metric,
+                             bootstrap_stability=self.bootstrap_stability)
         self.eval_canvas.draw()
+
+    def _k_in_use(self):
+        """Return the K ② Cluster will use: the K box, else the suggested K."""
+        try:
+            return int(self.k_combo.currentText())
+        except (ValueError, AttributeError):
+            return self.optimal_k
+
+    def _refresh_eval_plot_later(self):
+        """Redraw the ① Evaluation summary once the current event is handled.
+
+        Several K changes can arrive together (the combo, the slider, a metric
+        chip); one short single-shot timer folds them into one redraw.
+        """
+        timer = getattr(self, '_eval_redraw_timer', None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(60)
+            timer.timeout.connect(self._refresh_eval_plot)
+            self._eval_redraw_timer = timer
+        timer.start()
+
+    def _on_k_rule_changed(self, rule):
+        """Store the K selection rule and re-pick every metric's K with it.
+
+        Args:
+            rule (str): One of :data:`K_RULE_OPTIONS`.
+        """
+        if rule not in K_RULE_OPTIONS or rule == self.node.config.get('k_rule', K_RULE_USUAL):
+            return
+        self.node.config['k_rule'] = rule
+        if not self.eval_results:
+            return
+        previous = self.selected_metric
+        self._determine_optimal_k()
+        if previous in self.optimal_per_metric:
+            self.selected_metric = previous
+            self.optimal_k = self.optimal_per_metric[previous]
+            self.optimal_algo = self.optimal_algo_per_metric.get(previous)
+        if self.optimal_k:
+            self.k_combo.setCurrentText(str(self.optimal_k))
+        self._update_optimal_label()
+        self._update_metric_picks_ui()
+        self._refresh_eval_plot()
+        if self.optimal_k:
+            self.status.setText(
+                f"K = {self.optimal_k} by {rule.lower()} — click ② Cluster to apply")
 
 
     def _run_clustering(self):
@@ -7532,6 +8073,7 @@ class ClusteringPlotNode(QObject):
         'max_clusters': 20,
         'auto_select_k': True,
         'enabled_metrics': list(DEFAULT_METRICS),
+        'k_rule': K_RULE_USUAL,
         'font_family': 'Times New Roman',
         'font_size': 12,
         'font_bold': False,
