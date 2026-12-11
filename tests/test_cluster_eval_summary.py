@@ -275,3 +275,50 @@ def test_clicking_a_per_sample_table_cell_sets_k(window):
     d._on_eval_pick(types.SimpleNamespace(
         artist=image, mouseevent=types.SimpleNamespace(xdata=1.0, ydata=1.0)))
     assert d.k_combo.currentText() == '5'
+
+
+def test_card_groups_many_metrics_by_k():
+    ev = _eval_results(('K-Means',))
+    sil, ch, db = _curves()
+    ev['K-Means']['pbm_scores'] = list(sil)
+    ev['K-Means']['c_index_scores'] = list(db)
+    metrics = ['Silhouette', 'Calinski-Harabasz', 'Davies-Bouldin', 'PBM', 'C-index']
+    fig = Figure(figsize=(12, 8))
+    D._draw_evaluation(fig, ev, {'enabled_metrics': metrics}, 3, 'K-Means')
+    card = fig.axes[0]
+    texts = [t.get_text() for t in card.texts]
+    assert 'Sil, DB, PBM, C-idx' in texts
+    assert 'CH' in texts
+    assert not any('· highest' in t for t in texts)
+
+
+def test_figure_text_falls_back_for_symbols_the_chosen_font_lacks():
+    fp, _ = D._font_scale({'font_family': 'Liberation Serif'}, 'label')
+    assert fp.get_family()[-1] == 'DejaVu Sans'
+
+
+def test_toolbar_chips_shorten_when_many_metrics_are_on(window):
+    app, d = window
+    from PySide6.QtWidgets import QPushButton
+    d.optimal_per_metric = {m: 3 for m in D.METRIC_REGISTRY}
+    d.selected_metric = 'Silhouette'
+    d._update_metric_picks_ui()
+    texts = [d.metric_picks_layout.itemAt(i).widget().text()
+             for i in range(d.metric_picks_layout.count())
+             if isinstance(d.metric_picks_layout.itemAt(i).widget(), QPushButton)]
+    assert texts[:3] == ['Sil 3', 'CH 3', 'DB 3']
+    d.optimal_per_metric = {'Silhouette': 3, 'Davies-Bouldin': 4}
+    d._update_metric_picks_ui()
+    app.processEvents()
+    texts = [d.metric_picks_layout.itemAt(i).widget().text()
+             for i in range(d.metric_picks_layout.count())
+             if isinstance(d.metric_picks_layout.itemAt(i).widget(), QPushButton)]
+    assert 'Silhouette: K=3' in texts
+
+
+def test_tall_evaluations_scroll_instead_of_squeezing(window):
+    app, d = window
+    d.node.config['enabled_metrics'] = list(D.METRIC_REGISTRY)
+    assert d._eval_min_height(per_sample=True) == 360 + 130 * len(D.METRIC_REGISTRY)
+    d._refresh_eval_plot()
+    assert d.eval_canvas.minimumHeight() == d._eval_min_height(per_sample=False)

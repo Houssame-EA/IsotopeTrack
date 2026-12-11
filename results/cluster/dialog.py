@@ -2090,6 +2090,10 @@ def _font_scale(cfg, role='label'):
               'legend': 6, 'annot': 6, 'cell': 5}
     fp = make_font_properties(cfg).copy()
     fc = get_font_config(cfg)
+    family = fp.get_family()
+    family = list(family) if isinstance(family, (list, tuple)) else [family]
+    if 'DejaVu Sans' not in family:
+        fp.set_family(family + ['DejaVu Sans'])
     base = fp.get_size_in_points() or fc['size']
     fp.set_size(max(base + offsets.get(role, 0), floors.get(role, 6)))
     if role == 'title':
@@ -2164,6 +2168,15 @@ def _plot_theme(cfg):
         'border': pal.get('border_str', '#CBD5E1'),
         'dark': bool(pal.get('dark', cfg.get('_dark', False))),
     }
+
+
+def _bar_edge(cfg):
+    """Return the colour that separates neighbouring bars: the plot background.
+
+    White edges glow on a dark plot, so bars are outlined in the plot's own
+    face colour instead, which reads as a thin gap in both themes.
+    """
+    return _plot_theme(cfg)['face']
 
 
 def _style_ax(ax, cfg, xlabel='', ylabel='', title=''):
@@ -2536,7 +2549,7 @@ def _draw_composition_strips(ax, char_for_algo, elements, cfg,
         for elem, pct in kept:
             color = _element_color(elem, sorted_elements)
             ax.barh(y, pct, left=left, height=0.85, color=color,
-                    edgecolor='white', linewidth=0.6)
+                    edgecolor=_bar_edge(cfg), linewidth=0.6)
             rendered_elements.add(elem)
 
             if pct >= 8:
@@ -2570,7 +2583,7 @@ def _draw_composition_strips(ax, char_for_algo, elements, cfg,
     if legend_elems:
         from matplotlib.patches import Patch
         handles = [Patch(facecolor=_element_color(e, sorted_elements),
-                         edgecolor='white',
+                         edgecolor=_bar_edge(cfg),
                          label=format_element_label(e, lm,
                                                     Renderer.MATHTEXT))
                    for e in legend_elems]
@@ -2580,6 +2593,7 @@ def _draw_composition_strips(ax, char_for_algo, elements, cfg,
                   ncol=min(len(handles), 12),
                   frameon=False,
                   prop=fp_legend,
+                  labelcolor=col,
                   handlelength=1.0,
                   handletextpad=0.5,
                   columnspacing=1.2,
@@ -2634,7 +2648,7 @@ def _draw_sample_share_strip(ax, char_for_algo, sample_names, cfg,
             if frac <= 0:
                 continue
             ax.barh(y, frac, left=left, height=0.85,
-                    color=sample_colors[sn], edgecolor='white',
+                    color=sample_colors[sn], edgecolor=_bar_edge(cfg),
                     linewidth=0.6)
             left += frac
 
@@ -2653,12 +2667,12 @@ def _draw_sample_share_strip(ax, char_for_algo, sample_names, cfg,
     ax.set_axisbelow(True)
 
     from matplotlib.patches import Patch
-    handles = [Patch(facecolor=sample_colors[sn], edgecolor='white', label=sn)
+    handles = [Patch(facecolor=sample_colors[sn], edgecolor=_bar_edge(cfg), label=sn)
                for sn in sample_names]
     ax.legend(handles=handles, loc='upper center',
               bbox_to_anchor=(0.5, -0.12),
               ncol=min(len(handles), 3), frameon=False,
-              prop=fp_legend)
+              prop=fp_legend, labelcolor=col)
 
 
 def _draw_detection_panel(ax, char_for_algo, selected_elements, cfg,
@@ -2709,7 +2723,7 @@ def _draw_detection_panel(ax, char_for_algo, selected_elements, cfg,
             primary = _cluster_primary(char_for_algo[cid])
             color = _element_color(primary, all_elements) if primary != '?' else '#94A3B8'
             ax.barh(y, sz, left=0, height=0.85, color=color,
-                    edgecolor='white', linewidth=0.6)
+                    edgecolor=_bar_edge(cfg), linewidth=0.6)
             txt = (format_per_ml(sz, Renderer.MATHTEXT, cfg) if per_ml
                    else f'{sz:,}')
             ax.text(sz, y, f' {txt}', va='center', ha='left',
@@ -2755,7 +2769,7 @@ def _draw_detection_panel(ax, char_for_algo, selected_elements, cfg,
             color = _element_color(elem, sorted_elements)
             yi = y - 0.425 + (i + 0.5) * bar_h
             ax.barh(yi, value, left=0, height=bar_h * 0.92, color=color,
-                    edgecolor='white', linewidth=0.4)
+                    edgecolor=_bar_edge(cfg), linewidth=0.4)
 
             if value > 0:
                 sym = format_element_label(
@@ -2797,6 +2811,11 @@ def _draw_detection_panel(ax, char_for_algo, selected_elements, cfg,
     ax.grid(axis='x', alpha=0.25, linewidth=0.5, color=_plot_theme(cfg)['grid'])
     ax.set_axisbelow(True)
 
+
+_METRIC_CHIP = {'Silhouette': 'Sil', 'Calinski-Harabasz': 'CH', 'Davies-Bouldin': 'DB',
+                'S_Dbw': 'S_Dbw', 'Xie-Beni': 'XB', 'PBM': 'PBM', 'Dunn-Sym': 'Dunn',
+                'C-index': 'C-idx'}
+"""Short metric names for the toolbar chips when more than three metrics are on."""
 
 _METRIC_LINE_COLORS = ['#2563EB', '#E67E22', '#16A085', '#9333EA',
                        '#DC2626', '#0891B2', '#CA8A04', '#DB2777']
@@ -2935,13 +2954,21 @@ def _draw_k_card(ax, cfg, pal, metrics, optimal_per_metric, optimal_k,
     ax.text(0.07, 0.63, note, fontproperties=fp_small, color=muted, va='top',
             transform=ax.transAxes)
     y = 0.54
-    step = min(0.075, 0.24 / max(len(picks), 1))
-    for m, k in picks.items():
+    if len(picks) > 4:
+        rows = []
+        for k in sorted(set(picks.values())):
+            names = [_METRIC_CHIP.get(m, m) for m, v in picks.items() if v == k]
+            rows.append((', '.join(names), k))
+    else:
+        rows = [(f"{_METRIC_SHORT.get(m, m)} · {_rule_words(m, k_rule)}", k)
+                for m, k in picks.items()]
+    step = min(0.075, 0.24 / max(len(rows), 1))
+    for label, k in rows:
         bold = fp_small.copy()
         if optimal_k is not None and k == optimal_k:
             bold.set_weight('bold')
-        ax.text(0.07, y, f"{_METRIC_SHORT.get(m, m)} · {_rule_words(m, k_rule)}",
-                fontproperties=fp_small, color=text, va='top', transform=ax.transAxes)
+        ax.text(0.07, y, label, fontproperties=fp_small, color=text, va='top',
+                transform=ax.transAxes)
         ax.text(0.93, y, f"K = {k}", fontproperties=bold, color=text, va='top',
                 ha='right', transform=ax.transAxes)
         y -= step
@@ -3114,7 +3141,9 @@ def _draw_evaluation(fig, eval_results, cfg, optimal_k=None,
     n_rows = math.ceil(n_panels / cols)
     fig.set_layout_engine('none')
     fig.subplots_adjust(left=0.055, right=0.985, top=0.965, bottom=0.075)
-    outer = fig.add_gridspec(2, 1, height_ratios=[1.15, 0.95 * n_rows], hspace=0.3)
+    top_in = 3.0
+    rest_in = max(fig.get_figheight() * 0.86 - top_in, 1.0)
+    outer = fig.add_gridspec(2, 1, height_ratios=[top_in, rest_in], hspace=0.3)
     many = len(algos) > 1
     top = outer[0].subgridspec(1, 3, width_ratios=[1.0, 0.78 if many else 0.24, 2.45],
                                wspace=0.0)
@@ -3345,13 +3374,14 @@ def _draw_evaluation_per_sample(fig, per_sample_eval, cfg,
     fig.subplots_adjust(left=0.07, right=0.985, top=0.94, bottom=0.1)
     n_rows = len(active)
     n_cols = len(samples)
-    outer = fig.add_gridspec(2, 1, height_ratios=[1.4, max(1.6, 0.75 * n_rows)],
-                             hspace=0.32)
+    top_in = 2.5
+    rest_in = max(fig.get_figheight() * 0.85 - top_in, 1.0)
+    outer = fig.add_gridspec(2, 1, height_ratios=[top_in, rest_in], hspace=0.3)
     top = outer[0].subgridspec(1, 3, width_ratios=[1.0, 0.62, 2.45], wspace=0.0)
     _draw_ps_card(fig.add_subplot(top[0]), cfg, pal, used_k, sample_picks, k_rule)
     _draw_ps_table(fig, top[2], cfg, pal, metrics, pooled_picks, sample_picks, used_k,
                    k_rule)
-    grid = outer[1].subgridspec(n_rows, n_cols, hspace=0.85 if n_rows > 1 else 0.5,
+    grid = outer[1].subgridspec(n_rows, n_cols, hspace=0.95 if n_rows > 1 else 0.5,
                                 wspace=0.3)
     legend_handles = {}
     accent = pal.get('accent', '#2563EB')
@@ -4497,6 +4527,8 @@ class ClusteringDisplayDialog(QDialog):
                     canvas.draw_idle()
                 except Exception:
                     _itk_log.exception("Handled exception in _apply_theme")
+        if hasattr(self, 'metric_picks_layout') and getattr(self, 'optimal_per_metric', None):
+            self._update_metric_picks_ui()
 
 
 
@@ -4799,7 +4831,12 @@ class ClusteringDisplayDialog(QDialog):
         self.eval_canvas.customContextMenuRequested.connect(
             lambda pos: self._ctx_menu(pos, 'eval'))
         self.eval_canvas.mpl_connect('pick_event', self._on_eval_pick)
-        vl.addWidget(self.eval_canvas, stretch=1)
+        self.eval_scroll = QScrollArea()
+        self.eval_scroll.setWidgetResizable(True)
+        self.eval_scroll.setFrameShape(QFrame.NoFrame)
+        self.eval_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.eval_scroll.setWidget(self.eval_canvas)
+        vl.addWidget(self.eval_scroll, stretch=1)
 
         self.eval_tab_idx = self.tabs.addTab(tab, "① Evaluation")
 
@@ -4839,13 +4876,16 @@ class ClusteringDisplayDialog(QDialog):
 
 
     def _make_popout_btn(self, slot):
-        btn = QPushButton("⤢")
-        btn.setToolTip("Open in separate window")
-        btn.setFixedSize(26, 22)
-        btn.setStyleSheet(
-            "QPushButton { background: #F1F5F9; border: 1px solid #CBD5E1; "
-            "border-radius: 3px; font-size: 13px; color: #475569; }"
-            "QPushButton:hover { background: #E2E8F0; }")
+        """Return the small "Pop out" button that opens a tab's figure in its own window.
+
+        It takes the toolbar's ``toolBtn`` style so it follows the light and
+        dark themes, and spells out what it does instead of using a glyph some
+        fonts lack.
+        """
+        btn = QPushButton("Pop out ↗")
+        btn.setObjectName("toolBtn")
+        btn.setToolTip("Open this figure in a separate window")
+        btn.setFixedHeight(26)
         btn.clicked.connect(slot)
         return btn
 
@@ -6671,11 +6711,15 @@ class ClusteringDisplayDialog(QDialog):
         if not self.optimal_per_metric:
             return
 
+        pal = self.node.config.get('_theme') or _current_plot_palette()
+        compact = len(self.optimal_per_metric) > 3
         for metric, k in self.optimal_per_metric.items():
-            color = METRIC_COLORS.get(metric, '#64748B')
+            color = pal.get('accent', METRIC_COLORS.get(metric, '#2563EB'))
             selected = (metric == self.selected_metric)
-            bg = color if selected else '#FFFFFF'
-            fg = 'white' if selected else color
+            bg = color if selected else pal.get('surface_alt', '#FFFFFF')
+            fg = 'white' if selected else pal.get('text', color)
+            edge = color if selected else pal.get('border_str', color)
+            name = _METRIC_CHIP.get(metric, metric) if compact else metric
             algo_hint = self.optimal_algo_per_metric.get(metric, '')
 
             stab = self.bootstrap_stability.get(metric)
@@ -6683,21 +6727,23 @@ class ClusteringDisplayDialog(QDialog):
             if stab and stab.get('n', 0) > 0:
                 dist = stab.get('distribution', {})
                 stab_pct = dist.get(k, 0) / stab['n']
-                label_text = f"{metric}: K={k} ({stab_pct:.0%})"
+                label_text = (f"{name} {k} · {stab_pct:.0%}" if compact
+                              else f"{name}: K={k} ({stab_pct:.0%})")
             else:
-                label_text = f"{metric}: K={k}"
+                label_text = f"{name} {k}" if compact else f"{name}: K={k}"
 
             btn = QPushButton(label_text)
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.setStyleSheet(f"""
                 QPushButton {{
                     background: {bg}; color: {fg};
-                    border: 1.4px solid {color}; padding: 3px 10px;
+                    border: 1px solid {edge}; padding: 3px {6 if compact else 10}px;
                     border-radius: 11px; font-size: 11px;
                     font-weight: {'bold' if selected else 'normal'};
                 }}
-                QPushButton:hover {{ background: {color}; color: white; }}
+                QPushButton:hover {{ background: {color}; color: white; border-color: {color}; }}
             """)
+            btn.setMinimumWidth(btn.sizeHint().width())
             tip = f"Use K={k} (best by {metric}"
             if algo_hint:
                 tip += f", top algo: {algo_hint}"
@@ -6742,13 +6788,37 @@ class ClusteringDisplayDialog(QDialog):
         self.status.setText(
             f"K={k} selected via {metric} — click ② Cluster to apply")
 
+    def _eval_min_height(self, per_sample):
+        """Height the ① Evaluation figure needs so no chart gets squeezed.
+
+        The top row (card and heatmap or table) takes a fixed height and every
+        chart row below gets enough room for its title, values and K axis.
+        When the window is shorter, the tab scrolls.
+
+        Args:
+            per_sample (bool): True for the per-sample view.
+
+        Returns:
+            int: Minimum height in pixels.
+        """
+        cfg = self.node.config
+        metrics = [m for m in cfg.get('enabled_metrics', list(DEFAULT_METRICS))
+                   if m in METRIC_REGISTRY]
+        if per_sample:
+            return 360 + 130 * max(len(metrics), 1)
+        panels = len(metrics) + (1 if 'Gaussian Mixture' in (self.eval_results or {}) else 0)
+        return 380 + 250 * max(math.ceil(panels / 4), 1)
+
     def _refresh_eval_plot(self):
         if not self.eval_results:
             return
         view = self.algo_view.currentText() or 'All Algorithms'
         scope = (self.eval_scope_combo.currentText()
                  if hasattr(self, 'eval_scope_combo') else 'Pooled')
-        if scope == 'Per-sample' and self._is_multi() and self.per_sample_eval:
+        per_sample = scope == 'Per-sample' and self._is_multi() and bool(self.per_sample_eval)
+        if hasattr(self, 'eval_scroll'):
+            self.eval_canvas.setMinimumHeight(self._eval_min_height(per_sample))
+        if per_sample:
             _draw_evaluation_per_sample(
                 self.eval_fig, self.per_sample_eval, self.node.config,
                 per_sample_optk=self.per_sample_optk, view_algo=view,

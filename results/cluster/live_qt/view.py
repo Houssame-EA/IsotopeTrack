@@ -345,6 +345,9 @@ class LiveView(QWidget):
         if S.schema:
             self.panel.algo.setCurrentText(S.algo)
             self.panel.params.build()
+            self.panel._set_blurb()
+        if S.algo:
+            self.algo_title.setText(S.algo)
         self.panel.update_biplot_availability()
         self.panel.build_overlay_picker()
         rebuild_overlay(S)
@@ -586,6 +589,7 @@ class LiveView(QWidget):
         Args:
             name (str): Algorithm name.
         """
+        self.algo_title.setText(name)
         self.request_config.emit({'algorithm': name})
         self.schedule_run()
 
@@ -687,8 +691,9 @@ class LiveView(QWidget):
         inset_h = min(200, h * 0.30)
         self.legend_box.set_default_geometry(x, 8, bw, legend_h)
         self.inset_box.set_default_geometry(x, 8 + legend_h + 8, bw, inset_h)
+        ew = int(min(470, max(bw, w * 0.4)))
         self.equation_box.set_default_geometry(
-            x, 8 + legend_h + inset_h + 16, bw, min(210, h * 0.28))
+            max(4, w - ew - 8), 8 + legend_h + inset_h + 16, ew, min(230, h * 0.30))
         for b in self._boxes:
             b.clamp()
             b.raise_()

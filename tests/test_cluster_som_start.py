@@ -510,3 +510,19 @@ def test_sweep_rows_carry_the_map_quality():
     assert labels is not None
     assert set(captured['som_quality']) == {'qe', 'te'}
     assert host._som_obj is None
+
+
+def test_clusters_tab_header_and_description_follow_the_algorithm(window):
+    from results.cluster import live_engine
+    app, d = window
+    d.tabs.setCurrentWidget(d._live_tab)
+    for _ in range(50):
+        app.processEvents()
+    v = d._live_tab.view
+    blurb = live_engine.algorithm_schema()['SOM'].get('blurb', '')
+    assert v.algo_title.text() == 'SOM'
+    assert v.panel.blurb.text() == blurb
+    v.panel.algo.setCurrentText('K-Means')
+    app.processEvents()
+    assert v.algo_title.text() == 'K-Means'
+    assert v.panel.blurb.text() == live_engine.algorithm_schema()['K-Means'].get('blurb', '')
