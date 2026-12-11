@@ -82,6 +82,7 @@ def draw_estimate(fig, ax, panel, table, report, style):
                 ax.plot(*xy, marker='D', mfc='white', mec=g.color, ms=size * 0.75, mew=1.3,
                         ls='none', zorder=3)
                 drew_median = True
+        marked = False
         if replicates is not None:
             names = list(dict.fromkeys(replicates[m].tolist()))
             if len(names) >= 2:
@@ -95,7 +96,7 @@ def draw_estimate(fig, ax, panel, table, report, style):
                     xy = (p - 0.24, rep.value) if vertical else (rep.value, p - 0.24)
                     ax.plot(*xy, marker='o', mfc='none', mec=g.color, ms=size * 0.55, mew=1.1,
                             ls='none', zorder=3)
-                    drew_replicates = True
+                    drew_replicates = marked = True
         if panel.get('annotate', True):
             text = estimates.fmt_pm(est.value, est.half)
             if vertical:
@@ -103,7 +104,9 @@ def draw_estimate(fig, ax, panel, table, report, style):
                                 textcoords='offset points', ha='center', va='bottom',
                                 fontsize='small', color=g.color, fontweight='bold')
             else:
-                t = ax.annotate(text, (est.value, p), xytext=(0, 8), textcoords='offset points',
+                anchor = (est.value, p - 0.24) if marked else (est.value, p)
+                lift = size * 0.55 / 2 + 3 if marked else 8
+                t = ax.annotate(text, anchor, xytext=(0, lift), textcoords='offset points',
                                 ha='center', va='bottom', fontsize='small', color=g.color,
                                 fontweight='bold')
             t._fb_cell = True

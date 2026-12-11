@@ -230,6 +230,7 @@ PANEL_DEFAULTS = {
     'corr_diff': False,
     'sd_band': False,
     'poisson_band': 0.0,
+    'band_shared': False,
     'mb_method': 'none',
     'mb_source': 'manual',
     'mb_ref': '',

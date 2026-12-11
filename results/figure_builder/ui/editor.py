@@ -484,6 +484,7 @@ FIELDS = [
      'typed value, also used where a sample has none'),
     ('Stats', 'Isotope ratios', 'poisson_band', 'Counting-statistics band (± kσ, 0 = off)', 'float',
      {'scatter'}, (0, 5, 0.5)),
+    ('Stats', 'Isotope ratios', 'band_shared', 'One band for all groups', 'check', {'scatter'}, None),
     ('Stats', 'Isotope ratios', 'natural_line', 'Natural abundance ratio line', 'check', {'scatter'}, None),
     ('Stats', 'Isotope ratios', 'natural_color', 'Line colour', 'color', {'scatter'}, None),
     ('Stats', 'Isotope ratios', 'iso_refs', 'Isotope sources', 'text', {'scatter'},

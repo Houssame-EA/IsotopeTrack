@@ -495,11 +495,14 @@ def poisson_band(ax, panel, data, report, table=None):
     mass-bias corrected ratio gets the band of the measured ratio scaled by
     the correction factor: the written factor of ``(A / B) * f``, or the mean
     factor of each group's particles for a ratio corrected per sample. The
-    share of particles inside the band uses each particle's own σ. The band
-    is left out, with a note, unless Y is an isotope ratio of counts. It
-    never widens the Y axis: at a few counts it spans most of the possible
-    ratios, so the axis keeps the range of the particles and the band runs
-    off its edges.
+    share of particles inside the band uses each particle's own σ. With
+    ``band_shared`` the groups get one grey band around the mean ratio of all
+    their particles together, so groups that only differ in signal fall in
+    the same band and the band does not repeat once per colour. The band is
+    left out, with a note, unless Y is an isotope ratio of counts. It never
+    widens the Y axis: at a few counts it spans most of the possible ratios,
+    so the axis keeps the range of the particles and the band runs off its
+    edges.
     """
     k = float_or_none(panel.get('poisson_band')) or 0
     if k <= 0:
@@ -517,10 +520,21 @@ def poisson_band(ax, panel, data, report, table=None):
     den = table.column(f'counts:{den_label}')
     index = handles(report, panel).get('band_index') or {}
     log_x = ax.get_xscale() == 'log'
+    rows = []
     for g, x, y in data:
         idx = index.get(g.key)
         if idx is None or len(idx) != len(x):
             continue
+        rows.append((g, x, y, idx))
+    if panel.get('band_shared') and len(rows) > 1:
+        from types import SimpleNamespace
+        masks = [getattr(g, 'mask', None) for g, _x, _y, _i in rows]
+        union = (np.logical_or.reduce([np.asarray(m, dtype=bool) for m in masks])
+                 if all(m is not None for m in masks) else None)
+        everyone = SimpleNamespace(key='__all__', label='All groups', color=ink('#6b7280'), mask=union)
+        rows = [(everyone, np.concatenate([r[1] for r in rows]), np.concatenate([r[2] for r in rows]),
+                 np.concatenate([r[3] for r in rows]))]
+    for g, x, y, idx in rows:
         n = den[idx]
         ok = np.isfinite(x) & np.isfinite(y) & (n > 0)
         if log_x:
