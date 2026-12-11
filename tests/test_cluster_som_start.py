@@ -1,9 +1,10 @@
-"""SOM map size chosen from the data (Auto) and the linear start (PC1 × PC2).
+"""SOM map size chosen from the data (Auto), linear start (PC1 × PC2), Batch training.
 
 Auto gives the map about 5·√n neurons with sides in the ratio of the spread
 along the first two principal components. Linear lays the starting grid flat on
-that plane. New nodes use both; a project saved before them keeps the Manual
-size and Random start it was fitted with.
+that plane. Batch trains in rounds on every particle. New nodes use all three; a
+project saved before them keeps the Manual size, Random start and Sequential
+training it was fitted with.
 """
 import types
 
@@ -122,16 +123,20 @@ def test_new_nodes_start_with_auto_and_linear(app):
     node = D.ClusteringPlotNode()
     assert node.config['som_size'] == params.SOM_SIZE_AUTO
     assert node.config['som_init'] == params.SOM_INIT_LINEAR
+    assert node.config['som_training'] == params.SOM_TRAIN_BATCH
+    assert node.config['som_rounds'] == 20
 
 
 def test_an_old_project_keeps_its_manual_random_map(app):
     node = D.ClusteringPlotNode()
-    old_cfg = {k: v for k, v in node.config.items() if k not in ('som_size', 'som_init')}
+    old_cfg = {k: v for k, v in node.config.items()
+               if k not in ('som_size', 'som_init', 'som_training', 'som_rounds')}
     old_sweep = {'algos': {'SOM': {'enabled': True, 'params': {'som_rows': [10]}}}}
     pm = ProjectManager.__new__(ProjectManager)
     pm._deserialize_node_config(node, {'config': old_cfg, '_cluster_test_state': old_sweep})
     assert node.config['som_size'] == params.SOM_SIZE_MANUAL
     assert node.config['som_init'] == params.SOM_INIT_RANDOM
+    assert node.config['som_training'] == params.SOM_TRAIN_SEQUENTIAL
     som_params = node._cluster_test_state['algos']['SOM']['params']
     assert som_params['som_size'] == [params.SOM_SIZE_MANUAL]
     assert som_params['som_init'] == [params.SOM_INIT_RANDOM]
@@ -231,7 +236,8 @@ def test_fit_description_carries_the_trained_map_size():
     out = live.describe_fit({'selected_algorithm': 'SOM'}, 3, labels,
                             {'matrix': x}, som=host._som_obj)
     rows, cols = D.som_auto_shape(x)
-    assert out['auto_params'] == {'som_rows': rows, 'som_cols': cols}
+    assert out['auto_params'] == {'som_rows': rows, 'som_cols': cols,
+                                  'som_sigma': params.som_batch_sigma(rows, cols)}
 
 
 def test_fit_description_leaves_a_manual_map_out():
@@ -256,7 +262,9 @@ def test_the_auto_size_is_known_before_any_run():
     assert live.ClusterLiveController._auto_params(ctrl) == {}
     dlg._data_matrix_cache = x
     want = D.som_auto_shape(x)
-    assert live.ClusterLiveController._auto_params(ctrl) == {'som_rows': want[0], 'som_cols': want[1]}
+    assert live.ClusterLiveController._auto_params(ctrl) == {
+        'som_rows': want[0], 'som_cols': want[1],
+        'som_sigma': params.som_batch_sigma(*want)}
     assert dlg._predicted_som_shape() == (want[0], want[1], 2_000)
 
 
@@ -307,7 +315,9 @@ def test_the_window_knows_the_auto_size_before_and_after_cluster(window):
     d.tabs.setCurrentWidget(d._live_tab)
     for _ in range(50):
         app.processEvents()
-    assert d._live_tab.view.S.auto_values == {'som_rows': before[0], 'som_cols': before[1]}
+    assert d._live_tab.view.S.auto_values == {
+        'som_rows': before[0], 'som_cols': before[1],
+        'som_sigma': params.som_batch_sigma(before[0], before[1])}
     d.k_combo.setCurrentText("3")
     d._run_clustering()
     for _ in range(400):
@@ -318,3 +328,117 @@ def test_the_window_knows_the_auto_size_before_and_after_cluster(window):
     for _ in range(20):
         app.processEvents()
     assert (d._som_obj.rows, d._som_obj.cols) == before[:2]
+
+
+
+def _dense_batch(x, rows, cols, rounds):
+    """Textbook batch SOM with the full neuron-by-neuron neighbourhood."""
+    som = D._SOM(rows, cols, x.shape[1])
+    w = som.linear_weights(x.astype(np.float32)).astype(float)
+    coords = som._coords.astype(float)
+    start = params.som_batch_sigma(rows, cols)
+    for t in range(rounds):
+        sig = start + (1.0 - start) * t / max(rounds - 1, 1)
+        bmu = ((x ** 2).sum(1)[:, None] - 2 * x @ w.T + (w ** 2).sum(1)).argmin(1)
+        h = np.exp(-((coords[:, None, :] - coords[None, :, :]) ** 2).sum(-1) / (2 * sig ** 2))
+        hb = h[:, bmu]
+        w = (hb @ x) / hb.sum(1)[:, None]
+    return w
+
+
+def test_batch_training_matches_the_textbook_batch_som():
+    x = _stretched(1_500)
+    som = D._SOM(9, 6, x.shape[1], init=params.SOM_INIT_LINEAR,
+                 training=params.SOM_TRAIN_BATCH, rounds=12).fit(x)
+    assert np.allclose(som.weights, _dense_batch(x, 9, 6, 12), atol=1e-4)
+    assert som.sigma == params.som_batch_sigma(9, 6)
+
+
+def test_batch_training_gives_the_same_map_every_time():
+    x = _stretched(1_000)
+    a = D._SOM(8, 8, x.shape[1], init=params.SOM_INIT_RANDOM, training=params.SOM_TRAIN_BATCH).fit(x)
+    b = D._SOM(8, 8, x.shape[1], init=params.SOM_INIT_RANDOM, training=params.SOM_TRAIN_BATCH).fit(x)
+    assert np.array_equal(a.weights, b.weights)
+
+
+def _topographic_error(som, x):
+    w = som.get_weights().astype(float)
+    d = (x ** 2).sum(1)[:, None] - 2 * x @ w.T + (w ** 2).sum(1)[None]
+    two = np.argsort(d, axis=1)[:, :2]
+    r, c = two // som.cols, two % som.cols
+    return np.mean(np.maximum(abs(r[:, 0] - r[:, 1]), abs(c[:, 0] - c[:, 1])) > 1)
+
+
+def test_batch_unfolds_the_map_better_than_two_thousand_single_steps():
+    rng = np.random.default_rng(3)
+    centres = rng.normal(0, 2, (4, 12))
+    x = np.vstack([c + rng.normal(0, 0.5, (1_500, 12)) for c in centres])
+    rows, cols = D.som_auto_shape(x)
+    batch = D._SOM(rows, cols, 12, init=params.SOM_INIT_LINEAR,
+                   training=params.SOM_TRAIN_BATCH).fit(x)
+    single = D._SOM(rows, cols, 12, init=params.SOM_INIT_LINEAR,
+                    training=params.SOM_TRAIN_SEQUENTIAL).fit(x)
+    assert _topographic_error(batch, x) < _topographic_error(single, x)
+
+
+def test_batch_reports_progress_every_round():
+    x = _stretched(300)
+    seen = []
+    D._SOM(5, 5, x.shape[1], training=params.SOM_TRAIN_BATCH, rounds=7).fit(
+        x, progress_cb=lambda t, n, w: seen.append((t, n, w.shape)))
+    assert [t for t, _, _ in seen] == list(range(1, 8))
+    assert all(n == 7 and shape == (25, x.shape[1]) for _, n, shape in seen)
+
+
+def test_cluster_trains_in_batch_by_default():
+    x = _stretched(800)
+    host = _host({'som_rounds': 5})
+    host._run_som(3, x, host.node.config)
+    assert host._som_obj.training == params.SOM_TRAIN_BATCH
+    assert host._som_obj.rounds == 5
+
+
+def test_settings_enable_only_what_the_training_reads(app):
+    dlg = D.ClusteringSettingsDialog({'som_sigma': 1.5}, som_shape=(33, 27, 32_000))
+    assert dlg.som_rounds.isEnabled()
+    assert not any(w.isEnabled() for w in (dlg.som_sigma, dlg.som_lr, dlg.som_n_iter))
+    assert dlg.som_sigma.value() == pytest.approx(8.25)
+    assert dlg.collect()['som_sigma'] == pytest.approx(1.5)
+    dlg.som_size.setCurrentText(params.SOM_SIZE_MANUAL)
+    dlg.som_rows.setValue(40)
+    assert dlg.som_sigma.value() == pytest.approx(10.0)
+    dlg.som_training.setCurrentText(params.SOM_TRAIN_SEQUENTIAL)
+    assert not dlg.som_rounds.isEnabled()
+    assert all(w.isEnabled() for w in (dlg.som_sigma, dlg.som_lr, dlg.som_n_iter))
+    assert dlg.som_sigma.value() == pytest.approx(1.5)
+    out = dlg.collect()
+    assert out['som_training'] == params.SOM_TRAIN_SEQUENTIAL and out['som_rounds'] == 20
+    assert out['som_sigma'] == pytest.approx(1.5)
+    _dispose(dlg)
+
+
+def test_side_panel_greys_out_what_batch_does_not_use(app):
+    from PySide6.QtWidgets import QDoubleSpinBox
+    S, panel = _panel({})
+    S.auto_values = {'som_rows': 33, 'som_cols': 27, 'som_sigma': 8.25}
+    panel.sync_availability()
+    assert panel._fields['som_rounds'].isEnabled()
+    for key in ('som_sigma', 'som_lr', 'som_n_iter'):
+        assert not panel._fields[key].isEnabled()
+    assert panel._fields['som_sigma']._inert.text() == params.SOM_BATCH_SIGMA_WHY
+    assert panel._fields['som_lr']._inert.text() == 'Only used by Sequential'
+    assert panel._fields['som_sigma'].findChild(QDoubleSpinBox).value() == pytest.approx(8.25)
+    assert S.params['som_sigma'] == pytest.approx(1.0)
+    panel._fields['som_training'].findChild(QComboBox).setCurrentText(params.SOM_TRAIN_SEQUENTIAL)
+    assert not panel._fields['som_rounds'].isEnabled()
+    assert panel._fields['som_sigma'].findChild(QDoubleSpinBox).value() == pytest.approx(1.0)
+    _dispose(panel)
+
+
+def test_sweep_does_not_repeat_batch_maps_for_sequential_settings():
+    grid = tools.build_param_grid('SOM', {
+        'k': [3], 'som_training': [params.SOM_TRAIN_BATCH, params.SOM_TRAIN_SEQUENTIAL],
+        'som_sigma': [1.0, 2.0], 'som_rounds': [10, 20]})
+    batch = [g for g in grid if g['som_training'] == params.SOM_TRAIN_BATCH]
+    seq = [g for g in grid if g['som_training'] == params.SOM_TRAIN_SEQUENTIAL]
+    assert len(batch) == 2 and len(seq) == 2

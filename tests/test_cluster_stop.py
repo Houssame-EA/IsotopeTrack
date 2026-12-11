@@ -248,7 +248,8 @@ def test_som_cluster_fills_the_som_tab_and_stops_at_once(dlg):
     assert d._som_obj is not None and d._som_neuron_labels is not None
     before = d.final_results["SOM"]["labels"].copy()
 
-    d.node.config.update({"som_rows": 25, "som_cols": 25, "som_n_iter": 3_000_000})
+    d.node.config.update({"som_rows": 25, "som_cols": 25, "som_n_iter": 3_000_000,
+                          "som_size": "Manual", "som_training": "Sequential (one at a time)"})
     d._run_clustering()
     _pump(app, 4.0)
     assert d._cluster_worker is not None and d._cluster_worker.isRunning()

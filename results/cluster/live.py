@@ -53,6 +53,7 @@ except Exception:
     from . import detail
 
 from utils.numba_guard import numba_serial
+from results.cluster.params import som_batch_sigma
 
 try:
     from results.cluster.prep import reduction_kwargs, supported_kwargs
@@ -183,6 +184,7 @@ ALGO_PARAM_MAP = {
                 'max_cluster_size': 'hdbscan_max_cluster_size',
                 'allow_single_cluster': 'hdbscan_allow_single_cluster'},
     'SOM': {'som_size': 'som_size', 'som_init': 'som_init',
+            'som_training': 'som_training', 'som_rounds': 'som_rounds',
             'som_rows': 'som_rows', 'som_cols': 'som_cols',
             'som_iter': 'som_n_iter', 'som_n_iter': 'som_n_iter',
             'som_sigma': 'som_sigma', 'som_lr': 'som_lr',
@@ -750,10 +752,15 @@ def describe_fit(cfg, k, labels, info, xy=None, som=None):
         return {}
     out = detail.build(algo, _sklearn_params(algo, cfg or {}, k), X, labels, k,
                        estimator=(info or {}).get("estimator"), som=som)
-    if (algo == "SOM" and som is not None
-            and str((cfg or {}).get("som_size", "Auto")).startswith("Auto")):
-        out = dict(out)
-        out["auto_params"] = {"som_rows": int(som.rows), "som_cols": int(som.cols)}
+    if algo == "SOM" and som is not None:
+        fitted = {}
+        if str((cfg or {}).get("som_size", "Auto")).startswith("Auto"):
+            fitted.update(som_rows=int(som.rows), som_cols=int(som.cols))
+        if str(getattr(som, "training", "")).startswith("Batch"):
+            fitted["som_sigma"] = float(som_batch_sigma(som.rows, som.cols))
+        if fitted:
+            out = dict(out)
+            out["auto_params"] = fitted
     if algo == "SOM" and xy is not None:
         grid = detail.som_overlay(som, X, xy)
         if grid:
@@ -1218,22 +1225,33 @@ class ClusterLiveController(QObject):
         return base
 
     def _auto_params(self):
-        """Return the grid an Auto SOM map gets on the current data, if known.
+        """Return the SOM settings the app chooses on the current data, if known.
+
+        These are the grid an Auto map gets and the neighbourhood width Batch
+        training starts from, for the panel to show in the settings it greys
+        out.
 
         Returns:
-            dict: ``{'som_rows', 'som_cols'}``, or empty when not known.
+            dict: Some of ``{'som_rows', 'som_cols', 'som_sigma'}``, or empty.
         """
+        cfg = getattr(self._dialog.node, "config", {}) or {}
+        out = {}
         predict = getattr(self._dialog, "_predicted_som_shape", None)
-        if predict is None:
-            return {}
-        try:
-            shape = predict()
-        except Exception:
-            _log.exception("Handled exception predicting the SOM map size")
-            return {}
-        if not shape:
-            return {}
-        return {"som_rows": shape[0], "som_cols": shape[1]}
+        if predict is not None:
+            try:
+                shape = predict()
+            except Exception:
+                _log.exception("Handled exception predicting the SOM map size")
+                shape = None
+            if shape:
+                out.update(som_rows=shape[0], som_cols=shape[1])
+        if str(cfg.get("som_size", "Auto")).startswith("Auto"):
+            rows, cols = out.get("som_rows"), out.get("som_cols")
+        else:
+            rows, cols = cfg.get("som_rows", 10), cfg.get("som_cols", 10)
+        if rows and cols:
+            out["som_sigma"] = float(som_batch_sigma(rows, cols))
+        return out
 
     def get_schema(self):
         """Return algorithms, scalings, data types and projections."""

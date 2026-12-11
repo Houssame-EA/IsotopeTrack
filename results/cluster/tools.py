@@ -104,8 +104,8 @@ from results.compositional import (
     _apply_clr, _apply_ilr, _apply_robust_zscore,
 )
 from results.cluster.params import (
-    SOM_INIT_LINEAR, SOM_INIT_OPTIONS, SOM_MAX_SIDE, SOM_SIZE_AUTO,
-    SOM_SIZE_OPTIONS,
+    SOM_INIT_LINEAR, SOM_INIT_OPTIONS, SOM_MAX_SIDE, SOM_SIGMA_MAX, SOM_SIZE_AUTO,
+    SOM_SIZE_OPTIONS, SOM_TRAIN_BATCH, SOM_TRAIN_OPTIONS,
 )
 
 try:
@@ -435,7 +435,8 @@ ALGO_PARAM_SPECS = {
     'SOM': {
         'density': False, 'needs_k': True, 'needs_som': True,
         'som_param_keys': ('som_size', 'som_init', 'som_rows', 'som_cols',
-                           'som_sigma', 'som_lr', 'som_n_iter', 'som_final_algo'),
+                           'som_training', 'som_rounds', 'som_sigma', 'som_lr',
+                           'som_n_iter', 'som_final_algo'),
         'params': {
             'k':              {'kind': 'int_range', 'label': 'Final clusters (K)',
                               'default': list(range(2, 11)), 'min': 2, 'max': 100},
@@ -449,11 +450,16 @@ ALGO_PARAM_SPECS = {
             'som_init':       {'kind': 'choice', 'label': 'Start',
                               'options': SOM_INIT_OPTIONS,
                               'default': [SOM_INIT_LINEAR]},
-            'som_sigma':      {'kind': 'float_range', 'label': 'Sigma (σ)',
-                              'default': [1.0], 'min': 0.1, 'max': 10.0},
-            'som_lr':         {'kind': 'float_range', 'label': 'Learning rate',
+            'som_training':   {'kind': 'choice', 'label': 'Training',
+                              'options': SOM_TRAIN_OPTIONS,
+                              'default': [SOM_TRAIN_BATCH]},
+            'som_rounds':     {'kind': 'int_range', 'label': 'Rounds (Batch)',
+                              'default': [20], 'min': 1, 'max': 500},
+            'som_sigma':      {'kind': 'float_range', 'label': 'Sigma (σ) start (Sequential)',
+                              'default': [1.0], 'min': 0.1, 'max': SOM_SIGMA_MAX},
+            'som_lr':         {'kind': 'float_range', 'label': 'Learning rate (Sequential)',
                               'default': [0.5], 'min': 0.01, 'max': 1.0},
-            'som_n_iter':     {'kind': 'int_range', 'label': 'Iterations',
+            'som_n_iter':     {'kind': 'int_range', 'label': 'Iterations (Sequential)',
                               'default': [2000], 'min': 100, 'max': 20000},
             'som_final_algo': {'kind': 'choice', 'label': 'Final algorithm',
                               'options': SOM_FINAL_ALGO_OPTIONS,
@@ -1358,9 +1364,11 @@ def build_param_grid(name, selections):
     ``metric='euclidean'`` and de-duplicated here, so one Ward configuration
     yields exactly one fit. Every other linkage keeps the full metric list.
 
-    A SOM with an Auto map size ignores Grid rows and Grid cols, so those
-    combinations are collapsed onto the first rows and columns selected and
-    de-duplicated the same way.
+    A SOM ignores some of its settings depending on others: an Auto map size
+    ignores Grid rows and Grid cols, Batch training ignores Sigma, Learning
+    rate and Iterations, and Sequential training ignores Rounds. Those
+    combinations are collapsed onto the first value selected for each ignored
+    setting and de-duplicated the same way.
 
     Args:
         name (str): Algorithm key.
@@ -1386,9 +1394,15 @@ def build_param_grid(name, selections):
         for params in grid:
             if params.get('linkage') == 'ward':
                 params = dict(params, metric='euclidean')
+            ignored = []
             if str(params.get('som_size', '')).startswith('Auto'):
-                params = dict(params, som_rows=first.get('som_rows'),
-                              som_cols=first.get('som_cols'))
+                ignored += ['som_rows', 'som_cols']
+            if str(params.get('som_training', '')).startswith('Batch'):
+                ignored += ['som_sigma', 'som_lr', 'som_n_iter']
+            elif str(params.get('som_training', '')).startswith('Sequential'):
+                ignored += ['som_rounds']
+            if ignored:
+                params = dict(params, **{k: first.get(k) for k in ignored})
             sig = tuple(sorted(params.items()))
             if sig in seen:
                 continue

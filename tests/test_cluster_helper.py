@@ -140,6 +140,22 @@ def test_stop_ends_a_long_som_at_once():
     threading.Timer(1.0, stop.set).start()
     t0 = time.perf_counter()
     with pytest.raises(fit_helper.StopRequested):
-        h.som(3, x, {"som_rows": 20, "som_cols": 20, "som_n_iter": 3_000_000}, stop)
+        h.som(3, x, {"som_rows": 20, "som_cols": 20, "som_n_iter": 3_000_000,
+                   "som_size": "Manual", "som_training": "Sequential (one at a time)"}, stop)
+    assert time.perf_counter() - t0 < 2.0
+    assert not h.alive()
+
+
+def test_stop_ends_a_long_batch_som_at_once():
+    """Stop during many Batch rounds on a large map ends it within a fraction of a second."""
+    h = fit_helper.Helper()
+    x = np.random.default_rng(5).normal(size=(40_000, 20))
+    h.som(2, x[:50], {"som_rows": 3, "som_cols": 3, "som_rounds": 2})
+    stop = threading.Event()
+    threading.Timer(1.0, stop.set).start()
+    t0 = time.perf_counter()
+    with pytest.raises(fit_helper.StopRequested):
+        h.som(3, x, {"som_size": "Manual", "som_rows": 60, "som_cols": 60,
+                     "som_rounds": 500}, stop)
     assert time.perf_counter() - t0 < 2.0
     assert not h.alive()

@@ -677,7 +677,8 @@ PROGRESS_RESOLUTION = 1000
 from results.cluster.params import (
     METRIC_ALIASES, METRIC_OPTIONS, ON_OFF, SOM_FINAL_ALGO_OPTIONS,
     SOM_INIT_LINEAR, SOM_INIT_OPTIONS, SOM_INIT_RANDOM, SOM_LEGACY,
-    SOM_MAX_SIDE, SOM_SIZE_AUTO, SOM_SIZE_OPTIONS,
+    SOM_MAX_SIDE, SOM_SIGMA_MAX, SOM_SIZE_AUTO, SOM_SIZE_OPTIONS,
+    SOM_TRAIN_BATCH, SOM_TRAIN_OPTIONS, SOM_TRAIN_SEQUENTIAL, som_batch_sigma,
     SPECTRAL_AFFINITY_OPTIONS,
 )
 
@@ -965,7 +966,8 @@ def som_auto_shape(X):
 
 class _SOM:
     def __init__(self, rows, cols, n_features, sigma=1.0, lr=0.5, n_iter=2000,
-                 random_state=42, init=SOM_INIT_RANDOM):
+                 random_state=42, init=SOM_INIT_RANDOM,
+                 training=SOM_TRAIN_SEQUENTIAL, rounds=20):
         rng = np.random.RandomState(random_state)
         self.weights = rng.randn(rows * cols, n_features).astype(np.float32)
         self.rows = rows
@@ -974,6 +976,8 @@ class _SOM:
         self.lr = lr
         self.n_iter = n_iter
         self.init = init
+        self.training = training
+        self.rounds = max(int(rounds), 1)
         ri, ci = np.meshgrid(np.arange(rows), np.arange(cols), indexing='ij')
         self._coords = np.column_stack([ri.ravel(), ci.ravel()]).astype(np.float32)
 
@@ -996,6 +1000,8 @@ class _SOM:
         X = np.asarray(X, dtype=np.float32)
         if str(self.init).startswith('Linear'):
             self.weights = self.linear_weights(X)
+        if str(self.training).startswith('Batch'):
+            return self._fit_batch(X, progress_cb)
         n = len(X)
         rng = np.random.RandomState(42)
         idx_seq = rng.randint(0, n, self.n_iter)
@@ -1015,6 +1021,77 @@ class _SOM:
         if progress_cb is not None:
             progress_cb(self.n_iter, self.n_iter, self.weights.copy())
         return self
+
+    def _fit_batch(self, X, progress_cb=None):
+        """Train in rounds that use every particle (batch SOM).
+
+        Each round, every particle finds its closest neuron. Each neuron then
+        moves to the average of all particles, each weighted by a Gaussian of
+        the grid distance between the neuron and that particle's closest
+        neuron. The width starts at :func:`som_batch_sigma` and shrinks
+        linearly to 1 over the rounds, so early rounds order the whole map and
+        late rounds fine-tune it. The Gaussian is split into a row part and a
+        column part, so the neighbourhood is never built as a full
+        neuron-by-neuron matrix. A neuron with no weight near it keeps its
+        place. No random numbers are used, so the same data always gives the
+        same map.
+
+        Args:
+            X (np.ndarray): Training data (n_samples, n_features), float32.
+            progress_cb (callable or None): Called as
+                ``progress_cb(round, rounds, weights_copy)`` after every round.
+
+        Returns:
+            _SOM: self.
+        """
+        Xd = np.asarray(X, dtype=np.float64)
+        m, d = self.rows * self.cols, Xd.shape[1]
+        start = som_batch_sigma(self.rows, self.cols)
+        self.sigma = start
+        r_idx = np.arange(self.rows, dtype=np.float64)
+        c_idx = np.arange(self.cols, dtype=np.float64)
+        w = self.weights.astype(np.float64)
+        for t in range(self.rounds):
+            frac = t / max(self.rounds - 1, 1)
+            sig = start + (1.0 - start) * frac
+            bmu = self._nearest(Xd, w)
+            counts = np.bincount(bmu, minlength=m).astype(np.float64)
+            sums = np.empty((m, d))
+            for j in range(d):
+                sums[:, j] = np.bincount(bmu, weights=Xd[:, j], minlength=m)
+            hr = np.exp(-(r_idx[:, None] - r_idx[None, :]) ** 2 / (2 * sig ** 2))
+            hc = np.exp(-(c_idx[:, None] - c_idx[None, :]) ** 2 / (2 * sig ** 2))
+            num = np.tensordot(hr, sums.reshape(self.rows, self.cols, d), axes=(1, 0))
+            num = np.tensordot(num, hc, axes=(1, 1)).transpose(0, 2, 1).reshape(m, d)
+            den = (hr @ counts.reshape(self.rows, self.cols) @ hc.T).reshape(m)
+            ok = den > 1e-12
+            w[ok] = num[ok] / den[ok, None]
+            if progress_cb is not None:
+                progress_cb(t + 1, self.rounds, w.astype(np.float32))
+        self.weights = w.astype(np.float32)
+        return self
+
+    @staticmethod
+    def _nearest(X, w, chunk=2048):
+        """Return the closest neuron for every row of ``X``.
+
+        Args:
+            X (np.ndarray): Data (n_samples, n_features), float64.
+            w (np.ndarray): Neuron weights (n_neurons, n_features), float64.
+            chunk (int): Rows handled at once, to bound memory.
+
+        Returns:
+            np.ndarray: Neuron index per row.
+        """
+        w_sq = np.einsum('ij,ij->i', w, w)
+        wt = np.ascontiguousarray(w.T)
+        out = np.empty(len(X), dtype=np.int64)
+        for a in range(0, len(X), chunk):
+            dist = X[a:a + chunk] @ wt
+            dist *= -2.0
+            dist += w_sq
+            out[a:a + chunk] = dist.argmin(axis=1)
+        return out
 
     def linear_weights(self, X):
         """Lay the grid flat on the plane of the first two principal components.
@@ -1373,9 +1450,20 @@ class ClusteringSettingsDialog(QDialog):
             "Linear lays the grid flat on the plane of the first two principal "
             "components, spread over the data. Random starts from random "
             "numbers unrelated to the data.")
-        self.som_sigma = QDoubleSpinBox(); self.som_sigma.setRange(0.1, 10.0)
+        self.som_training = QComboBox()
+        self.som_training.addItems(SOM_TRAIN_OPTIONS)
+        self.som_training.setCurrentText(self._cfg.get('som_training', SOM_TRAIN_BATCH))
+        self.som_training.setToolTip(
+            "Batch uses every particle in every round and gives the same map "
+            "every time; the neighbourhood starts at a quarter of the map's "
+            "longer side and shrinks to 1. Sequential trains on one randomly "
+            "picked particle per step, with Sigma, Learning rate and Iterations.")
+        self.som_rounds = QSpinBox(); self.som_rounds.setRange(1, 500)
+        self.som_rounds.setValue(self._cfg.get('som_rounds', 20))
+        self.som_sigma = QDoubleSpinBox(); self.som_sigma.setRange(0.1, SOM_SIGMA_MAX)
         self.som_sigma.setSingleStep(0.1); self.som_sigma.setDecimals(2)
         self.som_sigma.setValue(self._cfg.get('som_sigma', 1.0))
+        self._som_seq_sigma = self.som_sigma.value()
         self.som_lr = QDoubleSpinBox(); self.som_lr.setRange(0.01, 1.0)
         self.som_lr.setSingleStep(0.05); self.som_lr.setDecimals(3)
         self.som_lr.setValue(self._cfg.get('som_lr', 0.5))
@@ -1391,13 +1479,19 @@ class ClusteringSettingsDialog(QDialog):
         f9.addRow("Grid rows:", self.som_rows)
         f9.addRow("Grid cols:", self.som_cols)
         f9.addRow("Start:", self.som_init)
-        f9.addRow("Sigma (σ):", self.som_sigma)
+        f9.addRow("Training:", self.som_training)
+        f9.addRow("Rounds:", self.som_rounds)
+        f9.addRow("Sigma (σ) start:", self.som_sigma)
         f9.addRow("Learning rate:", self.som_lr)
         f9.addRow("Iterations:", self.som_n_iter)
         f9.addRow("Final clustering:", self.som_final_algo)
         self._algo_pages['SOM'] = self.algo_stack.addWidget(p9)
         self.som_size.currentTextChanged.connect(self._sync_som_size)
         self._sync_som_size()
+        self.som_training.currentTextChanged.connect(self._sync_som_training)
+        for box in (self.som_rows, self.som_cols):
+            box.valueChanged.connect(self._sync_som_training)
+        self._sync_som_training()
 
         p4 = QWidget(); f4 = QFormLayout(p4); f4.setContentsMargins(4, 4, 4, 4)
         self.mbkm_n_init = QSpinBox(); self.mbkm_n_init.setRange(1, 50)
@@ -1663,6 +1757,27 @@ class ClusteringSettingsDialog(QDialog):
         return {p: get() for p, get in
                 getattr(self, 'dr_param_widgets', {}).items()}
 
+    def _sync_som_training(self, *_):
+        """Enable only the settings the chosen SOM training reads.
+
+        Under Batch the greyed Sigma box shows the width Batch starts from on
+        the map size shown above it; the Sequential value is kept aside and
+        put back when Sequential is chosen again.
+        """
+        batch = self.som_training.currentText().startswith('Batch')
+        sigma = self.som_sigma
+        if batch:
+            if sigma.isEnabled():
+                self._som_seq_sigma = sigma.value()
+            sigma.blockSignals(True)
+            sigma.setValue(som_batch_sigma(self.som_rows.value(), self.som_cols.value()))
+            sigma.blockSignals(False)
+        elif not sigma.isEnabled():
+            sigma.setValue(self._som_seq_sigma)
+        self.som_rounds.setEnabled(batch)
+        for w in (sigma, self.som_lr, self.som_n_iter):
+            w.setEnabled(not batch)
+
     def _som_is_auto(self):
         """Return True when the map size is chosen from the data."""
         return self.som_size.currentText().startswith('Auto')
@@ -1698,6 +1813,8 @@ class ClusteringSettingsDialog(QDialog):
         rows.setEnabled(not auto)
         cols.setEnabled(not auto)
         self.som_size_hint.setVisible(auto)
+        if hasattr(self, 'som_training'):
+            self._sync_som_training()
 
     def collect(self) -> dict:
         """Collect all widget values into a configuration dictionary.
@@ -1769,12 +1886,15 @@ class ClusteringSettingsDialog(QDialog):
 
         out['som_size']       = self.som_size.currentText()
         out['som_init']       = self.som_init.currentText()
+        out['som_training']   = self.som_training.currentText()
+        out['som_rounds']     = self.som_rounds.value()
         if self._som_is_auto():
             out['som_rows'], out['som_cols'] = self._som_manual
         else:
             out['som_rows']   = self.som_rows.value()
             out['som_cols']   = self.som_cols.value()
-        out['som_sigma']      = self.som_sigma.value()
+        out['som_sigma']      = (self._som_seq_sigma if not self.som_sigma.isEnabled()
+                                 else self.som_sigma.value())
         out['som_lr']         = self.som_lr.value()
         out['som_n_iter']     = self.som_n_iter.value()
         out['som_final_algo']      = self.som_final_algo.currentText()
@@ -2976,9 +3096,12 @@ def _algo_params_str(cfg, algo):
             ('init', 'linear (PC1 × PC2)'
              if str(g('som_init', SOM_INIT_LINEAR)).startswith('Linear')
              else 'random'),
-            ('sigma', g('som_sigma', 1.0)),
-            ('learning_rate', g('som_lr', 0.5)),
-            ('n_iter', g('som_n_iter', 2000)),
+            *([('training', 'batch'), ('rounds', g('som_rounds', 20)),
+               ('sigma', 'map size / 4 to 1')]
+              if str(g('som_training', SOM_TRAIN_BATCH)).startswith('Batch')
+              else [('training', 'sequential'), ('sigma', g('som_sigma', 1.0)),
+                    ('learning_rate', g('som_lr', 0.5)),
+                    ('n_iter', g('som_n_iter', 2000))]),
             ('neuron_clustering', g('som_final_algo', 'Hierarchical (Ward)')),
         ],
     }.get(algo, [])
@@ -5334,13 +5457,15 @@ class ClusteringDisplayDialog(QDialog):
             rows = cfg.get('som_rows', 10)
             cols = cfg.get('som_cols', 10)
         init = cfg.get('som_init', SOM_INIT_LINEAR)
+        training = cfg.get('som_training', SOM_TRAIN_BATCH)
+        rounds = cfg.get('som_rounds', 20)
         sigma = cfg.get('som_sigma', 1.0)
         lr = cfg.get('som_lr', 0.5)
         n_iter = cfg.get('som_n_iter', 2000)
         final_algo = cfg.get('som_final_algo', 'Hierarchical (Ward)')
 
         som = _SOM(rows, cols, data.shape[1], sigma=sigma, lr=lr, n_iter=n_iter,
-                   init=init)
+                   init=init, training=training, rounds=rounds)
         snap_every = max(n_iter // 40, 1) if progress_cb is not None else 0
         som.fit(data, progress_cb=progress_cb, snapshot_every=snap_every)
         som._fit_X = data
@@ -7347,6 +7472,8 @@ class ClusteringPlotNode(QObject):
         'gmm_covariance_type': 'full',
         'som_size': SOM_SIZE_AUTO,
         'som_init': SOM_INIT_LINEAR,
+        'som_training': SOM_TRAIN_BATCH,
+        'som_rounds': 20,
         'som_rows': 10,
         'som_cols': 10,
         'som_sigma': 1.0,

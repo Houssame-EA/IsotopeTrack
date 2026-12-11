@@ -67,18 +67,55 @@ map inside the real compositions. ``Random`` is the original start: normal
 random numbers unrelated to the data.
 """
 
-SOM_LEGACY = {'som_size': SOM_SIZE_MANUAL, 'som_init': SOM_INIT_RANDOM}
-"""SOM settings that reproduce maps from projects saved before Auto and Linear.
+SOM_TRAIN_BATCH = 'Batch (all particles)'
+SOM_TRAIN_SEQUENTIAL = 'Sequential (one at a time)'
+SOM_TRAIN_OPTIONS = [SOM_TRAIN_BATCH, SOM_TRAIN_SEQUENTIAL]
+"""How the map is trained.
 
-A project saved before these settings existed has neither key; opening it fills
-them with these values, so its maps come out exactly as they were.
+``Batch`` works in rounds: every particle finds its closest neuron, then each
+neuron moves to the average of the particles of its own and its neighbours'
+neurons, weighted by grid distance. The neighbourhood starts at a quarter of
+the map's longer side and shrinks to 1 over the rounds. It uses every particle
+in every round and gives the same map every time. ``Sequential`` is the
+original training: one randomly picked particle per step, with a learning rate.
 """
+
+SOM_LEGACY = {'som_size': SOM_SIZE_MANUAL, 'som_init': SOM_INIT_RANDOM,
+              'som_training': SOM_TRAIN_SEQUENTIAL}
+"""SOM settings that reproduce maps from projects saved before Auto, Linear and Batch.
+
+A project saved before these settings existed has none of these keys; opening it
+fills them with these values, so its maps come out exactly as they were.
+"""
+
+SOM_SIGMA_MAX = 25.0
+"""Largest neighbourhood width, a quarter of the largest map side."""
+
+
+def som_batch_sigma(rows, cols):
+    """Return the neighbourhood width Batch training starts from.
+
+    Args:
+        rows (int): Map rows.
+        cols (int): Map columns.
+
+    Returns:
+        float: A quarter of the longer side, at least 1.
+    """
+    return max(1.0, max(int(rows), int(cols)) / 4.0)
 
 SOM_MAX_SIDE = 100
 """Largest number of rows or columns a map may have."""
 
 SOM_AUTO_WHY = 'Set automatically — choose Manual to edit'
 """Shown under Grid rows and Grid cols while Map size is Auto."""
+
+SOM_BATCH_SIGMA_WHY = 'Set automatically — map size ÷ 4, shrinks to 1'
+"""Shown under Sigma while Training is Batch."""
+
+SOM_SEQUENTIAL_ONLY = {'key': 'som_training', 'not': [SOM_TRAIN_BATCH],
+                       'why': 'Only used by Sequential'}
+"""Greys a setting out while Training is Batch."""
 
 K_LABELS = {
     'K-Means': 'Clusters (k)',
@@ -215,9 +252,18 @@ ALGO_SETTINGS = {
         _int('som_cols', 'som_cols', 'Grid cols', 10, 3, SOM_MAX_SIDE,
              only_if={'key': 'som_size', 'not': [SOM_SIZE_AUTO], 'why': SOM_AUTO_WHY}),
         _choice('som_init', 'som_init', 'Start', SOM_INIT_LINEAR, SOM_INIT_OPTIONS),
-        _float('som_sigma', 'som_sigma', 'Sigma (σ)', 1.0, 0.1, 10.0, 0.1, 2),
-        _float('som_lr', 'som_lr', 'Learning rate', 0.5, 0.01, 1.0, 0.05, 3),
-        _int('som_n_iter', 'som_n_iter', 'Iterations', 2000, 100, 20000, 500),
+        _choice('som_training', 'som_training', 'Training', SOM_TRAIN_BATCH,
+                SOM_TRAIN_OPTIONS),
+        _int('som_rounds', 'som_rounds', 'Rounds', 20, 1, 500,
+             only_if={'key': 'som_training', 'not': [SOM_TRAIN_SEQUENTIAL],
+                      'why': 'Only used by Batch'}),
+        _float('som_sigma', 'som_sigma', 'Sigma (σ) start', 1.0, 0.1, SOM_SIGMA_MAX, 0.1, 2,
+               only_if={'key': 'som_training', 'not': [SOM_TRAIN_BATCH],
+                        'why': SOM_BATCH_SIGMA_WHY}),
+        _float('som_lr', 'som_lr', 'Learning rate', 0.5, 0.01, 1.0, 0.05, 3,
+               only_if=dict(SOM_SEQUENTIAL_ONLY)),
+        _int('som_n_iter', 'som_n_iter', 'Iterations', 2000, 100, 20000, 500,
+             only_if=dict(SOM_SEQUENTIAL_ONLY)),
         _choice('som_final_algo', 'som_final_algo', 'Final clustering',
                 'Hierarchical (Ward)', SOM_FINAL_ALGO_OPTIONS),
     ],
