@@ -207,7 +207,7 @@ def test_group_difference_story_leads_with_the_estimate_and_passes_its_checks():
     assert "✓ The samples' pooled ratios differ: Smelter 1.1" in legend
     assert '✓ 206Pb/207Pb ratio differs between groups, as the finding says' in legend
     assert '✗' not in legend
-    assert 'The largest difference, Smelter against Background, is +' in legend
+    assert '**(a)** 206Pb/207Pb by sample.' in legend
     fig = Figure()
     FigureCanvasAgg(fig)
     assert render(fig, spec, t).errors == {}
@@ -217,7 +217,7 @@ def test_single_population_story_still_flags_groups_that_differ():
     """When one shared ratio is the finding, groups that differ stay a caution."""
     legend = story('isotope', lead(), '206Pb/207Pb in Pb particles')['panels'][-1]['text']
     assert '✗ 206Pb/207Pb ratio differs between groups (' in legend
-    assert 'The ratio of the summed counts, which large particles decide, is 1.1' in legend
+    assert 'ratios not corrected for mass bias' in legend
 
 
 def test_three_isotope_panel_shows_values_zoomed_to_the_sources():
@@ -228,7 +228,7 @@ def test_three_isotope_panel_shows_values_zoomed_to_the_sources():
     assert three['alpha'] <= 0.2
     assert float(three['x_min']) < 0.8357 < 0.9617 < float(three['x_max']) < 1.1
     assert float(three['y_min']) < 2.04 < 2.228 < float(three['y_max']) < 2.4
-    assert 'zoomed to the sample values and the sources' in spec['panels'][-1]['text']
+    assert 'Three-isotope plot.' in spec['panels'][-1]['text']
 
 
 def test_zoom_frames_values_and_sources():

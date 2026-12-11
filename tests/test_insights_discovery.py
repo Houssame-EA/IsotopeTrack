@@ -598,7 +598,7 @@ def test_isotope_ratio_differs_between_sites():
     cards = disc.analyse_isotope_groups(context(pool))
     assert len(cards) == 1
     assert cards[0].elements == ("206Pb", "207Pb")
-    assert "ANOVA on replicate medians" in cards[0].reasoning
+    assert "ANOVA on replicate values" in cards[0].reasoning
     assert "isotope signature" in cards[0].reasoning
 
 

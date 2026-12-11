@@ -302,7 +302,7 @@ SECTIONS: tuple[tuple[str, frozenset], ...] = (
     ("Data quality", frozenset({"quality", "time"})),
     ("Clusters", frozenset({"clusters"})),
     ("Interferences", frozenset({"interference"})),
-    ("Isotope ratios", frozenset({"isotope", "isotope_groups"})),
+    ("Isotope ratios", frozenset({"isotope", "isotope_groups", "isotope_saturation"})),
     ("Differences between groups", frozenset({"comparison", "signature"})),
     ("Series of samples", frozenset({"series"})),
     ("Replicates", frozenset({"replicate"})),

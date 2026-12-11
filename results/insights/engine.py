@@ -76,6 +76,7 @@ _CAT_META: dict[str, dict] = {
     "single_multi": {"icon": "◐", "label": "Single vs multiple"},
     "size":         {"icon": "⤢", "label": "Size trend"},
     "isotope_groups": {"icon": "⚛", "label": "Isotope ratio between groups"},
+    "isotope_saturation": {"icon": "⚛", "label": "Isotope ratio saturation"},
     "types":        {"icon": "◈", "label": "Particle types"},
     "series":       {"icon": "▤", "label": "Series"},
     "clusters":     {"icon": "◎", "label": "How the clusters were made"},
@@ -269,8 +270,9 @@ class Suggestion:
         details: ``(label, value)`` pairs with the numbers behind the finding,
             shown in the card's details section.
         facts: Numbers behind the finding in machine-readable form, for the
-            explained figure, such as ``{"ratio_cut": ("208Pb", 45.0)}``
-            for the signal cut an isotope ratio was measured above.        evidence: How well the finding holds up, measured after the detector
+            explained figure, such as ``{"ratio_cut": ("208Pb", 45.0, 900.0)}``
+            for the signal window an isotope ratio was measured in.
+        evidence: How well the finding holds up, measured after the detector
             ran (see :mod:`results.insights.robustness`): its effect, evidence,
             per-replicate checks and chance coincidence. ``None`` for kinds of
             finding that are not measured.
@@ -1234,6 +1236,10 @@ class AnalysisContext:
             the number of elements per particle.
         label: Which part of the scope this context covers: empty for the
             whole scope, or a replicate group's name for a group subset.
+        whole: For a group subset, the context over the whole scope, where
+            properties of the instrument rather than of one material, such as
+            the signal at which isotope ratios start to saturate, are
+            measured on every particle at once.
     """
 
     scope: AnalysisScope
@@ -1246,6 +1252,7 @@ class AnalysisContext:
     cache: dict = field(default_factory=dict)
     label: str = ""
     focus: str = ""
+    whole: object = field(default=None, repr=False, compare=False)
 
     def involves(self, *labels) -> bool:
         """Whether a finding about *labels* concerns the focused element.
@@ -1387,6 +1394,7 @@ class AnalysisContext:
             unit_matrices=units,
             label=label,
             focus=self.focus,
+            whole=self.whole or self,
         )
 
     def group_mask(self, group: ReplicateGroup) -> np.ndarray:
@@ -2530,6 +2538,8 @@ _REGISTRY = (
     ("interference", _disc.analyse_interference, "within", {"interference", "correlation_plot"}),
     ("isotope", _analyse_isotope, "within", {"isotopic_ratio_plot"}),
     ("isotope_groups", _disc.analyse_isotope_groups, "across", {"isotopic_ratio_plot"}),
+    ("isotope_saturation", _disc.analyse_isotope_saturation, "across",
+     {"isotopic_ratio_plot", "figure_builder"}),
     ("comparison", _analyse_comparison, "across", {"concentration_comparison"}),
     ("signature", _analyse_signature, "across",
      {"element_composition_plot", "pie_chart_plot"}),
@@ -2617,7 +2627,7 @@ _DEFAULT_CARD_LIMIT = 1
 WARNING_CATEGORIES = frozenset({"quality", "time"})
 """Findings about whether the data can be trusted."""
 
-WARNING_KEYS = frozenset({"replicate_flag"})
+WARNING_KEYS = frozenset({"replicate_flag", "isotope_saturation"})
 """Explain keys of other findings that question the data."""
 
 
