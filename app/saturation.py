@@ -1,10 +1,10 @@
-"""The detector non-linearity filter applied to a project's samples.
+"""The detector linear-range filter applied to a project's samples.
 
-:class:`SaturationFilter` keeps the filter's settings and moves the particles
-of non-linearity events out of the detection results, sample by sample, and
-back again. The shape measures it relies on are in
-:mod:`core.detection.saturation`; its button, menu and settings dialog are in
-:mod:`ui.dialogs.saturation`.
+:class:`SaturationFilter` keeps the filter's settings, works out each
+isotope's count limit per sample and moves the particles of events above the
+limit out of the detection results, and back again. The limits and windows
+are computed in :mod:`core.detection.saturation`; its button, menu and
+settings dialog are in :mod:`ui.dialogs.saturation`.
 """
 from __future__ import annotations
 
@@ -15,8 +15,14 @@ import numpy as np
 from PySide6.QtCore import QSettings
 
 from core.detection.saturation import (
-    clamp_top_frac,
+    REF_ACCUMULATIONS,
+    above_limit,
     find_saturation_windows,
+    particle_apex_time,
+    linear_limit,
+    peak_fwhm_ns,
+    run_accumulations,
+    run_period_ns,
     split_by_windows,
     split_multi_by_windows,
 )
@@ -24,23 +30,48 @@ from core.detection.saturation import (
 _itk_log = logging.getLogger("IsotopeTrack.app.saturation")
 
 SETTINGS_KEYS = {
-    "fwhm_ms": ("filters/saturation_fwhm_ms", 1.5),
     "highlight": ("filters/saturation_highlight", True),
-    "min_snr": ("filters/saturation_min_snr", 10.0),
-    "flat_ratio": ("filters/saturation_flat_ratio", 0.5),
-    "top_frac": ("filters/saturation_top_frac", 0.90),
 }
-"""Each saved setting -> (QSettings key, default)."""
+"""Each setting saved for the next sessions -> (QSettings key, default)."""
 
 WINDOW_ATTRIBUTES = {
     "saturation_filter_enabled": "enabled",
-    "saturation_filter_ms": "fwhm_ms",
     "saturation_highlight": "highlight",
-    "saturation_min_snr": "min_snr",
-    "saturation_flat_ratio": "flat_ratio",
-    "saturation_top_frac": "top_frac",
+    "saturation_remove": "remove",
+    "saturation_limit_overrides": "overrides",
 }
-"""The main window's old setting attributes -> :class:`SaturationFilter` fields."""
+"""The main window's setting attributes -> :class:`SaturationFilter` fields."""
+
+SOURCE_SPECTRUM = "spectrum"
+SOURCE_MASS = "mass only"
+SOURCE_TYPED = "typed"
+SOURCE_NONE = "none"
+
+
+def isotope_label(key):
+    """Name under which an isotope's typed limit is saved, e.g. ``'Pb-207.9767'``.
+
+    Args:
+        key (tuple): ``(element, mass)``.
+
+    Returns:
+        str: Label.
+    """
+    element, mass = key
+    return f"{element}-{float(mass):.4f}"
+
+
+def isotope_text(key):
+    """Short isotope name, e.g. ``'208Pb'``.
+
+    Args:
+        key (tuple): ``(element, mass)``.
+
+    Returns:
+        str: Name.
+    """
+    element, mass = key
+    return f"{round(float(mass))}{element}"
 
 
 def _sort_by_left(particles):
@@ -54,19 +85,18 @@ def _sort_by_start(particles):
 
 
 class SaturationFilter:
-    """Settings and actions of the non-linearity filter of one main window.
+    """Settings and actions of the linear-range filter of one main window.
 
-    The filter works on the window's per-sample data (detected peaks,
-    signals, time arrays and the filter's own per-sample stores) and on the
-    current sample's multi-element particles.
+    The filter works on the window's per-sample data (detected peaks, run
+    info, stored spectra, time arrays and the filter's own per-sample
+    stores) and on the current sample's multi-element particles.
 
     Attributes:
         enabled (bool): Whether the filter is on.
-        fwhm_ms (float): Widest normal peak, in milliseconds.
-        highlight (bool): Whether filtered particles are highlighted in the plot.
-        min_snr (float): Smallest SNR that can be flagged.
-        flat_ratio (float): Smallest flat-top ratio flagged; 0 disables it.
-        top_frac (float): Level of the top width, between 0.50 and 0.99.
+        highlight (bool): Whether particles above the limit are highlighted in the plot.
+        remove (bool): True to remove events above the limit on all isotopes
+            and take their time out; False to keep them and only highlight them.
+        overrides (dict): Typed limits, ``{isotope label: counts per point}``.
     """
 
     def __init__(self, window):
@@ -77,11 +107,10 @@ class SaturationFilter:
         """
         self._window_ref = weakref.ref(window)
         self.enabled = False
-        self.fwhm_ms = 1.5
         self.highlight = True
-        self.min_snr = 10.0
-        self.flat_ratio = 0.5
-        self.top_frac = 0.90
+        self.remove = True
+        self.overrides = {}
+        self._triggers = {}
         self.load_settings()
 
     @property
@@ -90,18 +119,10 @@ class SaturationFilter:
         return self._window_ref()
 
     def load_settings(self):
-        """Read the saved settings; a missing or unreadable one keeps its default."""
+        """Read the saved settings; a missing one keeps its default."""
         settings = QSettings("IsotopeTrack", "IsotopeTrack")
-        for field, (key, default) in SETTINGS_KEYS.items():
-            if field == "highlight":
-                self.highlight = settings.value(key, default, type=bool)
-                continue
-            try:
-                setattr(self, field, float(settings.value(key, default)))
-            except (TypeError, ValueError):
-                _itk_log.exception("Handled exception reading setting %s", key)
-                setattr(self, field, default)
-        self.top_frac = clamp_top_frac(self.top_frac)
+        key, default = SETTINGS_KEYS["highlight"]
+        self.highlight = settings.value(key, default, type=bool)
 
     def save_settings(self):
         """Save the settings for the next sessions."""
@@ -109,23 +130,96 @@ class SaturationFilter:
         for field, (key, _default) in SETTINGS_KEYS.items():
             settings.setValue(key, getattr(self, field))
 
-    def _signal_lookup(self, sample_name):
+    def _spectrum(self, sample_name):
         w = self._window
-        sample_data = w.data_by_sample.get(sample_name, {})
+        try:
+            entry = w._raw_spectrum_for(sample_name)
+        except Exception:
+            _itk_log.exception("Handled exception reading the spectrum of %s", sample_name)
+            return None
+        return entry.get('spectrum') if entry else None
 
-        def signal_for(key):
-            try:
-                _el, iso = key
-                ik = w.find_closest_isotope(iso)
-                return sample_data.get(ik) if ik is not None else None
-            except Exception:
-                _itk_log.exception("Handled exception in signal_for")
-                return None
+    def limit_info(self, sample_name, keys=None):
+        """Each isotope's limit in a sample, with where it comes from.
 
-        return signal_for
+        Args:
+            sample_name (str): Sample.
+            keys (iterable | None): ``(element, mass)`` keys; the sample's
+                detected isotopes when None.
+
+        Returns:
+            dict: ``{key: {'limit', 'source', 'fwhm_ns', 'accumulations'}}``;
+            ``limit`` is None when the sample has no Nu run info and nothing
+            was typed.
+        """
+        w = self._window
+        if keys is None:
+            keys = list((w.sample_detected_peaks.get(sample_name) or {}).keys())
+        run_info = (getattr(w, 'sample_run_info', {}) or {}).get(sample_name) or {}
+        nu = 'MassCalCoefficients' in run_info and run_accumulations(run_info) is not None
+        acc = run_accumulations(run_info) if nu else None
+        period = run_period_ns(run_info) if nu else None
+        spectrum = self._spectrum(sample_name) if nu else None
+        out = {}
+        for key in keys:
+            typed = self.overrides.get(isotope_label(key))
+            fwhm = None
+            if nu and spectrum is not None:
+                fwhm = peak_fwhm_ns(spectrum, run_info, float(key[1]))
+            if typed is not None:
+                limit, source = float(typed), SOURCE_TYPED
+            elif nu:
+                limit = linear_limit(float(key[1]), fwhm, acc, period)
+                source = SOURCE_SPECTRUM if fwhm else SOURCE_MASS
+            else:
+                limit, source = None, SOURCE_NONE
+            out[key] = {'limit': limit, 'source': source, 'fwhm_ns': fwhm, 'accumulations': acc}
+        return out
+
+    def limits(self, sample_name, keys=None):
+        """Each isotope's limit in a sample, in counts per point.
+
+        Args:
+            sample_name (str): Sample.
+            keys (iterable | None): Isotopes; the sample's detected ones when None.
+
+        Returns:
+            dict: ``{(element, mass): counts per point or None}``.
+        """
+        return {k: v['limit'] for k, v in self.limit_info(sample_name, keys).items()}
+
+    def accumulations_measured(self, sample_name):
+        """Whether a sample was acquired at the accumulations the limits were measured at.
+
+        Args:
+            sample_name (str): Sample.
+
+        Returns:
+            bool: True at 8 accumulations, or when the run does not say.
+        """
+        run_info = (getattr(self._window, 'sample_run_info', {}) or {}).get(sample_name) or {}
+        acc = run_accumulations(run_info)
+        return acc is None or acc == REF_ACCUMULATIONS
+
+    def particles_above(self, sample_name, key, limit):
+        """Particles of one isotope above *limit*, kept or already removed.
+
+        Args:
+            sample_name (str): Sample.
+            key (tuple): ``(element, mass)``.
+            limit (float | None): Counts per point.
+
+        Returns:
+            list: Particle dictionaries.
+        """
+        w = self._window
+        kept = (w.sample_detected_peaks.get(sample_name) or {}).get(key) or []
+        removed = (w.saturation_filtered_peaks.get(sample_name) or {}).get(key) or []
+        return [p for p in list(kept) + list(removed) if above_limit(p, limit)]
 
     def _merge_back(self, sample_name, detected):
         w = self._window
+        self._triggers.pop(sample_name, None)
         old_store = w.saturation_filtered_peaks.pop(sample_name, {})
         for key, removed in old_store.items():
             if key in detected and removed:
@@ -141,25 +235,27 @@ class SaturationFilter:
         """Re-evaluate the filter from scratch for each sample.
 
         Previously filtered particles are first merged back (entries whose
-        isotope is no longer selected are discarded). Then a time window is
-        flagged for every large, wide, flat-topped peak on any isotope, and
-        every particle whose apex falls inside a window, on all isotopes,
-        plus every overlapping multi-element particle of the current sample,
-        is moved out of the results. The union duration of the windows is
-        stored per sample and is subtracted from the analysis time when
-        particle number concentrations are computed.
+        isotope is no longer selected are discarded). A time window is then
+        flagged for every particle whose highest point is above its
+        isotope's limit. When :attr:`remove` is True, every particle whose
+        apex falls inside a window, on all isotopes, plus every overlapping
+        multi-element particle of the current sample, is moved out of the
+        results, and the union duration of the windows is stored per sample
+        and subtracted from the analysis time used for particle number
+        concentrations. When it is False, nothing is moved and no time is
+        taken out; the particles above the limit are only counted.
 
         Args:
             samples (list | None): Samples to evaluate; every sample with
                 detection results when None.
 
         Returns:
-            int: Number of particle events excluded.
+            int: Number of particle events excluded, or flagged when
+            :attr:`remove` is False.
         """
         w = self._window
-        max_s = float(self.fwhm_ms) / 1000.0
         target = samples if samples is not None else list(w.sample_detected_peaks.keys())
-        n_removed = 0
+        n_out = 0
         for sname in target:
             detected = w.sample_detected_peaks.get(sname)
             time_arr = w.time_array_by_sample.get(sname)
@@ -167,13 +263,17 @@ class SaturationFilter:
                 continue
             time_arr = np.asarray(time_arr)
             self._merge_back(sname, detected)
-            windows = find_saturation_windows(
-                detected, time_arr, self._signal_lookup(sname), max_s,
-                self.min_snr, self.flat_ratio, self.top_frac)
+            limits = self.limits(sname, detected.keys())
+            if not self.remove:
+                n_out += sum(
+                    1 for key, plist in detected.items()
+                    for p in plist or [] if above_limit(p, limits.get(key)))
+                continue
+            windows = find_saturation_windows(detected, time_arr, limits)
             w.saturation_windows[sname] = windows
-            w.saturation_excluded_time_s[sname] = float(sum(t1 - t0 for t0, t1 in windows))
             if not windows:
                 continue
+            w.saturation_excluded_time_s[sname] = float(sum(t1 - t0 for t0, t1 in windows))
             store = w.saturation_filtered_peaks.setdefault(sname, {})
             for key, particles in list(detected.items()):
                 if not particles:
@@ -182,14 +282,14 @@ class SaturationFilter:
                 if removed:
                     detected[key] = kept
                     store.setdefault(key, []).extend(removed)
-                    n_removed += len(removed)
+                    n_out += len(removed)
             if sname == w.current_sample and getattr(w, 'multi_element_particles', None):
                 kept, removed = split_multi_by_windows(w.multi_element_particles, windows)
                 if removed:
                     w.multi_element_particles = kept
                     w.saturation_filtered_multi.setdefault(sname, []).extend(removed)
-                    n_removed += len(removed)
-        return n_removed
+                    n_out += len(removed)
+        return n_out
 
     def restore(self, samples=None):
         """Merge previously filtered particles back into the results, in time order.
@@ -205,18 +305,19 @@ class SaturationFilter:
             int: Number of particle events restored.
         """
         w = self._window
-        target = samples if samples is not None else list(w.saturation_filtered_peaks.keys())
+        target = samples if samples is not None else list(
+            set(w.saturation_filtered_peaks.keys()) | set(w.saturation_windows.keys()))
         n_restored = 0
         for sname in list(target):
+            self._triggers.pop(sname, None)
             store = w.saturation_filtered_peaks.get(sname)
-            if not store:
-                continue
-            detected = w.sample_detected_peaks.setdefault(sname, {})
-            for key, removed in store.items():
-                if not removed or key not in detected:
-                    continue
-                detected[key] = _sort_by_left(list(detected.get(key, [])) + list(removed))
-                n_restored += len(removed)
+            if store:
+                detected = w.sample_detected_peaks.setdefault(sname, {})
+                for key, removed in store.items():
+                    if not removed or key not in detected:
+                        continue
+                    detected[key] = _sort_by_left(list(detected.get(key, [])) + list(removed))
+                    n_restored += len(removed)
             w.saturation_filtered_peaks.pop(sname, None)
             w.saturation_windows.pop(sname, None)
             w.saturation_excluded_time_s.pop(sname, None)
@@ -240,12 +341,112 @@ class SaturationFilter:
             sample_name (str | None): Sample; the current one when None.
 
         Returns:
-            float: Excluded time, 0.0 when the filter is off.
+            float: Excluded time, 0.0 when the filter is off or only highlights.
         """
         sname = sample_name or self._window.current_sample
-        if not self.enabled:
+        if not self.enabled or not self.remove:
             return 0.0
         return float(self._window.saturation_excluded_time_s.get(sname, 0.0))
+
+    def highlighted(self, sample_name, key):
+        """Particles of one isotope to highlight in the signal plot.
+
+        Args:
+            sample_name (str): Sample.
+            key (tuple): ``(element, mass)``.
+
+        Returns:
+            list: The isotope's removed particles when :attr:`remove` is
+            True, otherwise its particles above the limit.
+        """
+        w = self._window
+        if self.remove:
+            return list((w.saturation_filtered_peaks.get(sample_name) or {}).get(key) or [])
+        limit = self.limits(sample_name, [key]).get(key)
+        return [p for p in (w.sample_detected_peaks.get(sample_name) or {}).get(key) or []
+                if above_limit(p, limit)]
+
+    def trigger_events(self, sample_name):
+        """Every particle of a sample above its own isotope's limit.
+
+        Kept and already removed particles are both looked at. The result is
+        cached per sample until the filter runs again.
+
+        Args:
+            sample_name (str): Sample.
+
+        Returns:
+            list: ``(t0, t1, key, height, limit)`` tuples, times in seconds.
+        """
+        if sample_name in self._triggers:
+            return self._triggers[sample_name]
+        w = self._window
+        time_arr = w.time_array_by_sample.get(sample_name)
+        events = []
+        if time_arr is not None:
+            time_arr = np.asarray(time_arr)
+            n = len(time_arr)
+            kept = w.sample_detected_peaks.get(sample_name) or {}
+            removed = w.saturation_filtered_peaks.get(sample_name) or {}
+            keys = set(kept) | set(removed)
+            limits = self.limits(sample_name, keys)
+            for key in keys:
+                limit = limits.get(key)
+                if limit is None:
+                    continue
+                for p in list(kept.get(key) or []) + list(removed.get(key) or []):
+                    if above_limit(p, limit):
+                        left = max(0, min(int(p.get('left_idx', 0)), n - 1))
+                        right = max(left, min(int(p.get('right_idx', left)), n - 1))
+                        events.append((float(time_arr[left]), float(time_arr[right]), key,
+                                       float(p.get('max_height', 0.0)), float(limit)))
+        self._triggers[sample_name] = events
+        return events
+
+    def highlight_groups(self, sample_name, key):
+        """Particles of one isotope to mark in the signal plot, split by cause.
+
+        Args:
+            sample_name (str): Sample.
+            key (tuple): ``(element, mass)`` of the isotope shown.
+
+        Returns:
+            tuple[list, list]: ``(own, others)``, each a list of
+            ``(particle, reason)``. *own* holds the isotope's particles above
+            its own limit; *others* the particles removed because another
+            isotope of the same event was above its limit (empty when only
+            highlighting). *reason* names the isotopes, e.g. ``'28Si: 996 > 610'``.
+        """
+        w = self._window
+        time_arr = w.time_array_by_sample.get(sample_name)
+        if time_arr is None:
+            return [], []
+        time_arr = np.asarray(time_arr)
+        events = self.trigger_events(sample_name)
+
+        def reason(p, only_other):
+            t = particle_apex_time(p, time_arr)
+            names = []
+            for t0, t1, k, height, limit in events:
+                if t0 <= t <= t1 and not (only_other and k == key):
+                    text = f"{isotope_text(k)}: {height:,.0f} > {limit:,.0f}"
+                    if text not in names:
+                        names.append(text)
+            return "; ".join(names)
+
+        limit = self.limits(sample_name, [key]).get(key)
+        kept = (w.sample_detected_peaks.get(sample_name) or {}).get(key) or []
+        removed = ((w.saturation_filtered_peaks.get(sample_name) or {}).get(key) or []
+                   if self.remove else [])
+        own, others = [], []
+        for p in list(kept) + list(removed):
+            if p is None:
+                continue
+            if above_limit(p, limit):
+                own.append((p, reason(p, False)))
+            elif any(p is q for q in removed):
+                others.append((p, reason(p, True)))
+        return own, others
 
     def isotopes_removed(self, removed_isotopes):
         """Forget the filtered particles of isotopes removed from the selection.
@@ -273,11 +474,12 @@ class SaturationFilter:
 
 
 def install_window_attributes(cls):
-    """Class decorator: give *cls* its old setting attributes, backed by ``saturation_filter``.
+    """Class decorator: give *cls* its setting attributes, backed by ``saturation_filter``.
 
     Each name in :data:`WINDOW_ATTRIBUTES` becomes a property reading and
     writing the matching field of the instance's :class:`SaturationFilter`,
-    so code that reads or sets ``window.saturation_filter_ms`` keeps working.
+    so code that reads or sets ``window.saturation_filter_enabled`` keeps
+    working and projects save and load the filter's settings.
 
     Args:
         cls (type): The main window class.
@@ -290,6 +492,8 @@ def install_window_attributes(cls):
             return getattr(obj.saturation_filter, field)
 
         def fset(obj, value):
+            if field == "overrides":
+                value = dict(value or {})
             setattr(obj.saturation_filter, field, value)
 
         return property(fget, fset, doc=f"``saturation_filter.{field}``.")

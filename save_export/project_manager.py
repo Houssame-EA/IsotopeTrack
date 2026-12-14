@@ -689,6 +689,8 @@ Terminal=false
             
             'csv_config': getattr(self.main_window, 'csv_config', None),
             'saturation_filter_enabled': getattr(self.main_window, 'saturation_filter_enabled', False),
+            'saturation_remove': getattr(self.main_window, 'saturation_remove', True),
+            'saturation_limit_overrides': getattr(self.main_window, 'saturation_limit_overrides', {}),
             'saturation_filtered_peaks': getattr(self.main_window, 'saturation_filtered_peaks', {}),
             'saturation_filtered_multi': getattr(self.main_window, 'saturation_filtered_multi', {}),
             'saturation_windows': getattr(self.main_window, 'saturation_windows', {}),
@@ -751,6 +753,8 @@ Terminal=false
         self.main_window.sample_status = project_data.get('sample_status', {})
         self.main_window.multi_element_particles = project_data.get('multi_element_particles', [])
         self.main_window.saturation_filter_enabled = project_data.get('saturation_filter_enabled', False)
+        self.main_window.saturation_remove = project_data.get('saturation_remove', True)
+        self.main_window.saturation_limit_overrides = project_data.get('saturation_limit_overrides', {})
         self.main_window.saturation_filtered_peaks = project_data.get('saturation_filtered_peaks', {})
         self.main_window.saturation_filtered_multi = project_data.get('saturation_filtered_multi', {})
         self.main_window.saturation_windows = project_data.get('saturation_windows', {})

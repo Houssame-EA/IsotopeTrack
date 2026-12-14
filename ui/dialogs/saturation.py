@@ -1,4 +1,4 @@
-"""Button, menu and settings dialog of the detector non-linearity filter.
+"""Button, menu and settings dialog of the detector linear-range filter.
 
 The filter itself is :class:`app.saturation.SaturationFilter`, reached as
 ``window.saturation_filter``. These functions take the main window, show or
@@ -6,23 +6,59 @@ change the filter's state, and refresh the window afterwards.
 """
 from __future__ import annotations
 
-from PySide6.QtGui import QAction
+import logging
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QBrush, QColor, QFont
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QButtonGroup,
     QCheckBox,
     QDialog,
-    QDoubleSpinBox,
+    QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QMenu,
     QPushButton,
+    QRadioButton,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
 )
 
+from app.saturation import (
+    SOURCE_MASS,
+    SOURCE_NONE,
+    SOURCE_SPECTRUM,
+    SOURCE_TYPED,
+    isotope_label,
+    isotope_text,
+)
+from core.detection.saturation import LIMIT_COEFF, LIMIT_MASS_EXP, REF_ACCUMULATIONS
 from results.shared_plot_utils import release_window
+from tools.theme import theme
+
+_itk_log = logging.getLogger("IsotopeTrack.ui.dialogs.saturation")
+
+SOURCE_TEXT = {
+    SOURCE_SPECTRUM: "spectrum",
+    SOURCE_MASS: "mass only",
+    SOURCE_TYPED: "typed",
+    SOURCE_NONE: "no limit",
+}
+"""How each source of a limit is shown in the dialog."""
+
+LIMIT_COLUMN = 2
+
+
+def _n_removed(window):
+    return sum(len(plist) for store in window.saturation_filtered_peaks.values()
+               for plist in store.values())
 
 
 def update_button_text(window):
-    """Show the filter's state and FWHM threshold on its button.
+    """Show the filter's state on its button.
 
     Args:
         window: The main window.
@@ -30,9 +66,12 @@ def update_button_text(window):
     if not hasattr(window, 'saturation_filter_button'):
         return
     f = window.saturation_filter
-    state = "ON" if f.enabled else "OFF"
-    window.saturation_filter_button.setText(
-        f"Non-linearity Filter: {state} (FWHM > {f.fwhm_ms:g} ms)")
+    text = f"Linear-range filter: {'ON' if f.enabled else 'OFF'}"
+    if f.enabled and f.remove:
+        text += f" ({_n_removed(window):,} removed)"
+    elif f.enabled:
+        text += " (highlight only)"
+    window.saturation_filter_button.setText(text)
 
 
 def sync_button(window):
@@ -49,6 +88,46 @@ def sync_button(window):
     update_button_text(window)
 
 
+def status_text(window, n):
+    """Status-bar message after the filter ran.
+
+    Args:
+        window: The main window.
+        n (int): Particles removed, or above the limit when only highlighting.
+
+    Returns:
+        str: Message.
+    """
+    f = window.saturation_filter
+    if not f.remove:
+        return f"Linear-range filter ON: {n} particle(s) above the limit, highlighted only"
+    excl_ms = f.excluded_time() * 1000.0
+    return (f"Linear-range filter ON: {n} particle event(s) removed, "
+            f"{excl_ms:.1f} ms removed from the analysis time")
+
+
+def refresh_all(window):
+    """Bring every sample of the window up to date after the filter changed.
+
+    Each sample's multi-element particles are rebuilt from its detected
+    peaks, so Results, exports and batch results that read this window see
+    the change without detecting again; the Results button is flagged and
+    the current view is redrawn.
+
+    Args:
+        window: The main window.
+    """
+    for sname in list(window.sample_detected_peaks.keys()):
+        if sname == window.current_sample:
+            continue
+        try:
+            window.rebuild_particle_data(sname)
+        except Exception:
+            _itk_log.exception("Handled exception rebuilding the particles of %s", sname)
+    window._mark_results_changed()
+    window._refresh_after_saturation_change()
+
+
 def on_toggled(window, checked):
     """Switch the filter on or off from its button.
 
@@ -60,20 +139,17 @@ def on_toggled(window, checked):
     f.enabled = bool(checked)
     if checked:
         n = f.apply()
-        excl_ms = f.excluded_time() * 1000.0
-        msg = (f"Non-linearity filter ON (FWHM > {f.fwhm_ms:g} ms): "
-               f"{n} particle event(s) excluded, "
-               f"{excl_ms:.1f} ms removed from the analysis time")
+        msg = status_text(window, n)
     else:
         n = f.restore()
-        msg = f"Non-linearity filter OFF: {n} particle event(s) restored"
+        msg = f"Linear-range filter OFF: {n} particle event(s) restored"
     window.status_label.setText(msg)
     window.user_action_logger.log_action(
-        'ANALYSIS', 'Non-linearity filter toggled',
-        {'enabled': f.enabled, 'threshold_ms': f.fwhm_ms, 'affected_particles': n})
+        'ANALYSIS', 'Linear-range filter toggled',
+        {'enabled': f.enabled, 'remove': f.remove, 'affected_particles': n})
     update_button_text(window)
     window.unsaved_changes = True
-    window._refresh_after_saturation_change()
+    refresh_all(window)
 
 
 def show_menu(window, pos):
@@ -86,11 +162,11 @@ def show_menu(window, pos):
     f = window.saturation_filter
     menu = QMenu(window)
 
-    configure_action = QAction("Configure filter…", window)
+    configure_action = QAction("Limits and settings…", window)
     configure_action.triggered.connect(window.configure_saturation_filter)
     menu.addAction(configure_action)
 
-    highlight_action = QAction("Highlight filtered particles in plot", window)
+    highlight_action = QAction("Highlight particles above the limit in the plot", window)
     highlight_action.setCheckable(True)
     highlight_action.setChecked(f.highlight)
 
@@ -103,104 +179,183 @@ def show_menu(window, pos):
     menu.addAction(highlight_action)
 
     menu.addSeparator()
-    n_filtered = sum(
-        len(plist)
-        for store in window.saturation_filtered_peaks.values()
-        for plist in store.values())
-    excl_ms = f.excluded_time() * 1000.0
-    info_action = QAction(
-        f"Excluded: {n_filtered} event(s), "
-        f"{excl_ms:.1f} ms of analysis time (current sample)", window)
+    if f.remove:
+        excl_ms = f.excluded_time() * 1000.0
+        text = (f"Removed: {_n_removed(window)} event(s), "
+                f"{excl_ms:.1f} ms of analysis time (current sample)")
+    else:
+        text = "Particles above the limit are kept and only highlighted"
+    info_action = QAction(text, window)
     info_action.setEnabled(False)
     menu.addAction(info_action)
 
     menu.exec(window.saturation_filter_button.mapToGlobal(pos))
 
 
-def _spin_row(layout, label, spin):
-    row = QHBoxLayout()
-    row.addWidget(QLabel(label))
-    row.addWidget(spin)
-    row.addStretch()
-    layout.addLayout(row)
+def _limit_text(limit):
+    return "" if limit is None else f"{limit:,.0f}"
+
+
+def _parse_limit(text):
+    text = (text or "").replace(",", "").replace(" ", "").strip()
+    if not text:
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def _sample_keys(window, sample):
+    keys = set((window.sample_detected_peaks.get(sample) or {}).keys())
+    keys |= set((window.saturation_filtered_peaks.get(sample) or {}).keys())
+    return sorted(keys, key=lambda k: (float(k[1]), str(k[0])))
+
+
+def _info_text(window, sample, info):
+    acc = next((v['accumulations'] for v in info.values() if v['accumulations']), None)
+    text = (
+        "The detector (ADC) under-counts a particle when one of its points is higher "
+        "than the limit of its isotope. The limit grows with the mass and with the peak "
+        "width in the stored spectrum:\n"
+        f"    limit per point = {LIMIT_COEFF:g} · FWHM(m) [ns] · m^{LIMIT_MASS_EXP:g}\n"
+        "measured at 8 accumulations per point. Without a spectrum, the limit comes from "
+        "the mass only. Type a value in the Limit column to set one isotope yourself; "
+        "clear it to go back to the automatic value.")
+    if acc is not None and acc != REF_ACCUMULATIONS:
+        text += (
+            f"\n\nThis sample uses {acc} accumulations per point. The limits are scaled "
+            "from 8 accumulations because the loss happens in each extraction (checked "
+            "on one test series at 2 to 16 accumulations); type a limit if you measured it.")
+    if not sample:
+        text += "\n\nOpen a sample to see its limits."
+    elif not info:
+        text += "\n\nDetect particles first to see the limits of this sample."
+    return text
+
+
+def _fill_table(table, window, sample, info, typed):
+    f = window.saturation_filter
+    p = theme.palette
+    table.blockSignals(True)
+    table.setRowCount(len(info))
+    for row, (key, item) in enumerate(info.items()):
+        label = isotope_label(key)
+        limit = typed.get(label, item['auto'])
+        source = SOURCE_TYPED if label in typed else item['auto_source']
+        n_above = len(f.particles_above(sample, key, limit)) if limit is not None else 0
+        values = [
+            isotope_text(key),
+            "—" if item['fwhm_ns'] is None else f"{item['fwhm_ns']:.2f}",
+            _limit_text(limit),
+            SOURCE_TEXT[source],
+            f"{n_above:,}",
+        ]
+        for col, value in enumerate(values):
+            cell = QTableWidgetItem(value)
+            cell.setData(Qt.UserRole, key)
+            cell.setTextAlignment(Qt.AlignCenter if col else Qt.AlignLeft | Qt.AlignVCenter)
+            if col != LIMIT_COLUMN:
+                cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
+            if col == LIMIT_COLUMN and source == SOURCE_TYPED:
+                bold = QFont()
+                bold.setBold(True)
+                cell.setFont(bold)
+            if col == 3 and source != SOURCE_TYPED:
+                cell.setForeground(QBrush(QColor(p.text_muted)))
+            if col == 4 and n_above:
+                cell.setForeground(QBrush(QColor(p.danger)))
+            table.setItem(row, col, cell)
+    table.blockSignals(False)
 
 
 def configure(window):
-    """Open the filter's settings dialog and apply the new settings.
+    """Open the filter's dialog: each isotope's limit, and what happens above it.
 
-    The criteria are the maximum peak FWHM, the minimum SNR, the minimum
-    flat-top width ratio and the level at which the top width is measured.
-    When the filter is on, it is re-evaluated immediately.
+    The limits of the current sample are listed with the peak width they
+    come from and how many particles are above them. A typed value replaces
+    the automatic limit of that isotope in every sample of the project.
 
     Args:
         window: The main window.
     """
     f = window.saturation_filter
+    sample = window.current_sample
+    keys = _sample_keys(window, sample) if sample else []
+    saved = dict(f.overrides)
+    f.overrides = {}
+    auto = f.limit_info(sample, keys) if keys else {}
+    f.overrides = saved
+    info = {k: {'auto': v['limit'], 'auto_source': v['source'], 'fwhm_ns': v['fwhm_ns'],
+                'accumulations': v['accumulations']} for k, v in auto.items()}
+    typed = dict(f.overrides)
+
     dialog = QDialog(window)
-    dialog.setWindowTitle("Detector Non-linearity Filter Settings")
+    dialog.setWindowTitle("Detector linear range")
+    dialog.resize(720, 640)
     layout = QVBoxLayout(dialog)
 
-    info = QLabel(
-        "Events recorded under non-linear detector response are\n"
-        "identified from the peak shape: the response stays wide at\n"
-        "the top instead of narrowing like a normal particle\n"
-        "transient. When any isotope shows such a peak, the whole\n"
-        "time window of the event is excluded for ALL isotopes, and\n"
-        "the excluded time is subtracted from the analysis time used\n"
-        "for particle number concentrations.")
-    info.setWordWrap(True)
-    layout.addWidget(info)
+    info_label = QLabel(_info_text(window, sample, info))
+    info_label.setWordWrap(True)
+    layout.addWidget(info_label)
 
-    spin = QDoubleSpinBox()
-    spin.setRange(0.001, 100000.0)
-    spin.setDecimals(3)
-    spin.setSuffix(" ms")
-    spin.setValue(f.fwhm_ms)
-    _spin_row(layout, "Maximum peak FWHM:", spin)
+    table = QTableWidget(0, 5)
+    table.setHorizontalHeaderLabels(
+        ["Isotope", "Peak width (ns)", "Limit (counts / point)", "Source", "Particles above"])
+    table.verticalHeader().setVisible(False)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+    table.setSelectionMode(QAbstractItemView.SingleSelection)
+    table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
+                          | QAbstractItemView.AnyKeyPressed)
+    layout.addWidget(table, 1)
+    _fill_table(table, window, sample, info, typed)
 
-    snr_spin = QDoubleSpinBox()
-    snr_spin.setRange(1.0, 100000.0)
-    snr_spin.setDecimals(1)
-    snr_spin.setToolTip(
-        "Non-linearity events are large by definition. Peaks below\n"
-        "this signal-to-threshold ratio are never flagged, even if\n"
-        "their width estimate is noisy.")
-    snr_spin.setValue(f.min_snr)
-    _spin_row(layout, "Minimum peak SNR to flag:", snr_spin)
+    def _edited(cell):
+        if cell.column() != LIMIT_COLUMN:
+            return
+        key = cell.data(Qt.UserRole)
+        label = isotope_label(key)
+        value = _parse_limit(cell.text())
+        auto_limit = info[key]['auto']
+        if value is None or (auto_limit is not None and round(value) == round(auto_limit)):
+            typed.pop(label, None)
+        else:
+            typed[label] = value
+        _fill_table(table, window, sample, info, typed)
 
-    flat_spin = QDoubleSpinBox()
-    flat_spin.setRange(0.0, 1.0)
-    flat_spin.setSingleStep(0.05)
-    flat_spin.setDecimals(2)
-    flat_spin.setToolTip(
-        "Healthy transients narrow sharply toward the apex (Gaussian\n"
-        "at the 90 percent level: 0.39); a non-linear response stays\n"
-        "wide at the top (ratio toward 1). Set to 0 to disable.")
-    flat_spin.setValue(f.flat_ratio)
-    _spin_row(layout, "Minimum flat-top ratio (W_top/FWHM):", flat_spin)
+    table.itemChanged.connect(_edited)
 
-    frac_spin = QDoubleSpinBox()
-    frac_spin.setRange(50.0, 99.0)
-    frac_spin.setSingleStep(5.0)
-    frac_spin.setDecimals(0)
-    frac_spin.setSuffix(" %")
-    frac_spin.setToolTip(
-        "Level at which the top width is measured. 90 percent gives\n"
-        "the best shape discrimination at short dwell times; lower\n"
-        "levels make the ratio larger and noisier for narrow peaks\n"
-        "(Gaussian reference: 0.39 at 90, 0.57 at 80). Adjust the\n"
-        "flat-top ratio threshold accordingly if you change this.")
-    frac_spin.setValue(f.top_frac * 100.0)
-    _spin_row(layout, "Top width measured at (% of max):", frac_spin)
+    group = QGroupBox("Particles above the limit")
+    group_layout = QVBoxLayout(group)
+    remove_rb = QRadioButton(
+        "Remove them on all isotopes and take their time out of the analysis time")
+    keep_rb = QRadioButton("Keep them, only highlight them in the signal plot")
+    choice = QButtonGroup(dialog)
+    choice.addButton(remove_rb)
+    choice.addButton(keep_rb)
+    (remove_rb if f.remove else keep_rb).setChecked(True)
+    group_layout.addWidget(remove_rb)
+    group_layout.addWidget(keep_rb)
+    layout.addWidget(group)
 
-    highlight_cb = QCheckBox("Highlight filtered particles in the plot")
+    highlight_cb = QCheckBox("Highlight them in the signal plot")
     highlight_cb.setChecked(f.highlight)
     layout.addWidget(highlight_cb)
 
     buttons = QHBoxLayout()
+    reset_btn = QPushButton("Reset all to automatic")
+
+    def _reset():
+        typed.clear()
+        _fill_table(table, window, sample, info, typed)
+
+    reset_btn.clicked.connect(_reset)
+    buttons.addWidget(reset_btn)
     buttons.addStretch()
     ok_btn = QPushButton("OK")
     cancel_btn = QPushButton("Cancel")
+    ok_btn.setDefault(True)
     ok_btn.clicked.connect(dialog.accept)
     cancel_btn.clicked.connect(dialog.reject)
     buttons.addWidget(ok_btn)
@@ -212,23 +367,26 @@ def configure(window):
     if result != QDialog.DialogCode.Accepted:
         return
 
-    f.fwhm_ms = float(spin.value())
-    f.min_snr = float(snr_spin.value())
-    f.flat_ratio = float(flat_spin.value())
-    f.top_frac = float(frac_spin.value()) / 100.0
+    changed = (typed != f.overrides or remove_rb.isChecked() != f.remove)
+    f.overrides = typed
     f.highlight = highlight_cb.isChecked()
     f.save_settings()
+    if remove_rb.isChecked() != f.remove:
+        if f.enabled:
+            f.restore()
+        f.remove = remove_rb.isChecked()
 
     window.user_action_logger.log_action(
-        'ANALYSIS', 'Non-linearity filter configured',
-        {'threshold_ms': f.fwhm_ms, 'min_snr': f.min_snr, 'flat_ratio': f.flat_ratio,
-         'top_frac': f.top_frac, 'highlight': f.highlight})
+        'ANALYSIS', 'Linear-range filter configured',
+        {'overrides': dict(f.overrides), 'remove': f.remove, 'highlight': f.highlight})
 
     if f.enabled:
         n = f.apply()
-        window.status_label.setText(
-            f"Non-linearity filter updated (FWHM > {f.fwhm_ms:g} ms): "
-            f"{n} particle event(s) excluded")
+        window.status_label.setText(status_text(window, n))
+    if changed:
         window.unsaved_changes = True
     update_button_text(window)
-    window._refresh_after_saturation_change()
+    if f.enabled or changed:
+        refresh_all(window)
+    else:
+        window._refresh_after_saturation_change()

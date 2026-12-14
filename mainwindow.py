@@ -558,6 +558,8 @@ class MainWindow(QMainWindow):
         self.saturation_filtered_multi = {}
         self.saturation_windows = {}
         self.saturation_excluded_time_s = {}
+        self.saturation_limit_overrides = {}
+        self.saturation_remove = True
         self.detection_states = {}
         self.sample_status = {}
         self.needs_initial_detection = set()
@@ -825,7 +827,7 @@ class MainWindow(QMainWindow):
         """Flag that the stored results are now out of date.
 
         Called from every place that mutates data feeding into the
-        results (particle detection, the non-linearity filter, particle
+        results (particle detection, the linear-range filter, particle
         rebuilds, calibration changes, isobaric corrections). The Results
         button is highlighted so the user knows fresh results are waiting
         and that opening Results will update the canvas.
@@ -1553,13 +1555,14 @@ class MainWindow(QMainWindow):
         self._primary_buttons.append((self.saturation_filter_button, 'fa6s.filter'))
         self.saturation_filter_button.setCheckable(True)
         self.saturation_filter_button.setToolTip(
-            "Exclude events recorded under non-linear detector response.\n"
-            "Detection is based on peak shape: when any isotope shows a wide,\n"
-            "flat-topped peak, that time window is excluded for ALL isotopes\n"
-            "(results, summary, exports), and the excluded time is subtracted\n"
-            "from the analysis time used for concentrations.\n\n"
+            "Exclude particles above the detector's linear range.\n"
+            "When one point of a particle is higher than its isotope's limit\n"
+            "(counts per point, from the peak width in the spectrum), the\n"
+            "event is excluded for ALL isotopes (results, summary, exports),\n"
+            "and its time is subtracted from the analysis time used for\n"
+            "concentrations.\n\n"
             "Left-click: toggle the filter on/off.\n"
-            "Right-click: customize the criteria and highlighting."
+            "Right-click: limits per isotope and highlighting."
         )
         self.saturation_filter_button.toggled.connect(self.on_saturation_filter_toggled)
         self.saturation_filter_button.setContextMenuPolicy(
@@ -5286,11 +5289,8 @@ class MainWindow(QMainWindow):
                 self.saturation_excluded_time_s.pop(self.current_sample, None)
             n_sat = self.apply_saturation_filter()
             if n_sat:
-                excl_ms = self.get_saturation_excluded_time() * 1000.0
-                self.status_label.setText(
-                    f"Non-linearity filter: {n_sat} particle event(s) excluded "
-                    f"(FWHM > {self.saturation_filter_ms:g} ms), "
-                    f"{excl_ms:.1f} ms removed from the analysis time")
+                self.status_label.setText(saturation_ui.status_text(self, n_sat))
+            self._update_saturation_button_text()
             self._refresh_after_saturation_change()
         else:
             for sname in self._exclusion_regions_by_sample:
@@ -5722,7 +5722,7 @@ class MainWindow(QMainWindow):
         The multi-element particle data shown in the Results dialog is a
         cache derived from sample_detected_peaks at detection time. When
         the per-isotope peaks change (for example after the detector
-        non-linearity filter excludes events), this cache becomes stale.
+        linear-range filter excludes events), this cache becomes stale.
         Calling this method regenerates it so the Results dialog and the
         exports reflect the current, filtered particles.
 
@@ -6048,16 +6048,13 @@ class MainWindow(QMainWindow):
             if (getattr(self, 'current_element', None) is not None
                     and getattr(self, 'current_isotope', None) is not None):
                 f_key = (self.current_element, self.current_isotope)
-            filtered = []
+            own, others = [], []
             if f_key is not None:
-                filtered = (self.saturation_filtered_peaks
-                            .get(self.current_sample, {})
-                            .get(f_key, []))
-            if filtered:
-                fx, fy = [], []
-                for p in filtered:
-                    if p is None:
-                        continue
+                own, others = self.saturation_filter.highlight_groups(self.current_sample, f_key)
+
+            def _apex_points(group):
+                xs, ys, tips = [], [], []
+                for p, reason in group:
                     left = int(p.get('left_idx', 0))
                     right = int(p.get('right_idx', left))
                     end = min(right + 1, len(signal), len(time_array))
@@ -6065,22 +6062,38 @@ class MainWindow(QMainWindow):
                     if start >= end:
                         continue
                     peak_global = start + int(np.argmax(signal[start:end]))
-                    fx.append(float(time_array[peak_global]))
-                    fy.append(float(signal[peak_global]))
-                if fx:
-                    scatter_filt = pg.ScatterPlotItem(
-                        x=np.array(fx),
-                        y=np.array(fy),
-                        symbol='o',
-                        size=12,
-                        brush=pg.mkBrush(220, 20, 60, 255),
-                        pen=pg.mkPen('w', width=1),
-                        name='Non-linear (filtered)',
-                    )
-                    scatter_filt.setZValue(10)
-                    scatter_filt._role = 'saturation_filtered'
-                    scatter_filt._legend_representative = True
-                    self.plot_widget.addItem(scatter_filt)
+                    xs.append(float(time_array[peak_global]))
+                    ys.append(float(signal[peak_global]))
+                    tips.append(reason)
+                return xs, ys, tips
+
+            def _tip(x, y, data):
+                return str(data) if data else ""
+
+            for group, name, role, brush, pen, z in (
+                    (own, 'Above linear range', 'saturation_filtered',
+                     pg.mkBrush(220, 20, 60, 255), pg.mkPen('w', width=1), 10),
+                    (others, 'Removed with another isotope', 'saturation_removed_other',
+                     pg.mkBrush(None), pg.mkPen(156, 163, 175, 255, width=2), 9)):
+                fx, fy, tips = _apex_points(group)
+                if not fx:
+                    continue
+                scatter_filt = pg.ScatterPlotItem(
+                    x=np.array(fx),
+                    y=np.array(fy),
+                    data=tips,
+                    symbol='o',
+                    size=12,
+                    brush=brush,
+                    pen=pen,
+                    name=name,
+                    hoverable=True,
+                    tip=_tip,
+                )
+                scatter_filt.setZValue(z)
+                scatter_filt._role = role
+                scatter_filt._legend_representative = True
+                self.plot_widget.addItem(scatter_filt)
 
         for sample, label in legend.items:
             label.setText(label.text, size='20pt')
@@ -7563,7 +7576,7 @@ class MainWindow(QMainWindow):
         Returns:
             float: Effective analyzed volume in millilitres. Manual
             exclusion regions and the time windows flagged by the
-            detector non-linearity filter are both subtracted exactly
+            detector linear-range filter are both subtracted exactly
             inside utils.dilution.
         """
         return utils.dilution.effective_volume_ml(self, sample_name, element_key)
@@ -7928,14 +7941,14 @@ class MainWindow(QMainWindow):
         return result
 
     # ------------------------------------------------------------------
-    # Detector non-linearity (saturation) filter
+    # Detector linear-range (saturation) filter
     # ------------------------------------------------------------------
     def _update_saturation_button_text(self):
-        """Show the non-linearity filter's state on its button (see :mod:`ui.dialogs.saturation`)."""
+        """Show the linear-range filter's state on its button (see :mod:`ui.dialogs.saturation`)."""
         saturation_ui.update_button_text(self)
 
     def apply_saturation_filter(self, samples=None):
-        """Re-evaluate the non-linearity filter; see :meth:`app.saturation.SaturationFilter.apply`.
+        """Re-evaluate the linear-range filter; see :meth:`app.saturation.SaturationFilter.apply`.
 
         Args:
             samples (list | None): Samples to evaluate; all when None.
@@ -7957,7 +7970,7 @@ class MainWindow(QMainWindow):
         return self.saturation_filter.restore(samples)
 
     def get_saturation_excluded_time(self, sample_name=None):
-        """Analysis time removed by the non-linearity filter, in seconds.
+        """Analysis time removed by the linear-range filter, in seconds.
 
         Args:
             sample_name (str | None): Sample; the current one when None.
@@ -7968,7 +7981,7 @@ class MainWindow(QMainWindow):
         return self.saturation_filter.excluded_time(sample_name)
 
     def _on_isotopes_removed(self, removed_isotopes):
-        """Keep the non-linearity filter consistent after isotopes are removed.
+        """Keep the linear-range filter consistent after isotopes are removed.
 
         Args:
             removed_isotopes (set): ``(element, mass)`` keys removed.
@@ -7976,15 +7989,15 @@ class MainWindow(QMainWindow):
         n = self.saturation_filter.isotopes_removed(removed_isotopes)
         if n is not None:
             self.status_label.setText(
-                f"Non-linearity filter re-evaluated: {n} particle event(s) excluded")
+                f"Linear-range filter re-evaluated: {n} particle event(s) excluded")
             self._refresh_after_saturation_change()
 
     def _sync_saturation_filter_ui(self):
-        """Match the non-linearity filter button to its state, e.g. after loading a project."""
+        """Match the linear-range filter button to its state, e.g. after loading a project."""
         saturation_ui.sync_button(self)
 
     def on_saturation_filter_toggled(self, checked):
-        """Switch the non-linearity filter on or off from its button.
+        """Switch the linear-range filter on or off from its button.
 
         Args:
             checked (bool): New button state.
@@ -7992,7 +8005,7 @@ class MainWindow(QMainWindow):
         saturation_ui.on_toggled(self, checked)
 
     def show_saturation_filter_menu(self, pos):
-        """Show the right-click menu of the non-linearity filter button.
+        """Show the right-click menu of the linear-range filter button.
 
         Args:
             pos (QPoint): Local position of the context menu request.
@@ -8000,12 +8013,12 @@ class MainWindow(QMainWindow):
         saturation_ui.show_menu(self, pos)
 
     def configure_saturation_filter(self):
-        """Open the non-linearity filter settings dialog."""
+        """Open the linear-range filter settings dialog."""
         saturation_ui.configure(self)
 
     def _refresh_after_saturation_change(self):
         """Refresh the plot, the results tables and the summary of the
-        currently displayed element after the non-linearity filter
+        currently displayed element after the linear-range filter
         changed.
         """
         try:
@@ -8041,17 +8054,17 @@ class MainWindow(QMainWindow):
                                                 self.current_isotope,
                                                 particles)
         except Exception as e:
-            self.logger.debug(f"Non-linearity filter refresh (element view) failed: {e}")
+            self.logger.debug(f"Linear-range filter refresh (element view) failed: {e}")
 
         try:
             self.rebuild_particle_data(self.current_sample)
         except Exception as e:
-            self.logger.debug(f"Non-linearity filter refresh (particle data) failed: {e}")
+            self.logger.debug(f"Linear-range filter refresh (particle data) failed: {e}")
 
         try:
             self.update_multi_element_table()
         except Exception as e:
-            self.logger.debug(f"Non-linearity filter refresh (multi-element) failed: {e}")
+            self.logger.debug(f"Linear-range filter refresh (multi-element) failed: {e}")
 
     def export_data(self):
         """Export all data using external export utility."""

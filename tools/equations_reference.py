@@ -954,23 +954,35 @@ TOPIC_DETECTION = [
      the valley into two particles. The rule is applied recursively for
      nested doublets.</p>"""),
     ("h", """
-     <h3>Detector non-linearity (saturation) filter</h3>
-     <p>Saturated events are recognised from their flat-topped shape.</p>"""),
-    ("eq", r"\mathrm{flagged} \Leftrightarrow FWHM > FWHM_{max}\ \wedge\ "
-           r"SNR \geq SNR_{min}\ \wedge\ \frac{W_{top}}{FWHM} \geq r_{flat}"),
+     <h3>Detector linear-range (saturation) filter</h3>
+     <p>The detector (ADC) under-counts a particle when one point of its
+     signal is higher than a limit that depends on the isotope. The limit
+     was measured on Vitesse data (3&nbsp;% loss, 8 accumulations per
+     point) and grows with the mass and with the peak width in the stored
+     spectrum.</p>"""),
+    ("eq", r"L(m) = 110 \cdot FWHM(m) \cdot m^{0.35}"),
+    ("eq", r"\mathrm{flagged} \Leftrightarrow \max_{points} C > L(m)"),
     ("where", [
-        ("FWHM", "full width at half maximum of the peak (ms)"),
-        ("FWHM_max", "maximum allowed width (default 1.5 ms)"),
-        ("SNR", "peak height over background noise (default min 10)"),
-        ("W_top", "width measured at the configured height "
-                  "(default 90 % of maximum)"),
-        ("r_flat", "minimum flat-top ratio (default 0.50)"),
+        ("L(m)", "limit of the isotope, in counts per point"),
+        ("FWHM(m)", "width of the isotope's peak in the stored spectrum (ns of flight time)"),
+        ("m", "isotope mass"),
+        ("C", "counts of one point of the particle"),
     ]),
+    ("h", """
+     <p>Without a spectrum the mass-only fit L(m) = 61 · m<sup>0.66</sup>
+     is used. At another number of accumulations N the limit is scaled by
+     S(N)/S(8), with S(N) = erf(N·τ / (2√2·σ)) for extractions spaced τ
+     apart and a particle transient of width σ (FWHM 0.41 ms), because
+     the loss happens in each extraction: a test series at 2, 4, 8 and
+     16 accumulations followed this curve (Sn and Si). Any isotope's
+     limit can be typed instead.</p>"""),
     ("ex", """
-     <p>A ⁵⁶Fe event with FWHM = 2.3 ms, SNR = 45 and
-     W_top/FWHM = 0.61 meets all three criteria → its whole time window
-     is excluded for <b>all</b> isotopes and its duration is subtracted
-     from the analysis time used for concentrations.</p>"""),
+     <p>A ²⁰⁸Pb peak 3.1 ns wide in the spectrum gives
+     L = 110 · 3.1 · 208<sup>0.35</sup> ≈ <b>2 200 counts per point</b>.
+     A Pb particle whose highest point holds 2 500 counts is above the
+     linear range → its time window is excluded for <b>all</b> isotopes
+     and its duration is subtracted from the analysis time used for
+     concentrations (or, if chosen, it is only highlighted).</p>"""),
     ("refs", ["gundlach2018", "hendriks2019", "lockwood2025",
               "lockwood2025b", "gundlach2023", "fenton1960",
               "currie1968"]),

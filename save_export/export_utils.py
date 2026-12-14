@@ -577,10 +577,13 @@ def export_data(main_window: MainWindow):
 
 
 def export_saturation_filter_info(main_window, summary_file, selected_samples):
-    """Write the detector non-linearity filter status to the summary
-    export: criteria in use and, per sample, the number of excluded
-    particle events and the analysis time removed. Concentrations in
-    this export are already computed on the corrected analysis time.
+    """Write the detector linear-range filter status to the summary export.
+
+    Lists what happens to particles above the limit, each sample's limit
+    per isotope with where it comes from, and per sample the number of
+    excluded particle events and the analysis time removed.
+    Concentrations in this export are already computed on the corrected
+    analysis time.
 
     Args:
         main_window: MainWindow instance.
@@ -588,25 +591,35 @@ def export_saturation_filter_info(main_window, summary_file, selected_samples):
         selected_samples (list): Samples included in the export.
     """
     enabled = getattr(main_window, 'saturation_filter_enabled', False)
-    summary_file.write("Detector Non-linearity Filter:\n")
+    f = getattr(main_window, 'saturation_filter', None)
+    summary_file.write("Detector Linear-range Filter:\n")
     summary_file.write(f"Status,{'ON' if enabled else 'OFF'}\n")
-    if enabled:
+    if enabled and f is not None:
         summary_file.write(
-            f"Max peak FWHM (ms),{getattr(main_window, 'saturation_filter_ms', 0):g}\n")
-        summary_file.write(
-            f"Min peak SNR,{getattr(main_window, 'saturation_min_snr', 0):g}\n")
-        summary_file.write(
-            f"Min flat-top ratio,{getattr(main_window, 'saturation_flat_ratio', 0):g}\n")
-        summary_file.write(
-            f"Top width level (% of max),{getattr(main_window, 'saturation_top_frac', 0.9) * 100:.0f}\n")
-        summary_file.write(
-            "Sample,Excluded Events,Excluded Time (ms),Analysis Time Correction Applied\n")
+            f"Particles above the limit,{'Removed' if f.remove else 'Kept (highlighted only)'}\n")
+        summary_file.write("Sample,Isotope,Limit (counts/point),Source,Peak width (ns)\n")
         for sample_name in selected_samples:
-            store = getattr(main_window, 'saturation_filtered_peaks', {}).get(sample_name, {})
-            n_events = sum(len(plist) for plist in store.values())
-            excl_s = getattr(main_window, 'saturation_excluded_time_s', {}).get(sample_name, 0.0)
+            try:
+                info = f.limit_info(sample_name)
+            except Exception:
+                _itk_log.exception("Could not compute the linear-range limits of %s", sample_name)
+                continue
+            for (element, mass), item in sorted(info.items(), key=lambda kv: float(kv[0][1])):
+                limit = item['limit']
+                fwhm = item['fwhm_ns']
+                summary_file.write(
+                    f"{sample_name},{round(float(mass))}{element},"
+                    f"{'' if limit is None else _fmt(limit, '.0f')},{item['source']},"
+                    f"{'' if fwhm is None else _fmt(fwhm, '.2f')}\n")
+        if f.remove:
             summary_file.write(
-                f"{sample_name},{n_events},{_fmt(excl_s * 1000.0, '.2f')},Yes\n")
+                "Sample,Excluded Events,Excluded Time (ms),Analysis Time Correction Applied\n")
+            for sample_name in selected_samples:
+                store = getattr(main_window, 'saturation_filtered_peaks', {}).get(sample_name, {})
+                n_events = sum(len(plist) for plist in store.values())
+                excl_s = getattr(main_window, 'saturation_excluded_time_s', {}).get(sample_name, 0.0)
+                summary_file.write(
+                    f"{sample_name},{n_events},{_fmt(excl_s * 1000.0, '.2f')},Yes\n")
     summary_file.write("\n")
 
 

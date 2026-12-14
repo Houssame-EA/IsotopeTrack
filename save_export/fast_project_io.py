@@ -275,6 +275,8 @@ def build_metadata(mw: MainWindow):
         'csv_config': getattr(mw, 'csv_config', None),
         'pending_csv_processing': getattr(mw, 'pending_csv_processing', False),
         'saturation_filter_enabled': getattr(mw, 'saturation_filter_enabled', False),
+        'saturation_remove': getattr(mw, 'saturation_remove', True),
+        'saturation_limit_overrides': getattr(mw, 'saturation_limit_overrides', {}),
         'saturation_filtered_peaks': getattr(mw, 'saturation_filtered_peaks', {}),
         'saturation_filtered_multi': getattr(mw, 'saturation_filtered_multi', {}),
         'saturation_windows': getattr(mw, 'saturation_windows', {}),
@@ -853,6 +855,7 @@ def _restore_metadata(mw: MainWindow, metadata):
         'saturation_filter_enabled', 'saturation_filtered_peaks',
         'saturation_filtered_multi', 'saturation_windows',
         'saturation_excluded_time_s',
+        'saturation_remove', 'saturation_limit_overrides',
     ]
     
     for attr in simple_attrs:

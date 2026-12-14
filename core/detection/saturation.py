@@ -1,75 +1,41 @@
-"""Detector non-linearity events: peak shape measures and time windows.
+"""Detector linear range: per-isotope count limits and the time windows above them.
 
-An event recorded under non-linear detector response stays wide at the top
-instead of narrowing like a normal particle transient. These functions
-measure a peak's width (FWHM), apex time and flat-top ratio, find the time
-windows of such events across all isotopes of a sample, and split particles
-into those outside and inside the windows. They hold no state and use no Qt;
+The detector (ADC) of a ToF under-counts a particle when one point of its
+signal is higher than a limit that depends on the isotope. The limit was
+measured on Vitesse data at 8 accumulations per point (3 % loss) and follows
+
+    limit = LIMIT_COEFF * FWHM(m) * m ** LIMIT_MASS_EXP
+
+with FWHM(m) the width of the isotope's peak in the stored spectrum, in ns.
+Without a spectrum the mass-only fit ``MASS_ONLY_COEFF * m ** MASS_ONLY_EXP``
+is used. For another number of accumulations the limit is scaled by
+:func:`accumulation_factor`: the loss happens in each extraction, which a
+test series at 2, 4, 8 and 16 accumulations confirmed (Sn and Si). These functions hold no state and use no Qt;
 :mod:`app.saturation` applies them to the samples of a project.
 """
 from __future__ import annotations
 
 import logging
+import math
 
 import numpy as np
 
 _itk_log = logging.getLogger("IsotopeTrack.core.detection.saturation")
 
-TOP_FRAC_MIN = 0.50
-TOP_FRAC_MAX = 0.99
+LIMIT_COEFF = 110.0
+LIMIT_MASS_EXP = 0.35
+MASS_ONLY_COEFF = 61.0
+MASS_ONLY_EXP = 0.66
+REF_ACCUMULATIONS = 8
+TRANSIENT_FWHM_MS = 0.41
+PEAK_SEARCH_DA = 0.3
+FWHM_RANGE_NS = (0.8, 8.0)
 
 
 def _bounds(particle, n):
     left = max(0, min(int(particle.get('left_idx', 0)), n - 1))
     right = max(left, min(int(particle.get('right_idx', left)), n - 1))
     return left, right
-
-
-def particle_fwhm_s(particle, time_arr, signal=None):
-    """FWHM of a particle event, in seconds.
-
-    The value computed during detection (``'fwhm_s'``) is preferred. If it is
-    absent, the FWHM is recomputed from the signal above a local background
-    estimate. When neither is possible, 0.0 is returned so that the particle
-    is never flagged from an unreliable width estimate.
-
-    Args:
-        particle (dict): Particle dictionary.
-        time_arr (ndarray): Sample time axis, in seconds.
-        signal (ndarray | None): Raw signal for the recomputation.
-
-    Returns:
-        float: FWHM in seconds, or 0.0 when it cannot be determined.
-    """
-    fwhm = particle.get('fwhm_s')
-    if fwhm is not None:
-        try:
-            return float(fwhm)
-        except (TypeError, ValueError):
-            _itk_log.exception("Handled exception in particle_fwhm_s")
-    try:
-        n = len(time_arr)
-        left, right = _bounds(particle, n)
-        if signal is None or right <= left:
-            return 0.0
-        region = np.asarray(signal[left:right + 1], dtype=float)
-        apex = int(np.argmax(region))
-        edge = min(3, len(region))
-        bkgd = float(np.median(np.concatenate((region[:edge], region[-edge:]))))
-        if region[apex] <= bkgd:
-            return 0.0
-        half = bkgd + 0.5 * (region[apex] - bkgd)
-        i = apex
-        while i > 0 and region[i - 1] > half:
-            i -= 1
-        j = apex
-        while j < len(region) - 1 and region[j + 1] > half:
-            j += 1
-        dwell = float(time_arr[1] - time_arr[0]) if n > 1 else 0.0
-        return float(time_arr[left + j] - time_arr[left + i]) + dwell
-    except Exception:
-        _itk_log.exception("Handled exception in particle_fwhm_s")
-        return 0.0
 
 
 def particle_apex_time(particle, time_arr):
@@ -96,61 +62,133 @@ def particle_apex_time(particle, time_arr):
         return 0.0
 
 
-def clamp_top_frac(top_frac):
-    """The top level kept between 50 % and 99 % of the peak maximum.
+def run_accumulations(run_info):
+    """Number of extractions summed into one stored point.
 
     Args:
-        top_frac (float): Requested level, as a fraction of the maximum.
+        run_info (dict | None): Nu run.info.
 
     Returns:
-        float: The level used.
-    """
-    return min(TOP_FRAC_MAX, max(TOP_FRAC_MIN, float(top_frac)))
-
-
-def particle_flat_ratio(particle, time_arr, signal, top_frac=0.90):
-    """Flat-top index of a peak: its width at *top_frac* of the maximum divided by its FWHM.
-
-    A healthy single-particle transient narrows sharply toward the apex
-    (Gaussian reference at the 90 % level: 0.39). A peak recorded under
-    non-linear detector response stays wide at the top, pushing the ratio
-    toward 1. The top width is measured between the outermost crossings
-    within the event, so a mid-peak dip cannot hide the plateau.
-
-    Args:
-        particle (dict): Particle dictionary.
-        time_arr (ndarray): Sample time axis, in seconds.
-        signal (ndarray | None): Raw signal of the isotope.
-        top_frac (float): Level of the top width, as a fraction of the
-            maximum above background; kept between 0.50 and 0.99.
-
-    Returns:
-        float: Width ratio, or 0.0 when it cannot be computed.
+        int | None: Accumulations, or None when the run does not say.
     """
     try:
-        if signal is None:
-            return 0.0
-        n = len(time_arr)
-        left, right = _bounds(particle, n)
-        if right <= left:
-            return 0.0
-        region = np.asarray(signal[left:right + 1], dtype=float)
-        apex_val = float(np.max(region))
-        edge = min(3, len(region))
-        bkgd = float(np.median(np.concatenate((region[:edge], region[-edge:]))))
-        if apex_val <= bkgd:
-            return 0.0
-        dwell = float(time_arr[1] - time_arr[0]) if n > 1 else 0.0
-        lvl = bkgd + clamp_top_frac(top_frac) * (apex_val - bkgd)
-        idx = np.where(region >= lvl)[0]
-        if len(idx) == 0:
-            return 0.0
-        w_top = float(time_arr[left + idx[-1]] - time_arr[left + idx[0]]) + dwell
-        fwhm = particle_fwhm_s(particle, time_arr, signal)
-        return w_top / fwhm if fwhm > 0 else 0.0
+        return int(run_info['NumAccumulations1']) * int(run_info.get('NumAccumulations2', 1) or 1)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def run_period_ns(run_info):
+    """Time between two extractions, in ns.
+
+    Args:
+        run_info (dict | None): Nu run.info.
+
+    Returns:
+        float | None: Extraction period, or None when the run does not say.
+    """
+    try:
+        return float(run_info['SegmentInfo'][0]['AcquisitionPeriodNs'])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
+def peak_fwhm_ns(spectrum, run_info, mass, half_width=PEAK_SEARCH_DA):
+    """Width of the peak of a mass in a stored spectrum, in ns of flight time.
+
+    The half-maximum crossings are interpolated between spectrum points and
+    the lowest point of the search range is taken as the baseline.
+
+    Args:
+        spectrum (ndarray): Summed spectrum, one value per ADC channel.
+        run_info (dict): Nu run.info, with ``MassCalCoefficients``,
+            ``SampleRateGsSec`` and the segment's trigger delay.
+        mass (float): Isotope mass.
+        half_width (float): Search range around the mass, in Da.
+
+    Returns:
+        float | None: FWHM in ns, or None when no clean peak is found or the
+        width is outside :data:`FWHM_RANGE_NS`.
+    """
+    try:
+        a, b = run_info['MassCalCoefficients']
+        rate = float(run_info.get('SampleRateGsSec') or 2.0)
+        delay = float(run_info['SegmentInfo'][0]['AcquisitionTriggerDelayNs'])
+        y = np.asarray(spectrum, dtype=float)
+        t = delay + np.arange(y.size) / rate
+        lo = (math.sqrt(max(mass - half_width, 0.0)) - a) / b
+        hi = (math.sqrt(mass + half_width) - a) / b
+        idx = np.nonzero((t >= lo) & (t <= hi))[0]
+        if idx.size < 5:
+            return None
+        p = int(idx[np.argmax(y[idx])])
+        base = float(np.min(y[idx]))
+        if y[p] <= base:
+            return None
+        half = base + 0.5 * (y[p] - base)
+        i = p
+        while i > idx[0] and y[i - 1] > half:
+            i -= 1
+        j = p
+        while j < idx[-1] and y[j + 1] > half:
+            j += 1
+        if i == idx[0] or j == idx[-1]:
+            return None
+        t_left = t[i - 1] + (half - y[i - 1]) / (y[i] - y[i - 1]) * (t[i] - t[i - 1])
+        t_right = t[j] + (y[j] - half) / (y[j] - y[j + 1]) * (t[j + 1] - t[j])
+        width = float(t_right - t_left)
     except Exception:
-        _itk_log.exception("Handled exception in particle_flat_ratio")
-        return 0.0
+        _itk_log.exception("Handled exception in peak_fwhm_ns")
+        return None
+    if not FWHM_RANGE_NS[0] <= width <= FWHM_RANGE_NS[1]:
+        return None
+    return width
+
+
+def accumulation_factor(accumulations, period_ns, transient_fwhm_ms=TRANSIENT_FWHM_MS):
+    """How much the per-point limit changes from 8 accumulations to *accumulations*.
+
+    The highest point of a Gaussian transient of width sigma, summed over N
+    extractions spaced tau apart, holds
+    ``S(N) = sigma*sqrt(2*pi)/tau * erf(N*tau / (2*sqrt(2)*sigma))``
+    times the brightest extraction. The factor is ``S(N) / S(8)``: about
+    N/8 for short points, levelling off when a point is as long as a particle.
+
+    Args:
+        accumulations (int): Extractions per stored point.
+        period_ns (float): Time between extractions, in ns.
+        transient_fwhm_ms (float): Width of a particle transient, in ms.
+
+    Returns:
+        float: Factor, 1.0 at 8 accumulations.
+    """
+    if not accumulations or not period_ns or accumulations == REF_ACCUMULATIONS:
+        return 1.0
+    sigma = transient_fwhm_ms * 1e6 / (2.0 * math.sqrt(2.0 * math.log(2.0)))
+
+    def s(n):
+        return math.erf(n * period_ns / (2.0 * math.sqrt(2.0) * sigma))
+
+    return s(accumulations) / s(REF_ACCUMULATIONS)
+
+
+def linear_limit(mass, fwhm_ns=None, accumulations=REF_ACCUMULATIONS, period_ns=None):
+    """Highest counts per point still in the detector's linear range.
+
+    Args:
+        mass (float): Isotope mass.
+        fwhm_ns (float | None): Peak width in the spectrum, in ns; the
+            mass-only fit is used when None.
+        accumulations (int | None): Extractions per stored point.
+        period_ns (float | None): Time between extractions, in ns.
+
+    Returns:
+        float: Limit in counts per point.
+    """
+    if fwhm_ns:
+        base = LIMIT_COEFF * fwhm_ns * mass ** LIMIT_MASS_EXP
+    else:
+        base = MASS_ONLY_COEFF * mass ** MASS_ONLY_EXP
+    return base * accumulation_factor(accumulations or REF_ACCUMULATIONS, period_ns)
 
 
 def merge_time_windows(windows):
@@ -174,24 +212,31 @@ def merge_time_windows(windows):
     return [(a, b) for a, b in merged]
 
 
-def find_saturation_windows(detected, time_arr, signal_for, max_fwhm_s, min_snr,
-                            flat_ratio, top_frac):
-    """Time windows of the non-linearity events of one sample, on any isotope.
+def above_limit(particle, limit):
+    """Whether the highest point of a particle is above *limit*.
 
-    A peak flags its time window when it is large (SNR at or above
-    *min_snr*), wide (FWHM above *max_fwhm_s*) and, when *flat_ratio* is
-    above 0 and the signal is available, flat-topped (flat-top ratio at or
-    above *flat_ratio*).
+    Args:
+        particle (dict | None): Particle dictionary with ``max_height``.
+        limit (float | None): Counts per point; None means no limit.
+
+    Returns:
+        bool: True when the particle is above the linear range.
+    """
+    if particle is None or limit is None:
+        return False
+    try:
+        return float(particle.get('max_height', 0.0)) > float(limit)
+    except (TypeError, ValueError):
+        return False
+
+
+def find_saturation_windows(detected, time_arr, limits):
+    """Time windows of the particles above the linear range, on any isotope.
 
     Args:
         detected (dict): ``{(element, mass): [particle, ...]}``.
         time_arr (ndarray): Sample time axis, in seconds.
-        signal_for (callable): ``signal_for((element, mass))`` returns the
-            isotope's signal, or None; called at most once per isotope.
-        max_fwhm_s (float): Widest normal peak, in seconds.
-        min_snr (float): Smallest SNR that can be flagged.
-        flat_ratio (float): Smallest flat-top ratio flagged; 0 disables it.
-        top_frac (float): Level of the top width (see :func:`particle_flat_ratio`).
+        limits (dict): ``{(element, mass): counts per point or None}``.
 
     Returns:
         list: Merged ``(t0, t1)`` windows, in seconds.
@@ -199,24 +244,13 @@ def find_saturation_windows(detected, time_arr, signal_for, max_fwhm_s, min_snr,
     n = len(time_arr)
     windows = []
     for key, particles in detected.items():
-        sig = None
-        sig_loaded = False
+        limit = limits.get(key)
+        if limit is None:
+            continue
         for p in particles or []:
-            if p is None:
-                continue
-            snr = p.get('SNR')
-            if snr is not None and float(snr) < min_snr:
-                continue
-            if not sig_loaded:
-                sig = signal_for(key)
-                sig_loaded = True
-            if particle_fwhm_s(p, time_arr, sig) <= max_fwhm_s:
-                continue
-            if (sig is not None and flat_ratio > 0
-                    and particle_flat_ratio(p, time_arr, sig, top_frac) < flat_ratio):
-                continue
-            left, right = _bounds(p, n)
-            windows.append((float(time_arr[left]), float(time_arr[right])))
+            if above_limit(p, limit):
+                left, right = _bounds(p, n)
+                windows.append((float(time_arr[left]), float(time_arr[right])))
     return merge_time_windows(windows)
 
 
