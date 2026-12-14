@@ -23,7 +23,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="transport_rate",
                 title="Transport Rate",
-                rect=(0.036, 0.142, 0.098, 0.033),
+                rect=(0.003, 0.063, 0.127, 0.028),
                 body="""
                 <p>Opens the <b>Transport Rate calibration</b> window, which
                 determines the efficiency with which the aerosol is
@@ -39,7 +39,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="sensitivity",
                 title="Sensitivity",
-                rect=(0.036, 0.178, 0.098, 0.033),
+                rect=(0.003, 0.091, 0.127, 0.028),
                 body="""
                 <p>Opens the <b>Ionic Calibration Analysis</b> window, which
                 establishes the relationship between elemental concentration
@@ -53,7 +53,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="show_calibration_info",
                 title="Show Calibration Info",
-                rect=(0.036, 0.214, 0.098, 0.033),
+                rect=(0.003, 0.118, 0.127, 0.028),
                 body="""
                 <p>Opens the <b>Calibration Information</b> dialog summarising
                 the current calibration state: which transport-rate methods
@@ -65,7 +65,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="import_data",
                 title="Import Data",
-                rect=(0.036, 0.287, 0.098, 0.033),
+                rect=(0.000, 0.176, 0.133, 0.028),
                 body="""
                 <p>Loads raw data (also in the <i>File</i> menu, shortcut
                 <b>⌘I</b>). Supported sources: <b>Nu Vitesse folders</b>
@@ -79,7 +79,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="add_edit_elements",
                 title="Add/Edit Elements",
-                rect=(0.036, 0.323, 0.098, 0.033),
+                rect=(0.000, 0.203, 0.133, 0.028),
                 body="""
                 <p>Opens the <b>interactive periodic table</b>:
                 <b>left-click</b> an element to select its most abundant
@@ -93,7 +93,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="results_button",
                 title="Results",
-                rect=(0.036, 0.359, 0.098, 0.033),
+                rect=(0.000, 0.231, 0.133, 0.029),
                 body="""
                 <p>Opens the <b>Workflow Builder</b> results canvas — a
                 node-based environment where you connect samples to
@@ -105,7 +105,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="export_button",
                 title="Export",
-                rect=(0.036, 0.395, 0.098, 0.033),
+                rect=(0.000, 0.260, 0.133, 0.028),
                 body="""
                 <p>Opens <b>Export Options</b> (also <b>⌘E</b>). Export
                 <b>sample files</b> (particle-by-particle data per sample)
@@ -116,18 +116,20 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="sample_list",
                 title="Sample List",
-                rect=(0.030, 0.437, 0.106, 0.475),
+                rect=(0.000, 0.311, 0.133, 0.254),
                 body="""
                 <p>Every loaded sample appears here with its <b>name</b> and
                 <b>status</b>. <b>Click</b> a sample to make it active — the
                 plot, summary statistics and parameters follow.
-                <b>Right-click</b> for metadata and actions; navigate with
-                the arrow keys.</p>
+                <b>Right-click</b> a sample for <b>Show Method
+                Information</b> (run info, method, tuning, blanking and
+                acquisition date), <b>Remove Sample</b> or <b>Remove All
+                Samples</b>; navigate with the arrow keys.</p>
                 """),
             dict(
                 id="plot_toolbar",
-                title="Plot Toolbar (Time / m/z, info, theme)",
-                rect=(0.800, 0.066, 0.155, 0.033),
+                title="Plot Toolbar (Time / Count / Spectrum, theme)",
+                rect=(0.769, 0.013, 0.216, 0.018),
                 body="""
                 <p>Controls at the top-right of the plot header:</p>
                 <ul>
@@ -135,15 +137,17 @@ SECTION_MAIN_WINDOW = dict(
                   <li><b>Grid button</b> — element picker for the displayed
                       isotope.</li>
                   <li><b>Time</b> — raw time trace (default view).</li>
-                  <li><b>m/z</b> — mass-spectrum style bar plot.</li>
-                  <li><b>ⓘ</b> — information about the current sample.</li>
-                  <li><b>🌙</b> — toggle light / dark mode.</li>
+                  <li><b>Count</b> — mean counts of each selected isotope.</li>
+                  <li><b>Spectrum</b> — resolved mass spectrum from the
+                      instrument's raw snapshots, with the integration window
+                      of the selected isotope.</li>
+                  <li><b>☀ / 🌙</b> — toggle light / dark mode.</li>
                 </ul>
                 """),
             dict(
                 id="plot_area",
                 title="Data Visualization",
-                rect=(0.158, 0.103, 0.792, 0.360),
+                rect=(0.160, 0.043, 0.823, 0.386),
                 body="""
                 <p>Shows the raw signal of the selected isotope — counts per
                 dwell time vs. acquisition time. Scroll to zoom, drag to pan.
@@ -158,7 +162,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="summary_stats",
                 title="Particle Summary Statistics",
-                rect=(0.156, 0.479, 0.798, 0.127),
+                rect=(0.153, 0.441, 0.837, 0.125),
                 body="""
                 <p>After detection, shows a per-element summary for the
                 active sample: number of detected particles, background,
@@ -169,7 +173,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="search_box",
                 title="Search / Filter Elements",
-                rect=(0.165, 0.664, 0.250, 0.033),
+                rect=(0.194, 0.609, 0.222, 0.018),
                 body="""
                 <p>Filters the rows of the parameters table. Typing
                 <code>Ag</code> shows only silver isotopes — useful when many
@@ -178,7 +182,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="sigma_controls",
                 title="Sigma (Global / Per-Isotope)",
-                rect=(0.421, 0.664, 0.162, 0.033),
+                rect=(0.433, 0.607, 0.165, 0.021),
                 body="""
                 <p><b>Sigma</b> is the log-normal shape parameter of the
                 single-ion signal distribution used by the Compound Poisson
@@ -191,7 +195,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="sid_buttons",
                 title="Single-Ion Distribution (SIA)",
-                rect=(0.590, 0.664, 0.140, 0.033),
+                rect=(0.614, 0.607, 0.142, 0.021),
                 body="""
                 <p>Manages the single-ion area distribution used for
                 per-isotope sigma: <b>📁 upload</b> from Nu Vitesse or
@@ -202,7 +206,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="parameters_table",
                 title="Detection Parameters Table",
-                rect=(0.165, 0.706, 0.781, 0.132),
+                rect=(0.164, 0.635, 0.814, 0.118),
                 body="""
                 <p>One row per selected isotope:</p>
                 <ul>
@@ -239,7 +243,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="batch_edit",
                 title="Batch Edit Parameters",
-                rect=(0.165, 0.868, 0.191, 0.032),
+                rect=(0.164, 0.760, 0.199, 0.022),
                 body="""
                 <p>Applies identical parameters to multiple elements and
                 samples at once — see the Detection section for the full
@@ -248,7 +252,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="multi_signal",
                 title="Multi-Signal View",
-                rect=(0.361, 0.868, 0.191, 0.032),
+                rect=(0.369, 0.760, 0.199, 0.022),
                 body="""
                 <p>Opens the <b>Multi-Signal Display</b> selector to plot
                 several isotope traces together with detection overlaid —
@@ -257,7 +261,7 @@ SECTION_MAIN_WINDOW = dict(
             dict(
                 id="detect_peaks",
                 title="Detect Peaks",
-                rect=(0.557, 0.868, 0.191, 0.032),
+                rect=(0.574, 0.761, 0.199, 0.021),
                 body="""
                 <p>Runs particle detection with the current parameters: the
                 background and threshold are computed per isotope, events
@@ -269,21 +273,32 @@ SECTION_MAIN_WINDOW = dict(
                 """),
             dict(
                 id="nonlinearity_filter",
-                title="Non-linearity Filter",
-                rect=(0.753, 0.868, 0.193, 0.032),
+                title="Linear-range Filter",
+                rect=(0.779, 0.760, 0.199, 0.022),
                 body="""
-                <p>Excludes events recorded under non-linear detector
-                response, identified from wide, flat-topped peak shapes.
-                <b>Left-click</b> toggles the filter; <b>right-click</b>
-                opens the configuration menu. The button label shows the
-                current state and criterion, e.g.
-                <i>OFF (FWHM &gt; 1.5 ms)</i>. See the Detection section for
-                details.</p>
+                <p>Excludes particles above the detector's linear range:
+                when one point of a particle is higher than its isotope's
+                limit, the event is removed for all isotopes. <b>Left-click</b>
+                toggles the filter; <b>right-click</b> opens the menu with the
+                limits per isotope. The button shows the state and how many
+                events were removed, e.g. <i>ON (7,518 removed)</i>. See the
+                Detection section for details.</p>
+                """),
+            dict(
+                id="results_panel",
+                title="Results",
+                rect=(0.153, 0.800, 0.837, 0.172),
+                body="""
+                <p>The detected peaks of the selected element
+                (<b>Single Element</b>) or the particles containing several
+                elements (<b>Multi-Element Particles</b>) in the selected
+                sample. Each tab shows its count; the right side names the
+                element and sample shown.</p>
                 """),
             dict(
                 id="status_bar",
                 title="Status Bar",
-                rect=(0.027, 0.912, 0.950, 0.024),
+                rect=(0.000, 0.984, 1.000, 0.016),
                 body="""
                 <p>Shows the application state (<i>Ready</i>, loading,
                 detecting…) and a progress bar during long operations.</p>
@@ -641,12 +656,12 @@ SECTION_GETTING_STARTED = dict(
         dict(
             title="File Menu",
             image="file.png",
-            intro="<p>Project and data operations.</p>",
+            intro="<p>Project and data operations. On macOS the shortcuts use ⌘ instead of Ctrl.</p>",
             hotspots=[
                 dict(
                     id="new_window",
                     title="New Window (⌘N)",
-                    rect=(0.038, 0.109, 0.923, 0.104),
+                    rect=(0.000, 0.000, 1.000, 0.139),
                     body="""
                     <p>Opens an independent IsotopeTrack window with its own
                     samples, parameters and results.</p>
@@ -654,7 +669,7 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="import",
                     title="Import Data (⌘I)",
-                    rect=(0.038, 0.261, 0.923, 0.109),
+                    rect=(0.000, 0.152, 1.000, 0.139),
                     body="""
                     <p>Opens the Select Data Source dialog to load Nu Vitesse
                     folders, TOFWERK .h5 files or delimited data files.</p>
@@ -662,7 +677,7 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="save",
                     title="Save Project (⌘S) / Save Project As (⇧⌘S)",
-                    rect=(0.038, 0.378, 0.923, 0.200),
+                    rect=(0.000, 0.291, 1.000, 0.278),
                     body="""
                     <p>Saves the whole session — samples, isotope selection,
                     parameters, calibrations and results — to an
@@ -672,7 +687,7 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="load",
                     title="Load Project (⌘O)",
-                    rect=(0.038, 0.587, 0.923, 0.100),
+                    rect=(0.000, 0.570, 1.000, 0.139),
                     body="""
                     <p>Restores a saved <code>.itproj</code> session exactly
                     as it was saved.</p>
@@ -680,10 +695,18 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="export",
                     title="Export (⌘E)",
-                    rect=(0.038, 0.730, 0.923, 0.117),
+                    rect=(0.000, 0.709, 1.000, 0.139),
                     body="""
                     <p>Opens the Export Options dialog (see the Export
                     section of this guide).</p>
+                    """),
+                dict(
+                    id="exit",
+                    title="Exit (⌘Q)",
+                    rect=(0.000, 0.861, 1.000, 0.139),
+                    body="""
+                    <p>Closes every IsotopeTrack window. Windows with unsaved
+                    changes ask first.</p>
                     """),
             ],
         ),
@@ -694,23 +717,48 @@ SECTION_MENUS = dict(
     title="Menus & Settings",
     pages=[
         dict(
+            title="Edit Menu",
+            image="edit.png",
+            intro="<p>Undo and redo your changes.</p>",
+            hotspots=[
+                dict(
+                    id="undo",
+                    title="Undo (⌘Z)",
+                    rect=(0.000, 0.000, 1.000, 0.500),
+                    body="""
+                    <p>Takes back the last change to your settings: isotope
+                    selection, detection parameters, calibrations, dilution,
+                    mass fractions and the linear-range filter with its
+                    limits. Particle results are not stored: run Detect Peaks
+                    again after an undo. Greyed out when there is nothing to
+                    undo; the history restarts when samples are added or
+                    removed.</p>
+                    """),
+                dict(
+                    id="redo",
+                    title="Redo (⇧⌘Z)",
+                    rect=(0.000, 0.500, 1.000, 0.500),
+                    body="<p>Puts back a change you undid.</p>"),
+            ],
+        ),
+        dict(
             title="View Menu",
             image="view.png",
             intro="<p>Window layout and appearance.</p>",
             hotspots=[
                 dict(
                     id="toggle_sidebar",
-                    title="Toggle Sidebar (⌘À)",
-                    rect=(0.034, 0.109, 0.931, 0.100),
+                    title="Toggle Sidebar (⌘\\)",
+                    rect=(0.000, 0.000, 1.000, 0.193),
                     body="""
-                    <p>Collapses or expands the Tools sidebar to give the
-                    plot more room; the arrow button in the sidebar header
-                    does the same.</p>
+                    <p>Collapses or expands the sidebar to give the plot more
+                    room; the button in the sidebar header does the
+                    same.</p>
                     """),
                 dict(
                     id="results",
                     title="Results (⌘R)",
-                    rect=(0.034, 0.222, 0.931, 0.100),
+                    rect=(0.000, 0.193, 1.000, 0.193),
                     body="""
                     <p>Opens the Workflow Builder results canvas, like the
                     sidebar Results button.</p>
@@ -718,26 +766,22 @@ SECTION_MENUS = dict(
                 dict(
                     id="show_log",
                     title="Show Application Log (⇧⌘L)",
-                    rect=(0.034, 0.365, 0.931, 0.100),
+                    rect=(0.000, 0.403, 1.000, 0.193),
                     body="""
                     <p>Opens the log window with every user action, debug
-                    message and error of the session (next page of this
-                    guide).</p>
+                    message and error of the session (see the Application
+                    Log page).</p>
                     """),
                 dict(
                     id="theme_items",
                     title="Switch to Dark Mode / System Theme",
-                    rect=(0.034, 0.513, 0.931, 0.205),
+                    rect=(0.000, 0.613, 1.000, 0.387),
                     body="""
                     <p>Switches between light and dark palettes, or follows
-                    the operating-system theme automatically. The moon
-                    button in the plot toolbar is a shortcut.</p>
+                    the operating-system theme automatically. The sun/moon
+                    switch in the plot toolbar is a shortcut. On macOS the
+                    system adds <b>Enter Full Screen</b> below.</p>
                     """),
-                dict(
-                    id="full_screen",
-                    title="Enter Full Screen",
-                    rect=(0.034, 0.735, 0.931, 0.104),
-                    body="<p>Expands the window to full screen.</p>"),
             ],
         ),
         dict(
@@ -748,7 +792,7 @@ SECTION_MENUS = dict(
                 dict(
                     id="isobaric",
                     title="Isobaric Correction (⇧⌘B)",
-                    rect=(0.032, 0.104, 0.935, 0.100),
+                    rect=(0.000, 0.000, 1.000, 0.141),
                     body="""
                     <p>Opens the Isobaric Correction dialog to subtract
                     isobaric interferences from analyte signals with
@@ -758,7 +802,7 @@ SECTION_MENUS = dict(
                 dict(
                     id="add_edit_pt",
                     title="Add/Edit Element PT (⌘T)",
-                    rect=(0.032, 0.213, 0.935, 0.100),
+                    rect=(0.000, 0.141, 1.000, 0.141),
                     body="""
                     <p>Opens the periodic table to change the selected
                     isotopes — same as the sidebar button.</p>
@@ -766,7 +810,7 @@ SECTION_MENUS = dict(
                 dict(
                     id="mass_fraction",
                     title="Mass Fraction Calculator (⇧⌘M)",
-                    rect=(0.032, 0.326, 0.935, 0.100),
+                    rect=(0.000, 0.282, 1.000, 0.141),
                     body="""
                     <p>Computes the mass fraction of each element from a
                     compound formula, with molecular weight and density from
@@ -776,7 +820,7 @@ SECTION_MENUS = dict(
                 dict(
                     id="sensitivity_item",
                     title="Sensitivity (⇧⌘I)",
-                    rect=(0.032, 0.439, 0.935, 0.100),
+                    rect=(0.000, 0.423, 1.000, 0.141),
                     body="""
                     <p>Opens the Ionic Calibration Analysis window — same as
                     the sidebar Sensitivity button.</p>
@@ -784,36 +828,44 @@ SECTION_MENUS = dict(
                 dict(
                     id="dilution_item",
                     title="Dilution Factor (⇧⌘D)",
-                    rect=(0.032, 0.552, 0.935, 0.100),
+                    rect=(0.000, 0.564, 1.000, 0.141),
                     body="""
                     <p>Sets a dilution factor per sample so reported
                     particles/mL are corrected for sample dilution (see the
                     Calibration section).</p>
                     """),
                 dict(
+                    id="units_item",
+                    title="Units… (⌘,)",
+                    rect=(0.000, 0.718, 1.000, 0.141),
+                    body="""
+                    <p>Chooses the units shown everywhere in the app (see the
+                    Units page).</p>
+                    """),
+                dict(
                     id="autosave_item",
                     title="Auto Save Settings (⇧⌘S)",
-                    rect=(0.032, 0.696, 0.935, 0.113),
+                    rect=(0.000, 0.859, 1.000, 0.141),
                     body="""
-                    <p>Configures automatic project saving (next page of
-                    this guide).</p>
+                    <p>Configures automatic project saving (see the Auto Save
+                    Settings page).</p>
                     """),
             ],
         ),
         dict(
             title="Help Menu",
             image="help.png",
-            intro="<p>Documentation, learning tools and updates.</p>",
+            intro="<p>Documentation, updates and bug reports.</p>",
             hotspots=[
                 dict(
                     id="welcome_screen",
                     title="Welcome Screen",
-                    rect=(0.025, 0.270, 0.950, 0.096),
+                    rect=(0.000, 0.000, 1.000, 0.107),
                     body="<p>Reopens the startup welcome screen.</p>"),
                 dict(
                     id="user_guide",
                     title="User Guide",
-                    rect=(0.025, 0.409, 0.950, 0.100),
+                    rect=(0.000, 0.116, 1.000, 0.107),
                     body="""
                     <p>Opens this guide — including the interactive
                     screenshots you are reading now.</p>
@@ -821,7 +873,7 @@ SECTION_MENUS = dict(
                 dict(
                     id="detection_methods",
                     title="Detection Methods",
-                    rect=(0.025, 0.517, 0.950, 0.100),
+                    rect=(0.000, 0.223, 1.000, 0.107),
                     body="""
                     <p>Interactive explanations of the detection algorithms:
                     a signal simulator, peak integration, iterative
@@ -831,25 +883,98 @@ SECTION_MENUS = dict(
                 dict(
                     id="calibration_methods",
                     title="Equations",
-                    rect=(0.025, 0.626, 0.950, 0.100),
+                    rect=(0.000, 0.330, 1.000, 0.107),
                     body="""
-                    <p>Opens the <b>Equations</b> window (previously called
-                    <i>Calibration Methods</i>): every equation used in the
-                    project rendered in LaTeX, grouped into Sensitivity,
-                    Transport Rate, Detection &amp; SIA, Quantification and
-                    Clustering. Each equation comes with a description, a
-                    definition of every parameter, a worked numerical
-                    example, and clickable citations that jump to full
-                    references with links to the studies.</p>
+                    <p>Opens the <b>Equations</b> window: every equation used
+                    in the project rendered in LaTeX, grouped into
+                    Sensitivity, Transport Rate, Detection &amp; SIA,
+                    Quantification and Clustering. Each equation comes with
+                    a description, a definition of every parameter, a worked
+                    numerical example, and clickable citations that jump to
+                    full references with links to the studies.</p>
                     """),
                 dict(
                     id="updates",
-                    title="Check for Updates…",
-                    rect=(0.025, 0.761, 0.950, 0.113),
+                    title="Check for Updates… / on Startup",
+                    rect=(0.000, 0.447, 1.000, 0.213),
                     body="""
-                    <p>Checks online whether a newer IsotopeTrack version is
-                    available.</p>
+                    <p><b>Check for Updates…</b> checks online whether a newer
+                    IsotopeTrack version is available. <b>Check for Updates
+                    on Startup</b> (ticked by default) does the same each time
+                    the app opens; untick it to keep a validated version
+                    without prompts. The manual check always works.</p>
                     """),
+                dict(
+                    id="bug_report",
+                    title="Report a Bug… / Send Anonymous Crash Reports",
+                    rect=(0.000, 0.670, 1.000, 0.214),
+                    body="""
+                    <p><b>Report a Bug…</b> opens a short form to describe a
+                    problem and send it anonymously. <b>Send Anonymous Crash
+                    Reports</b> (off unless you allow it) sends unexpected
+                    errors automatically. Only the error type, a cleaned
+                    message and the code path are sent, with the app version
+                    and operating system — never your name, computer, file
+                    or sample names, paths or data.</p>
+                    """),
+                dict(
+                    id="about",
+                    title="About IsotopeTrack",
+                    rect=(0.000, 0.893, 1.000, 0.107),
+                    body="<p>Shows the version and links of IsotopeTrack.</p>"),
+            ],
+        ),
+        dict(
+            title="Units",
+            image="units.png",
+            intro="""
+            <p>Tools → <b>Units…</b> (⌘,): one choice of units for the whole
+            app. It applies to every open window and is kept for the next
+            sessions.</p>
+            """,
+            hotspots=[
+                dict(
+                    id="units_intro",
+                    title="What changes",
+                    rect=(0.036, 0.024, 0.927, 0.090),
+                    body="""
+                    <p>Results, figures, Insights, the cluster window, the AI
+                    assistant and exported files all use these units. Data is
+                    still computed and saved in fg, fmol, nm and ppb, so only
+                    what you see changes.</p>
+                    """),
+                dict(
+                    id="units_group",
+                    title="Units",
+                    rect=(0.036, 0.136, 0.927, 0.282),
+                    body="""
+                    <p><b>Mass</b> (ag to g), <b>Moles</b> (amol to mol),
+                    <b>Diameter</b> (nm or µm) and <b>Mass concentration</b>
+                    (ppt, ppb, ppm, ng/L, µg/L or mg/L).</p>
+                    """),
+                dict(
+                    id="number_format",
+                    title="Number Format",
+                    rect=(0.036, 0.439, 0.927, 0.311),
+                    body="""
+                    <p>Decimal or scientific notation, and the number of
+                    decimals for each quantity.</p>
+                    """),
+                dict(
+                    id="units_preview",
+                    title="Preview",
+                    rect=(0.036, 0.771, 0.927, 0.140),
+                    body="<p>Shows example values in the chosen units and format as you change them.</p>"),
+                dict(
+                    id="units_reset",
+                    title="Reset to defaults",
+                    rect=(0.036, 0.932, 0.300, 0.044),
+                    body="<p>Goes back to fg, fmol, nm and ppb in decimal format.</p>"),
+                dict(
+                    id="units_buttons",
+                    title="OK / Cancel",
+                    rect=(0.432, 0.932, 0.532, 0.044),
+                    body="<p><b>OK</b> applies the choice everywhere; <b>Cancel</b> keeps the current units.</p>"),
             ],
         ),
         dict(
@@ -1040,6 +1165,100 @@ SECTION_ELEMENTS_SIGNALS = dict(
                       <li><b>Peak Maximum</b> — the apex of each detected
                           particle.</li>
                     </ul>
+                    """),
+            ],
+        ),
+        dict(
+            title="Count View",
+            image="count_view.png",
+            intro="""
+            <p>Plot toolbar → <b>Count</b>: one bar per selected isotope of
+            the current sample, in order of mass.</p>
+            """,
+            hotspots=[
+                dict(
+                    id="count_bars",
+                    title="Mean signal",
+                    rect=(0.055, 0.000, 0.940, 0.860),
+                    body="""
+                    <p>Each bar is the mean counts per point of the isotope
+                    over the analysed part of the trace (excluded regions
+                    left out); the line above it is one standard deviation.
+                    A quick way to compare backgrounds and spot isotopes
+                    with many particles.</p>
+                    """),
+                dict(
+                    id="count_labels",
+                    title="Isotopes",
+                    rect=(0.040, 0.880, 0.950, 0.115),
+                    body="""
+                    <p>Double-click a bar to change its colour, the axis
+                    titles to rename them, or the background; right-click
+                    for <b>Plot Settings…</b>.</p>
+                    """),
+                dict(
+                    id="count_fit",
+                    title="⤢ View all",
+                    rect=(0.975, 0.008, 0.022, 0.055),
+                    body="<p>Fits every bar back into view after zooming.</p>"),
+            ],
+        ),
+        dict(
+            title="Spectrum View",
+            image="spectrum_view.png",
+            intro="""
+            <p>Plot toolbar → <b>Spectrum</b>: the resolved mass spectrum
+            of the current sample, read from the instrument's raw snapshot
+            files (Nu instruments only), zoomed onto the selected isotope.
+            Choosing another element or sample updates it.</p>
+            """,
+            hotspots=[
+                dict(
+                    id="spec_window",
+                    title="Integration window",
+                    rect=(0.292, 0.000, 0.431, 0.854),
+                    body="""
+                    <p>Green: the mass range the instrument integrates for
+                    this isotope. The peak should sit inside it.</p>
+                    """),
+                dict(
+                    id="spec_baseline",
+                    title="Baseline windows",
+                    rect=(0.169, 0.000, 0.094, 0.854),
+                    body="""
+                    <p>Orange, on both sides: the ranges used for the
+                    baseline.</p>
+                    """),
+                dict(
+                    id="spec_expected",
+                    title="Expected mass",
+                    rect=(0.505, 0.000, 0.030, 0.230),
+                    body="""
+                    <p>Where the isotope's ion is expected. Other ions that
+                    could overlap — isobars, oxides (MO⁺) and doubly charged
+                    ions (M²⁺) of the elements found in the sample — are
+                    marked the same way.</p>
+                    """),
+                dict(
+                    id="spec_check",
+                    title="Peak check",
+                    rect=(0.822, 0.068, 0.173, 0.290),
+                    body="""
+                    <p>Whether the peak lies in the integration window, how
+                    much of the peak belongs to the isotope, the best
+                    matching ion with its mass difference, and a verdict:
+                    <b>Clean</b> (green), or a minor or major interference
+                    (orange or red).</p>
+                    """),
+                dict(
+                    id="spec_full",
+                    title="⤢ Full spectrum",
+                    rect=(0.975, 0.008, 0.022, 0.055),
+                    body="""
+                    <p>Shows the whole spectrum; right-click → <b>Zoom to
+                    isotope</b> goes back. Projects saved without the
+                    spectrum show a button to read it again from the run
+                    folder.</p>
                     """),
             ],
         ),
@@ -1379,67 +1598,67 @@ SECTION_DETECTION = dict(
             ],
         ),
         dict(
-            title="Non-linearity Filter Settings",
+            title="Linear-range Filter Settings",
             image="filter_non_linear.png",
             intro="""
-            <p>Right-click the Non-linearity Filter button →
-            <b>Configure filter…</b>. Events recorded under non-linear
-            detector response are identified from their peak shape.</p>
+            <p>Right-click the Linear-range filter button →
+            <b>Limits and settings…</b>. The detector (ADC) under-counts a
+            particle when one of its points is higher than its isotope's
+            limit.</p>
             """,
             hotspots=[
                 dict(
                     id="description",
-                    title="How it works",
-                    rect=(0.146, 0.168, 0.707, 0.229),
+                    title="How the limit is set",
+                    rect=(0.012, 0.015, 0.976, 0.104),
                     body="""
-                    <p>A saturated response stays wide at the top instead of
-                    narrowing like a normal particle transient. When any
-                    isotope shows such a peak, the whole time window is
-                    excluded for <b>all</b> isotopes, and the excluded time
-                    is subtracted from the analysis time used for particle
-                    number concentrations.</p>
+                    <p>The limit, in counts per point, grows with the mass and
+                    with the width of the isotope's peak in the stored
+                    spectrum: <i>110 · FWHM(m) [ns] · m<sup>0.35</sup></i>,
+                    measured at 8 accumulations per point. Without a
+                    spectrum it comes from the mass only. At another number
+                    of accumulations it is scaled, because the loss happens
+                    in each extraction.</p>
                     """),
                 dict(
-                    id="fwhm",
-                    title="Maximum peak FWHM",
-                    rect=(0.152, 0.404, 0.537, 0.057),
+                    id="table",
+                    title="Limits of the current sample",
+                    rect=(0.012, 0.128, 0.976, 0.657),
                     body="""
-                    <p>Peaks wider than this full-width-at-half-maximum
-                    (default 1.5 ms) are candidates for exclusion.</p>
+                    <p>One row per isotope: the peak width read from the
+                    spectrum, the limit, where it comes from
+                    (<i>spectrum</i>, <i>mass only</i> or <i>typed</i>) and how
+                    many particles are above it. Double-click a limit to
+                    type your own value for that isotope; clear it to go
+                    back to the automatic value. A typed limit applies to
+                    every sample of the project and is saved with it.</p>
                     """),
                 dict(
-                    id="snr",
-                    title="Minimum peak SNR to flag",
-                    rect=(0.152, 0.486, 0.512, 0.057),
+                    id="choice",
+                    title="Particles above the limit",
+                    rect=(0.012, 0.793, 0.976, 0.114),
                     body="""
-                    <p>Only strong peaks (signal-to-noise above this value,
-                    default 10) can be flagged — prevents noise from
-                    triggering exclusions.</p>
-                    """),
-                dict(
-                    id="flattop",
-                    title="Minimum flat-top ratio (W_top/FWHM)",
-                    rect=(0.152, 0.564, 0.596, 0.057),
-                    body="""
-                    <p>The width of the peak's top relative to its FWHM. A
-                    high ratio (default 0.50) means the peak is flat-topped —
-                    the signature of detector saturation.</p>
-                    """),
-                dict(
-                    id="topwidth",
-                    title="Top width measured at (% of max)",
-                    rect=(0.152, 0.644, 0.557, 0.057),
-                    body="""
-                    <p>The height (default 90&nbsp;% of the maximum) at which
-                    the top width is measured for the flat-top ratio.</p>
+                    <p><b>Remove</b> (default): the whole event is removed for
+                    <b>all</b> isotopes, and its time is subtracted from the
+                    analysis time used for particle number concentrations.
+                    <b>Keep</b>: nothing is removed; the particles are only
+                    highlighted in the signal plot.</p>
                     """),
                 dict(
                     id="highlight",
-                    title="Highlight filtered particles in the plot",
-                    rect=(0.146, 0.716, 0.566, 0.042),
+                    title="Highlight them in the signal plot",
+                    rect=(0.012, 0.915, 0.976, 0.021),
                     body="""
-                    <p>Marks excluded events in red in the signal plot so you
-                    can review what the filter removed.</p>
+                    <p>Marks particles above their isotope's limit in red,
+                    and particles removed because another isotope was above
+                    its limit with a grey circle.</p>
+                    """),
+                dict(
+                    id="reset",
+                    title="Reset all to automatic",
+                    rect=(0.012, 0.944, 0.168, 0.040),
+                    body="""
+                    <p>Clears every typed limit.</p>
                     """),
             ],
         ),
@@ -1447,35 +1666,45 @@ SECTION_DETECTION = dict(
             title="Filtered Peak Example",
             image="non-linear.png",
             intro="""
-            <p>A 56Fe trace with the non-linearity filter active.</p>
+            <p>A 56Fe trace with the linear-range filter on. Hover a marker
+            to see which isotope was above its limit.</p>
             """,
             hotspots=[
                 dict(
-                    id="flat_peak",
-                    title="Non-linear (filtered) event",
-                    rect=(0.370, 0.063, 0.081, 0.835),
+                    id="above_limit",
+                    title="Above the linear range",
+                    rect=(0.414, 0.013, 0.175, 0.840),
                     body="""
-                    <p>This event is intense and <b>flat-topped / doubled</b>
-                    — the detector response was non-linear. It is marked red
-                    and excluded from results, summaries and exports for all
-                    isotopes, and its duration is removed from the analysis
-                    time.</p>
+                    <p>The highest point of these particles is above the
+                    56Fe limit. They are marked red and removed from
+                    results, summaries and exports for all isotopes, and
+                    their duration is removed from the analysis time.</p>
+                    """),
+                dict(
+                    id="removed_other",
+                    title="Removed with another isotope",
+                    rect=(0.123, 0.677, 0.050, 0.176),
+                    body="""
+                    <p>The 56Fe signal of this particle is fine, but another
+                    isotope of the same particle (e.g. 28Si) was above its
+                    limit, so the whole event is removed. The tooltip names
+                    that isotope, its counts and its limit.</p>
                     """),
                 dict(
                     id="accepted",
-                    title="Accepted particles",
-                    rect=(0.457, 0.418, 0.096, 0.392),
+                    title="Accepted particle",
+                    rect=(0.789, 0.759, 0.050, 0.094),
                     body="""
-                    <p>Normal, sharp transients keep their green peak-maximum
-                    markers and stay in the analysis.</p>
+                    <p>Particles in the linear range keep their green
+                    peak-maximum markers and stay in the analysis.</p>
                     """),
                 dict(
                     id="legend",
                     title="Legend",
-                    rect=(0.829, 0.063, 0.163, 0.544),
+                    rect=(0.684, 0.051, 0.296, 0.520),
                     body="""
-                    <p>Adds <b>Non-linear (filtered)</b> — red markers on
-                    events excluded by the filter.</p>
+                    <p>Adds <b>Above linear range</b> (red) and <b>Removed
+                    with another isotope</b> (grey circle).</p>
                     """),
             ],
         ),
@@ -1483,33 +1712,33 @@ SECTION_DETECTION = dict(
             title="Filter Menu",
             image="non_linear_dialogue.png",
             intro="""
-            <p>Right-clicking the Non-linearity Filter button shows this
+            <p>Right-clicking the Linear-range filter button shows this
             menu.</p>
             """,
             hotspots=[
                 dict(
                     id="configure",
-                    title="Configure filter…",
-                    rect=(0.022, 0.070, 0.956, 0.226),
+                    title="Limits and settings…",
+                    rect=(0.000, 0.000, 1.000, 0.324),
                     body="""
-                    <p>Opens the Detector Non-linearity Filter Settings
-                    dialog (previous page).</p>
+                    <p>Opens the Detector linear range dialog (two pages
+                    back).</p>
                     """),
                 dict(
                     id="highlight",
-                    title="Highlight filtered particles in plot",
-                    rect=(0.022, 0.296, 0.956, 0.217),
+                    title="Highlight particles above the limit in the plot",
+                    rect=(0.000, 0.324, 1.000, 0.324),
                     body="""
-                    <p>Toggles the red highlighting of excluded events in
-                    the signal plot.</p>
+                    <p>Toggles the red and grey markers in the signal
+                    plot.</p>
                     """),
                 dict(
                     id="excluded",
-                    title="Excluded summary",
-                    rect=(0.022, 0.591, 0.956, 0.278),
+                    title="Removed in this sample",
+                    rect=(0.000, 0.676, 1.000, 0.324),
                     body="""
-                    <p>Live count of excluded events and the total excluded
-                    analysis time for the current sample.</p>
+                    <p>Number of particle events removed and the analysis
+                    time taken out, for the current sample.</p>
                     """),
             ],
         ),
@@ -2094,7 +2323,11 @@ SECTION_RESULTS = dict(
                     particle results into the workflow; <b>Batch Windows</b>
                     pulls results from other open windows; <b>Particle
                     Filter</b> filters particles by composition, element
-                    count or signal threshold before visualization.</p>
+                    count or signal threshold before visualization;
+                    <b>Particle Classifier</b> sorts particles into named
+                    groups with rules you write per sample (still in
+                    development: most plots draw the particles as if no
+                    classifier were attached).</p>
                     """),
                 dict(
                     id="visualization",
@@ -2105,8 +2338,11 @@ SECTION_RESULTS = dict(
                     Element Bar Chart, Box Plot, Correlation, Pie Chart,
                     Composition, Heatmap, Molar Ratio, Isotopic Ratio,
                     Ternary Plot, Single/Multiple, Clustering, Correlation
-                    Matrix, Concentration, Network and Figure Builder. An
-                    <b>AI Analytics</b> category follows below.</p>
+                    Matrix, Concentration, Network and Figure Builder. The
+                    <b>AI &amp; Analytics</b> category below holds the <b>AI
+                    Data Assistant</b>, a chat that answers questions about
+                    the particles by writing and running analysis code on
+                    them.</p>
                     <p><b>Clustering</b> also has an output: each cluster
                     then acts as a sample for every node connected to it,
                     with the particles' real samples as its replicates.

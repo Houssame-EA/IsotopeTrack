@@ -31,7 +31,7 @@
 - **Multi-isotope** single-particle detection across all measured elements simultaneously
 - **Five detection methods** — Automatic, Gaussian, Compound Poisson Log-Normal, CPLN lookup table, and Manual threshold
 - **Single-ion distribution (SIA)** support — per-isotope σ fitted from real single-ion data
-- **Detector non-linearity filter** — flat-topped saturated events excluded automatically
+- **Detector linear-range filter** — particles above each isotope's linear limit (from the spectrum peak width) removed or highlighted
 - **Transport rate calibration** — liquid weight, particle number, and particle mass methods
 - **Ionic calibration** — automatic model selection (force through zero, linear, weighted linear)
 - **16 result plot types** on a drag-and-drop canvas — histograms, heatmaps, correlation, clustering, isotope ratios, ternary plots, network graphs, and more
@@ -81,12 +81,13 @@ The full **interactive user guide** ships inside the application (**Help → Use
 
 <img src="images/mainwindow.png" width="850">
 
-The main window is organised around four areas:
+The main window is organised around five areas:
 
 - **Sidebar** — calibration tools (Transport Rate, Sensitivity, Calibration Info) and sample management (Import Data, Add/Edit Elements, Results, Export, Sample List).
-- **Data Visualization** — the raw signal of the selected isotope with zoom/pan, Time and m/z views, and the detection overlay after running Detect Peaks.
+- **Data Visualization** — the raw signal of the selected isotope with zoom/pan, Time, Count and Spectrum views, and the detection overlay after running Detect Peaks.
 - **Particle summary statistics** — per-element particle counts, background, threshold, masses and concentrations.
-- **Particle peak detection parameters** — one row per isotope: detection method, sigma, manual threshold, min points, alpha, iterative background, window size, integration method, watershed splitting and valley ratio. Below it: Batch Edit Parameters, Multi-Signal View, Detect Peaks, and the Non-linearity Filter.
+- **Particle peak detection parameters** — one row per isotope: detection method, sigma, manual threshold, min points, alpha, iterative background, window size, integration method, watershed splitting and valley ratio. Below it: Batch Edit Parameters, Multi-Signal View, Detect Peaks, and the Linear-range filter.
+- **Results** — the detected peaks of the selected element (Single Element) or the multi-element particles of the selected sample.
 
 </details>
 
@@ -142,7 +143,7 @@ Selecting a row in the results table highlights that particle in red:
 </details>
 
 <details>
-<summary><b> Detection & SIA — batch parameters, single-ion distribution, non-linearity filter</b></summary>
+<summary><b> Detection & SIA — batch parameters, single-ion distribution, linear-range filter</b></summary>
 
 <br>
 
@@ -155,10 +156,10 @@ Upload a **single-ion distribution** (Nu Vitesse or TOFWERK) to fit the log-norm
 <img src="images/SIA_1.png" width="650">
 <img src="images/SIA_2.png" width="650">
 
-The **detector non-linearity filter** recognises saturated, flat-topped events and excludes their time window for all isotopes:
+The **detector linear-range filter** flags particles whose highest point is above their isotope's limit, set from the peak width in the stored spectrum (110 · FWHM(m) · m<sup>0.35</sup> counts per point at 8 accumulations, scaled for other accumulations; any limit can be typed). Flagged events are removed for all isotopes with their time, or only highlighted. Red marks a particle above its own limit, grey one removed because another isotope of the same particle was above its limit:
 
 <img src="images/non-linear.png" width="850">
-<img src="images/filter_non_linear.png" width="400">
+<img src="images/filter_non_linear.png" width="600">
 
 </details>
 

@@ -52,9 +52,11 @@ SOURCE_TEXT = {
 LIMIT_COLUMN = 2
 
 
-def _n_removed(window):
-    return sum(len(plist) for store in window.saturation_filtered_peaks.values()
-               for plist in store.values())
+def _n_removed(window, sample_name=None):
+    stores = window.saturation_filtered_peaks
+    if sample_name is not None:
+        stores = {sample_name: stores.get(sample_name) or {}}
+    return sum(len(plist) for store in stores.values() for plist in store.values())
 
 
 def update_button_text(window):
@@ -181,7 +183,7 @@ def show_menu(window, pos):
     menu.addSeparator()
     if f.remove:
         excl_ms = f.excluded_time() * 1000.0
-        text = (f"Removed: {_n_removed(window)} event(s), "
+        text = (f"Removed: {_n_removed(window, window.current_sample):,} event(s), "
                 f"{excl_ms:.1f} ms of analysis time (current sample)")
     else:
         text = "Particles above the limit are kept and only highlighted"
