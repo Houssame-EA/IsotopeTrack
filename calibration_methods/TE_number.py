@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from widget.periodic_table_widget import PeriodicTableWidget
 import loading.vitesse_loading
+from ui.progress import run_in_background
 from widget.results_table_view import ResultsTableView
 from widget.custom_plot_widget import EnhancedPlotWidget
 from processing.peak_detection import PeakDetection
@@ -1296,11 +1297,13 @@ class NumberMethodWidget(QMainWindow):
         progress.setWindowModality(Qt.WindowModal)
         progress.setMinimumDuration(500)
         quiet_progress(self, progress)
-        
+        n_folders = len(self.folder_paths)
+
         for i, folder_path in enumerate(self.folder_paths):
             progress.setValue(i)
             sample_name = self.folder_data[folder_path].get('sample_name', Path(folder_path).name)
-            progress.setLabelText(f"Processing {sample_name}...")
+            progress.setLabelText(
+                f"Processing {sample_name} ({i + 1}/{n_folders})...")
             QApplication.processEvents()
             
             if progress.wasCanceled():
@@ -1392,7 +1395,8 @@ class NumberMethodWidget(QMainWindow):
                 
                 else:
                     try:
-                        masses, signals, run_info = loading.vitesse_loading.read_nu_directory(
+                        masses, signals, run_info = run_in_background(
+                            loading.vitesse_loading.read_nu_directory,
                             path=folder_path,
                             autoblank=True,
                             raw=False

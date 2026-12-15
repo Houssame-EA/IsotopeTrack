@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
                                QApplication, QScrollArea, QListWidget, QMainWindow, QFrame, QProgressBar, QSplitter, QStackedWidget, QProgressDialog)
 from PySide6.QtCore import Qt, Signal
 import loading.vitesse_loading
+from ui.progress import run_in_background
 from widget.periodic_table_widget import PeriodicTableWidget
 from widget.results_table_view import ResultsTableView
 from widget.custom_plot_widget import EnhancedPlotWidget, CalibrationPlotWidget, StyledPlotWidget
@@ -835,11 +836,13 @@ class MassMethodWidget(QMainWindow):
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(500)
         quiet_progress(self, progress)
-        
+        n_folders = len(self.particle_folder_paths)
+
         for i, folder_path in enumerate(self.particle_folder_paths):
             progress.setValue(i)
             sample_name = self.folder_data[folder_path].get('sample_name', Path(folder_path).name)
-            progress.setLabelText(f"Processing {sample_name}...")
+            progress.setLabelText(
+                f"Processing {sample_name} ({i + 1}/{n_folders})...")
             QApplication.processEvents()
             
             if progress.wasCanceled():
@@ -906,7 +909,8 @@ class MassMethodWidget(QMainWindow):
                         raise ValueError(f"Error loading TOFWERK data: {load_error!s}")
                 
                 else:
-                    masses, signals, run_info = loading.vitesse_loading.read_nu_directory(
+                    masses, signals, run_info = run_in_background(
+                        loading.vitesse_loading.read_nu_directory,
                         path=folder_path,
                         autoblank=True,
                         raw=False
@@ -2131,11 +2135,12 @@ class MassMethodWidget(QMainWindow):
             self.calibration_data_cache = {}
 
             total_paths = len(selected_paths)
-            
+
             for i, path in enumerate(selected_paths):
                 progress.setValue(int((i / total_paths) * 90))
                 folder_name = Path(path).name
-                progress.setLabelText(f"Loading {folder_name} ({i+1}/{total_paths})...")
+                progress.setLabelText(
+                    f"Loading {folder_name} ({i+1}/{total_paths})...")
                 QApplication.processEvents()
                 
                 if progress.wasCanceled():
@@ -2150,8 +2155,9 @@ class MassMethodWidget(QMainWindow):
                     else:
                         sample_name = Path(path).name
                         
-                    masses, signals, run_info = loading.vitesse_loading.read_nu_directory(path)
-                    
+                    masses, signals, run_info = run_in_background(
+                        loading.vitesse_loading.read_nu_directory, path)
+
                     self.calibration_data_cache[path] = {
                         'masses': masses,
                         'signals': signals,
@@ -2514,18 +2520,20 @@ class MassMethodWidget(QMainWindow):
             total_paths = len(selected_paths)
             valid_folders = []
             all_masses_sets = []
-            
+
             for i, path in enumerate(selected_paths):
                 progress.setValue(int((i / total_paths) * 90))
                 folder_name = Path(path).name
-                progress.setLabelText(f"Processing {folder_name} ({i+1}/{total_paths})...")
+                progress.setLabelText(
+                    f"Processing {folder_name} ({i+1}/{total_paths})...")
                 QApplication.processEvents()
                 
                 if progress.wasCanceled():
                     break
                     
                 try:
-                    masses, signals, run_info = loading.vitesse_loading.read_nu_directory(
+                    masses, signals, run_info = run_in_background(
+                        loading.vitesse_loading.read_nu_directory,
                         path=path,
                         max_integ_files=1,
                         autoblank=False,
