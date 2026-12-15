@@ -3630,7 +3630,40 @@ class MainWindow(QMainWindow):
         name = self.current_sample
         if not name and self.sample_to_folder_map:
             name = next(iter(self.sample_to_folder_map))
-        ptw.set_sample_context(name, self._sample_masses_for(name), self._sample_blanking_for(name))
+        ptw.set_sample_context(name, self._sample_masses_for(name), self._sample_blanking_for(name),
+                               acquisition=self._sample_acquisition_for(name))
+
+    def _sample_acquisition_for(self, name):
+        """Dwell time, accumulations, cycles and run length of one sample.
+
+        Uses the run information loaded with the sample, or reads the Nu
+        folder's run.info when the sample is not loaded yet (a small file).
+
+        Args:
+            name (str | None): Sample name.
+
+        Returns:
+            dict | None: Output of :func:`loading.vitesse_loading.acquisition_summary`.
+        """
+        if not name:
+            return None
+        import loading.vitesse_loading
+        folder = (self.sample_to_folder_map or {}).get(name)
+        if folder and str(folder).lower().endswith('.h5'):
+            import loading.tofwerk_loading
+            return loading.tofwerk_loading.tofwerk_acquisition_summary(folder)
+        info = (getattr(self, 'sample_run_info', None) or {}).get(name)
+        if not info:
+            folder = (self.sample_to_folder_map or {}).get(name)
+            run_info_path = Path(folder) / "run.info" if folder else None
+            if run_info_path is not None and run_info_path.is_file():
+                try:
+                    with open(run_info_path, "r", encoding="utf-8", errors="replace") as fp:
+                        info = json.load(fp)
+                except (OSError, ValueError):
+                    _itk_log.exception("Could not read %s", run_info_path)
+                    info = None
+        return loading.vitesse_loading.acquisition_summary(info)
 
     @log_user_action('DIALOG_OPEN', 'Opened periodic table')
     def show_periodic_table(self):

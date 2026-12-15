@@ -1,6 +1,7 @@
 import os
 from PySide6.QtCore import Qt, Signal, QPropertyAnimation, QEasingCurve, QRect, QPoint, QSettings, QTimer
 from PySide6.QtGui import QColor, QPainter, QLinearGradient, QPen, QPolygon, QPixmap
+from loading.vitesse_loading import acquisition_text
 from PySide6.QtWidgets import (QGridLayout, QPushButton, QVBoxLayout,
                                QLabel, QSizePolicy, QHBoxLayout, QDialog, QApplication,
                                QFrame, QFileDialog, QMessageBox, QComboBox, QWidget)
@@ -1655,7 +1656,12 @@ class PeriodicTableWidget(QDialog):
         self.layout().addLayout(control_layout, 10, 0, 1, -1)
         
     def confirm_selections(self):
-        """Gather all selected elements and isotopes and emit signal.
+        """Gather all selected elements and isotopes, close, then emit the signal.
+
+        The window holding the table (the table itself, or the dialog it sits
+        in) closes before the signal is sent, because loading the selected
+        isotopes can take a while and the table should not stay on screen
+        meanwhile.
 
         Args:
             None
@@ -1672,8 +1678,9 @@ class PeriodicTableWidget(QDialog):
                     selected_data[symbol] = isotopes
         
         if selected_data:
+            self.window().close()
+            QApplication.processEvents()
             self.selection_confirmed.emit(selected_data)
-            self.close()
         else:
             QMessageBox.warning(self, "No Selection", 
                               "Please select at least one isotope before confirming.")
@@ -2203,7 +2210,7 @@ class PeriodicTableWidget(QDialog):
                 f"Please reselect elements from the updated periodic table."
             )
 
-    def set_sample_context(self, sample_name, sample_masses, blanking=None):
+    def set_sample_context(self, sample_name, sample_masses, blanking=None, acquisition=None):
         """Restrict the table to the masses of the sample that is open.
 
         Elements found in the project but not in this sample are greyed out
@@ -2215,8 +2222,12 @@ class PeriodicTableWidget(QDialog):
             sample_masses (array-like | None): Masses measured in that sample.
             blanking (dict | None): Output of
                 :func:`loading.nu_blanking.read_nu_blanking` for that sample.
+            acquisition (dict | None): Output of
+                :func:`loading.vitesse_loading.acquisition_summary` for that
+                sample: dwell time, accumulations, cycles and run length.
         """
         self._sample_name = sample_name
+        self._sample_acquisition = acquisition
         self._sample_masses = None
         self._sample_blanking = blanking
         self._sample_flags = {}
@@ -2355,15 +2366,21 @@ class PeriodicTableWidget(QDialog):
         legend.setVisible(bool(getattr(self, "_sample_masses", None)))
 
     def _update_sample_label(self):
-        """Show which sample the table is following and its mass range."""
+        """Show the followed sample, its mass range, dwell time, accumulations and cycles."""
         lbl = getattr(self, "_sample_label", None)
         if lbl is None:
             return
+        parts = []
         if self._sample_masses:
-            lbl.setText(f"{self._sample_name} · m/z {min(self._sample_masses):.1f}–"
-                        f"{max(self._sample_masses):.1f}")
-        else:
-            lbl.setText("")
+            parts.append(f"{self._sample_name} · m/z {min(self._sample_masses):.1f}–"
+                         f"{max(self._sample_masses):.1f}")
+        elif getattr(self, "_sample_name", None):
+            parts.append(str(self._sample_name))
+        acq_line, acq_tip = acquisition_text(getattr(self, "_sample_acquisition", None))
+        if acq_line:
+            parts.append(acq_line)
+        lbl.setText(" · ".join(parts) if self._sample_masses or acq_line else "")
+        lbl.setToolTip(acq_tip)
 
     def update_available_masses(self, available_masses):
         """Update which elements are available based on detected masses.

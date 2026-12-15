@@ -107,6 +107,42 @@ def factor_extraction_to_acquisition(h5: h5py._hl.files.File) -> float:
     )
 
 
+def tofwerk_acquisition_summary(path) -> dict | None:
+    """Dwell time, averaged extractions and run length of a TOFWERK file.
+
+    Reads only the file's attributes and the shape of its peak data, so it
+    is quick. Uses the same dwell time as :func:`read_tofwerk_file`:
+    TofPeriod × the extractions averaged per point. TOFWERK files have no
+    cycles.
+
+    Args:
+        path (str | Path): TOFWERK .h5 file.
+
+    Returns:
+        dict | None: Same keys as
+        :func:`loading.vitesse_loading.acquisition_summary`, or None when the
+        file cannot be read.
+    """
+    try:
+        with h5py.File(path, "r") as h5:
+            acc = factor_extraction_to_acquisition(h5)
+            dwell_s = float(h5["TimingData"].attrs["TofPeriod"][0]) * 1e-9 * acc
+            points = None
+            if "PeakData" in h5 and "PeakData" in h5["PeakData"]:
+                shape = h5["PeakData"]["PeakData"].shape
+                points = int(np.prod(shape[:-1])) if len(shape) > 1 else None
+    except (OSError, KeyError, IndexError, ValueError):
+        _itk_log.exception("Could not read the acquisition of %s", path)
+        return None
+    return {
+        "dwell_ms": dwell_s * 1e3,
+        "acc1": int(round(acc)),
+        "acc2": 1,
+        "cycles": None,
+        "duration_s": points * dwell_s if points else None,
+    }
+
+
 def integrate_tof_data(
     h5: h5py._hl.files.File, idx: np.ndarray | None = None, progress_callback=None
 ) -> np.ndarray:
