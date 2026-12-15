@@ -322,8 +322,8 @@ def _read_spectrum(folder_path):
     if not folder_path:
         return None
     try:
-        from loading.nu_raw_spectrum import read_nu_raw_spectrum
-        return read_nu_raw_spectrum(folder_path)
+        from loading.spectrum import read_sample_spectrum
+        return read_sample_spectrum(folder_path)
     except Exception:
         logger.exception(f"Could not read the resolved spectrum from {folder_path}")
         return None
@@ -599,6 +599,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
             timer.mark("particles")
 
             raw_spectra = {}
+            spectrum_meta = {}
             for sample_name in sample_names:
                 entry = (getattr(mw, 'sample_raw_spectrum', None) or {}).get(sample_name)
                 waiting = sample_name in (getattr(mw, '_raw_spectrum_on_request', None) or ())
@@ -613,6 +614,16 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                 zf.writestr(f'spectra/{safe_name}.npy', buf.getvalue(),
                             compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
                 raw_spectra[sample_name] = int(entry.get('n_snapshots') or 0)
+                if entry.get('masses') is not None:
+                    buf = io.BytesIO()
+                    np.save(buf, np.asarray(entry['masses'], dtype=np.float32), allow_pickle=False)
+                    zf.writestr(f'spectra/{safe_name}.masses.npy', buf.getvalue(),
+                                compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+                    spectrum_meta[sample_name] = {
+                        'source': entry.get('source'),
+                        'windows': [list(map(float, w)) for w in entry.get('windows') or []],
+                        'single_ion_area': entry.get('single_ion_area'),
+                    }
             timer.mark("spectra")
 
             reserve_index = {}
@@ -668,6 +679,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                 'ionic_entries': ionic_entries,
                 'te_entries': te_entries,
                 'raw_spectra': raw_spectra,
+                'spectrum_meta': spectrum_meta,
                 'array_fingerprints': array_fingerprints,
             }
             zf.writestr('manifest.json', json.dumps(manifest, indent=2))
@@ -816,7 +828,15 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
                 continue
             try:
                 spectrum = np.load(io.BytesIO(zf.read(entry_name)), allow_pickle=False)
-                mw.sample_raw_spectrum[sample_name] = {'spectrum': spectrum, 'n_snapshots': int(n_snapshots)}
+                entry = {'spectrum': spectrum, 'n_snapshots': int(n_snapshots)}
+                meta = (manifest.get('spectrum_meta') or {}).get(sample_name)
+                masses_name = f'spectra/{safe_name}.masses.npy'
+                if meta and masses_name in names:
+                    entry['masses'] = np.load(io.BytesIO(zf.read(masses_name)), allow_pickle=False)
+                    entry['windows'] = [tuple(w) for w in meta.get('windows') or []]
+                    entry['single_ion_area'] = meta.get('single_ion_area')
+                    entry['source'] = meta.get('source')
+                mw.sample_raw_spectrum[sample_name] = entry
             except (ValueError, OSError):
                 logger.exception(f"Could not read the resolved spectrum of {sample_name}")
 

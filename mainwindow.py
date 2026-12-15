@@ -31,6 +31,9 @@ from widget.custom_plot_widget import (EnhancedPlotWidget, MzBarPlotWidget, Spec
                                        make_trace_pen)
 from calibration_methods.TE import TransportRateCalibrationWindow
 from loading.nu_tuning import read_nu_tuning
+from loading.spectrum import (
+    read_sample_spectrum, can_have_spectrum, has_axis, entry_masses, entry_single_ion_area,
+    entry_window)
 from loading.nu_raw_spectrum import (
     read_nu_raw_spectrum, spectrum_masses, integration_window, integration_windows, peak_check,
 )
@@ -6326,7 +6329,7 @@ class MainWindow(QMainWindow):
             return None
         if entry is None and sample_name not in self._raw_spectrum_missing:
             folder = self.sample_to_folder_map.get(sample_name)
-            entry = read_nu_raw_spectrum(folder)
+            entry = read_sample_spectrum(folder)
             if entry:
                 self.sample_raw_spectrum[sample_name] = entry
             elif folder and Path(str(folder)).exists():
@@ -6370,12 +6373,13 @@ class MainWindow(QMainWindow):
         """The message and button the Spectrum view shows for a sample whose spectrum waits for the user."""
         folder = self.sample_to_folder_map.get(sample)
         found = bool(folder) and Path(str(folder)).exists()
+        kind = "file" if str(folder or '').lower().endswith('.h5') else "run folder"
         text = ("This project was saved without the resolved spectrum.\n\n"
-                "It can be read from the sample's run folder:\n"
+                f"It can be read from the sample's {kind}:\n"
                 f"{folder or 'no folder recorded'}")
         if not found and folder:
-            text += "\n\nThe folder is not reachable now; connect its drive, then try again."
-        return text, ("Load spectrum from the run folder",
+            text += f"\n\nThe {kind} is not reachable now; connect its drive, then try again."
+        return text, (f"Load spectrum from the {kind}",
                       lambda s=sample: self.load_raw_spectrum_on_request(s))
 
     def _fit_plot_view(self):
@@ -6408,19 +6412,21 @@ class MainWindow(QMainWindow):
         sample = self.current_sample
         entry = self._raw_spectrum_for(sample) if sample else None
         run_info = self.sample_run_info.get(sample) if sample else None
+        folder = self.sample_to_folder_map.get(sample) if sample else None
         if (not entry and sample in self._raw_spectrum_on_request
-                and 'MassCalCoefficients' in (run_info or {})):
+                and can_have_spectrum(folder, run_info)):
             plot.show_message(*self._spectrum_request_message(sample))
             return
-        if not entry or 'MassCalCoefficients' not in (run_info or {}):
+        if not has_axis(entry, run_info):
             plot.show_message(
                 "No resolved spectrum for this sample.\n\nIt needs the .raw snapshot files "
-                "written by Nu instruments.\nTOFWERK and CSV data do not have them.")
+                "written by Nu instruments,\nor the full spectra saved in a TOFWERK file.\n"
+                "CSV data do not have them.")
             return
 
         spectrum = np.asarray(entry['spectrum'], dtype=np.float64)
-        masses = spectrum_masses(run_info, len(spectrum))
-        single_ion_area = run_info.get('AverageSingleIonArea')
+        masses = entry_masses(entry, run_info)
+        single_ion_area = entry_single_ion_area(entry, run_info)
         if single_ion_area and single_ion_area > 0:
             plot.set_units('ions / bin')
             intensity = spectrum / float(single_ion_area)
@@ -6439,12 +6445,11 @@ class MainWindow(QMainWindow):
         label = next((self.get_formatted_label(f"{el}-{iso:.4f}")
                       for el, iso in isotopes if abs(iso - target) < 1e-6), None)
 
-        window = integration_window(run_info, target)
+        window = entry_window(entry, run_info, target)
         regions = []
         if window:
-            regions = [(*window['window'], 'window'),
-                       (*window['baseline1'], 'baseline'),
-                       (*window['baseline2'], 'baseline')]
+            regions = [(*window['window'], 'window')]
+            regions += [(*window[k], 'baseline') for k in ('baseline1', 'baseline2') if window.get(k)]
         check = peak_check(masses, spectrum, target, window['window'] if window else None,
                            single_ion_area=single_ion_area)
 
@@ -6501,8 +6506,10 @@ class MainWindow(QMainWindow):
         if sample not in cache:
             if getattr(self, '_interference_reference', None) is None:
                 self._interference_reference = interference_detection.load_reference()
-            candidates = {n: self.sample_run_info.get(n) for n in self.sample_to_folder_map
-                          if self.sample_run_info.get(n)}
+            tofwerk = str(self.sample_to_folder_map.get(sample) or '').lower().endswith('.h5')
+            candidates = {n: self.sample_run_info.get(n) or {} for n, path in self.sample_to_folder_map.items()
+                          if str(path or '').lower().endswith('.h5') == tofwerk
+                          and (tofwerk or self.sample_run_info.get(n))}
             candidates[sample] = run_info
             blank_name = interference_detection.pick_blank(sample, candidates)
             blank_entry = self._raw_spectrum_for(blank_name) if blank_name else None

@@ -265,3 +265,69 @@ def read_tofwerk_file(
     del names  
 
     return data, info, dwell
+
+def read_tofwerk_spectrum(path) -> dict | None:
+    """Read the summed spectrum of a TOFWERK file for the Spectrum view.
+
+    TOFWERK writes the spectrum of the whole run (``FullSpectra/SumSpectrum``,
+    summed over every extraction) with its calibrated mass axis, so nothing
+    has to be rebuilt as for Nu runs. The integration windows come from the
+    PeakTable, and one ion corresponds to ``Single Ion Signal`` divided by
+    the sample interval in ns, the same unit as Nu's ``AverageSingleIonArea``.
+
+    Args:
+        path (str | Path | None): TOFWERK .h5 file.
+
+    Returns:
+        dict | None: ``spectrum``, ``n_snapshots`` (extractions summed),
+        ``masses``, ``windows`` (``(start, end, mass)`` per peak),
+        ``single_ion_area`` and ``source`` ('tofwerk'), or None when the file
+        has no full spectrum.
+    """
+    if not path or not str(path).lower().endswith(".h5") or not Path(path).is_file():
+        return None
+    try:
+        with h5py.File(path, "r") as h5:
+            if "FullSpectra" not in h5 or "MassAxis" not in h5["FullSpectra"]:
+                return None
+            full = h5["FullSpectra"]
+            masses = np.asarray(full["MassAxis"][:], dtype=np.float64)
+            if "SumSpectrum" in full:
+                spectrum = np.asarray(full["SumSpectrum"][:], dtype=np.float64)
+            elif "TofData" in full:
+                tof = full["TofData"]
+                spectrum = np.zeros(tof.shape[-1], dtype=np.float64)
+                for i in range(tof.shape[0]):
+                    spectrum += np.asarray(tof[i], dtype=np.float64).reshape(-1, tof.shape[-1]).sum(axis=0)
+            else:
+                return None
+            if spectrum.size != masses.size or spectrum.size == 0:
+                return None
+            sis = float(full.attrs["Single Ion Signal"][0]) if "Single Ion Signal" in full.attrs else None
+            interval_ns = float(full.attrs["SampleInterval"][0]) * 1e9 if "SampleInterval" in full.attrs else None
+            single_ion_area = sis / interval_ns if sis and interval_ns else None
+            windows = []
+            if "PeakData" in h5 and "PeakTable" in h5["PeakData"]:
+                table = h5["PeakData"]["PeakTable"][:]
+                names = table.dtype.names or ()
+                if {"mass", "lower integration limit", "upper integration limit"} <= set(names):
+                    windows = [(float(r["lower integration limit"]), float(r["upper integration limit"]),
+                                float(r["mass"])) for r in table]
+            points = 1
+            if "PeakData" in h5 and "PeakData" in h5["PeakData"]:
+                shape = h5["PeakData"]["PeakData"].shape
+                points = int(np.prod(shape[:-1])) if len(shape) > 1 else 1
+            elif "TofData" in full:
+                points = int(np.prod(full["TofData"].shape[:-1]))
+            extractions = int(round(factor_extraction_to_acquisition(h5) * points))
+    except (OSError, KeyError, IndexError, ValueError):
+        _itk_log.exception("Could not read the spectrum of %s", path)
+        return None
+    return {
+        "spectrum": spectrum.astype(np.float32),
+        "n_snapshots": extractions,
+        "masses": masses.astype(np.float32),
+        "windows": windows,
+        "single_ion_area": single_ion_area,
+        "source": "tofwerk",
+    }
