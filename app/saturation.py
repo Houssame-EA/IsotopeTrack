@@ -289,6 +289,7 @@ class SaturationFilter:
                     w.multi_element_particles = kept
                     w.saturation_filtered_multi.setdefault(sname, []).extend(removed)
                     n_out += len(removed)
+        self._sync_current_sample()
         return n_out
 
     def restore(self, samples=None):
@@ -330,9 +331,19 @@ class SaturationFilter:
             if sname == w.current_sample:
                 w.multi_element_particles = _sort_by_start(
                     list(getattr(w, 'multi_element_particles', [])) + list(removed))
+        self._sync_current_sample()
+        return n_restored
+
+    def _sync_current_sample(self):
+        """Point the window's displayed peaks at the current sample's stored peaks.
+
+        After a project load the displayed peaks are a separate copy, so
+        without this the selected sample keeps showing its old particles
+        while every other sample follows the filter.
+        """
+        w = self._window
         if w.current_sample in w.sample_detected_peaks:
             w.detected_peaks = w.sample_detected_peaks[w.current_sample]
-        return n_restored
 
     def excluded_time(self, sample_name=None):
         """Time the filter removes from a sample's analysis, in seconds.

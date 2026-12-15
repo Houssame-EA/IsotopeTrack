@@ -1548,6 +1548,11 @@ class MainWindow(QMainWindow):
         self.detect_button = QPushButton("Detect Peaks")
         self._primary_buttons.append((self.detect_button, 'fa6s.bolt'))
         self.detect_button.clicked.connect(self.detect_particles)
+        self.detect_button.setToolTip(
+            "Left-click: detect the isotopes whose settings changed.\n"
+            "Right-click: detect the current sample or element again.")
+        self.detect_button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.detect_button.customContextMenuRequested.connect(self.show_detect_menu)
 
         button_layout.addWidget(self.detect_button)
 
@@ -5123,6 +5128,9 @@ class MainWindow(QMainWindow):
                     if existing_sigma is None:
                         self.sample_parameters[sample_name][element_key]['sigma'] = current_sigma
 
+        if getattr(self, 'saturation_filter_enabled', False):
+            self.restore_saturation_filtered()
+
         backups = {}
         exclusion_map = getattr(self, '_exclusion_regions_by_sample', {}) or {}
 
@@ -5264,11 +5272,6 @@ class MainWindow(QMainWindow):
                 detected[key] = kept
 
         if getattr(self, 'saturation_filter_enabled', False):
-            if self.current_sample:
-                self.saturation_filtered_peaks.pop(self.current_sample, None)
-                self.saturation_filtered_multi.pop(self.current_sample, None)
-                self.saturation_windows.pop(self.current_sample, None)
-                self.saturation_excluded_time_s.pop(self.current_sample, None)
             n_sat = self.apply_saturation_filter()
             if n_sat:
                 self.status_label.setText(saturation_ui.status_text(self, n_sat))
@@ -5316,6 +5319,52 @@ class MainWindow(QMainWindow):
             self.current_sample, self.element_thresholds, self.parameters_table,
             min_overlap_percentage=self.overlap_threshold_percentage
         )
+
+    def show_detect_menu(self, pos):
+        """Show the right-click menu of the Detect Peaks button.
+
+        Args:
+            pos (QPoint): Local position of the context menu request.
+        """
+        sample = self.current_sample
+        element = getattr(self, 'current_element', None)
+        isotope = getattr(self, 'current_isotope', None)
+        menu = QMenu(self)
+
+        sample_action = menu.addAction(
+            f"Detect this sample again: {sample}" if sample else "Detect this sample again")
+        sample_action.setEnabled(bool(sample) and sample in self.data_by_sample)
+        sample_action.triggered.connect(lambda: self.redetect(sample))
+
+        if sample and element is not None and isotope is not None:
+            label = self.get_formatted_label(f"{element}-{isotope:.4f}")
+            element_action = menu.addAction(f"Detect {label} again in this sample")
+            element_action.triggered.connect(
+                lambda: self.redetect(sample, [(element, isotope)]))
+        else:
+            element_action = menu.addAction("Detect this element again in this sample")
+            element_action.setEnabled(False)
+
+        menu.exec(self.detect_button.mapToGlobal(pos))
+
+    def redetect(self, sample_name, isotopes=None):
+        """Detect isotopes of one sample again, even when their settings did not change.
+
+        Args:
+            sample_name (str): Sample to detect again.
+            isotopes (list | None): ``(element, isotope)`` pairs; every
+                selected isotope when None.
+        """
+        if not sample_name or sample_name not in self.data_by_sample:
+            return
+        if isotopes is None:
+            isotopes = [(el, iso) for el, isos in self.selected_isotopes.items() for iso in isos]
+        for el, iso in isotopes:
+            self.mark_element_changed(sample_name, f"{el}-{iso:.4f}")
+        self.user_action_logger.log_action(
+            'ANALYSIS', 'Detect again',
+            {'sample': sample_name, 'isotopes': len(isotopes)})
+        self.detect_particles()
 
     def mark_element_changed(self, sample_name, element_key):
         """Mark element as having changed parameters."""
