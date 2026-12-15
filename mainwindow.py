@@ -2382,11 +2382,7 @@ class MainWindow(QMainWindow):
         """
         Expand selected folders into Nu run folders, descending into replicate subfolders.
 
-        For each selected path, if the folder contains a run.info file directly it is
-        kept as is. If it does not, the folder is treated as a parent and each immediate
-        subfolder that contains a run.info file is added as a separate Nu run folder.
-        Parent folders without any run.info-containing subfolder are returned unchanged
-        so existing validation and error handling still applies.
+        See :func:`loading.vitesse_loading.expand_nu_run_folders`.
 
         Args:
             selected_paths (list): List of folder paths chosen by the user
@@ -2394,22 +2390,8 @@ class MainWindow(QMainWindow):
         Returns:
             list: Expanded list of folder paths, each pointing to a Nu run folder
         """
-        expanded_paths = []
-        for selected in selected_paths:
-            path = Path(selected)
-            if (path / "run.info").exists():
-                expanded_paths.append(str(path))
-                continue
-            replicate_paths = []
-            if path.is_dir():
-                for child in sorted(path.iterdir()):
-                    if child.is_dir() and (child / "run.info").exists():
-                        replicate_paths.append(str(child))
-            if replicate_paths:
-                expanded_paths.extend(replicate_paths)
-            else:
-                expanded_paths.append(str(path))
-        return expanded_paths
+        import loading.vitesse_loading
+        return loading.vitesse_loading.expand_nu_run_folders(selected_paths)
 
     def get_unique_sample_name(self, base_name):
         """Generate a unique sample name by appending a number if name already exists.
@@ -5824,6 +5806,8 @@ class MainWindow(QMainWindow):
 
         if self.canvas_results_dialog is None:
             self.canvas_results_dialog = CanvasResultsDialog(self)
+        elif getattr(self, '_results_attention', False):
+            self.canvas_results_dialog.refresh_data()
         self.canvas_results_dialog.showMaximized()
         self.canvas_results_dialog.raise_()
         self.canvas_results_dialog.activateWindow()

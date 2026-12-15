@@ -711,7 +711,8 @@ class NumberMethodWidget(QMainWindow):
                 
                 if not selected_paths:
                     return
-                    
+
+                selected_paths = loading.vitesse_loading.expand_nu_run_folders(selected_paths)
                 self.handle_folder_import(selected_paths)
                     
         except Exception as e:

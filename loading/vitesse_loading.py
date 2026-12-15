@@ -67,6 +67,36 @@ def is_nu_directory(path: Path) -> bool:
     return True
 
 
+def expand_nu_run_folders(selected_paths) -> list[str]:
+    """
+    Expand selected folders into Nu run folders, descending into sample subfolders.
+
+    A selected folder that holds a run.info file is kept as is. Otherwise it is
+    treated as a parent run folder and each immediate subfolder holding a
+    run.info file becomes a separate sample. A parent without any such
+    subfolder is returned unchanged so the caller's own validation still
+    reports it.
+
+    Args:
+        selected_paths (list): Folder paths chosen by the user
+
+    Returns:
+        list[str]: Folder paths, each pointing to a single Nu sample
+    """
+    expanded = []
+    for selected in selected_paths:
+        path = Path(selected)
+        if (path / "run.info").exists():
+            expanded.append(str(path))
+            continue
+        children = []
+        if path.is_dir():
+            children = [str(c) for c in sorted(path.iterdir())
+                        if c.is_dir() and (c / "run.info").exists()]
+        expanded.extend(children or [str(path)])
+    return expanded
+
+
 def blank_nu_signal_data(
     autob_events: list[np.ndarray],
     signals: np.ndarray,

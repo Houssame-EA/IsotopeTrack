@@ -6410,6 +6410,19 @@ class CanvasResultsDialog(QDialog):
             ual.log_action('NEW_WINDOW', 'Opened Workflow Builder canvas',
                            {'dialog': 'CanvasResultsDialog'})
 
+    def refresh_data(self):
+        """Send the main window's current results through every node again.
+
+        The canvas window is kept between Results clicks, and its nodes only
+        receive data when they are linked. After detection, the linear-range
+        filter or a calibration changes the particles, this pass makes each
+        node read them again and redraw.
+        """
+        try:
+            self.canvas.scene.flush_data_flow()
+        except RuntimeError:
+            _itk_log.exception("Could not refresh the canvas after the results changed")
+
     def _apply_chrome_theme(self):
         """Re-style the dialog chrome and its header controls for the current theme.
 

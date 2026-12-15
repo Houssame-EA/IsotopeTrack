@@ -3937,7 +3937,7 @@ class IonicCalibrationWindow(QMainWindow):
         radio_layout.addWidget(tofwerk_radio)
         layout.addLayout(radio_layout)
 
-        folder_desc = QLabel("• Select folders containing NU instrument data with run.info files\n• Supports multiple folders for batch processing\n• ⚠️ Mass ranges must match main analysis")
+        folder_desc = QLabel("• Select folders containing NU instrument data with run.info files\n• Supports multiple folders for batch processing\n• A run folder holding several sample folders loads each sample\n• ⚠️ Mass ranges must match main analysis")
         folder_desc.setObjectName("helpMuted")
         
         csv_desc = QLabel("• Select Data Files with mass spectrometry data\n• Configure column mappings and time settings\n• ✅ No mass range validation required")
@@ -4142,6 +4142,7 @@ class IonicCalibrationWindow(QMainWindow):
                         'OPEN',
                         ', '.join(selected_paths[:3]) + ('…' if len(selected_paths) > 3 else ''),
                         {'source': 'NU folders', 'count': len(selected_paths)})
+                selected_paths = loading.vitesse_loading.expand_nu_run_folders(selected_paths)
                 self.handle_folder_import(selected_paths)
                     
         except Exception as e:

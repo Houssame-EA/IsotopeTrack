@@ -1941,7 +1941,8 @@ class MassMethodWidget(QMainWindow):
                 
                 if not selected_paths:
                     return
-                
+
+                selected_paths = loading.vitesse_loading.expand_nu_run_folders(selected_paths)
                 valid_paths = []
                 for path in selected_paths:
                     run_info_path = Path(path) / "run.info"
@@ -2356,7 +2357,8 @@ class MassMethodWidget(QMainWindow):
                 
                 if not selected_paths:
                     return
-                    
+
+                selected_paths = loading.vitesse_loading.expand_nu_run_folders(selected_paths)
                 self.process_folder_selection(selected_paths)
                     
         except Exception as e:
