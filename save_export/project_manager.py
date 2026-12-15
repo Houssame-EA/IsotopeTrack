@@ -24,6 +24,52 @@ import logging
 _itk_log = logging.getLogger("IsotopeTrack.save_export.project_manager")
 
 
+
+SAME_MASS_TOLERANCE = 0.3
+"""Two masses closer than this (Da) are the same mass channel."""
+
+
+def merged_instrument_masses(saved, selected_isotopes, reserve=None):
+    """The instrument's mass list after loading a project.
+
+    ``all_masses`` is the list of masses the instrument measured, and the
+    sensitivity calibration compares it with the calibration folders one by
+    one. The selected isotopes are stored with their tabulated masses
+    (``22.98977``) while the instrument reports its own calibrated ones
+    (``22.98665``), so adding them as they are put a second entry next to
+    every selected mass and the calibration folders no longer matched.
+
+    A selected isotope mass is therefore added only when no measured mass
+    lies within :data:`SAME_MASS_TOLERANCE`. Lists saved by earlier versions
+    that already hold such pairs are cleaned the same way: a tabulated mass
+    that sits next to a measured one is dropped.
+
+    Args:
+        saved: Masses stored in the project (may be ``None``).
+        selected_isotopes: ``{element: [tabulated masses]}``.
+        reserve: ``{sample: [measured masses]}`` kept for the samples.
+
+    Returns:
+        list[float]: Sorted masses, one per mass channel.
+    """
+    import numpy as _np
+    tabulated = {float(m) for ms in (selected_isotopes or {}).values() for m in ms}
+    measured = {float(m) for m in (saved or [])}
+    for ms in (reserve or {}).values():
+        measured.update(float(m) for m in ms)
+    instrument = sorted(m for m in measured if m not in tabulated)
+    arr = _np.asarray(instrument, dtype=float)
+
+    def near_instrument(m):
+        return arr.size > 0 and float(_np.min(_np.abs(arr - m))) < SAME_MASS_TOLERANCE
+
+    out = list(instrument)
+    for m in sorted(tabulated | (measured & tabulated)):
+        if not near_instrument(m) and m not in out:
+            out.append(m)
+    return sorted(out)
+
+
 class ProjectLoadCancelled(Exception):
     """Raised when the target window is closed while a project is loading."""
 
@@ -543,12 +589,9 @@ Terminal=false
                 mw.detected_peaks = mw.sample_detected_peaks[mw.current_sample].copy()
 
         if mw.selected_isotopes:
-            all_masses = {float(m) for m in (mw.all_masses or [])}
-            for isotopes in mw.selected_isotopes.values():
-                all_masses.update(float(m) for m in isotopes)
-            for masses in (getattr(mw, 'sample_reserve_masses', None) or {}).values():
-                all_masses.update(float(m) for m in masses)
-            mw.all_masses = sorted(all_masses)
+            mw.all_masses = merged_instrument_masses(
+                mw.all_masses, mw.selected_isotopes,
+                getattr(mw, 'sample_reserve_masses', None))
 
             if not mw.periodic_table_widget:
                 from widget.periodic_table_widget import PeriodicTableWidget
@@ -948,7 +991,7 @@ Terminal=false
             node (object): Workflow node being serialized.
             node_data (dict): Destination dictionary for this node's saved data.
         """
-        if not getattr(node, 'selected_windows', None):
+        if not getattr(node, 'selected_windows', None) and not getattr(node, '_kept_parts', None):
             saved = getattr(node, '_saved_output_snapshot', None)
             if saved:
                 node_data['batch_output_snapshot'] = self._batch_snapshot(saved)
