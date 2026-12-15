@@ -49,6 +49,7 @@ from app.saturation import SaturationFilter, install_window_attributes as instal
 from ui.dialogs import saturation as saturation_ui
 from app.isobaric import IsobaricCorrector, install_window_attributes as install_isobaric_attributes
 from ui.dialogs import isobaric as isobaric_ui
+from ui.attention import set_attention
 from widget.batch_parameters import BatchElementParametersDialog
 from save_export.project_manager import ProjectManager
 from widget.canvas_widgets import CanvasResultsDialog
@@ -293,6 +294,8 @@ class MainWindow(QMainWindow):
         self.detection_states = {}
         self.needs_initial_detection = set()
         self._results_attention = False
+        self._results_changed_all = False
+        self._results_changed_samples = set()
         self.peak_detector = PeakDetection()
         self.sample_method_info = {}
         self.sample_tuning_info = {}
@@ -365,6 +368,11 @@ class MainWindow(QMainWindow):
 
         if self.window_number == 1:
             QTimer.singleShot(1200, self._maybe_show_welcome)
+
+        self._detect_attention_timer = QTimer(self)
+        self._detect_attention_timer.setInterval(1500)
+        self._detect_attention_timer.timeout.connect(self._update_detect_attention)
+        self._detect_attention_timer.start()
 
     # ------------------------------------------------------------------ #
     # UI polish: toasts, home panel, welcome screen
@@ -789,7 +797,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 _itk_log.exception("Handled exception in _invalidate_particle_detection")
         if had_results:
-            self._mark_results_changed()
+            self._mark_results_changed(sample_names)
         return had_results
 
     def _set_results_attention(self, on):
@@ -808,6 +816,7 @@ class MainWindow(QMainWindow):
         self._results_attention = bool(on)
         if not hasattr(self, 'results_button'):
             return
+        set_attention(self.results_button, self._results_attention)
         p = theme.palette
         if on:
             self.results_button.setStyleSheet(
@@ -823,16 +832,41 @@ class MainWindow(QMainWindow):
             self.results_button.setStyleSheet("")
             self.results_button.setToolTip("")
 
-    def _mark_results_changed(self):
+    def _mark_results_changed(self, samples=None):
         """Flag that the stored results are now out of date.
 
         Called from every place that mutates data feeding into the
         results (particle detection, the linear-range filter, particle
         rebuilds, calibration changes, isobaric corrections). The Results
         button is highlighted so the user knows fresh results are waiting
-        and that opening Results will update the canvas.
+        and that opening Results will update the canvas. The changed
+        samples are remembered so the canvas only updates the nodes that
+        use them. Nothing is flagged while no sample has been detected yet,
+        since there are no results to open.
+
+        Args:
+            samples (iterable | None): Samples whose results changed; all
+                samples when None.
         """
+        if not any(self.sample_detected_peaks.values()):
+            return
+        if samples is None:
+            self._results_changed_all = True
+        else:
+            self._results_changed_samples.update(samples)
         self._set_results_attention(True)
+
+    def take_changed_samples(self):
+        """Samples changed since the canvas was last updated, and forget them.
+
+        Returns:
+            set | None: Changed sample names, or None when every sample
+            may have changed.
+        """
+        changed = None if self._results_changed_all else set(self._results_changed_samples)
+        self._results_changed_all = False
+        self._results_changed_samples = set()
+        return changed
 
     def create_sidebar(self):
         """Create sidebar with calibration and sample management tools.
@@ -5128,6 +5162,13 @@ class MainWindow(QMainWindow):
                     if existing_sigma is None:
                         self.sample_parameters[sample_name][element_key]['sigma'] = current_sigma
 
+        results_attention_before = getattr(self, '_results_attention', False)
+        changed_before = (self._results_changed_all, set(self._results_changed_samples))
+        incremental = getattr(self.peak_detector, 'incremental_enabled', False)
+        detected_samples = (set(self.data_by_sample) if not incremental
+                            else set(self.pending_detection()))
+        detects_something = bool(detected_samples)
+
         if getattr(self, 'saturation_filter_enabled', False):
             self.restore_saturation_filtered()
 
@@ -5281,7 +5322,12 @@ class MainWindow(QMainWindow):
             for sname in self._exclusion_regions_by_sample:
                 self.rebuild_particle_data(sname)
 
-        self._mark_results_changed()
+        self._results_changed_all, self._results_changed_samples = changed_before
+        if detects_something:
+            self._mark_results_changed(detected_samples)
+        else:
+            self._set_results_attention(results_attention_before)
+        self._update_detect_attention()
         return result
 
     def process_single_sample(self, sample_name):
@@ -5365,6 +5411,59 @@ class MainWindow(QMainWindow):
             'ANALYSIS', 'Detect again',
             {'sample': sample_name, 'isotopes': len(isotopes)})
         self.detect_particles()
+
+    def pending_detection(self):
+        """Sample isotopes that the next Detect Peaks would detect, per sample.
+
+        Mirrors the incremental detector's check without changing any state:
+        new samples, isotopes marked as changed, and isotopes whose settings
+        no longer match the ones of their last detection.
+
+        Returns:
+            dict: Sample name -> number of isotopes waiting for detection.
+        """
+        keys = [f"{el}-{iso:.4f}" for el, isos in (self.selected_isotopes or {}).items()
+                for iso in isos]
+        pending = {}
+        if not keys:
+            return pending
+        for sample_name in self.data_by_sample:
+            if sample_name in self.needs_initial_detection:
+                pending[sample_name] = len(keys)
+                continue
+            states = self.detection_states.get(sample_name, {})
+            stored = self.element_parameter_hashes.get(sample_name, {})
+            n = sum(1 for key in keys
+                    if states.get(key) == 'changed'
+                    or stored.get(key) != self.get_parameter_hash(sample_name, key))
+            if n:
+                pending[sample_name] = n
+        return pending
+
+    def pending_detection_count(self):
+        """Number of sample isotopes that the next Detect Peaks would detect.
+
+        Returns:
+            int: Sample isotopes waiting for detection.
+        """
+        return sum(self.pending_detection().values())
+
+    def _update_detect_attention(self):
+        """Pulse Detect Peaks while some isotopes are waiting for detection."""
+        if not hasattr(self, 'detect_button'):
+            return
+        try:
+            n = self.pending_detection_count()
+        except Exception:
+            _itk_log.exception("Could not count the isotopes waiting for detection")
+            return
+        set_attention(self.detect_button, n > 0)
+        tip = ("Left-click: detect the isotopes whose settings changed.\n"
+               "Right-click: detect the current sample or element again.")
+        if n:
+            tip = f"{n} isotope(s) waiting for detection.\n\n" + tip
+        if self.detect_button.toolTip() != tip:
+            self.detect_button.setToolTip(tip)
 
     def mark_element_changed(self, sample_name, element_key):
         """Mark element as having changed parameters."""
@@ -5795,7 +5894,7 @@ class MainWindow(QMainWindow):
             self.sample_particle_data[sname] = rebuilt
             if sname == self.current_sample:
                 self.multi_element_particles = rebuilt
-            self._mark_results_changed()
+            self._mark_results_changed([sname])
         except Exception as e:
             self.logger.debug(f"Particle data rebuild failed for {sname}: {e}")
 
@@ -5855,8 +5954,9 @@ class MainWindow(QMainWindow):
 
         if self.canvas_results_dialog is None:
             self.canvas_results_dialog = CanvasResultsDialog(self)
+            self.take_changed_samples()
         elif getattr(self, '_results_attention', False):
-            self.canvas_results_dialog.refresh_data()
+            self.canvas_results_dialog.refresh_data(self.take_changed_samples())
         self.canvas_results_dialog.showMaximized()
         self.canvas_results_dialog.raise_()
         self.canvas_results_dialog.activateWindow()

@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QLinearGradient, QFont, QPainterPathStroker, QFontMetrics,
     QShortcut, QKeySequence, QIcon, QTransform, QCursor, QWheelEvent
 )
+import math
 import numpy as np
 from collections import deque
 from pathlib import Path
@@ -82,6 +83,26 @@ def _ual():
     except Exception:
         _itk_log.exception("Handled exception in _ual")
         return None
+
+def _node_available_samples(parent_window, wf):
+    """Samples a sample node can choose from: its batch input's, else the main window's.
+
+    Args:
+        parent_window: The main window.
+        wf: The sample node.
+
+    Returns:
+        set | None: Sample names, or None when they cannot be told.
+    """
+    if getattr(wf, 'batch_samples', None):
+        return set(wf.batch_samples)
+    if getattr(wf, 'batch_particle_data', None) is not None:
+        return None
+    mapping = getattr(parent_window, 'sample_to_folder_map', None)
+    if mapping is None:
+        return None
+    return set(mapping.keys())
+
 
 def _collect_main_windows():
     """
@@ -502,6 +523,65 @@ class NodeItem(QGraphicsWidget):
         if hasattr(workflow_node, 'position_changed'):
             workflow_node.position_changed.connect(self.setPos)
 
+        self._attention_anim = None
+        self._attention_phase = None
+
+    def needs_attention(self):
+        """Whether the node should pulse to ask the user to open it.
+
+        Returns:
+            bool: False here; sample nodes override it.
+        """
+        return False
+
+    def acknowledge_attention(self):
+        """Note that the user opened the node, so what it reported is now seen."""
+
+    def refresh_attention(self):
+        """Start or stop the pulsing ring to match :meth:`needs_attention`."""
+        try:
+            on = bool(self.needs_attention())
+        except Exception:
+            _itk_log.exception("Could not check whether a node needs attention")
+            on = False
+        if on and self._attention_anim is None:
+            anim = QVariantAnimation(self)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setDuration(1400)
+            anim.setLoopCount(-1)
+            anim.valueChanged.connect(self._on_attention_step)
+            self._attention_anim = anim
+            anim.start()
+        elif not on and self._attention_anim is not None:
+            self._attention_anim.stop()
+            self._attention_anim.deleteLater()
+            self._attention_anim = None
+            self._attention_phase = None
+            self.update()
+
+    def _on_attention_step(self, value):
+        self._attention_phase = float(value)
+        self.update()
+
+    def paint_attention(self, painter, cx, cy, r):
+        """Draw the amber ring that grows and fades around the node's circle.
+
+        Args:
+            painter (QPainter): Active painter.
+            cx (float): Circle centre x.
+            cy (float): Circle centre y.
+            r (float): Circle radius.
+        """
+        v = self._attention_phase
+        if v is None:
+            return
+        color = QColor(243, 156, 18, int(230 * math.sin(math.pi * v)))
+        painter.setPen(QPen(color, 3.0))
+        painter.setBrush(Qt.NoBrush)
+        rr = r + 3 + 12 * v
+        painter.drawEllipse(QPointF(cx, cy), rr, rr)
+
     def paint_icon_node(self, painter, grad_colors, icon_name, label_text,
                         badge_text="", badge_color=None):
         """Paint a circular icon node with its label.
@@ -520,6 +600,8 @@ class NodeItem(QGraphicsWidget):
         cx = self.width / 2
         cy = d / 2 + 4
         r = d / 2
+
+        self.paint_attention(painter, cx, cy, r)
 
         fill = QColor(grad_colors[1])
         fill.setHsl(fill.hslHue(), int(fill.hslSaturation() * 0.55), fill.lightness())
@@ -3431,10 +3513,12 @@ class _StatusNodeMixin:
         """
         s = self.scene()
         if not s:
+            self._finish_refresh()
             return
         has_sink = any(lk.source_node == self.workflow_node
                        for lk in s.workflow_links)
         if not has_sink:
+            self._finish_refresh()
             return
 
         if not hasattr(self, "_calc_workers"):
@@ -3465,6 +3549,14 @@ class _StatusNodeMixin:
                         _itk_log.exception("Handled exception in _on_calc_done")
                         _itk_log.error(f"Data flow error: {exc}")
         self.update()
+        self._finish_refresh()
+
+    def _finish_refresh(self):
+        """Report the end of a canvas refresh calculation to whoever asked for it."""
+        callback = getattr(self, "_after_calc", None)
+        if callback is not None:
+            self._after_calc = None
+            callback(self)
 
     def _on_calc_failed(self, message):
         """Handle a failed background calculation.
@@ -3474,6 +3566,7 @@ class _StatusNodeMixin:
         """
         _itk_log.error(f"Calculation error: {message}")
         self.update()
+        self._finish_refresh()
 
     def _cleanup_finished_worker(self):
         """Release the worker that just finished, on the GUI thread.
@@ -3552,6 +3645,39 @@ class SampleSelectorNodeItem(NodeItem, _StatusNodeMixin):
     def configure_node(self):
         if self.parent_window:
             self.workflow_node.configure(self.parent_window)
+            self.refresh_attention()
+
+    def samples_used(self):
+        """Samples whose results this node shows.
+
+        Returns:
+            set | None: Sample names, or None when it takes them from a batch.
+        """
+        wf = self.workflow_node
+        if wf.batch_particle_data is not None:
+            return None
+        if wf.sum_replicates and wf.replicate_samples:
+            return set(wf.replicate_samples)
+        return {wf.selected_sample} if wf.selected_sample else set()
+
+    def needs_attention(self):
+        """Pulse when the node's sample (or one of its replicates) is gone from the project.
+
+        A node with no sample yet does not pulse: it reads the newest data
+        as soon as it is set up.
+
+        Returns:
+            bool: Whether the node should be opened.
+        """
+        wf = self.workflow_node
+        if not (wf.selected_sample or (wf.sum_replicates and wf.replicate_samples)):
+            return False
+        available = _node_available_samples(self.parent_window, wf)
+        if available is None:
+            return False
+        wanted = list(wf.replicate_samples) if (wf.sum_replicates and wf.replicate_samples) \
+            else [wf.selected_sample]
+        return any(s not in available for s in wanted)
 
     def _build_tooltip_lines(self):
         wf = self.workflow_node
@@ -4244,6 +4370,44 @@ class MultipleSampleSelectorNodeItem(NodeItem, _StatusNodeMixin):
     def configure_node(self):
         if self.parent_window:
             self.workflow_node.configure(self.parent_window)
+            self.acknowledge_attention()
+            self.refresh_attention()
+
+    def acknowledge_attention(self):
+        """Remember the samples the user has seen in the node's dialog."""
+        self._known_samples = _node_available_samples(self.parent_window, self.workflow_node)
+
+    def samples_used(self):
+        """Samples whose results this node shows.
+
+        Returns:
+            set | None: Sample names, or None when it takes them from a batch.
+        """
+        wf = self.workflow_node
+        if wf.batch_particle_data is not None:
+            return None
+        return set(wf.selected_samples or [])
+
+    def needs_attention(self):
+        """Pulse when one of the node's samples is gone or new samples arrived.
+
+        A node with no samples yet does not pulse: it lists every sample as
+        soon as it is opened.
+
+        Returns:
+            bool: Whether the node should be opened.
+        """
+        wf = self.workflow_node
+        if not wf.selected_samples:
+            return False
+        available = _node_available_samples(self.parent_window, wf)
+        if available is None:
+            return False
+        if getattr(self, '_known_samples', None) is None:
+            self._known_samples = available
+        if any(s not in available for s in wf.selected_samples):
+            return True
+        return bool(available - self._known_samples)
 
     def _build_tooltip_lines(self):
         wf = self.workflow_node
@@ -4332,6 +4496,35 @@ class BatchSampleSelectorNodeItem(NodeItem, _StatusNodeMixin):
     def configure_node(self):
         if self.parent_window:
             self.workflow_node.configure(self.parent_window)
+            self.acknowledge_attention()
+            self.refresh_attention()
+
+    def acknowledge_attention(self):
+        """Remember the windows that were open when the user last opened the node."""
+        self._known_windows = {id(w) for w in _collect_main_windows()}
+
+    def samples_used(self):
+        """A batch gathers every sample of its windows, so it always updates.
+
+        Returns:
+            None: Always.
+        """
+        return None
+
+    def needs_attention(self):
+        """Pulse when a window has been opened since the batch was last opened.
+
+        An empty batch does not pulse: it lists every window when opened.
+
+        Returns:
+            bool: Whether the node should be opened.
+        """
+        if not self.workflow_node.has_data():
+            return False
+        if getattr(self, '_known_windows', None) is None:
+            self.acknowledge_attention()
+            return False
+        return any(id(w) not in self._known_windows for w in _collect_main_windows())
 
 def _make_viz_icon_node(grad_colors, icon_name, label, dialog_class, multi_figure=False):
     """Factory: creates a circular icon node for each visualization type."""
@@ -5145,6 +5338,11 @@ class EnhancedCanvasScene(QGraphicsScene):
         self._suppress_data_flow = False
         units.unitsChanged.connect(self._on_units_changed)
 
+        self._attention_timer = QTimer(self)
+        self._attention_timer.setInterval(1500)
+        self._attention_timer.timeout.connect(self.refresh_attention)
+        self._attention_timer.start()
+
         self.setSceneRect(self.BASE_RECT)
         self.selectionChanged.connect(self._on_selection)
         self._rect_timer = QTimer(self)
@@ -5906,6 +6104,67 @@ class EnhancedCanvasScene(QGraphicsScene):
             except (RuntimeError, TypeError):
                 pass
 
+    def refresh_sources(self, changed_samples=None, progress=None):
+        """Recalculate the sample, Multi-Sample and Batch nodes that use changed samples.
+
+        Each sample node calculates in a background thread, like after OK in
+        its dialog, and then hands its data to the nodes it feeds. A Batch
+        node gathers its windows on the GUI thread, since it reads the open
+        windows; the sample nodes it feeds then follow in the background.
+
+        Args:
+            changed_samples (set | None): Changed sample names; every sample
+                when None.
+            progress (callable | None): Called as ``progress(remaining, total)``
+                whenever a node finishes.
+        """
+        feeds = {lk.source_node for lk in self.workflow_links}
+        batch_fed = {lk.sink_node for lk in self.workflow_links
+                     if getattr(lk.source_node, 'node_type', None) == 'batch_sample_selector'}
+        jobs, followers = [], {}
+        for wf, item in list(self.node_items.items()):
+            uses = getattr(item, 'samples_used', None)
+            if uses is None or wf not in feeds or wf in batch_fed:
+                continue
+            used = uses()
+            if used is not None and not used:
+                continue
+            if changed_samples is not None and used is not None and not (used & changed_samples):
+                continue
+            jobs.append(item)
+            if wf.node_type == 'batch_sample_selector':
+                followers[item] = [self.node_items[lk.sink_node] for lk in self.workflow_links
+                                   if lk.source_node is wf and lk.sink_node in feeds
+                                   and hasattr(self.node_items.get(lk.sink_node), 'samples_used')]
+        total = len(jobs) + sum(len(v) for v in followers.values())
+        state = {'remaining': total}
+
+        def done(item):
+            state['remaining'] -= 1
+            for follower in followers.pop(item, []):
+                follower._after_calc = done
+                follower._run_calculation_async()
+            if progress:
+                progress(state['remaining'], total)
+
+        if progress:
+            progress(total, total)
+        for item in jobs:
+            if item.workflow_node.node_type == 'batch_sample_selector':
+                item._trigger()
+                done(item)
+            else:
+                item._after_calc = done
+                item._run_calculation_async()
+
+    def refresh_attention(self):
+        """Let every node start or stop its pulsing ring, e.g. after samples were added."""
+        for item in list(self.node_items.values()):
+            try:
+                item.refresh_attention()
+            except RuntimeError:
+                pass
+
     def flush_data_flow(self):
         """Push each node's output to its sinks exactly once, sources first.
 
@@ -6622,18 +6881,37 @@ class CanvasResultsDialog(QDialog):
             ual.log_action('NEW_WINDOW', 'Opened Workflow Builder canvas',
                            {'dialog': 'CanvasResultsDialog'})
 
-    def refresh_data(self):
-        """Send the main window's current results through every node again.
+    def refresh_data(self, changed_samples=None):
+        """Update the nodes that use samples whose results changed.
 
         The canvas window is kept between Results clicks, and its nodes only
         receive data when they are linked. After detection, the linear-range
-        filter or a calibration changes the particles, this pass makes each
-        node read them again and redraw.
+        filter or a calibration changes the particles, the sample, Multi-Sample
+        and Batch nodes that use the changed samples recalculate in the
+        background and pass their new data on to the nodes they feed.
+
+        Args:
+            changed_samples (set | None): Changed sample names; every sample
+                when None.
         """
         try:
-            self.canvas.scene.flush_data_flow()
+            self.canvas.scene.refresh_sources(changed_samples, self._show_refresh_progress)
         except RuntimeError:
             _itk_log.exception("Could not refresh the canvas after the results changed")
+
+    def _show_refresh_progress(self, remaining, total):
+        """Show in the status bar how many nodes are still updating.
+
+        Args:
+            remaining (int): Nodes still calculating.
+            total (int): Nodes being updated.
+        """
+        if total == 0:
+            self.status_label.setText("No node uses the changed samples")
+        elif remaining:
+            self.status_label.setText(f"Updating nodes… {total - remaining}/{total}")
+        else:
+            self.status_label.setText(f"Updated {total} node(s)")
 
     def _apply_chrome_theme(self):
         """Re-style the dialog chrome and its header controls for the current theme.
