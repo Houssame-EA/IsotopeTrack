@@ -9,7 +9,9 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from widget.periodic_table_widget import PeriodicTableWidget
 import loading.vitesse_loading
+from calibration_methods import calibration_registry
 from ui.progress import run_in_background
+from ui.native_picker import run_native_import
 from widget.results_table_view import ResultsTableView
 from widget.custom_plot_widget import EnhancedPlotWidget
 from processing.peak_detection import PeakDetection
@@ -544,7 +546,15 @@ class NumberMethodWidget(QMainWindow):
         
         Displays a dialog allowing user to choose between NU folders with run.info files,
         data files in various formats (CSV, TXT, Excel), or TOFWERK .h5 files.
+        On macOS the native Open panel takes folders and files together.
         """
+        if run_native_import(
+                self,
+                {'nu': self.handle_folder_import,
+                 'csv': self.handle_csv_import,
+                 'tofwerk': self.handle_tofwerk_import},
+                title="Load Particle Samples"):
+            return
         choice = show_data_source_dialog(self)
         if choice == "folder":
             self.select_nu_folders()
@@ -574,6 +584,23 @@ class NumberMethodWidget(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
             
+    def _loaded_snapshot(self):
+        """The loaded samples, so a load can add to them and an error can put them back.
+
+        Returns:
+            tuple: (folder_paths, folder_data, sample_name_to_folder, all_masses).
+        """
+        return (list(self.folder_paths), dict(self.folder_data),
+                dict(self.sample_name_to_folder), list(self.all_masses or []))
+
+    def _restore_snapshot(self, snapshot):
+        """Put back the samples recorded by :meth:`_loaded_snapshot`."""
+        paths, data, names, masses = snapshot
+        self.folder_paths = list(paths)
+        self.folder_data = dict(data)
+        self.sample_name_to_folder = dict(names)
+        self.all_masses = list(masses)
+
     def handle_tofwerk_import(self, h5_file_paths):
         """
         Handle TOFWERK .h5 file import for particle analysis.
@@ -584,10 +611,12 @@ class NumberMethodWidget(QMainWindow):
         Processes TOFWERK files and updates UI accordingly.
         """
         try:
-            self.folder_paths = []
-            self.folder_data = {}
-            self.sample_name_to_folder = {}
-            
+            snapshot = self._loaded_snapshot()
+            kept = set(self.folder_paths)
+            h5_file_paths = [p for p in h5_file_paths if p not in kept]
+            if not h5_file_paths:
+                return
+
             progress = QProgressDialog("Processing TOFWERK files...", "Cancel", 0, 100, self)
             progress.setAttribute(Qt.WA_DeleteOnClose)
             progress.setWindowModality(Qt.WindowModality.WindowModal)
@@ -655,13 +684,9 @@ class NumberMethodWidget(QMainWindow):
             
             if not valid_files:
                 raise ValueError("No valid TOFWERK files were found.")
-            
-            self.folder_paths = valid_files
-            
-            if all_masses_from_files:
-                self.all_masses = sorted(list(set(all_masses_from_files)))
-            else:
-                self.all_masses = []
+
+            self.folder_paths = list(snapshot[0]) + valid_files
+            self.all_masses = sorted(set(all_masses_from_files) | set(snapshot[3] or []))
             
             progress.setValue(90)
             progress.setLabelText("Updating interface...")
@@ -681,9 +706,7 @@ class NumberMethodWidget(QMainWindow):
                 "Import Error",
                 f"Error importing TOFWERK files: {e!s}"
             )
-            self.folder_paths = []
-            self.folder_data = {}
-            self.sample_name_to_folder = {}
+            self._restore_snapshot(snapshot)
 
     def select_nu_folders(self):
         """
@@ -757,10 +780,12 @@ class NumberMethodWidget(QMainWindow):
         for each valid sample.
         """
         try:
-            self.folder_paths = []
-            self.folder_data = {}
-            self.sample_name_to_folder = {}
-            
+            snapshot = self._loaded_snapshot()
+            kept = set(self.folder_paths)
+            selected_paths = [p for p in selected_paths if p not in kept]
+            if not selected_paths:
+                return
+
             progress = QProgressDialog("Processing selected folders...", "Cancel", 0, 100, self)
             progress.setAttribute(Qt.WA_DeleteOnClose)
             progress.setWindowModality(Qt.WindowModal)
@@ -832,12 +857,8 @@ class NumberMethodWidget(QMainWindow):
             if not valid_folders:
                 raise ValueError("No valid folders were found. Please check that the selected folders contain run.info files.")
             
-            self.folder_paths = valid_folders
-            
-            if all_masses_from_folders:
-                self.all_masses = sorted(list(set(all_masses_from_folders)))
-            else:
-                self.all_masses = []
+            self.folder_paths = list(snapshot[0]) + valid_folders
+            self.all_masses = sorted(set(all_masses_from_folders) | set(snapshot[3] or []))
             
             progress.setValue(90)
             progress.setLabelText("Updating interface...")
@@ -857,9 +878,7 @@ class NumberMethodWidget(QMainWindow):
                 "Import Error",
                 f"Error importing folders: {e!s}"
             )
-            self.folder_paths = []
-            self.folder_data = {}
-            self.sample_name_to_folder = {}
+            self._restore_snapshot(snapshot)
             
     def handle_csv_import(self, file_paths):
         """
@@ -902,9 +921,7 @@ class NumberMethodWidget(QMainWindow):
                 isotope = mapping['isotope']
                 masses.append(isotope['mass'])
         
-        self.all_masses = sorted(list(set(masses)))
-        
-        self.folder_paths = []
+        self.all_masses = sorted(set(masses) | set(self.all_masses or []))
 
     def show_periodic_table_after_csv_config(self):
         """
@@ -943,10 +960,6 @@ class NumberMethodWidget(QMainWindow):
                 QMessageBox.warning(self, "No Matching Isotopes", 
                                 "None of the selected isotopes match the configured CSV columns.")
                 return
-            
-            self.sample_name_to_folder = {}
-            self.folder_data = {}
-            self.folder_paths = []
             
             progress = QProgressDialog("Processing CSV files...", "Cancel", 0, 100, self)
             progress.setAttribute(Qt.WA_DeleteOnClose)
@@ -1031,7 +1044,8 @@ class NumberMethodWidget(QMainWindow):
             }
             
             self.sample_name_to_folder[sample_name] = csv_file_path
-            self.folder_paths.append(csv_file_path)
+            if csv_file_path not in self.folder_paths:
+                self.folder_paths.append(csv_file_path)
             
             _itk_log.debug(f"CSV sample '{sample_name}' processed successfully")
             
@@ -2201,11 +2215,31 @@ class NumberMethodWidget(QMainWindow):
                 self.calibration_results_table.setItem(result_row, 5, QTableWidgetItem(f"Error: {e!s}"))
         
         if transport_rates:
+            self._last_transport_rates = list(transport_rates)
+            self.summary_label.setText(self._summary_html(transport_rates))
             mean_rate = np.mean(transport_rates)
-            std_rate = np.std(transport_rates)
-            rsd_percent = (std_rate / mean_rate) * 100 if mean_rate > 0 else 0
-            
-            summary_text = f"""
+            self.calibration_completed.emit("Particle Method", mean_rate)
+        else:
+            self.summary_label.setText("<div style='text-align: center; color: red;'><h3>No successful calculations</h3></div>")
+
+    def _summary_html(self, transport_rates):
+        """Summary of the transport rates, with the efficiency when a flow rate is set.
+
+        Args:
+            transport_rates (list[float]): Transport rate of each sample, µL/s.
+
+        Returns:
+            str: HTML for the summary label.
+        """
+        mean_rate = np.mean(transport_rates)
+        std_rate = np.std(transport_rates)
+        rsd_percent = (std_rate / mean_rate) * 100 if mean_rate > 0 else 0
+        provider = getattr(self, 'flow_rate_ul_s', None)
+        eff = calibration_registry.transport_efficiency_percent(
+            mean_rate, provider() if callable(provider) else None)
+        eff_row = (f'<tr><td style="padding: 5px; font-weight: bold;">Transport Efficiency:</td>'
+                   f'<td style="padding: 5px;">{eff:.2f} %</td></tr>') if eff is not None else ""
+        return f"""
             <div style="text-align: center;">
                 <h3>Transport Rate Calibration Summary</h3>
                 <table style="margin: auto; border-collapse: collapse;">
@@ -2213,16 +2247,16 @@ class NumberMethodWidget(QMainWindow):
                     <tr><td style="padding: 5px; font-weight: bold;">Average Transport Rate:</td><td style="padding: 5px; color: blue;">{mean_rate:.6f} ± {std_rate:.6f} µL/s</td></tr>
                     <tr><td style="padding: 5px; font-weight: bold;">Relative Standard Deviation:</td><td style="padding: 5px;">{rsd_percent:.2f}%</td></tr>
                     <tr><td style="padding: 5px; font-weight: bold;">Range:</td><td style="padding: 5px;">{min(transport_rates):.6f} - {max(transport_rates):.6f} µL/s</td></tr>
+                    {eff_row}
                 </table>
             </div>
             """
-            
-            self.summary_label.setText(summary_text)
-            
-            self.calibration_completed.emit("Particle Method", mean_rate)
-            
-        else:
-            self.summary_label.setText("<div style='text-align: center; color: red;'><h3>No successful calculations</h3></div>")
+
+    def refresh_efficiency(self):
+        """Redraw the summary after the sample flow rate changed."""
+        rates = getattr(self, '_last_transport_rates', None)
+        if rates:
+            self.summary_label.setText(self._summary_html(rates))
 
     def _show_sample_table_menu(self, position):
         """Offer to remove the selected samples from the sample table's context menu.

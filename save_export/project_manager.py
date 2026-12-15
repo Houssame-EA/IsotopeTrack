@@ -738,6 +738,8 @@ Terminal=false
             'saturation_filtered_multi': getattr(self.main_window, 'saturation_filtered_multi', {}),
             'saturation_windows': getattr(self.main_window, 'saturation_windows', {}),
             'saturation_excluded_time_s': getattr(self.main_window, 'saturation_excluded_time_s', {}),
+            'sample_flow_rate_ul_s': getattr(self.main_window, 'sample_flow_rate_ul_s', None),
+            'sample_flow_rate_unit': getattr(self.main_window, 'sample_flow_rate_unit', 'µL/min'),
             'pending_csv_processing': getattr(self.main_window, 'pending_csv_processing', False),
             
             'element_parameter_hashes': getattr(self.main_window, 'element_parameter_hashes', {}),
@@ -802,6 +804,8 @@ Terminal=false
         self.main_window.saturation_filtered_multi = project_data.get('saturation_filtered_multi', {})
         self.main_window.saturation_windows = project_data.get('saturation_windows', {})
         self.main_window.saturation_excluded_time_s = project_data.get('saturation_excluded_time_s', {})
+        self.main_window.sample_flow_rate_ul_s = project_data.get('sample_flow_rate_ul_s')
+        self.main_window.sample_flow_rate_unit = project_data.get('sample_flow_rate_unit', 'µL/min')
         if hasattr(self.main_window, '_sync_saturation_filter_ui'):
             self.main_window._sync_saturation_filter_ui()
         self.main_window.detection_states = project_data.get('detection_states', {})

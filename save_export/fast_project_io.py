@@ -281,6 +281,8 @@ def build_metadata(mw: MainWindow):
         'saturation_filtered_multi': getattr(mw, 'saturation_filtered_multi', {}),
         'saturation_windows': getattr(mw, 'saturation_windows', {}),
         'saturation_excluded_time_s': getattr(mw, 'saturation_excluded_time_s', {}),
+        'sample_flow_rate_ul_s': getattr(mw, 'sample_flow_rate_ul_s', None),
+        'sample_flow_rate_unit': getattr(mw, 'sample_flow_rate_unit', 'µL/min'),
         'ionic_session': snapshot_state(mw),
         'te_session': te_snapshot_state(mw),
     }
@@ -856,6 +858,7 @@ def _restore_metadata(mw: MainWindow, metadata):
         'saturation_filtered_multi', 'saturation_windows',
         'saturation_excluded_time_s',
         'saturation_remove', 'saturation_limit_overrides',
+        'sample_flow_rate_ul_s', 'sample_flow_rate_unit',
     ]
     
     for attr in simple_attrs:

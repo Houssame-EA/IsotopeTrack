@@ -50,10 +50,10 @@ from ui.dialogs import saturation as saturation_ui
 from app.isobaric import IsobaricCorrector, install_window_attributes as install_isobaric_attributes
 from ui.dialogs import isobaric as isobaric_ui
 from ui.attention import set_attention
+from ui.native_picker import run_native_import
 from widget.batch_parameters import BatchElementParametersDialog
 from save_export.project_manager import ProjectManager
 from widget.canvas_widgets import CanvasResultsDialog
-from ui.native_picker import run_native_import
 from loading.SIA_manager import SingleIonDistributionManager
 import qtawesome as qta
 from widget.theme_switch import ThemeSwitch
@@ -314,6 +314,8 @@ class MainWindow(QMainWindow):
 
         self.selected_transport_rate_methods = self.transport_rate_methods.copy()
         self.average_transport_rate = 0
+        self.sample_flow_rate_ul_s = None
+        self.sample_flow_rate_unit = calibration_registry.DEFAULT_FLOW_RATE_UNIT
         self.calibration_results = {
             "Liquid weight": {},
             "Number based": {},
@@ -7245,6 +7247,7 @@ class MainWindow(QMainWindow):
             self.transport_rate_window.method_combo.clear()
             self.transport_rate_window.method_combo.addItems(all_methods)
 
+        self.transport_rate_window._load_flow_rate()
         self.transport_rate_window.showMaximized()
         self.transport_rate_window.raise_()
 
@@ -7435,7 +7438,11 @@ class MainWindow(QMainWindow):
                     method, "Not calibrated", ""
                 )
 
-        display_text += f"\nAverage Transport Rate: {self.average_transport_rate:.4f} µL/s\n\n"
+        display_text += f"\nAverage Transport Rate: {self.average_transport_rate:.4f} µL/s\n"
+        flow = calibration_registry.flow_rate_summary(self)
+        if flow:
+            display_text += f"Sample Flow Rate: {flow[0]}\nTransport Efficiency: {flow[1]}\n"
+        display_text += "\n"
 
         display_text += f"""
         <style>{html_table_css(theme.palette)}</style>

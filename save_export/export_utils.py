@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QGroupBox,
                                QLabel, QFrame, QPushButton, QButtonGroup,
                                QSizePolicy)
 from PySide6.QtCore import Qt, QThread, Signal
+from calibration_methods import calibration_registry
 import numpy as np
 import math
 import time
@@ -705,6 +706,14 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
     summary_file.write(f"Time: {time.strftime('%H:%M:%S')}\n")
     summary_file.write(f"Data Type: {data_type.capitalize()} Type\n\n")
 
+    summary_file.write("Calibration Information:\n")
+    summary_file.write(f"Transport Rate: {_fmt(main_window.average_transport_rate, '.4f')} µL/s\n")
+    flow = calibration_registry.flow_rate_summary(main_window)
+    if flow:
+        summary_file.write(f"Sample Flow Rate: {flow[0]}\n")
+        summary_file.write(f"Transport Efficiency: {flow[1]}\n")
+    summary_file.write("\n")
+
     summary_file.write("SAMPLE STATISTICS SUMMARY\n")
     summary_file.write("-----------------------\n\n")
 
@@ -1191,6 +1200,10 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
 
         f.write("Calibration Information:\n")
         f.write(f"Transport Rate: {_fmt(main_window.average_transport_rate, '.4f')} µL/s\n")
+        flow = calibration_registry.flow_rate_summary(main_window)
+        if flow:
+            f.write(f"Sample Flow Rate: {flow[0]}\n")
+            f.write(f"Transport Efficiency: {flow[1]}\n")
 
         dwell_time_ms = main_window.sample_dwell_times.get(sample_name, 0.0)
         f.write(f"Dwell Time: {_fmt(dwell_time_ms, '.4f')} ms\n\n")
