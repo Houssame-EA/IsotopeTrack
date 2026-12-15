@@ -53,6 +53,7 @@ from ui.attention import set_attention
 from widget.batch_parameters import BatchElementParametersDialog
 from save_export.project_manager import ProjectManager
 from widget.canvas_widgets import CanvasResultsDialog
+from ui.native_picker import run_native_import
 from loading.SIA_manager import SingleIonDistributionManager
 import qtawesome as qta
 from widget.theme_switch import ThemeSwitch
@@ -2315,7 +2316,19 @@ class MainWindow(QMainWindow):
 
     @log_user_action('MENU', 'File -> Open Folder')
     def select_folder(self):
-        """Show dialog to select data source type and load data."""
+        """Show dialog to select data source type and load data.
+
+        On macOS the native Open panel is used instead: folders and files are
+        picked together and their type is worked out from what was picked.
+        The first type is loaded here and any other type opens in a new window.
+        """
+        if run_native_import(
+                self,
+                {'nu': self.process_folders,
+                 'csv': self.handle_csv_import,
+                 'tofwerk': self.process_tofwerk_files},
+                other_types=lambda kind, paths: self._open_in_new_window(paths, kind)):
+            return
         dialog = QDialog(self)
         dialog.setWindowTitle("Select Data Source")
         dialog.setMinimumWidth(500)
