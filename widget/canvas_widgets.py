@@ -2619,6 +2619,16 @@ class MultipleSampleSelectorNode(WorkflowNode):
 
 
 class BatchSampleSelectorNode(WorkflowNode):
+    """Combines the samples of several main windows into one batch.
+
+    Each window contributes a *part* (its samples, particles and means,
+    labelled ``W<n> (<project>)``). When a selected window is closed, its
+    last part is kept so the batch and everything downstream keep their data;
+    the dialog lists it as a closed window, and it leaves the batch only when
+    the user unticks or removes it. A batch reopened from a saved project is
+    split back into one kept part per window in the same way.
+    """
+
     def __init__(self, parent_window=None):
         super().__init__("Batch Windows", "batch_sample_selector")
         self.parent_window = parent_window
@@ -2626,78 +2636,190 @@ class BatchSampleSelectorNode(WorkflowNode):
         self.output_channels = ["output"]
         self.selected_windows = []
         self._saved_output_snapshot = None
+        self._kept_parts = {}
+        self._window_parts = {}
+
+    @staticmethod
+    def project_key(label):
+        """Project name inside a window label (``W2 (B7-8)`` → ``b7-8``), or None.
+
+        Two windows of the same project hold the same samples, so a batch may
+        include only one of them. Unsaved windows (``Unnamed``) never match.
+        """
+        import re as _re
+        m = _re.search(r"\(([^()]*)\)\s*$", str(label or ""))
+        name = (m.group(1) if m else "").strip()
+        if not name or name.lower() == "unnamed":
+            return None
+        return name.lower()
+
+    @staticmethod
+    def window_label(w):
+        """Label of a window inside batch sample names, e.g. ``W2 (B7-8)``."""
+        num = getattr(w, 'window_number', '?')
+        fp = getattr(w, '_project_filepath', None)
+        proj_name = Path(fp).stem if fp else "Unnamed"
+        return f"W{num} ({proj_name})"
+
+    @staticmethod
+    def _window_part(w):
+        """Samples, particles and means one live window adds to the batch."""
+        lbl = BatchSampleSelectorNode.window_label(w)
+        part = {'label': lbl, 'names': [], 'particles': [], 'data': {},
+                'isos': {}, 'concentration_meta': {}, 'mean_signal': {}}
+        if hasattr(w, 'selected_isotopes'):
+            for el, il in w.selected_isotopes.items():
+                part['isos'].setdefault(el, set()).update(il)
+        if hasattr(w, 'data_by_sample'):
+            for sn, sd in w.data_by_sample.items():
+                dn = f"{sn} [{lbl}]"
+                part['names'].append(dn)
+                part['data'][dn] = sd
+                part['concentration_meta'][dn] = _sample_concentration_meta(w, sn)
+                part['mean_signal'][dn] = dict(
+                    (getattr(w, 'sample_mean_signal', None) or {}).get(sn) or {})
+                if hasattr(w, 'sample_particle_data'):
+                    for p in w.sample_particle_data.get(sn, []):
+                        pc = p.copy()
+                        pc['source_sample'] = dn
+                        pc['source_window'] = lbl
+                        pc['original_sample'] = sn
+                        part['particles'].append(pc)
+        return part
+
+    @staticmethod
+    def split_snapshot(snap):
+        """Split a saved batch output into one kept part per source window."""
+        import re as _re
+        parts = {}
+        isos = {k: set(v) for k, v in (snap.get('available_isotopes') or {}).items()}
+
+        def part_for(label):
+            return parts.setdefault(label, {
+                'label': label, 'names': [], 'particles': [], 'data': {},
+                'isos': {k: set(v) for k, v in isos.items()},
+                'concentration_meta': {}, 'mean_signal': {}})
+
+        label_of = {}
+        for name in snap.get('sample_names') or []:
+            m = _re.search(r"\[([^\[\]]+)\]\s*$", str(name))
+            label = m.group(1) if m else "Saved batch"
+            label_of[name] = label
+            part = part_for(label)
+            part['names'].append(name)
+            part['concentration_meta'][name] = (snap.get('concentration_meta') or {}).get(name)
+            part['mean_signal'][name] = (snap.get('mean_signal') or {}).get(name) or {}
+        for p in snap.get('particle_data') or []:
+            label = p.get('source_window') or label_of.get(p.get('source_sample'), "Saved batch")
+            part_for(label)['particles'].append(p)
+        return parts
+
+    @staticmethod
+    def _is_open(w):
+        """Whether a window is still an open main window."""
+        try:
+            return w in _collect_main_windows()
+        except Exception:
+            return False
+
+    def _sync_closed(self):
+        """Keep the data of selected windows that have been closed since."""
+        if self._saved_output_snapshot and not self._kept_parts:
+            self._kept_parts = self.split_snapshot(self._saved_output_snapshot)
+            self._saved_output_snapshot = None
+        still_open = []
+        for w in self.selected_windows:
+            if self._is_open(w):
+                still_open.append(w)
+                continue
+            part = self._window_parts.pop(id(w), None)
+            if part:
+                self._kept_parts[part['label']] = part
+        self.selected_windows = still_open
+
+    def kept_parts(self):
+        """Parts kept from closed windows or a saved project, by window label."""
+        self._sync_closed()
+        return dict(self._kept_parts)
+
+    def has_data(self):
+        """Whether the batch holds any window, open or kept."""
+        return bool(self.selected_windows or self._kept_parts or self._saved_output_snapshot)
+
+    def apply_selection(self, windows, kept_labels):
+        """Use these open windows plus the kept parts named in *kept_labels*."""
+        self._sync_closed()
+        self.selected_windows = list(windows)
+        self._kept_parts = {k: v for k, v in self._kept_parts.items() if k in set(kept_labels)}
+        self._saved_output_snapshot = None
+        live = {id(w) for w in self.selected_windows}
+        self._window_parts = {k: v for k, v in self._window_parts.items() if k in live}
 
     def get_output_data(self):
-        """Combined dataset for the selected windows.
+        """Combined dataset of the open windows and the kept closed windows.
 
-        Aggregates live data from the currently selected windows. When no live
-        windows are linked (e.g. after reopening a single-window project that
-        baked the batch results), the saved output snapshot is replayed instead.
-        Returns None when there is neither live selection nor a snapshot.
+        Returns None when the batch holds no window at all.
         """
-        if not self.selected_windows:
-            snap = getattr(self, '_saved_output_snapshot', None)
-            if snap:
-                out = dict(snap)
-                out['parent_window'] = self.parent_window
-                return out
+        self._sync_closed()
+        parts = []
+        live_labels = set()
+        live_keys = set()
+        for w in self.selected_windows:
+            part = self._window_part(w)
+            cached = dict(part)
+            cached['data'] = {}
+            self._window_parts[id(w)] = cached
+            key = self.project_key(part['label'])
+            if key is not None and key in live_keys:
+                continue
+            live_keys.add(key)
+            live_labels.add(part['label'])
+            parts.append(part)
+        parts = [p for lbl, p in self._kept_parts.items()
+                 if lbl not in live_labels
+                 and (self.project_key(lbl) is None or self.project_key(lbl) not in live_keys)] + parts
+        if not parts:
             return None
         names, particles, data, isos = [], [], {}, {}
-        concentration_meta = {}
-        mean_signal = {}
-        for w in self.selected_windows:
-            num = getattr(w, 'window_number', '?')
-            fp = getattr(w, '_project_filepath', None)
-            proj_name = Path(fp).stem if fp else "Unnamed"
-            lbl = f"W{num} ({proj_name})"
-            if hasattr(w, 'selected_isotopes'):
-                for el, il in w.selected_isotopes.items():
-                    isos.setdefault(el, set()).update(il)
-            if hasattr(w, 'data_by_sample'):
-                for sn, sd in w.data_by_sample.items():
-                    dn = f"{sn} [{lbl}]"
-                    names.append(dn)
-                    data[dn] = sd
-                    concentration_meta[dn] = _sample_concentration_meta(w, sn)
-                    mean_signal[dn] = dict(
-                        (getattr(w, 'sample_mean_signal', None) or {}).get(sn) or {})
-                    if hasattr(w, 'sample_particle_data'):
-                        for p in w.sample_particle_data.get(sn, []):
-                            pc = p.copy()
-                            pc['source_sample'] = dn
-                            pc['source_window'] = lbl
-                            pc['original_sample'] = sn
-                            particles.append(pc)
+        concentration_meta, mean_signal = {}, {}
+        for part in parts:
+            names.extend(part['names'])
+            particles.extend(part['particles'])
+            data.update(part.get('data') or {})
+            for el, il in (part.get('isos') or {}).items():
+                isos.setdefault(el, set()).update(il)
+            concentration_meta.update(part.get('concentration_meta') or {})
+            mean_signal.update(part.get('mean_signal') or {})
         return {
             'type': 'batch_sample_list', 'sample_names': names,
             'particle_data': particles, 'data': data,
             'available_isotopes': {k: list(v) for k, v in isos.items()},
             'concentration_meta': concentration_meta,
             'mean_signal': mean_signal,
-            'is_batch': True, 'source_windows': len(self.selected_windows),
+            'is_batch': True, 'source_windows': len(parts),
             'parent_window': self.parent_window,
         }
 
     def configure(self, parent_window):
-        """Open the window selector; selecting live windows rebuilds the batch.
+        """Open the window selector.
 
-        When a saved batch snapshot was loaded from a project, it is shown in the
-        dialog and kept as-is unless the user selects live windows, in which case
-        the batch switches back to live aggregation.
+        Open windows can be ticked; windows closed since they were added (or
+        restored from a saved project) are listed with their kept data and
+        stay in the batch until they are unticked or removed.
         """
         dlg = BatchSampleSelectorDialog(
             parent_window,
             previously_selected=self.selected_windows,
-            saved_snapshot=self._saved_output_snapshot)
+            kept_parts=self.kept_parts())
         result = dlg.exec()
         release_window(dlg)
         if result == QDialog.Accepted:
             if not _warn_before_apply_changes(parent_window, self):
                 return False
-            sel = dlg.get_selection()
-            if sel:
-                self.selected_windows = sel
-                self._saved_output_snapshot = None
+            windows, kept = dlg.get_selection()
+            before = (list(self.selected_windows), sorted(self._kept_parts))
+            self.apply_selection(windows, kept)
+            if self.has_data() or (list(self.selected_windows), sorted(self._kept_parts)) != before:
                 self.configuration_changed.emit()
                 return True
         return False
@@ -3048,7 +3170,15 @@ class ManageConnectionsDialog(QDialog):
 
 
 class BatchSampleSelectorDialog(QDialog):
-    def __init__(self, parent_window, previously_selected=None, saved_snapshot=None):
+    """Pick the windows of a batch.
+
+    Open windows are listed with a checkbox. Windows that were in the batch
+    and have been closed (or come from a saved project) are listed after them
+    as "window closed · data kept", ticked, with a Remove button; their data
+    stays in the batch until they are unticked or removed.
+    """
+
+    def __init__(self, parent_window, previously_selected=None, kept_parts=None):
         super().__init__(parent_window)
         self.setWindowTitle("Batch Window Selector")
         self.setModal(True)
@@ -3058,46 +3188,42 @@ class BatchSampleSelectorDialog(QDialog):
 
         self.parent_window = parent_window
         self.previously_selected = previously_selected or []
-        self.saved_snapshot = saved_snapshot
+        self.kept_parts = dict(kept_parts or {})
         self.all_windows = _collect_main_windows()
         self.window_checkboxes = []
+        self.kept_checkboxes = {}
+        self.kept_rows = {}
         self._build()
 
     def _restyle_base(self):
         """Re-apply the dialog's base stylesheet after a theme switch."""
         self.setStyleSheet(_dialog_base_style())
 
+    @staticmethod
+    def _part_counts(part):
+        return len(part.get('names') or []), len(part.get('particles') or [])
+
     def _build(self):
         layout = QVBoxLayout(self)
         layout.setSpacing(16)
         layout.setContentsMargins(20, 20, 20, 20)
 
+        p = _app_theme.palette
         hdr = QLabel("Select Windows to Include")
-        hdr.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {DS.TEXT_PRIMARY};")
+        hdr.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {p.text_primary};")
         layout.addWidget(hdr)
-
-        if self.saved_snapshot:
-            p = _app_theme.palette
-            snap = self.saved_snapshot
-            ns = len(snap.get('sample_names', []) or [])
-            npart = len(snap.get('particle_data', []) or [])
-            nwin = snap.get('source_windows', 0)
-            banner = QLabel(
-                f"✓  Saved batch results kept: {nwin} window(s) · {ns} samples "
-                f"· {npart:,} particles, loaded from the saved project. They stay "
-                f"connected as-is. Select windows below only if you want to rebuild "
-                f"the batch from the currently open windows instead.")
-            banner.setWordWrap(True)
-            banner.setStyleSheet(
-                f"padding:10px; background:{p.accent_soft}; border:1px solid {p.accent};"
-                f" border-radius:6px; color:{p.text_primary}; font-weight:600;")
-            layout.addWidget(banner)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        scroll.viewport().setAutoFillBackground(False)
 
         sw = QWidget()
+        sw.setObjectName("batchWindowList")
+        sw.setStyleSheet(
+            f"#batchWindowList {{ background: transparent; }}"
+            f" QCheckBox {{ color: {p.text_primary}; }}")
         sl = QVBoxLayout(sw)
         sl.setSpacing(8)
         sl.setContentsMargins(12, 12, 12, 12)
@@ -3111,12 +3237,45 @@ class BatchSampleSelectorDialog(QDialog):
             label = f"Window {num} ({proj_name})  —  {sc} samples, {pc:,} particles"
 
             cb = QCheckBox(label)
-            was_selected = w in self.previously_selected
-            cb.setChecked(was_selected)
+            cb.setChecked(w in self.previously_selected)
             cb.window_ref = w
+            cb.project_key = BatchSampleSelectorNode.project_key(
+                BatchSampleSelectorNode.window_label(w))
+            cb.stateChanged.connect(lambda _st, c=cb: self._on_ticked(c))
             cb.stateChanged.connect(self._preview)
             sl.addWidget(cb)
             self.window_checkboxes.append(cb)
+
+        for lbl, part in self.kept_parts.items():
+            ns, npart = self._part_counts(part)
+            row = QFrame()
+            row.setStyleSheet(
+                f"QFrame {{ background:{p.accent_soft}; border:1px solid {p.border};"
+                f" border-radius:6px; }}")
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(8, 4, 8, 4)
+            col = QVBoxLayout()
+            col.setSpacing(0)
+            cb = QCheckBox(f"Window {lbl[1:]}  —  {ns} samples, {npart:,} particles"
+                           if lbl.startswith("W") else f"{lbl}  —  {ns} samples, {npart:,} particles")
+            cb.setChecked(True)
+            cb.setStyleSheet("QCheckBox { background:transparent; border:none; }")
+            cb.project_key = BatchSampleSelectorNode.project_key(lbl)
+            cb.stateChanged.connect(lambda _st, c=cb: self._on_ticked(c))
+            cb.stateChanged.connect(self._preview)
+            note = QLabel("window closed · data kept in the batch · untick or remove to drop it")
+            note.setStyleSheet(
+                f"background:transparent; border:none; color:{p.text_secondary}; font-size:11px;")
+            col.addWidget(cb)
+            col.addWidget(note)
+            rl.addLayout(col, 1)
+            rm = QPushButton("Remove")
+            rm.setToolTip("Remove this closed window's data from the batch")
+            rm.clicked.connect(lambda _=False, k=lbl: self._remove_kept(k))
+            rl.addWidget(rm)
+            sl.addWidget(row)
+            self.kept_checkboxes[lbl] = cb
+            self.kept_rows[lbl] = row
 
         sl.addStretch()
         scroll.setWidget(sw)
@@ -3125,6 +3284,8 @@ class BatchSampleSelectorDialog(QDialog):
         self.preview_label = QLabel("No windows selected")
         self.preview_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.preview_label)
+        self._resolve_initial_duplicates()
+        self._mark_duplicates()
         self._preview()
 
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -3132,34 +3293,85 @@ class BatchSampleSelectorDialog(QDialog):
         bb.rejected.connect(self.reject)
         layout.addWidget(bb)
 
+    def _all_checkboxes(self):
+        return list(self.window_checkboxes) + list(self.kept_checkboxes.values())
+
+    def _on_ticked(self, cb):
+        """Ticking a window unticks the other windows of the same project.
+
+        The same project opened twice (or kept and reopened) holds the same
+        samples, so only one of them can be in the batch.
+        """
+        if not cb.isChecked() or cb.project_key is None:
+            return
+        for other in self._all_checkboxes():
+            if other is not cb and other.project_key == cb.project_key and other.isChecked():
+                other.blockSignals(True)
+                other.setChecked(False)
+                other.blockSignals(False)
+
+    def _mark_duplicates(self):
+        """Tooltip on windows that share a project with another listed window."""
+        by_key = {}
+        for cb in self._all_checkboxes():
+            if cb.project_key is not None:
+                by_key.setdefault(cb.project_key, []).append(cb)
+        for group in by_key.values():
+            for cb in group:
+                cb.setToolTip(
+                    "Same project as another window in this list: only one of them "
+                    "can be included, ticking one unticks the others."
+                    if len(group) > 1 else "")
+
+    def _resolve_initial_duplicates(self):
+        """If two windows of one project start ticked, keep the open one."""
+        seen = set()
+        for cb in self._all_checkboxes():
+            if not cb.isChecked() or cb.project_key is None:
+                continue
+            if cb.project_key in seen:
+                cb.blockSignals(True)
+                cb.setChecked(False)
+                cb.blockSignals(False)
+            seen.add(cb.project_key)
+
+    def _remove_kept(self, label):
+        """Drop a closed window from the list; it leaves the batch on OK."""
+        row = self.kept_rows.pop(label, None)
+        self.kept_checkboxes.pop(label, None)
+        if row is not None:
+            row.hide()
+            row.deleteLater()
+        self._preview()
+
     def _preview(self):
         p = _app_theme.palette
         sel = [cb for cb in self.window_checkboxes if cb.isChecked()]
-        if not sel and self.saved_snapshot:
-            snap = self.saved_snapshot
-            ns = len(snap.get('sample_names', []) or [])
-            self.preview_label.setText(
-                f"Keeping saved batch results · {snap.get('source_windows', 0)} "
-                f"window(s) · {ns} samples")
-            self.preview_label.setStyleSheet(
-                f"padding:12px; background:{p.accent_soft}; border:1px solid {p.accent};"
-                f" border-radius:6px; color:{p.text_primary}; font-weight:bold;")
-        elif not sel:
+        kept = [k for k, cb in self.kept_checkboxes.items() if cb.isChecked()]
+        if not sel and not kept:
             self.preview_label.setText("No windows selected")
             self.preview_label.setStyleSheet(
                 f"padding:12px; background:{p.bg_tertiary}; border:1px solid {p.border};"
                 f" border-radius:6px; color:{p.text_secondary}; font-weight:600;")
-        else:
-            ts = sum(len(getattr(cb.window_ref, 'data_by_sample', {})) for cb in sel)
-            tp = sum(sum(len(p2) for p2 in getattr(cb.window_ref, 'sample_particle_data', {}).values()) for cb in sel)
-            self.preview_label.setText(
-                f"{len(sel)} window(s)  •  {ts} samples  •  {tp:,} particles")
-            self.preview_label.setStyleSheet(
-                f"padding:12px; background:{p.accent_soft}; border:1px solid {p.accent};"
-                f" border-radius:6px; color:{p.text_primary}; font-weight:bold;")
+            return
+        ts = sum(len(getattr(cb.window_ref, 'data_by_sample', {})) for cb in sel)
+        tp = sum(sum(len(p2) for p2 in getattr(cb.window_ref, 'sample_particle_data', {}).values())
+                 for cb in sel)
+        for k in kept:
+            ns, npart = self._part_counts(self.kept_parts[k])
+            ts += ns
+            tp += npart
+        self.preview_label.setText(
+            f"{len(sel) + len(kept)} window(s)  •  {ts} samples  •  {tp:,} particles")
+        self.preview_label.setStyleSheet(
+            f"padding:12px; background:{p.accent_soft}; border:1px solid {p.accent};"
+            f" border-radius:6px; color:{p.text_primary}; font-weight:bold;")
 
     def get_selection(self):
-        return [cb.window_ref for cb in self.window_checkboxes if cb.isChecked()]
+        """Return ``(open windows ticked, labels of kept windows still ticked)``."""
+        windows = [cb.window_ref for cb in self.window_checkboxes if cb.isChecked()]
+        kept = [k for k, cb in self.kept_checkboxes.items() if cb.isChecked()]
+        return windows, kept
 
 class _CalculationWorker(QThread):
     """Runs a node's ``get_output_data()`` off the GUI thread.
@@ -4100,7 +4312,7 @@ class BatchSampleSelectorNodeItem(NodeItem, _StatusNodeMixin):
     def paint(self, painter, option, widget=None):
         wf = self.workflow_node
         badge, bc = "", None
-        if wf.selected_windows or getattr(wf, '_saved_output_snapshot', None):
+        if wf.has_data():
             badge, bc = "✓", DS.SUCCESS
         else:
             badge, bc = "!", DS.ERROR
