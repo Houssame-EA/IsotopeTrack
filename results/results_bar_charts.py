@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QSpinBox, QDoubleSpinBox, QCheckBox, QGroupBox, QPushButton,
     QLineEdit, QFrame, QScrollArea, QWidget, QMenu, QSlider,
     QDialogButtonBox, QListWidget, QListWidgetItem, QAbstractItemView,
-    QMessageBox,
+    QMessageBox, QTableWidget, QTableWidgetItem, QHeaderView,
 )
 from PySide6.QtCore import Qt, Signal, QObject, QTimer
 from PySide6.QtGui import QColor, QFont
@@ -48,7 +48,7 @@ from results.shared_plot_utils import (
     get_display_name, download_pyqtgraph_figure, copy_figure_to_clipboard,
     format_element_label,
     LABEL_MODES, Renderer, HtmlAxisItem, SHADE_TYPES,
-    _apply_box, _add_shaded_region_hist, _add_stat_lines_hist,
+    _apply_box, tidy_log_ticks, tick_length, _add_shaded_region_hist, _add_stat_lines_hist,
     _add_det_limit_v, _add_det_limit_h, format_per_ml as _shared_format_per_ml, apply_sci_y_axis as _shared_apply_sci_y_axis,
     compute_bin_edges_fixed_geo as _compute_bin_edges,
     compute_global_bin_edges_fixed_geo as _compute_global_bin_edges, release_window,
@@ -1982,7 +1982,7 @@ class HistogramSettingsDialog(QDialog):
     def __init__(self, config, is_multi, sample_names, parent=None,
                  available_elements=None, lock_data_type=False,
                  data_type_lock_message="", te_available=False,
-                 input_data=None):
+                 input_data=None, detection_limits=None):
         """
         Preserved behavior:
             Parent histogram can still fully change data type. The lock is used
@@ -2001,6 +2001,7 @@ class HistogramSettingsDialog(QDialog):
         self._data_type_lock_message = data_type_lock_message or ""
         self._te_available = bool(te_available)
         self._input_data = input_data
+        self._detection_limits = dict(detection_limits or {})
         self._classifier_group = None
         self._build_ui()
 
@@ -2191,19 +2192,21 @@ class HistogramSettingsDialog(QDialog):
         shade_rh.addStretch()
         fl.addRow("Shade Color / alpha:", shade_row_w)
 
-        self.show_det_cb = QCheckBox()
-        self.show_det_cb.setChecked(self._cfg.get('show_det_limit', False))
-        fl.addRow("Detection Limit Line:", self.show_det_cb)
-        self.det_val_spin = QDoubleSpinBox()
-        self.det_val_spin.setDecimals(6); self.det_val_spin.setRange(0.0, 999999999)
-        self.det_val_spin.setValue(units.setting_for(self._cfg.get('det_limit_value', 1.0), self._shown_dt))
-        fl.addRow("DL Value:", self.det_val_spin)
-        self.det_label_edit = QLineEdit(self._cfg.get('det_limit_label', ''))
-        self.det_label_edit.setPlaceholderText("Auto  (e.g.  DL: 1.0)")
-        fl.addRow("DL Label:", self.det_label_edit)
+        self.auto_dl_cb = QCheckBox()
+        self.auto_dl_cb.setChecked(self._cfg.get('auto_det_limits', True))
+        self.auto_dl_cb.setToolTip(
+            "One dashed line per isotope at its detection limit, read from each "
+            "sample.\nWith several samples in one panel, the highest limit is "
+            "shown. Type a value in the table to use your own instead.")
+        fl.addRow("Detection Limits:", self.auto_dl_cb)
+        fl.addRow(self._build_dl_table())
         self.show_box_cb = QCheckBox()
         self.show_box_cb.setChecked(self._cfg.get('show_box', True))
         fl.addRow("Figure Box (frame):", self.show_box_cb)
+        self.show_box_cb_ticks = QCheckBox()
+        self.show_box_cb_ticks.setChecked(self._cfg.get('ticks_inside', False))
+        self.show_box_cb_ticks.setToolTip("Draw the axis ticks inside the plot instead of outside")
+        fl.addRow("Ticks Inside:", self.show_box_cb_ticks)
         layout.addWidget(g)
 
         g = QGroupBox("Plot Options")
@@ -2215,7 +2218,7 @@ class HistogramSettingsDialog(QDialog):
         self.bin_width.setValue(units.setting_for(self._cfg.get('bin_width', 20), self._shown_dt))
         self.bin_width.setToolTip(
             "Width of each histogram bin in data units (e.g. 20 = bins of 20 counts).\n"
-            "Used only in Linear bin mode; Geometric mode always uses 0.25-decade bins.\n"
+            "Used only in Linear bin mode; Geometric mode always uses 0.1-decade bins (10 per decade).\n"
             "All samples/elements share the same bin edges for fair comparison.")
         fl.addRow("Bin Width:", self.bin_width)
         self.bin_mode_combo = QComboBox()
@@ -2223,7 +2226,7 @@ class HistogramSettingsDialog(QDialog):
         _cur_bm = self._cfg.get('bin_mode', 'geometric')
         self.bin_mode_combo.setCurrentText(_cur_bm.capitalize())
         self.bin_mode_combo.setToolTip(
-            "Geometric: equal-width bins in log₁₀ space (0.25-decade per bin).\n"
+            "Geometric: equal-width bins in log₁₀ space (0.1 decade per bin, 10 per decade).\n"
             "  Bars look even on a log X-axis, uneven on a linear X-axis.\n"
             "Linear: equal-width bins in data units (using Bin Width above).\n"
             "  Bars look even on a linear X-axis, uneven on a log X-axis.\n"
@@ -2354,6 +2357,111 @@ class HistogramSettingsDialog(QDialog):
             self._shade_color_val = c.name()
             self._shade_clr_btn.setStyleSheet(f"background:{self._shade_color_val};")
 
+    def _build_dl_table(self):
+        """Table of each isotope's detection limit, with a column for your own value.
+
+        The data values are the ones drawn on the figure (highest of the
+        samples in a panel). A value typed in *Your value* replaces the data
+        value for that isotope and data type; empty keeps the data value.
+        """
+        from results.hist_auto import supports_auto_dl
+        box = QWidget()
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 0, 0, 0)
+        self._dl_note = QLabel("")
+        self._dl_note.setWordWrap(True)
+        self._dl_note.setStyleSheet("color: gray; font-size: 11px;")
+        unit = _dl_unit_text(self._shown_dt)
+        overrides = ((self._cfg.get('det_limit_overrides') or {}).get(self._shown_dt) or {})
+        labels = sort_isotopes_by_mass(set(self._available_elements) | set(self._detection_limits)
+                                       | set(overrides))
+        self._dl_table = QTableWidget(len(labels), 3)
+        self._dl_table.setHorizontalHeaderLabels(
+            ["Isotope", "From the data", "Your value"])
+        self._dl_table.horizontalHeaderItem(2).setToolTip(
+            "Type a value to use it instead of the data value; leave empty to use the data value")
+        self._dl_table.verticalHeader().setVisible(False)
+        self._dl_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self._dl_table.setEditTriggers(QAbstractItemView.EditTrigger.AllEditTriggers)
+        for r, lbl in enumerate(labels):
+            iso = QTableWidgetItem(lbl)
+            iso.setFlags(iso.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            val = self._detection_limits.get(lbl)
+            auto = QTableWidgetItem(f"{val:.3g} {unit}".strip() if val else "—")
+            auto.setFlags(auto.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            mine = overrides.get(lbl)
+            if mine is not None:
+                mine = units.setting_for(mine, self._shown_dt)
+            own = QTableWidgetItem("" if mine is None else f"{mine:g}")
+            own.setToolTip(f"Your detection limit for {lbl}, in {unit or 'the axis units'}")
+            self._dl_table.setItem(r, 0, iso)
+            self._dl_table.setItem(r, 1, auto)
+            self._dl_table.setItem(r, 2, own)
+        self._dl_table.verticalHeader().setDefaultSectionSize(30)
+        self._dl_table.horizontalHeader().setFixedHeight(32)
+        self._dl_table.setFixedHeight(min(32 + 30 * len(labels) + 2 * self._dl_table.frameWidth() + 2, 260))
+        v.addWidget(self._dl_table)
+        hint = QLabel("Your value replaces the data value for that isotope; empty uses the data.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: gray; font-size: 11px;")
+        v.addWidget(hint)
+        row = QHBoxLayout()
+        reset = QPushButton("Reset to data values")
+        reset.clicked.connect(self._reset_dl_overrides)
+        row.addWidget(reset)
+        row.addStretch()
+        v.addLayout(row)
+        v.addWidget(self._dl_note)
+        if not supports_auto_dl(self._shown_dt):
+            self._dl_table.setEnabled(False)
+            reset.setEnabled(False)
+            self._dl_note.setText(
+                "Detection limits are not drawn for particle-level quantities yet.")
+        try:
+            self.data_type.currentIndexChanged.connect(self._on_dl_data_type_changed)
+        except Exception:
+            _itk_log.exception("Handled exception connecting the detection-limit table")
+        self._dl_reset_button = reset
+        return box
+
+    def _on_dl_data_type_changed(self, *_args):
+        """The table belongs to the data type the dialog opened with."""
+        idx = self.data_type.currentIndex()
+        same = 0 <= idx < len(HIST_DATA_TYPES) and HIST_DATA_TYPES[idx] == self._shown_dt
+        self._dl_table.setEnabled(same)
+        self._dl_reset_button.setEnabled(same)
+        self._dl_note.setText("" if same else
+                              "Apply the new data type, then reopen this dialog to see "
+                              "and edit its detection limits.")
+
+    def _reset_dl_overrides(self):
+        """Clear every typed value so all isotopes use the data values."""
+        for r in range(self._dl_table.rowCount()):
+            item = self._dl_table.item(r, 2)
+            if item is not None:
+                item.setText("")
+
+    def _collect_dl_overrides(self):
+        """Typed detection limits per data type, keeping those of other data types."""
+        out = {k: dict(v) for k, v in (self._cfg.get('det_limit_overrides') or {}).items()}
+        mine = {}
+        for r in range(self._dl_table.rowCount()):
+            text = (self._dl_table.item(r, 2).text() if self._dl_table.item(r, 2) else "").strip()
+            if not text:
+                continue
+            try:
+                value = float(text.replace(",", "."))
+            except ValueError:
+                continue
+            if value > 0:
+                mine[self._dl_table.item(r, 0).text()] = units.saved_for(value, self._shown_dt)
+        if mine:
+            out[self._shown_dt] = mine
+        else:
+            out.pop(self._shown_dt, None)
+        return out
+
+
     def collect(self) -> dict:
         """
         Preserved behavior:
@@ -2383,10 +2491,11 @@ class HistogramSettingsDialog(QDialog):
         out['shade_type'] = self.shade_combo.currentText()
         out['shade_color'] = self._shade_color_val
         out['shade_alpha'] = self._shade_alpha_spin.value()
-        out['show_det_limit'] = self.show_det_cb.isChecked()
-        out['det_limit_value'] = units.saved_for(self.det_val_spin.value(), self._shown_dt)
-        out['det_limit_label'] = self.det_label_edit.text().strip()
+        out['auto_det_limits'] = self.auto_dl_cb.isChecked()
+        out['show_det_limit'] = False
+        out['det_limit_overrides'] = self._collect_dl_overrides()
         out['show_box'] = self.show_box_cb.isChecked()
+        out['ticks_inside'] = self.show_box_cb_ticks.isChecked()
         out['bin_width'] = units.saved_for(self.bin_width.value(), self._shown_dt)
         out['bin_mode'] = self.bin_mode_combo.currentText().lower()
         out['alpha'] = self.alpha.value() / 100.0
@@ -2505,14 +2614,18 @@ class HistogramFormatSettingsDialog(QDialog):
         self.show_mode_marker = QCheckBox()
         self.show_mode_marker.setChecked(self._cfg.get('show_mode_marker', False))
         self.show_det_limit = QCheckBox()
-        self.show_det_limit.setChecked(self._cfg.get('show_det_limit', False))
+        self.show_det_limit.setChecked(self._cfg.get('auto_det_limits', True))
         fl.addRow("Show Density Curve:", self.show_curve)
         fl.addRow("Show Statistics:", self.show_stats)
         fl.addRow("Figure Box (frame):", self.show_box)
+        self.show_box_ticks = QCheckBox()
+        self.show_box_ticks.setChecked(self._cfg.get('ticks_inside', False))
+        self.show_box_ticks.setToolTip("Draw the axis ticks inside the plot instead of outside")
+        fl.addRow("Ticks Inside:", self.show_box_ticks)
         fl.addRow("Median Line:", self.show_median_line)
         fl.addRow("Mean Line:", self.show_mean_line)
         fl.addRow("Mode Marker:", self.show_mode_marker)
-        fl.addRow("Detection Limit Line:", self.show_det_limit)
+        fl.addRow("Detection Limits:", self.show_det_limit)
         layout.addWidget(g)
 
         g = QGroupBox("Grid")
@@ -2656,10 +2769,12 @@ class HistogramFormatSettingsDialog(QDialog):
         out['show_curve'] = self.show_curve.isChecked()
         out['show_stats'] = self.show_stats.isChecked()
         out['show_box'] = self.show_box.isChecked()
+        out['ticks_inside'] = self.show_box_ticks.isChecked()
         out['show_median_line'] = self.show_median_line.isChecked()
         out['show_mean_line'] = self.show_mean_line.isChecked()
         out['show_mode_marker'] = self.show_mode_marker.isChecked()
-        out['show_det_limit'] = self.show_det_limit.isChecked()
+        out['auto_det_limits'] = self.show_det_limit.isChecked()
+        out['show_det_limit'] = False
         out['show_x_grid'] = self.show_x_grid.isChecked()
         out['show_y_grid'] = self.show_y_grid.isChecked()
         out['grid_alpha'] = self.grid_alpha.value()
@@ -2801,6 +2916,7 @@ class HistogramDisplayDialog(QDialog):
             ('show_curve',  'Density Curve',       True),
             ('show_stats',  'Statistics',          False),
             ('show_box',    'Figure Box (frame)',   True),
+            ('ticks_inside',    'Ticks Inside', False),
             ('show_values', 'Values on Bars',      False),
         ]:
             a = tg.addAction(label); a.setCheckable(True)
@@ -2825,10 +2941,10 @@ class HistogramDisplayDialog(QDialog):
             ('show_median_line',  'Median Line'),
             ('show_mean_line',    'Mean Line'),
             ('show_mode_marker',  'Mode Marker'),
-            ('show_det_limit',    'Detection Limit'),
+            ('auto_det_limits',   'Detection Limits'),
         ]:
             a = tg.addAction(label); a.setCheckable(True)
-            a.setChecked(cfg.get(key, False))
+            a.setChecked(cfg.get(key, HistogramPlotNode.DEFAULT_CONFIG.get(key, False)))
             entry = support.get(key, {})
             if not entry.get('enabled', True):
                 a.setChecked(False)
@@ -3168,13 +3284,13 @@ class HistogramDisplayDialog(QDialog):
             'show_median_line': 'Median Line',
             'show_mean_line': 'Mean Line',
             'show_mode_marker': 'Mode Marker',
-            'show_det_limit': 'Detection Limit',
+            'auto_det_limits': 'Detection Limits',
         }
         support = {}
         for key in [
             'show_curve', 'show_stats', 'show_box', 'show_values',
             'show_median_line', 'show_mean_line',
-            'show_mode_marker', 'show_det_limit',
+            'show_mode_marker', 'auto_det_limits',
         ]:
             support[key] = {'enabled': True, 'reason': ''}
             if mode == 'Overlaid (Different Colors)' and key in unsupported_overlaid:
@@ -3205,7 +3321,8 @@ class HistogramDisplayDialog(QDialog):
             Only updates UI/overlay visibility state; scientific data extraction
             and quantity settings are unchanged.
         """
-        self.node.config[key] = not self.node.config.get(key, False)
+        default = HistogramPlotNode.DEFAULT_CONFIG.get(key, False)
+        self.node.config[key] = not self.node.config.get(key, default)
         self._refresh()
 
     def _set(self, key, value):
@@ -3255,7 +3372,8 @@ class HistogramDisplayDialog(QDialog):
             _sample_names(self.node.input_data), self,
             available_elements=self._get_available_elements(),
             te_available=_meta_te_available(self.node.input_data),
-            input_data=self.node.input_data)
+            input_data=self.node.input_data,
+            detection_limits=self._raw_highest_limits())
         if title_override:
             dlg.setWindowTitle(title_override)
         dlg.preview_requested.connect(lambda cfg: (
@@ -3447,6 +3565,7 @@ class HistogramDisplayDialog(QDialog):
             plot_data = self.node.extract_plot_data()
             cfg = self.node.config
             seed_suggested_element_colors(cfg, self.node.input_data)
+            self._auto_dls = self._detection_limits(cfg)
 
 
             if not plot_data:
@@ -3468,10 +3587,10 @@ class HistogramDisplayDialog(QDialog):
                     cfg.get('display_mode', HIST_DISPLAY_MODES[0]))
                 if mode == 'Individual Subplots':
                     self._draw_subplots(plot_data, cfg)
-                    equalize_panels(self.plot_widget, fit_y=cfg.get('auto_y', True))
+                    equalize_panels(self.pw, fit_y=cfg.get('auto_y', True))
                 elif mode == 'Side by Side Subplots':
                     self._draw_side_by_side(plot_data, cfg)
-                    equalize_panels(self.plot_widget, fit_y=cfg.get('auto_y', True))
+                    equalize_panels(self.pw, fit_y=cfg.get('auto_y', True))
                 else:
                     self._draw_overlaid(plot_data, cfg)
             else:
@@ -3480,12 +3599,13 @@ class HistogramDisplayDialog(QDialog):
                 y_scale = _pml_factor(self.node.input_data, sn) if per_ml else 1.0
                 cuts = _get_broken_cuts(cfg)
 
+                pcfg = self._panel_cfg(cfg, sn)
                 def _draw(pi, is_top, is_bottom):
                     """Draw one stacked broken-axis panel (see _render_broken_or_plain)."""
                     _draw_single_histogram(
                         pi,
                         plot_data,
-                        cfg,
+                        pcfg,
                         hidden_elements=self._hidden_histogram_elements,
                         legend_click_callback=self._toggle_histogram_element_visibility,
                         y_scale=y_scale,
@@ -3510,6 +3630,43 @@ class HistogramDisplayDialog(QDialog):
             _itk_log.error(f"Error updating histogram: {e}")
             import traceback
             traceback.print_exc()
+
+    def _detection_limits(self, cfg):
+        """Per-panel automatic detection limits for the current input.
+
+        Returns:
+            dict: ``{panel_name: {isotope_label: limit}}`` in the figure's
+            units, or an empty dict when the option is off or unavailable.
+        """
+        if not cfg.get('auto_det_limits', True):
+            return {}
+        from results.hist_auto import detection_limits
+        try:
+            return detection_limits(
+                self.node.input_data, cfg.get('data_type_display', 'Counts'))
+        except Exception:
+            _itk_log.exception("Handled exception computing histogram detection limits")
+            return {}
+
+    def _raw_highest_limits(self):
+        """Detection limits from the data, highest per isotope over all panels."""
+        from results.hist_auto import highest_limits
+        cfg = self.node.config
+        return highest_limits(self._detection_limits(dict(cfg, auto_det_limits=True)))
+
+    def _with_overrides(self, limits, cfg):
+        """Detection limits with the values the user typed for this data type."""
+        dt = cfg.get('data_type_display', 'Counts')
+        typed = (cfg.get('det_limit_overrides') or {}).get(dt) or {}
+        out = dict(limits or {})
+        out.update({k: float(units.setting_for(float(v), dt))
+                    for k, v in typed.items() if v and float(v) > 0})
+        return out
+
+    def _panel_cfg(self, cfg, panel_name):
+        """Render config for one panel, carrying that panel's detection limits."""
+        limits = (getattr(self, '_auto_dls', None) or {}).get(panel_name) or {}
+        return dict(cfg, _auto_dl=self._with_overrides(limits, cfg))
 
     def _draw_subplots(self, plot_data, cfg):
         """Draw one subplot per sample using per-element color encoding.
@@ -3536,7 +3693,7 @@ class HistogramDisplayDialog(QDialog):
             def _draw(pi, is_top, is_bottom, sd=sd, sn=sn, y_scale=y_scale):
                 """Draw one stacked broken-axis panel (see _render_broken_or_plain)."""
                 _draw_single_histogram(
-                    pi, sd, cfg,
+                    pi, sd, self._panel_cfg(cfg, sn),
                     hidden_elements=self._hidden_histogram_elements,
                     legend_click_callback=self._toggle_histogram_element_visibility,
                     y_scale=y_scale,
@@ -3573,7 +3730,7 @@ class HistogramDisplayDialog(QDialog):
                     _draw_single_histogram(
                         pi,
                         sd,
-                        cfg,
+                        self._panel_cfg(cfg, sn),
                         hidden_elements=self._hidden_histogram_elements,
                         legend_click_callback=self._toggle_histogram_element_visibility,
                         y_scale=y_scale,
@@ -3602,7 +3759,7 @@ class HistogramDisplayDialog(QDialog):
                     pi.getAxis('left').setLabel('')
                     pi.getAxis('left').setStyle(showValues=False)
                 if cfg.get('log_x', False):
-                    pi.getAxis('bottom').setLogMode(True)
+                    _set_log_x_axis(pi)
                 if cfg.get('log_y', False):
                     pi.getAxis('left').setLogMode(True)
                 if not cfg.get('auto_x', True):
@@ -3660,9 +3817,7 @@ class HistogramDisplayDialog(QDialog):
                 pi, 'Overlaid (Different Colors)', 'Overlaid', {})
             legend = None
             if is_top:
-                legend = pg.LegendItem(offset=(60, 10))
-                legend.setParentItem(pi.graphicsItem())
-                pi.legend = legend
+                legend = _styled_hist_legend(pi)
 
             drew_any = False
             for idx, (sn, sd) in enumerate(plot_data.items()):
@@ -3682,6 +3837,7 @@ class HistogramDisplayDialog(QDialog):
                     swatch = _ClickableLegendSwatch(
                         x=[0], height=[0], width=0,
                         brush=pg.mkBrush(co.red(), co.green(), co.blue(), s_alpha),
+                        pen=pg.mkPen(None),
                         raw_key=sn,
                         toggle_callback=self._toggle_histogram_sample_visibility,
                     )
@@ -3717,12 +3873,24 @@ class HistogramDisplayDialog(QDialog):
                     _itk_log.exception("Handled exception in _draw_overlaid")
                     ti.setPos(0, 0)
 
+            overlaid_limits = []
+            if drew_any:
+                from results.hist_auto import highest_limits
+                shown = {e: [] for sn, sd in plot_data.items()
+                         if sd and sn not in hidden_samples for e in sd}
+                overlaid_limits = _add_auto_det_limits(
+                    pi, shown,
+                    dict(cfg, _auto_dl=self._with_overrides(
+                        highest_limits(getattr(self, '_auto_dls', None)), cfg),
+                         _dl_color=_OVERLAID_DL_COLOR),
+                    hidden)
+
             xl, yl = _get_xy_labels(cfg)
             if per_ml:
                 yl = 'Particles/mL'
             set_axis_labels(pi, xl, yl, cfg)
             if cfg.get('log_x', False):
-                pi.getAxis('bottom').setLogMode(True)
+                _set_log_x_axis(pi)
             if cfg.get('log_y', False):
                 pi.getAxis('left').setLogMode(True)
             if not cfg.get('auto_x', True):
@@ -3730,6 +3898,11 @@ class HistogramDisplayDialog(QDialog):
                 if cfg.get('log_x', False) and xn > 0 and xx > 0:
                     xn, xx = float(np.log10(xn)), float(np.log10(xx))
                 pi.setXRange(xn, xx, padding=0)
+            else:
+                raw = [v for sn, sd in plot_data.items()
+                       if sd and sn not in hidden_samples
+                       for e, vals in sd.items() if e not in hidden for v in vals]
+                _apply_auto_x_range(pi, raw, cfg, overlaid_limits)
             if not cfg.get('auto_y', True):
                 pi.setYRange(cfg.get('y_min', 0), cfg.get('y_max', 100), padding=0)
             _apply_box(pi, cfg)
@@ -3895,10 +4068,10 @@ class HistogramDecompositionDialog(QDialog):
             ('show_curve',  'Density Curve',       True),
             ('show_stats',  'Statistics',          False),
             ('show_box',    'Figure Box (frame)',  True),
+            ('ticks_inside',    'Ticks Inside', False),
             ('show_median_line', 'Median Line',    False),
             ('show_mean_line',   'Mean Line',      False),
             ('show_mode_marker', 'Mode Marker',    False),
-            ('show_det_limit',   'Detection Limit', False),
         ]:
             a = tg.addAction(label)
             a.setCheckable(True)
@@ -4290,16 +4463,17 @@ class HistogramPlotNode(QObject):
         'mode_line_width': 2,
         'curve_color': '#2C3E50',
         'bin_width': 20,
-        'bin_mode': 'linear',
+        'bin_mode': 'geometric',
         'show_values': False,
         'alpha': 0.7,
-        'log_x': False,
+        'log_x': True,
         'log_y': False,
         'show_stats': False,
         'shade_type': 'None',
         'shade_color': '#534AB7',
         'shade_alpha': 0.18,
         'show_det_limit': False,
+        'auto_det_limits': True,
         'det_limit_value': 1.0,
         'det_limit_color': '#DC2626',
         'det_limit_style': 'dash',
@@ -5330,6 +5504,112 @@ def _add_stats_text(plot_item, plot_data, cfg):
             ti.setPos(0, 0)
 
 
+
+
+def _set_log_x_axis(plot_item):
+    """Put the x axis in log mode with readable tick labels.
+
+    Only decades are labelled (``10²``), plus 2 and 5 when less than two
+    decades are visible, so minor labels no longer run into each other.
+    """
+    axis = plot_item.getAxis('bottom')
+    axis.setLogMode(True)
+    tidy_log_ticks(axis)
+
+
+
+def _styled_hist_legend(plot_item):
+    """Histogram legend in the top-right corner, in a framed white box.
+
+    The detection-limit lines sit on the left of a histogram, so the legend
+    goes to the right where it does not cover them. It can still be dragged.
+    """
+    legend = pg.LegendItem(
+        offset=(-10, 10),
+        pen=pg.mkPen(color='#CBD5E1', width=1),
+        brush=pg.mkBrush(255, 255, 255, 235),
+        verSpacing=-2, horSpacing=8)
+    legend.setParentItem(plot_item.getViewBox())
+    legend.layout.setContentsMargins(8, 4, 10, 4)
+    plot_item.legend = legend
+    return legend
+
+_OVERLAID_DL_COLOR = '#4B5563'
+
+
+def _dl_unit_text(data_type):
+    """Short unit for a detection-limit label (``cts`` for counts)."""
+    if data_type == 'Counts':
+        return 'cts'
+    text = units.relabel(data_type)
+    if '(' in text and text.endswith(')'):
+        return text[text.rindex('(') + 1:-1]
+    return ''
+
+
+def _add_auto_det_limits(plot_item, element_data, cfg, hidden=None):
+    """Draw one dashed detection-limit line per isotope, in the isotope colour.
+
+    The limits come from ``cfg['_auto_dl']`` (isotope label to limit, in the
+    figure's units), set by the display before drawing. Nothing is drawn when
+    ``auto_det_limits`` is off or no limit is known.
+
+    Returns:
+        list[float]: The limits that were drawn, in data units.
+    """
+    limits = cfg.get('_auto_dl') or {}
+    if not limits or not cfg.get('auto_det_limits', True):
+        return []
+    hidden = set(hidden or ())
+    log_x = cfg.get('log_x', False)
+    unit = _dl_unit_text(cfg.get('data_type_display', 'Counts'))
+    fc = get_font_config(cfg)
+    font = QFont(fc.get('family', 'Times New Roman'), max(int(fc.get('size', 18)) - 6, 8))
+    drawn = []
+    order = list(enumerate(sort_element_dict_by_mass(element_data).keys()))
+    order.sort(key=lambda item: limits.get(item[1]) or 0.0)
+    for idx, elem in order:
+        value = limits.get(elem)
+        if elem in hidden or value is None or not value > 0:
+            continue
+        color = cfg.get('_dl_color') or _get_element_color(elem, idx, cfg)
+        pos = float(np.log10(value)) if log_x else float(value)
+        line = pg.InfiniteLine(
+            pos=pos, angle=90,
+            pen=pg.mkPen(color=color, style=Qt.DashLine, width=2))
+        line.setZValue(50 - len(drawn))
+        plot_item.addItem(line, ignoreBounds=True)
+        label = pg.InfLineLabel(
+            line, text='', movable=False,
+            position=max(0.80 - 0.07 * len(drawn), 0.1),
+            anchors=[(0, 0.5), (0, 0.5)],
+            fill=pg.mkBrush(255, 255, 255, 215))
+        label.setFont(font)
+        label.setHtml(
+            f'<span style="color:{color}">&nbsp;DL {_fmt_elem(elem, cfg)} '
+            f'\u00b7 {value:.3g} {unit}</span>')
+        drawn.append(float(value))
+    return drawn
+
+
+def _apply_auto_x_range(plot_item, raw_values, cfg, limits=()):
+    """Set the default x range (see ``results.hist_auto.auto_x_range``).
+
+    Only used while ``auto_x`` is on. The range shows every particle and the
+    detection limits.
+    """
+    from results.hist_auto import auto_x_range
+    log_x = cfg.get('log_x', False)
+    rng = auto_x_range(raw_values, limits, log_x=log_x)
+    if rng is None:
+        return
+    low, high, _n_out = rng
+    if log_x:
+        plot_item.setXRange(float(np.log10(low)), float(np.log10(high)), padding=0)
+    else:
+        plot_item.setXRange(low, high, padding=0)
+
+
 def _draw_single_histogram(
         plot_item, element_data, cfg, single_color=None, density_status_out=None,
         hidden_elements=None, legend_click_callback=None, y_scale=1.0, y_label=None):
@@ -5431,7 +5711,7 @@ def _draw_single_histogram(
         pooled = np.concatenate(all_vals) if len(all_vals) > 1 else all_vals[0]
         _add_shaded_region_hist(plot_item, pooled, cfg)
         _add_stat_lines_hist(plot_item, pooled, cfg)
-        _add_det_limit_v(plot_item, cfg)
+    auto_limits = _add_auto_det_limits(plot_item, sorted_data, cfg, hidden)
     _apply_box(plot_item, cfg)
 
     xl, yl = _get_xy_labels(cfg)
@@ -5440,7 +5720,7 @@ def _draw_single_histogram(
     set_axis_labels(plot_item, xl, yl, cfg)
 
     if cfg.get('log_x', False):
-        plot_item.getAxis('bottom').setLogMode(True)
+        _set_log_x_axis(plot_item)
     if cfg.get('log_y', False):
         plot_item.getAxis('left').setLogMode(True)
 
@@ -5449,14 +5729,15 @@ def _draw_single_histogram(
         if cfg.get('log_x', False) and xn > 0 and xx > 0:
             xn, xx = float(np.log10(xn)), float(np.log10(xx))
         plot_item.setXRange(xn, xx, padding=0)
+    else:
+        raw = [v for e, vals in sorted_data.items() if e not in hidden for v in vals]
+        _apply_auto_x_range(plot_item, raw, cfg, auto_limits)
     if not cfg.get('auto_y', True):
         plot_item.setYRange(cfg.get('y_min', 0), cfg.get('y_max', 100), padding=0)
 
     _apply_histogram_grid(plot_item, cfg)
     if not is_single and len(sorted_data) > 1:
-        legend = pg.LegendItem(offset=(60, 10))
-        legend.setParentItem(plot_item.graphicsItem())
-        plot_item.legend = legend
+        legend = _styled_hist_legend(plot_item)
         for idx, elem in enumerate(sorted_data.keys()):
             color = single_color or _get_element_color(elem, idx, cfg)
             co = QColor(color)
@@ -5465,6 +5746,7 @@ def _draw_single_histogram(
             swatch = _ClickableLegendSwatch(
                 x=[0], height=[0], width=0,
                 brush=pg.mkBrush(co.red(), co.green(), co.blue(), alpha),
+                pen=pg.mkPen(None),
                 raw_key=elem,
                 toggle_callback=legend_click_callback,
             )
@@ -5683,6 +5965,7 @@ class ElementBarChartDisplayDialog(QDialog):
         for key, label, default in [
             ('show_values', 'Show Values on Bars', True),
             ('show_box', 'Figure Box (frame)', True),
+            ('ticks_inside', 'Ticks Inside', False),
             ('show_det_limit', 'Detection Limit Line', False),
         ]:
             a = tg.addAction(label)
@@ -6196,6 +6479,8 @@ class ElementBarChartDisplayDialog(QDialog):
             title_text=title_text,
             axis_labels=axis_labels,
         )
+        for side in ('bottom', 'left'):
+            plot_item.getAxis(side).setStyle(tickLength=tick_length(self.node.config))
         show_x_grid = bool(settings.get('show_x_grid', False))
         show_y_grid = bool(settings.get('show_y_grid', False))
         grid_alpha = float(settings.get('grid_alpha', self.node.config.get('grid_alpha', 0.2)))
@@ -6455,10 +6740,10 @@ class ElementBarChartDisplayDialog(QDialog):
                 mode = cfg.get('display_mode', BAR_DISPLAY_MODES[0])
                 if mode == 'Individual Subplots':
                     self._draw_subplots(plot_data, cfg)
-                    equalize_panels(self.plot_widget, fit_y=cfg.get('auto_y', True))
+                    equalize_panels(self.pw, fit_y=cfg.get('auto_y', True))
                 elif mode == 'Side by Side Subplots':
                     self._draw_side_by_side(plot_data, cfg)
-                    equalize_panels(self.plot_widget, fit_y=cfg.get('auto_y', True))
+                    equalize_panels(self.pw, fit_y=cfg.get('auto_y', True))
                 elif mode == 'Stacked Bars':
                     self._draw_stacked(plot_data, cfg)
                 elif mode == 'By Sample (Element Colors)':

@@ -723,6 +723,10 @@ class IsotopeSettingsDialog(QDialog):
         self.show_box_cb = QCheckBox()
         self.show_box_cb.setChecked(self._cfg.get('show_box', True))
         fo.addRow("Figure Box (frame):", self.show_box_cb)
+        self.show_box_cb_ticks = QCheckBox()
+        self.show_box_cb_ticks.setChecked(self._cfg.get('ticks_inside', False))
+        self.show_box_cb_ticks.setToolTip("Draw the axis ticks inside the plot instead of outside")
+        fo.addRow("Ticks Inside:", self.show_box_cb_ticks)
         self.shade_combo = QComboBox()
         self.shade_combo.addItems(SHADE_TYPES)
         self.shade_combo.setCurrentText(self._cfg.get('shade_type', 'None'))
@@ -1039,6 +1043,7 @@ class IsotopeSettingsDialog(QDialog):
             out['show_mode_line'] = self.show_mode.isChecked()
             out['show_confidence_intervals'] = self.show_ci.isChecked()
             out['show_box'] = self.show_box_cb.isChecked()
+            out['ticks_inside'] = self.show_box_cb_ticks.isChecked()
             out['shade_type'] = self.shade_combo.currentText()
             out['shade_color'] = self._shade_color
             out['shade_alpha'] = self._shade_alpha.value()
@@ -1260,6 +1265,7 @@ class IsotopicRatioDisplayDialog(QDialog):
         for key, label, default in [
             ('show_confidence_intervals', 'Poisson 95% CI',      True),
             ('show_box',               'Figure Box (frame)',     True),
+            ('ticks_inside',               'Ticks Inside', False),
         ]:
             a = tm.addAction(label); a.setCheckable(True)
             a.setChecked(cfg.get(key, default))

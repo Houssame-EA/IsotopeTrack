@@ -628,6 +628,10 @@ class BoxPlotSettingsDialog(QDialog):
             self.show_box_cb = QCheckBox()
             self.show_box_cb.setChecked(self._cfg.get('show_box', True))
             f_ov.addRow("Figure Box (frame):", self.show_box_cb)
+            self.show_box_cb_ticks = QCheckBox()
+            self.show_box_cb_ticks.setChecked(self._cfg.get('ticks_inside', False))
+            self.show_box_cb_ticks.setToolTip("Draw the axis ticks inside the plot instead of outside")
+            f_ov.addRow("Ticks Inside:", self.show_box_cb_ticks)
             self.shade_combo = QComboBox()
             self.shade_combo.addItems(SHADE_TYPES + ['User-defined range'])
             self.shade_combo.setCurrentText(self._cfg.get('shade_type', 'None'))
@@ -823,6 +827,7 @@ class BoxPlotSettingsDialog(QDialog):
             d['outlier_percentile'] = self.outlier_pct.value()
         if self.show_box_cb is not None:
             d['show_box'] = self.show_box_cb.isChecked()
+            d['ticks_inside'] = self.show_box_cb_ticks.isChecked()
             d['shade_type'] = self.shade_combo.currentText()
             d['shade_color'] = self._shade_color
             d['shade_alpha'] = self._shade_alpha.value()
@@ -1246,6 +1251,7 @@ class BoxPlotDisplayDialog(QDialog):
             ('show_median',     'Show Median',          True),
             ('show_stats',      'Show Statistics',      False),
             ('show_box',        'Figure Box (frame)',   True),
+            ('ticks_inside',        'Ticks Inside', False),
             ('show_det_limit',  'Detection Limit Line', False),
         ]:
             a = tm.addAction(label); a.setCheckable(True)
@@ -1789,10 +1795,10 @@ class BoxPlotDisplayDialog(QDialog):
                 cfg['display_mode'] = mode
                 if mode == 'Subplots by sample':
                     self._draw_subplots(plot_data, cfg)
-                    equalize_panels(self.plot_widget, fit_y=cfg.get('auto_y', True))
+                    equalize_panels(self.pw, fit_y=cfg.get('auto_y', True))
                 elif mode == 'Subplots by isotope':
                     self._draw_grouped(plot_data, cfg)
-                    equalize_panels(self.plot_widget, fit_y=cfg.get('auto_y', True))
+                    equalize_panels(self.pw, fit_y=cfg.get('auto_y', True))
                 else:
                     cuts = _get_broken_cuts(cfg)
 

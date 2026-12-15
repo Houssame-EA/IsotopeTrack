@@ -110,6 +110,9 @@ def tissue(n, fe_mu, seed, drift=0.0):
     ("blank 3", "blank"),
     ("S1", "S1"),
     ("Au_10nm", "Au_10nm"),
+    ("B7_10X_1 [W2 (B7-8)]", "B7_10X [W2 (B7-8)]"),
+    ("B7_10X_12 [W3 (B9-10)]", "B7_10X [W3 (B9-10)]"),
+    ("HNO3_1% [W1 (BF-3)]", "HNO3_1% [W1 (BF-3)]"),
 ])
 def test_replicate_root(name, root):
     """Replicate suffixes are stripped, and a word ending in r is left alone."""
