@@ -1,17 +1,19 @@
 """Detector linear range: per-isotope count limits and the time windows above them.
 
 The detector (ADC) of a ToF under-counts a particle when one point of its
-signal is higher than a limit that depends on the isotope. The limit was
-measured on Vitesse data at 8 accumulations per point (3 % loss) and follows
+signal is higher than a limit that depends on the isotope. The limit, for a
+3 % loss at 8 accumulations per point, follows
 
-    limit = LIMIT_COEFF * FWHM(m) * m ** LIMIT_MASS_EXP
+    limit = LIMIT_COEFF * m ** LIMIT_MASS_EXP * k
 
-with FWHM(m) the width of the isotope's peak in the stored spectrum, in ns.
-Without a spectrum the mass-only fit ``MASS_ONLY_COEFF * m ** MASS_ONLY_EXP``
-is used. For another number of accumulations the limit is scaled by
-:func:`accumulation_factor`: the loss happens in each extraction, which a
-test series at 2, 4, 8 and 16 accumulations confirmed (Sn and Si). These functions hold no state and use no Qt;
-:mod:`app.saturation` applies them to the samples of a project.
+fitted on Vitesse data from Si to Pb. ``k`` corrects for the state of the
+instrument on the day: :func:`pair_limit` measures, in a project's large
+particles, where the major isotope of an element stops following a minor one,
+and the project's ``k`` is the median of measured / equation over those pairs
+(1 when none can be measured). For another number of accumulations the limit
+is scaled by :func:`accumulation_factor`, because the loss happens in each
+extraction. These functions hold no state and use no Qt; :mod:`app.saturation`
+applies them to the samples of a project.
 """
 from __future__ import annotations
 
@@ -22,14 +24,14 @@ import numpy as np
 
 _itk_log = logging.getLogger("IsotopeTrack.core.detection.saturation")
 
-LIMIT_COEFF = 110.0
-LIMIT_MASS_EXP = 0.35
-MASS_ONLY_COEFF = 61.0
-MASS_ONLY_EXP = 0.66
+LIMIT_COEFF = 204.0
+LIMIT_MASS_EXP = 0.37
 REF_ACCUMULATIONS = 8
 TRANSIENT_FWHM_MS = 0.41
-PEAK_SEARCH_DA = 0.3
-FWHM_RANGE_NS = (0.8, 8.0)
+LOSS_LEVEL = 0.97
+PAIR_MIN_RATIO = 1.5
+PAIR_MIN_REF_COUNTS = 50.0
+PAIR_MIN_POINTS = 10
 
 
 def _bounds(particle, n):
@@ -92,58 +94,6 @@ def run_period_ns(run_info):
         return None
 
 
-def peak_fwhm_ns(spectrum, run_info, mass, half_width=PEAK_SEARCH_DA):
-    """Width of the peak of a mass in a stored spectrum, in ns of flight time.
-
-    The half-maximum crossings are interpolated between spectrum points and
-    the lowest point of the search range is taken as the baseline.
-
-    Args:
-        spectrum (ndarray): Summed spectrum, one value per ADC channel.
-        run_info (dict): Nu run.info, with ``MassCalCoefficients``,
-            ``SampleRateGsSec`` and the segment's trigger delay.
-        mass (float): Isotope mass.
-        half_width (float): Search range around the mass, in Da.
-
-    Returns:
-        float | None: FWHM in ns, or None when no clean peak is found or the
-        width is outside :data:`FWHM_RANGE_NS`.
-    """
-    try:
-        a, b = run_info['MassCalCoefficients']
-        rate = float(run_info.get('SampleRateGsSec') or 2.0)
-        delay = float(run_info['SegmentInfo'][0]['AcquisitionTriggerDelayNs'])
-        y = np.asarray(spectrum, dtype=float)
-        t = delay + np.arange(y.size) / rate
-        lo = (math.sqrt(max(mass - half_width, 0.0)) - a) / b
-        hi = (math.sqrt(mass + half_width) - a) / b
-        idx = np.nonzero((t >= lo) & (t <= hi))[0]
-        if idx.size < 5:
-            return None
-        p = int(idx[np.argmax(y[idx])])
-        base = float(np.min(y[idx]))
-        if y[p] <= base:
-            return None
-        half = base + 0.5 * (y[p] - base)
-        i = p
-        while i > idx[0] and y[i - 1] > half:
-            i -= 1
-        j = p
-        while j < idx[-1] and y[j + 1] > half:
-            j += 1
-        if i == idx[0] or j == idx[-1]:
-            return None
-        t_left = t[i - 1] + (half - y[i - 1]) / (y[i] - y[i - 1]) * (t[i] - t[i - 1])
-        t_right = t[j] + (y[j] - half) / (y[j] - y[j + 1]) * (t[j + 1] - t[j])
-        width = float(t_right - t_left)
-    except Exception:
-        _itk_log.exception("Handled exception in peak_fwhm_ns")
-        return None
-    if not FWHM_RANGE_NS[0] <= width <= FWHM_RANGE_NS[1]:
-        return None
-    return width
-
-
 def accumulation_factor(accumulations, period_ns, transient_fwhm_ms=TRANSIENT_FWHM_MS):
     """How much the per-point limit changes from 8 accumulations to *accumulations*.
 
@@ -171,24 +121,216 @@ def accumulation_factor(accumulations, period_ns, transient_fwhm_ms=TRANSIENT_FW
     return s(accumulations) / s(REF_ACCUMULATIONS)
 
 
-def linear_limit(mass, fwhm_ns=None, accumulations=REF_ACCUMULATIONS, period_ns=None):
+def linear_limit(mass, factor=1.0, accumulations=REF_ACCUMULATIONS, period_ns=None):
     """Highest counts per point still in the detector's linear range.
 
     Args:
         mass (float): Isotope mass.
-        fwhm_ns (float | None): Peak width in the spectrum, in ns; the
-            mass-only fit is used when None.
+        factor (float): The project's day correction ``k``.
         accumulations (int | None): Extractions per stored point.
         period_ns (float | None): Time between extractions, in ns.
 
     Returns:
         float: Limit in counts per point.
     """
-    if fwhm_ns:
-        base = LIMIT_COEFF * fwhm_ns * mass ** LIMIT_MASS_EXP
-    else:
-        base = MASS_ONLY_COEFF * mass ** MASS_ONLY_EXP
+    base = LIMIT_COEFF * float(mass) ** LIMIT_MASS_EXP * float(factor or 1.0)
     return base * accumulation_factor(accumulations or REF_ACCUMULATIONS, period_ns)
+
+
+def clean_isotopes(table):
+    """Natural isotopes whose nominal mass no other element shares.
+
+    Args:
+        table (dict): ``{symbol: [(nominal mass, exact mass, abundance fraction), ...]}``.
+
+    Returns:
+        dict: Same layout, isobaric isotopes and elements with fewer than two
+        isotopes left out, each list sorted by decreasing abundance.
+    """
+    owners = {}
+    for symbol, isotopes in (table or {}).items():
+        for nominal, _mass, _frac in isotopes:
+            owners.setdefault(int(nominal), set()).add(symbol)
+    out = {}
+    for symbol, isotopes in (table or {}).items():
+        keep = [(int(n), float(m), float(f)) for n, m, f in isotopes
+                if f > 0 and owners.get(int(n)) == {symbol}]
+        if len(keep) >= 2:
+            out[symbol] = sorted(keep, key=lambda iso: -iso[2])
+    return out
+
+
+def isotope_pairs(table, elements):
+    """Major and reference isotopes that can measure the day correction.
+
+    The major is the element's most abundant clean isotope; each reference
+    is another clean isotope at least :data:`PAIR_MIN_RATIO` times less
+    abundant, so that it stays in the linear range when the major does not.
+    A reference one mass unit above the major is left out: the major's
+    hydride ion lands there and does not saturate with it.
+
+    Args:
+        table (dict): Natural isotope table, see :func:`clean_isotopes`.
+        elements (iterable): Element symbols to use.
+
+    Returns:
+        list: ``(symbol, major mass, reference mass, abundance ratio)`` tuples.
+    """
+    clean = clean_isotopes(table)
+    pairs = []
+    for symbol in sorted(set(elements)):
+        isotopes = clean.get(symbol)
+        if not isotopes:
+            continue
+        n_major, major, f_major = isotopes[0]
+        for n_ref, ref, f_ref in isotopes[1:]:
+            ratio = f_major / f_ref
+            if ratio >= PAIR_MIN_RATIO and n_ref != n_major + 1:
+                pairs.append((symbol, major, ref, ratio))
+    return pairs
+
+
+def particle_points(signal, neighbours=1):
+    """Indices of the points of a signal clearly above its background.
+
+    Args:
+        signal (ndarray): Counts per point.
+        neighbours (int): Points added on each side of every selected point.
+
+    Returns:
+        tuple[ndarray, float]: Point indices, and the background (median).
+    """
+    y = np.asarray(signal, dtype=float)
+    if y.size == 0:
+        return np.zeros(0, dtype=int), 0.0
+    bg = float(np.median(y))
+    hot = y > bg + max(10.0, 5.0 * math.sqrt(max(bg, 1.0)))
+    mask = hot.copy()
+    for shift in range(1, neighbours + 1):
+        mask[shift:] |= hot[:-shift]
+        mask[:-shift] |= hot[shift:]
+    return np.flatnonzero(mask), bg
+
+
+def response_curve(major, reference, low, high=30000.0, n_bins=34, min_points=6):
+    """Measured major isotope against the one expected from the reference, binned.
+
+    Args:
+        major (ndarray): Background-subtracted counts of the major isotope.
+        reference (ndarray): Same points, reference isotope.
+        low (float): Lowest expected signal; points from ``low`` to ``4*low``
+            set the ratio between the two isotopes.
+        high (float): Highest bin edge.
+        n_bins (int): Number of logarithmic bin edges.
+        min_points (int): Fewest points in a kept bin.
+
+    Returns:
+        tuple[ndarray, ndarray]: Median expected signal and summed measured /
+        summed expected, per bin; empty when the ratio cannot be set.
+    """
+    a = np.asarray(major, dtype=float)
+    b = np.asarray(reference, dtype=float)
+    ok = (a > 0) & (b > 2)
+    lin = ok & (a > low) & (a < 4.0 * low)
+    if lin.sum() < 10 or b[lin].sum() <= 0:
+        return np.zeros(0), np.zeros(0)
+    expected = a[lin].sum() / b[lin].sum() * b
+    edges = np.geomspace(low, high, n_bins)
+    which = np.digitize(expected, edges)
+    xs, ys = [], []
+    for i in range(1, len(edges)):
+        sel = ok & (which == i)
+        if sel.sum() < min_points:
+            continue
+        xs.append(float(np.median(expected[sel])))
+        ys.append(float(a[sel].sum() / expected[sel].sum()))
+    return np.asarray(xs), np.asarray(ys)
+
+
+def loss_point(major, reference, low, level=LOSS_LEVEL):
+    """Expected signal at which the major isotope has lost ``1 - level`` of its counts.
+
+    The curve of :func:`response_curve` must fall below 85 % of its start;
+    its flat part, below 45 % of where that happens, is taken as 1, and the
+    crossing of *level* above it is interpolated on a log scale.
+
+    Args:
+        major (ndarray): Background-subtracted counts of the major isotope.
+        reference (ndarray): Same points, reference isotope.
+        low (float): See :func:`response_curve`.
+        level (float): Fraction still measured at the limit.
+
+    Returns:
+        float | None: Counts per point, or None when the curve does not show it.
+    """
+    xs, ys = response_curve(major, reference, low)
+    if len(xs) < 4:
+        return None
+    start = float(np.median(ys[:3]))
+    below = np.flatnonzero(ys < 0.85 * start)
+    if not below.size:
+        return None
+    x85 = xs[below[0]]
+    flat = ys[xs < 0.45 * x85]
+    if flat.size < 2:
+        return None
+    y = ys / float(np.mean(flat))
+    for i in range(1, len(xs)):
+        if y[i] < level <= y[i - 1] and xs[i] > 0.45 * x85:
+            return float(np.exp(np.interp(level, [y[i], y[i - 1]], [np.log(xs[i]), np.log(xs[i - 1])])))
+    return None
+
+
+def pair_limit(major_signal, reference_signal, major_mass, abundance_ratio,
+               accumulations=REF_ACCUMULATIONS, period_ns=None):
+    """Measured limit of a major isotope against a reference of the same element.
+
+    Args:
+        major_signal (ndarray): Counts per point of the major isotope, whole run.
+        reference_signal (ndarray): Same run, reference isotope.
+        major_mass (float): Mass of the major isotope.
+        abundance_ratio (float): Natural major / reference abundance.
+        accumulations (int | None): Extractions per stored point.
+        period_ns (float | None): Time between extractions, in ns.
+
+    Returns:
+        tuple[float, float] | None: ``(measured limit, equation limit at k = 1)``,
+        or None when the reference is too weak, too few points come near the
+        limit or the loss cannot be seen.
+    """
+    equation = linear_limit(major_mass, 1.0, accumulations, period_ns)
+    if equation / abundance_ratio < PAIR_MIN_REF_COUNTS:
+        return None
+    a = np.asarray(major_signal, dtype=float)
+    b = np.asarray(reference_signal, dtype=float)
+    if a.size == 0 or a.size != b.size:
+        return None
+    idx, bg_a = particle_points(a)
+    if idx.size == 0:
+        return None
+    major = a[idx] - bg_a
+    if int((major > 0.5 * equation).sum()) < PAIR_MIN_POINTS:
+        return None
+    reference = b[idx] - float(np.median(b))
+    measured = loss_point(major, reference, max(20.0, 0.05 * equation))
+    if measured is None:
+        return None
+    return measured, equation
+
+
+def day_factor(pairs):
+    """The project's day correction from the measured pairs.
+
+    Args:
+        pairs (list): ``(measured limit, equation limit at k = 1)`` tuples.
+
+    Returns:
+        float | None: Median of measured / equation, or None without pairs.
+    """
+    ratios = [m / e for m, e in pairs if e and m and m > 0]
+    if not ratios:
+        return None
+    return float(np.median(ratios))
 
 
 def merge_time_windows(windows):

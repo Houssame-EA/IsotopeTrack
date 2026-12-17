@@ -19,8 +19,10 @@ from core.detection.saturation import (
     above_limit,
     find_saturation_windows,
     particle_apex_time,
+    day_factor,
+    isotope_pairs,
     linear_limit,
-    peak_fwhm_ns,
+    pair_limit,
     run_accumulations,
     run_period_ns,
     split_by_windows,
@@ -42,8 +44,7 @@ WINDOW_ATTRIBUTES = {
 }
 """The main window's setting attributes -> :class:`SaturationFilter` fields."""
 
-SOURCE_SPECTRUM = "spectrum"
-SOURCE_MASS = "mass only"
+SOURCE_EQUATION = "equation"
 SOURCE_TYPED = "typed"
 SOURCE_NONE = "none"
 
@@ -72,6 +73,21 @@ def isotope_text(key):
     """
     element, mass = key
     return f"{round(float(mass))}{element}"
+
+
+CHANNEL_MATCH_DA = 0.3
+
+
+def _closest(masses, target, tol=CHANNEL_MATCH_DA):
+    best = None
+    for m in masses:
+        try:
+            d = abs(float(m) - float(target))
+        except (TypeError, ValueError):
+            continue
+        if d <= tol and (best is None or d < best[0]):
+            best = (d, m)
+    return None if best is None else best[1]
 
 
 def _sort_by_left(particles):
@@ -111,6 +127,7 @@ class SaturationFilter:
         self.remove = True
         self.overrides = {}
         self._triggers = {}
+        self._factor_cache = None
         self.load_settings()
 
     @property
@@ -130,14 +147,108 @@ class SaturationFilter:
         for field, (key, _default) in SETTINGS_KEYS.items():
             settings.setValue(key, getattr(self, field))
 
-    def _spectrum(self, sample_name):
-        w = self._window
+    def _isotope_table(self):
         try:
-            entry = w._raw_spectrum_for(sample_name)
+            from utils.interference_detection import default_elements, isotope_table
+            return isotope_table(default_elements())
         except Exception:
-            _itk_log.exception("Handled exception reading the spectrum of %s", sample_name)
-            return None
-        return entry.get('spectrum') if entry else None
+            _itk_log.exception("Handled exception reading the natural isotope table")
+            return {}
+
+    def _channel(self, sample_name, mass):
+        """Signal of one mass in a sample: selected, deselected this session, or stored reserve.
+
+        Args:
+            sample_name (str): Sample.
+            mass (float): Isotope mass.
+
+        Returns:
+            ndarray | None: Counts per point, or None when the sample has no
+            channel within :data:`CHANNEL_MATCH_DA` of *mass*.
+        """
+        w = self._window
+        sources = [
+            (getattr(w, 'data_by_sample', {}) or {}).get(sample_name) or {},
+            (getattr(w, 'session_reserve', {}) or {}).get(sample_name) or {},
+        ]
+        for source in sources:
+            hit = _closest(source.keys(), mass)
+            if hit is not None:
+                return np.asarray(source[hit])
+        path = getattr(w, '_project_filepath', None)
+        stored = (getattr(w, 'sample_reserve_masses', {}) or {}).get(sample_name) or []
+        hit = _closest(stored, mass)
+        if path and hit is not None:
+            try:
+                from save_export.isotope_reserve import read_reserve_channel
+                return np.asarray(read_reserve_channel(path, sample_name, hit))
+            except Exception:
+                _itk_log.exception("Handled exception reading reserve mass %s of %s", hit, sample_name)
+        return None
+
+    def _factor_key(self):
+        w = self._window
+        data = getattr(w, 'data_by_sample', {}) or {}
+        return (
+            tuple(sorted((name, id(d), len(d)) for name, d in data.items())),
+            tuple(sorted((getattr(w, 'selected_isotopes', {}) or {}).keys())),
+            getattr(w, '_project_filepath', None),
+        )
+
+    def factor_info(self):
+        """The project's day correction ``k`` and the isotope pairs it was measured on.
+
+        For every selected element with a usable pair of isotopes (see
+        :func:`core.detection.saturation.isotope_pairs`), each sample's
+        large particles give a measured limit of the major isotope; ``k`` is
+        the median of measured / equation over all pairs and samples. The
+        isotopes may be selected or come from the project's reserve. The
+        result is kept until the samples, the selection or the project
+        file change.
+
+        Returns:
+            dict: ``{'factor', 'measured', 'pairs'}``; ``factor`` is 1.0 and
+            ``measured`` False when no pair could be measured. Each pair is
+            ``{'sample', 'element', 'major', 'reference', 'measured', 'equation'}``.
+        """
+        key = self._factor_key()
+        if self._factor_cache is not None and self._factor_cache[0] == key:
+            return self._factor_cache[1]
+        info = self._measure_factor()
+        self._factor_cache = (key, info)
+        return info
+
+    def _measure_factor(self):
+        w = self._window
+        elements = list((getattr(w, 'selected_isotopes', {}) or {}).keys())
+        pairs = isotope_pairs(self._isotope_table(), elements) if elements else []
+        measured = []
+        for sample_name in list((getattr(w, 'data_by_sample', {}) or {}).keys()):
+            run_info = (getattr(w, 'sample_run_info', {}) or {}).get(sample_name) or {}
+            acc = run_accumulations(run_info)
+            period = run_period_ns(run_info)
+            if acc is None:
+                continue
+            for symbol, major, reference, ratio in pairs:
+                try:
+                    a = self._channel(sample_name, major)
+                    if a is None or a.size == 0:
+                        continue
+                    if float(np.max(a) - np.median(a)) < 0.5 * linear_limit(major, 1.0, acc, period):
+                        continue
+                    b = self._channel(sample_name, reference)
+                    if b is None:
+                        continue
+                    result = pair_limit(a, b, major, ratio, acc, period)
+                except Exception:
+                    _itk_log.exception("Handled exception measuring %s in %s", symbol, sample_name)
+                    continue
+                if result is not None:
+                    measured.append({
+                        'sample': sample_name, 'element': symbol, 'major': major,
+                        'reference': reference, 'measured': result[0], 'equation': result[1]})
+        k = day_factor([(p['measured'], p['equation']) for p in measured])
+        return {'factor': 1.0 if k is None else k, 'measured': k is not None, 'pairs': measured}
 
     def limit_info(self, sample_name, keys=None):
         """Each isotope's limit in a sample, with where it comes from.
@@ -148,32 +259,30 @@ class SaturationFilter:
                 detected isotopes when None.
 
         Returns:
-            dict: ``{key: {'limit', 'source', 'fwhm_ns', 'accumulations'}}``;
-            ``limit`` is None when the sample has no Nu run info and nothing
-            was typed.
+            dict: ``{key: {'limit', 'source', 'accumulations'}}``; ``limit``
+            is None when the sample has no Nu run info and nothing was typed.
         """
         w = self._window
         if keys is None:
             keys = list((w.sample_detected_peaks.get(sample_name) or {}).keys())
         run_info = (getattr(w, 'sample_run_info', {}) or {}).get(sample_name) or {}
-        nu = 'MassCalCoefficients' in run_info and run_accumulations(run_info) is not None
-        acc = run_accumulations(run_info) if nu else None
+        acc = run_accumulations(run_info)
+        nu = 'MassCalCoefficients' in run_info and acc is not None
         period = run_period_ns(run_info) if nu else None
-        spectrum = self._spectrum(sample_name) if nu else None
+        factor = None
         out = {}
         for key in keys:
             typed = self.overrides.get(isotope_label(key))
-            fwhm = None
-            if nu and spectrum is not None:
-                fwhm = peak_fwhm_ns(spectrum, run_info, float(key[1]))
             if typed is not None:
                 limit, source = float(typed), SOURCE_TYPED
             elif nu:
-                limit = linear_limit(float(key[1]), fwhm, acc, period)
-                source = SOURCE_SPECTRUM if fwhm else SOURCE_MASS
+                if factor is None:
+                    factor = self.factor_info()['factor']
+                limit = linear_limit(float(key[1]), factor, acc, period)
+                source = SOURCE_EQUATION
             else:
                 limit, source = None, SOURCE_NONE
-            out[key] = {'limit': limit, 'source': source, 'fwhm_ns': fwhm, 'accumulations': acc}
+            out[key] = {'limit': limit, 'source': source, 'accumulations': acc if nu else None}
         return out
 
     def limits(self, sample_name, keys=None):

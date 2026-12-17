@@ -598,7 +598,15 @@ def export_saturation_filter_info(main_window, summary_file, selected_samples):
     if enabled and f is not None:
         summary_file.write(
             f"Particles above the limit,{'Removed' if f.remove else 'Kept (highlighted only)'}\n")
-        summary_file.write("Sample,Isotope,Limit (counts/point),Source,Peak width (ns)\n")
+        try:
+            factor_info = f.factor_info()
+        except Exception:
+            _itk_log.exception("Could not measure the day correction of the linear-range limits")
+            factor_info = {'factor': 1.0, 'measured': False, 'pairs': []}
+        summary_file.write(
+            f"Day correction k,{_fmt(factor_info['factor'], '.3f')},"
+            f"{'Measured on ' + str(len(factor_info['pairs'])) + ' isotope pair(s)' if factor_info['measured'] else 'Not measured (k = 1)'}\n")
+        summary_file.write("Sample,Isotope,Limit (counts/point),Source\n")
         for sample_name in selected_samples:
             try:
                 info = f.limit_info(sample_name)
@@ -607,11 +615,9 @@ def export_saturation_filter_info(main_window, summary_file, selected_samples):
                 continue
             for (element, mass), item in sorted(info.items(), key=lambda kv: float(kv[0][1])):
                 limit = item['limit']
-                fwhm = item['fwhm_ns']
                 summary_file.write(
                     f"{sample_name},{round(float(mass))}{element},"
-                    f"{'' if limit is None else _fmt(limit, '.0f')},{item['source']},"
-                    f"{'' if fwhm is None else _fmt(fwhm, '.2f')}\n")
+                    f"{'' if limit is None else _fmt(limit, '.0f')},{item['source']}\n")
         if f.remove:
             summary_file.write(
                 "Sample,Excluded Events,Excluded Time (ms),Analysis Time Correction Applied\n")

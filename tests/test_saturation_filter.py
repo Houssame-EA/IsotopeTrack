@@ -1,21 +1,20 @@
 """The linear-range filter: limits and windows in core, settings and actions in app."""
-import math
-
 import numpy as np
 import pytest
 
 from core.detection.saturation import (
     LIMIT_COEFF,
     LIMIT_MASS_EXP,
-    MASS_ONLY_COEFF,
-    MASS_ONLY_EXP,
     above_limit,
     accumulation_factor,
+    clean_isotopes,
+    day_factor,
     find_saturation_windows,
+    isotope_pairs,
     linear_limit,
     merge_time_windows,
+    pair_limit,
     particle_apex_time,
-    peak_fwhm_ns,
     run_accumulations,
     run_period_ns,
     split_by_windows,
@@ -30,30 +29,44 @@ RUN_INFO = {
     "NumAccumulations2": 1,
 }
 
+TABLE = {
+    "Cu": [(63, 62.9296, 0.6915), (65, 64.9278, 0.3085)],
+    "Fe": [(54, 53.9396, 0.0585), (56, 55.9349, 0.9175), (57, 56.9354, 0.0212), (58, 57.9333, 0.0028)],
+    "Ni": [(58, 57.9353, 0.6808), (60, 59.9308, 0.2622), (61, 60.9311, 0.0114), (62, 61.9283, 0.0363)],
+    "Cr": [(52, 51.9405, 0.8379), (54, 53.9389, 0.0237)],
+    "Ag": [(107, 106.9051, 0.5184), (109, 108.9048, 0.4816)],
+    "Au": [(197, 196.9666, 1.0)],
+}
 
-def _spectrum(peaks, n=40000):
-    """Gaussian peaks ``{mass: fwhm_ns}`` placed with the run's mass calibration."""
-    a, b = RUN_INFO["MassCalCoefficients"]
-    t = 7650.0 + np.arange(n) / 2.0
-    y = np.full(n, 5.0)
-    for mass, fwhm in peaks.items():
-        t0 = (math.sqrt(mass) - a) / b
-        sigma = fwhm / 2.3548
-        y += 1e5 * np.exp(-0.5 * ((t - t0) / sigma) ** 2)
-    return y
-
-
-def test_peak_width_is_read_from_the_spectrum():
-    spec = _spectrum({63.0: 1.8, 208.0: 3.0})
-    assert peak_fwhm_ns(spec, RUN_INFO, 63.0) == pytest.approx(1.8, rel=0.05)
-    assert peak_fwhm_ns(spec, RUN_INFO, 208.0) == pytest.approx(3.0, rel=0.05)
-    assert peak_fwhm_ns(spec, RUN_INFO, 120.0) is None
+TRUE_FACTOR = 0.65
 
 
-def test_limit_follows_width_and_mass_at_8_accumulations():
-    assert linear_limit(208.0, 3.0) == pytest.approx(LIMIT_COEFF * 3.0 * 208.0 ** LIMIT_MASS_EXP)
-    assert linear_limit(208.0, 3.0) == pytest.approx(2150, rel=0.05)
-    assert linear_limit(28.0, None) == pytest.approx(MASS_ONLY_COEFF * 28.0 ** MASS_ONLY_EXP)
+def _saturating_pair(mass=62.9296, ratio=0.6915 / 0.3085, factor=TRUE_FACTOR, n=60000, seed=3):
+    """Whole-run signals of a major and a reference isotope with large particles.
+
+    The major isotope follows m = t * (1 + (t / L') ** 4) ** -0.25, which has
+    lost 3 % at t = 0.60 L'; L' is set so that this happens at
+    ``factor`` times the equation limit.
+    """
+    rng = np.random.default_rng(seed)
+    t3 = factor * linear_limit(mass)
+    knee = t3 / ((0.97 ** -4 - 1.0) ** 0.25)
+    true = np.zeros(n)
+    starts = rng.choice(np.arange(5, n - 5, 6), size=2500, replace=False)
+    heights = np.exp(rng.uniform(np.log(30.0), np.log(4.0 * t3), size=starts.size))
+    for s0, h in zip(starts, heights):
+        true[s0:s0 + 3] += h * np.array([0.4, 1.0, 0.4])
+    measured = true * (1.0 + (true / knee) ** 4) ** -0.25
+    major = rng.poisson(2.0 + measured).astype(float)
+    reference = rng.poisson(1.0 + true / ratio).astype(float)
+    return major, reference
+
+
+def test_limit_follows_the_mass_at_8_accumulations():
+    assert linear_limit(208.0) == pytest.approx(LIMIT_COEFF * 208.0 ** LIMIT_MASS_EXP)
+    assert linear_limit(207.9767) == pytest.approx(1470, rel=0.01)
+    assert linear_limit(62.9296) == pytest.approx(948, rel=0.01)
+    assert linear_limit(208.0, 0.64) == pytest.approx(0.64 * linear_limit(208.0))
 
 
 def test_accumulation_factor_is_linear_then_levels_off():
@@ -61,8 +74,40 @@ def test_accumulation_factor_is_linear_then_levels_off():
     assert accumulation_factor(4, 25550.0) == pytest.approx(0.52, abs=0.02)
     assert accumulation_factor(16, 25550.0) == pytest.approx(1.72, abs=0.03)
     assert accumulation_factor(64, 25550.0) == pytest.approx(2.26, abs=0.05)
-    assert linear_limit(208.0, 3.0, 4, 25550.0) == pytest.approx(
-        0.5 * linear_limit(208.0, 3.0), rel=0.05)
+    assert linear_limit(208.0, 1.0, 4, 25550.0) == pytest.approx(
+        0.52 * linear_limit(208.0), rel=0.05)
+
+
+def test_clean_isotopes_leave_out_shared_masses():
+    clean = clean_isotopes(TABLE)
+    assert [n for n, _m, _f in clean["Ni"]] == [60, 62, 61]
+    assert [n for n, _m, _f in clean["Fe"]] == [56, 57]
+    assert "Cr" not in clean and "Au" not in clean
+
+
+def test_isotope_pairs_need_an_abundance_gap_and_skip_the_hydride_mass():
+    pairs = {(s, round(a), round(b)) for s, a, b, _r in isotope_pairs(TABLE, TABLE)}
+    assert pairs == {("Cu", 63, 65), ("Ni", 60, 62)}
+    assert isotope_pairs(TABLE, ["Au", "Ag"]) == []
+
+
+def test_pair_limit_finds_the_3_percent_loss():
+    major, reference = _saturating_pair()
+    measured, equation = pair_limit(major, reference, 62.9296, 0.6915 / 0.3085)
+    assert equation == pytest.approx(linear_limit(62.9296))
+    assert measured / equation == pytest.approx(TRUE_FACTOR, rel=0.12)
+
+
+def test_pair_limit_needs_large_particles_and_a_strong_reference():
+    major, reference = _saturating_pair()
+    small = np.minimum(major, 0.3 * linear_limit(62.9296))
+    assert pair_limit(small, reference, 62.9296, 2.24) is None
+    assert pair_limit(major, reference, 62.9296, 100.0) is None
+
+
+def test_day_factor_is_the_median_ratio():
+    assert day_factor([(60.0, 100.0), (70.0, 100.0), (200.0, 100.0)]) == pytest.approx(0.7)
+    assert day_factor([]) is None
 
 
 def test_run_info_fields():
@@ -111,7 +156,7 @@ def window():
     w.close()
 
 
-def _load(window, spectrum=True):
+def _load(window):
     t = np.arange(4000) * 2.044e-4
     normal = {"left_idx": 800, "right_idx": 802, "max_height": 900.0, "peak_time": t[801]}
     big = {"left_idx": 2000, "right_idx": 2002, "max_height": 2600.0, "peak_time": t[2001]}
@@ -119,11 +164,6 @@ def _load(window, spectrum=True):
     window.time_array_by_sample["S"] = t
     window.sample_detected_peaks["S"] = {("Pb", 207.9767): [normal, big], ("Cu", 62.9296): [cu]}
     window.sample_run_info["S"] = dict(RUN_INFO)
-    if spectrum:
-        window.sample_raw_spectrum["S"] = {
-            "spectrum": _spectrum({207.9767: 3.0, 62.9296: 1.8}), "n_snapshots": 1}
-    else:
-        window._raw_spectrum_missing.add("S")
     window.current_sample = "S"
     return normal, big, cu
 
@@ -139,20 +179,37 @@ def test_window_setting_attributes_are_the_filter_settings(window):
     assert window.saturation_filter_enabled is True
 
 
-def test_limits_come_from_the_spectrum_then_the_mass_then_typed(window):
-    from app.saturation import SOURCE_MASS, SOURCE_SPECTRUM, SOURCE_TYPED
+def test_limits_come_from_the_equation_then_typed(window):
+    from app.saturation import SOURCE_EQUATION, SOURCE_TYPED
     _load(window)
     info = window.saturation_filter.limit_info("S")
     pb = info[("Pb", 207.9767)]
-    assert pb["source"] == SOURCE_SPECTRUM and pb["fwhm_ns"] == pytest.approx(3.0, rel=0.05)
-    assert pb["limit"] == pytest.approx(linear_limit(207.9767, pb["fwhm_ns"]))
+    assert pb["source"] == SOURCE_EQUATION
+    assert pb["limit"] == pytest.approx(linear_limit(207.9767))
     window.saturation_limit_overrides = {"Pb-207.9767": 1500.0}
     pb = window.saturation_filter.limit_info("S")[("Pb", 207.9767)]
     assert pb["source"] == SOURCE_TYPED and pb["limit"] == 1500.0
-    window.saturation_limit_overrides = {}
-    window.sample_raw_spectrum.pop("S")
-    window._raw_spectrum_missing.add("S")
-    assert window.saturation_filter.limit_info("S")[("Pb", 207.9767)]["source"] == SOURCE_MASS
+
+
+def test_day_factor_is_1_and_not_measured_without_isotope_pairs(window):
+    _load(window)
+    info = window.saturation_filter.factor_info()
+    assert info == {"factor": 1.0, "measured": False, "pairs": []}
+
+
+def test_day_factor_is_measured_from_the_project_and_scales_the_limits(window):
+    _load(window)
+    major, reference = _saturating_pair()
+    window.data_by_sample["S"] = {62.9296: major}
+    window.session_reserve["S"] = {64.9278: reference}
+    window.selected_isotopes = {"Cu": [62.9296], "Pb": [207.9767]}
+    info = window.saturation_filter.factor_info()
+    assert info["measured"] and len(info["pairs"]) == 1
+    pair = info["pairs"][0]
+    assert pair["element"] == "Cu" and round(pair["reference"]) == 65
+    assert info["factor"] == pytest.approx(TRUE_FACTOR, rel=0.12)
+    pb = window.saturation_filter.limit_info("S")[("Pb", 207.9767)]
+    assert pb["limit"] == pytest.approx(info["factor"] * linear_limit(207.9767))
 
 
 def test_no_run_info_means_no_limit(window):
@@ -160,8 +217,7 @@ def test_no_run_info_means_no_limit(window):
     _load(window)
     window.sample_run_info.pop("S")
     info = window.saturation_filter.limit_info("S")
-    assert info[("Pb", 207.9767)] == {
-        "limit": None, "source": SOURCE_NONE, "fwhm_ns": None, "accumulations": None}
+    assert info[("Pb", 207.9767)] == {"limit": None, "source": SOURCE_NONE, "accumulations": None}
 
 
 def test_filter_and_restore_round_trip_on_the_window(window):
