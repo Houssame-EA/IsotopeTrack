@@ -298,8 +298,16 @@ class BatchElementParametersDialog(QDialog):
         self.valley_ratio.setSingleStep(0.05)
         self.valley_ratio.setValue(0.50)
         self.valley_ratio.setToolTip(self.valley_ratio_label.toolTip())
+        self.share_split_counts = QCheckBox("Correct split counts")
+        self.share_split_counts.setChecked(True)
+        self.share_split_counts.setToolTip(
+            "When an event is split, give each particle the counts hidden under\n"
+            "its neighbour, shared with fitted peak shapes (default: on).\n"
+            "Off: each particle keeps only the counts on its side of the cut.")
         grid.addWidget(self.valley_ratio_label, row, 0)
         grid.addWidget(self.valley_ratio, row, 1)
+        row += 1
+        grid.addWidget(self.share_split_counts, row, 0, 1, 2)
         row += 1
 
         return section
@@ -349,6 +357,7 @@ class BatchElementParametersDialog(QDialog):
         is_watershed = method == "1D Watershed"
         self.valley_ratio_label.setVisible(is_watershed)
         self.valley_ratio.setVisible(is_watershed)
+        self.share_split_counts.setEnabled(method != "No Splitting")
 
     def filter_elements(self):
         """Filter element checkboxes based on search text input."""
@@ -424,6 +433,7 @@ class BatchElementParametersDialog(QDialog):
         split = params.get('split_method', '1D Watershed')
         self.split_method.setCurrentText(split)
         self.valley_ratio.setValue(params.get('valley_ratio', 0.50))
+        self.share_split_counts.setChecked(params.get('share_split_counts', True))
         self._toggle_valley_ratio(split)
 
         self.toggle_manual_threshold(method)
@@ -443,6 +453,7 @@ class BatchElementParametersDialog(QDialog):
             'integration_method': self.integration_method.currentText(),
             'split_method': self.split_method.currentText(),
             'valley_ratio': self.valley_ratio.value(),
+            'share_split_counts': self.share_split_counts.isChecked(),
         }
 
     def get_selected_samples(self):

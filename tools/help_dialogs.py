@@ -1792,13 +1792,14 @@ class WatershedSplittingVisualizer(QWidget):
                  "and the lowest point (valley V) between neighbours.",
                  "<b>1D Watershed</b> splits when V is small compared with the smaller "
                  "maximum P. <b>Auto Watershed (Dev new)</b> splits when the dip P − V is "
-                 "more than 3 times the counting noise.",
+                 "more than 3 times the noise expected there (counting noise plus a 5 % "
+                 "flicker of bright signals).",
                  "Repeat inside each part, so three or more particles can be separated.",
                  "<b>Auto</b> then fits one peak shape per particle and shares every dwell's "
                  "counts between them, so each particle keeps the signal hidden under its "
                  "neighbour."],
                 ["1D Watershed:  V / P  &lt;  valley ratio",
-                 "Auto:  z = (P − V) / √(0.75 · (P + V))  &gt;  3",
+                 "Auto:  z = (P − V) / √(0.75 (P + V) + 0.05² (P² + V²))  &gt;  3",
                  "share<sub>k</sub>(t) = signal(t) · fit<sub>k</sub>(t) / Σ fit(t)"],
                 "Beucher & Lantuéjoul, Int. Workshop on Image Processing, Rennes (1979). "
                 "1D adaptation: IsotopeTrack."),

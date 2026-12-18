@@ -241,6 +241,10 @@ SECTION_MAIN_WINDOW = dict(
                   <li><b>Valley Ratio</b> — how deep the valley between two
                       maxima must be for a 1D Watershed split (not used by
                       Auto Watershed).</li>
+                  <li><b>Split Correction</b> — when an event is split, each
+                      particle also gets the counts hidden under its
+                      neighbour, shared with fitted peak shapes (on by
+                      default; the event total does not change).</li>
                 </ul>
                 <p><i>Tip:</i> Help → Detection Methods offers interactive
                 visualizations of each algorithm.</p>
@@ -1457,7 +1461,8 @@ SECTION_DETECTION = dict(
                     Size</b>, <b>Integration Method</b> (Background /
                     Threshold / Midpoint), <b>Split Method</b> (No Splitting
                     / 1D Watershed / Auto Watershed (Dev new)) and
-                    <b>Valley Ratio</b> (1D Watershed only).</p>
+                    <b>Valley Ratio</b> (1D Watershed only) and <b>Correct split
+                    counts</b>.</p>
                     """),
                 dict(
                     id="ok",

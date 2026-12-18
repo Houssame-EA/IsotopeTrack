@@ -609,6 +609,7 @@ PEAK_SPLIT_METHODS = [
 
 AUTO_Z_LIMIT = 3.0
 AUTO_NOISE_FACTOR = 0.75
+AUTO_FLICKER = 0.05
 _AUTO_SHAPES = (
     dict(tau_rise=159.0, beta_rise=1.0, tau_1=364.0, beta_1=1.0, tau_2=767.0, a=0.839),
     dict(tau_rise=141.0, beta_rise=1.21, tau_1=360.0, beta_1=1.65, tau_2=345.0, a=0.795),
@@ -642,21 +643,26 @@ def _auto_arrival_cdfs():
     return _AUTO_CDF
 
 
-def auto_valley_z(peak_left, peak_right, valley, noise_factor=AUTO_NOISE_FACTOR):
-    """Size of a valley dip in units of the counting noise expected there.
+def auto_valley_z(peak_left, peak_right, valley, noise_factor=AUTO_NOISE_FACTOR,
+                  flicker=AUTO_FLICKER):
+    """Size of a valley dip in units of the noise expected there.
+
+    The noise has a counting part, c per count, and a flicker part that grows
+    with the signal (about 4-5 % on bright gold particles).
 
     Args:
         peak_left (float): Left maximum.
         peak_right (float): Right maximum.
         valley (float): Lowest point between them.
-        noise_factor (float): Variance per count of the detector signal.
+        noise_factor (float): Counting variance per count of the detector signal.
+        flicker (float): Relative flicker of the signal.
 
     Returns:
-        float: z = (P − V) / sqrt(c · (P + V)), P the smaller maximum.
+        float: z = (P − V) / sqrt(c · (P + V) + f² · (P² + V²)), P the smaller maximum.
     """
     small = min(peak_left, peak_right)
-    total = max(small + valley, 1e-12)
-    return (small - valley) / np.sqrt(noise_factor * total)
+    var = noise_factor * (small + valley) + flicker * flicker * (small * small + valley * valley)
+    return (small - valley) / np.sqrt(max(var, 1e-12))
 
 
 def share_counts_by_shape(signal, sub_regions, lambda_bkgd, integration_level, dwell_s,
@@ -694,7 +700,8 @@ def share_counts_by_shape(signal, sub_regions, lambda_bkgd, integration_level, d
     lvl = (np.asarray(integration_level[a:b + 1], dtype=np.float64)
            if not np.isscalar(integration_level) else np.full(m, float(integration_level)))
     y = raw - lam
-    sw = 1.0 / np.sqrt(noise_factor * (np.maximum(raw, 0.0) + lam) + 1.0)
+    level = np.maximum(raw, 0.0)
+    sw = 1.0 / np.sqrt(noise_factor * (level + lam) + (AUTO_FLICKER * level) ** 2 + 1.0)
     yw = y * sw
     dw = dwell_s * 1e6
     fine, cdfs = _auto_arrival_cdfs()
@@ -1688,7 +1695,8 @@ class PeakDetection:
                             integration_method="Background",
                             split_method="1D Watershed",
                             sigma=0.55,
-                            min_valley_ratio=0.50):
+                            min_valley_ratio=0.50,
+                            share_split_counts=True):
         """
         Threading-safe particle detection with configurable integration method
         and peak splitting.
@@ -1708,6 +1716,8 @@ class PeakDetection:
             integration_method    (str):            "Background", "Threshold", or "Midpoint"
             split_method          (str):            One of PEAK_SPLIT_METHODS
             sigma                 (float):          Log-normal sigma (unused, kept for API compat)
+            share_split_counts    (bool):           Give each split particle the counts hidden
+                                                    under its neighbour (fitted peak shapes)
 
         Returns:
             list[dict]: Detected particle dictionaries
@@ -1754,7 +1764,7 @@ class PeakDetection:
                     lambda_bkgd, threshold, integration_level,
                     min_continuous_points, integration_method,
                 ) for (ss, se) in sub_regions]
-                if split_method == AUTO_WATERSHED:
+                if share_split_counts:
                     self._apply_shared_counts(time, signal_f64, sub_regions, parts,
                                               lambda_bkgd, integration_level)
                 particles.extend(p for p in parts if p is not None)
@@ -1769,6 +1779,7 @@ class PeakDetection:
             split_method=split_method,
             sigma=sigma,
             min_valley_ratio=min_valley_ratio,
+            share_split_counts=share_split_counts,
         )
 
     def find_particles_vectorized(self, time, raw_signal, lambda_bkgd, threshold,
@@ -1776,7 +1787,8 @@ class PeakDetection:
                                   integration_method="Background",
                                   split_method="1D Watershed",
                                   sigma=0.55,
-                                  min_valley_ratio=0.50):
+                                  min_valley_ratio=0.50,
+                                  share_split_counts=True):
         """
         Vectorized particle detection using NumPy with configurable integration
         and peak splitting.
@@ -1846,7 +1858,7 @@ class PeakDetection:
                     lambda_bkgd, threshold, integration_level,
                     min_continuous_points, integration_method,
                 ))
-            if split_method == AUTO_WATERSHED:
+            if share_split_counts:
                 self._apply_shared_counts(time, raw_signal, kept_regions, parts,
                                           lambda_bkgd, integration_level)
             particles.extend(p for p in parts if p is not None)
@@ -1858,7 +1870,8 @@ class PeakDetection:
                        integration_method="Background",
                        split_method="1D Watershed",
                        sigma=0.55,
-                       min_valley_ratio=0.50):
+                       min_valley_ratio=0.50,
+                       share_split_counts=True):
         """Wrapper for safe particle detection."""
         return self.find_particles_safe(
             time, raw_signal, lambda_bkgd, threshold,
@@ -1867,6 +1880,7 @@ class PeakDetection:
             split_method=split_method,
             sigma=sigma,
             min_valley_ratio=min_valley_ratio,
+            share_split_counts=share_split_counts,
         )
 
     # ----------------------------------------------------------------------------------------------------------
@@ -1920,6 +1934,7 @@ class PeakDetection:
                 split_method = params.get('split_method', '1D Watershed')
                 sigma = params.get('sigma', 0.55)
                 min_valley_ratio = params.get('valley_ratio', 0.50)
+                share_split_counts = params.get('share_split_counts', True)
 
                 with log_context(sample=sample_name, element=element, isotope=f"{isotope:.4f}"):
                     try:
@@ -1931,6 +1946,7 @@ class PeakDetection:
                             split_method=split_method,
                             sigma=sigma,
                             min_valley_ratio=min_valley_ratio,
+                            share_split_counts=share_split_counts,
                         )
 
                         detected_peaks_for_sample[(element, isotope)] = detected_particles
@@ -2207,6 +2223,7 @@ class PeakDetection:
                     split_method = params.get('split_method', '1D Watershed')
                     sigma = params.get('sigma', 0.55)
                     min_valley_ratio = params.get('valley_ratio', 0.50)
+                    share_split_counts = params.get('share_split_counts', True)
 
                     try:
                         detected_particles = self.find_particles_safe(
@@ -2217,6 +2234,7 @@ class PeakDetection:
                             split_method=split_method,
                             sigma=sigma,
                             min_valley_ratio=min_valley_ratio,
+                            share_split_counts=share_split_counts,
                         )
 
                         detected_peaks_updates[(element, isotope)] = detected_particles

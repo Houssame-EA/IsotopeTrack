@@ -1006,6 +1006,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                         str(params.get('window_size', 5000)) if use_window else "N/A",
                         params.get('split_method', "1D Watershed"),
                         str(params.get('valley_ratio', 0.50)),
+                        str(params.get('share_split_counts', True)),
                     ]
                     detection_params_data.append(param_row)
 
@@ -1159,7 +1160,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
     summary_file.write(f"Sigma Mode: {sigma_mode}\n")
     summary_file.write(f"Global Sigma: {_fmt(global_sigma, '.3f')}\n\n")
     summary_file.write(
-        "Sample,Element,Include,Method,Sigma,Manual Threshold,Min Points,Alpha (Error Rate),Integration Method,Iterative,Window Size Enabled,Window Size,Split Method,Valley Ratio\n")
+        "Sample,Element,Include,Method,Sigma,Manual Threshold,Min Points,Alpha (Error Rate),Integration Method,Iterative,Window Size Enabled,Window Size,Split Method,Valley Ratio,Split Correction\n")
     for row in detection_params_data:
         summary_file.write(",".join(row) + "\n")
     summary_file.write("\n")
@@ -1359,7 +1360,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
             "Element", "Include", "Method", "Sigma", "Manual Threshold",
             "Min Points", "Alpha (Error Rate)", "Integration Method",
             "Iterative", "Window Size Enabled", "Window Size",
-            "Split Method", "Valley Ratio"
+            "Split Method", "Valley Ratio", "Split Correction"
         ]
         f.write(",".join(det_headers) + "\n")
         sample_params = main_window.sample_parameters.get(sample_name, {})
@@ -1380,6 +1381,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
                 str(params.get('window_size', 5000)) if use_window else "N/A",
                 params.get('split_method', '1D Watershed'),
                 str(params.get('valley_ratio', 0.50)),
+                str(params.get('share_split_counts', True)),
             ]
             f.write(",".join(det_row) + "\n")
         f.write("\n")

@@ -1437,16 +1437,27 @@ class MainWindow(QMainWindow):
         main_layout.setSpacing(10)
         main_layout.setContentsMargins(10, 15, 10, 10)
 
-        first_row_layout = QHBoxLayout()
+        from widget.wrap_row import WrapRow, EqualButtonRow
+
+        def _group():
+            w = QWidget()
+            w.setObjectName("paramToolbarGroup")
+            w.setStyleSheet("QWidget#paramToolbarGroup { background: transparent; }")
+            lay = QHBoxLayout(w)
+            lay.setContentsMargins(0, 0, 0, 0)
+            return w, lay
+
+        search_group, search_layout = _group()
+        sigma_group, first_row_layout = _group()
+        sid_group, sid_layout = _group()
 
         search_label = QLabel("Search:")
         self.search_box = QLineEdit()
         self.search_box.setPlaceholderText("Filter elements...")
+        self.search_box.setMinimumWidth(160)
         self.search_box.textChanged.connect(self.filter_table)
-        first_row_layout.addWidget(search_label)
-        first_row_layout.addWidget(self.search_box)
-
-        first_row_layout.addSpacing(20)
+        search_layout.addWidget(search_label)
+        search_layout.addWidget(self.search_box)
 
         sigma_label = QLabel("Sigma:")
         self.sigma_spinbox = NoWheelSpinBox()
@@ -1479,16 +1490,12 @@ class MainWindow(QMainWindow):
         first_row_layout.addWidget(self.sigma_global_radio)
         first_row_layout.addWidget(self.sigma_per_isotope_radio)
 
-        first_row_layout.addSpacing(20)
-
         sid_label = QLabel("Single-Ion Distribution:")
-        first_row_layout.addWidget(sid_label)
+        sid_layout.addWidget(sid_label)
 
-        self.sia_manager.create_sia_buttons(first_row_layout)
+        self.sia_manager.create_sia_buttons(sid_layout)
 
-        first_row_layout.addStretch()
-
-        main_layout.addLayout(first_row_layout)
+        main_layout.addWidget(WrapRow([search_group, sigma_group, sid_group], spacing=20))
         self.parameters_table = ParametersTableView()
         self.parameters_table.setMinimumHeight(180)
         self.parameters_table.cellClicked.connect(self.parameters_table_clicked)
@@ -1497,20 +1504,16 @@ class MainWindow(QMainWindow):
         self.parameters_table._model.cellChanged.connect(self._on_param_model_changed)
         main_layout.addWidget(self.parameters_table)
 
-        button_layout = QHBoxLayout()
-
         self._primary_buttons = []
 
         self.batch_edit_button = QPushButton("Batch Edit Parameters")
         self._primary_buttons.append((self.batch_edit_button, 'fa6s.list-check'))
         self.batch_edit_button.clicked.connect(self.open_batch_parameters_dialog)
-        button_layout.addWidget(self.batch_edit_button)
 
         self.show_all_signals_button = QPushButton("Multi-Signal View")
         self._primary_buttons.append((self.show_all_signals_button, 'fa6s.chart-column'))
         self.show_all_signals_button.setToolTip("Open multi-signal display with particle detection")
         self.show_all_signals_button.clicked.connect(self.show_signal_selector)
-        button_layout.addWidget(self.show_all_signals_button)
 
         self.detect_button = QPushButton("Detect Peaks")
         self._primary_buttons.append((self.detect_button, 'fa6s.bolt'))
@@ -1520,8 +1523,6 @@ class MainWindow(QMainWindow):
             "Right-click: detect the current sample or element again.")
         self.detect_button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.detect_button.customContextMenuRequested.connect(self.show_detect_menu)
-
-        button_layout.addWidget(self.detect_button)
 
         self.saturation_filter_button = QPushButton()
         self._primary_buttons.append((self.saturation_filter_button, 'fa6s.filter'))
@@ -1541,9 +1542,9 @@ class MainWindow(QMainWindow):
             Qt.ContextMenuPolicy.CustomContextMenu)
         self.saturation_filter_button.customContextMenuRequested.connect(
             self.show_saturation_filter_menu)
-        button_layout.addWidget(self.saturation_filter_button)
         self._update_saturation_button_text()
-        main_layout.addLayout(button_layout)
+        main_layout.addWidget(EqualButtonRow([self.batch_edit_button, self.show_all_signals_button,
+                                               self.detect_button, self.saturation_filter_button]))
 
         self.showing_all_signals = False
 
@@ -1568,9 +1569,33 @@ class MainWindow(QMainWindow):
         self.summary_label.setWordWrap(True)
         self.summary_label.setMinimumHeight(70)
 
-        layout.addWidget(self.summary_label)
+        from PySide6.QtWidgets import QFrame
+        scroll = QScrollArea()
+        scroll.setObjectName("summaryScroll")
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea#summaryScroll, QScrollArea#summaryScroll > QWidget > QWidget"
+                             " { background: transparent; }")
+        scroll.setWidget(self.summary_label)
+        self._summary_scroll = scroll
+        layout.addWidget(scroll)
+        self._fit_summary_height()
 
         return group_box
+
+    def _fit_summary_height(self):
+        """Size the summary strip to its table, plus room for its own scroll bar.
+
+        The summary table scrolls sideways on its own, so a narrow window or a
+        wide sidebar no longer makes the whole page scroll sideways.
+        """
+        scroll = getattr(self, '_summary_scroll', None)
+        if scroll is None:
+            return
+        bar = scroll.horizontalScrollBar().sizeHint().height()
+        scroll.setFixedHeight(max(70, self.summary_label.sizeHint().height()) + bar)
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------UI creation - Tables and results --------------------------------------------
@@ -4473,6 +4498,7 @@ class MainWindow(QMainWindow):
                 'integration_method': sp.get('integration_method', 'Background'),
                 'split_method': sp.get('split_method', '1D Watershed'),
                 'valley_ratio': sp.get('valley_ratio', 0.50),
+                'share_split_counts': sp.get('share_split_counts', True),
             })
 
         self.parameters_table.populate(rows)
@@ -4552,6 +4578,7 @@ class MainWindow(QMainWindow):
             'window_size': 5000,
             'split_method': "1D Watershed",
             'valley_ratio': 0.50,
+            'share_split_counts': True,
         }
 
     def load_or_initialize_parameters(self, sample_name):
@@ -4611,6 +4638,7 @@ class MainWindow(QMainWindow):
                 'integration_method': d.get('integration_method', 'Background'),
                 'split_method': d.get('split_method', '1D Watershed'),
                 'valley_ratio': d.get('valley_ratio', 0.50),
+                'share_split_counts': d.get('share_split_counts', True),
             }
 
         self.sample_parameters[self.current_sample] = current_params
@@ -4634,6 +4662,7 @@ class MainWindow(QMainWindow):
             'integration_method': d.get('integration_method', 'Background'),
             'split_method': d.get('split_method', '1D Watershed'),
             'valley_ratio': d.get('valley_ratio', 0.50),
+            'share_split_counts': d.get('share_split_counts', True),
             'sigma': d.get('sigma', getattr(self, '_global_sigma', 0.55)),
         }
 
@@ -5324,7 +5353,8 @@ class MainWindow(QMainWindow):
 
     def find_particles(self, time, raw_signal, lambda_bkgd, threshold,
                        min_continuous_points=1, integration_method="Background",
-                       split_method="1D Watershed", sigma=0.55, min_valley_ratio=0.50):
+                       split_method="1D Watershed", sigma=0.55, min_valley_ratio=0.50,
+                       share_split_counts=True):
         """Find individual particles in signal."""
         return self.peak_detector.find_particles(
             time, raw_signal, lambda_bkgd, threshold,
@@ -5333,6 +5363,7 @@ class MainWindow(QMainWindow):
             split_method=split_method,
             sigma=sigma,
             min_valley_ratio=min_valley_ratio,
+            share_split_counts=share_split_counts,
         )
 
     def process_multi_element_particles(self, all_particles):
@@ -5805,6 +5836,7 @@ class MainWindow(QMainWindow):
         </table>
         """
         self.summary_label.setText(summary_html)
+        self._fit_summary_height()
 
     @log_user_action('CLICK', 'Opened results dialog')
     def _rebuild_all_particle_data(self):
