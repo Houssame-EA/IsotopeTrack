@@ -17,7 +17,7 @@ from PySide6.QtCore import (Qt, QTimer, QParallelAnimationGroup, QPropertyAnimat
 from PySide6.QtGui import QGuiApplication
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtGui import QColor, QBrush, QAction, QActionGroup, QKeySequence
+from PySide6.QtGui import QColor, QBrush, QAction, QKeySequence
 from PySide6.QtWidgets import QWidget, QFrame, QStackedWidget
 import tools.dilution_utils
 import utils.dilution
@@ -59,7 +59,6 @@ from save_export.project_manager import ProjectManager
 from widget.canvas_widgets import CanvasResultsDialog
 from loading.SIA_manager import SingleIonDistributionManager
 import qtawesome as qta
-from widget.theme_switch import ThemeSwitch
 from tools.signal_selector_dialog import SignalSelectorDialog
 import utils.isobaric_correction as isobaric
 from tools.logging_utils import logging_manager, log_user_action, set_current_window
@@ -77,7 +76,6 @@ from tools.theme import (
     calibration_panel_qss,
     sample_table_qss,
     parameters_table_qss,
-    theme_toggle_button_qss,
     sidebar_toggle_button_qss,
     primary_button_qss,
     secondary_action_button_qss,
@@ -1061,13 +1059,10 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(dilution_action)
 
         tools_menu.addSeparator()
-        units_action = _ma('fa6s.ruler', "Units…", self.open_units_dialog,
-                           shortcut=QKeySequence(QKeySequence.StandardKey.Preferences))
-        units_action.setMenuRole(QAction.MenuRole.NoRole)
-        tools_menu.addAction(units_action)
-        autosave_action = _ma('fa6s.clock', "Auto Save Settings",
-                              self.open_autosave_settings, shortcut="Ctrl+Shift+S")
-        tools_menu.addAction(autosave_action)
+        settings_action = _ma('fa6s.gear', "Settings…", self.open_settings,
+                              shortcut="Ctrl+,")
+        settings_action.setMenuRole(QAction.MenuRole.PreferencesRole)
+        tools_menu.addAction(settings_action)
 
         view_menu = menu_bar.addMenu("View")
         self._menu_icon_items.append((view_menu, 'fa6s.eye'))
@@ -1085,31 +1080,6 @@ class MainWindow(QMainWindow):
                          shortcut="Ctrl+Shift+L")
         view_menu.addAction(log_action)
 
-        self._theme_menu_action = QAction("Toggle Dark Mode", self)
-        self._theme_menu_action.setCheckable(True)
-        self._theme_menu_action.triggered.connect(theme.toggle)
-
-        self._follow_system_action = QAction("System Theme", self)
-        self._follow_system_action.setCheckable(True)
-        self._follow_system_action.setChecked(theme.follow_system)
-        self._follow_system_action.triggered.connect(
-            lambda checked: theme.set_follow_system(checked)
-        )
-
-        self.theme_group = QActionGroup(self)
-        self.theme_group.addAction(self._theme_menu_action)
-        self.theme_group.addAction(self._follow_system_action)
-        self.theme_group.setExclusive(True)
-
-        view_menu.addSeparator()
-        view_menu.addAction(self._theme_menu_action)
-        view_menu.addAction(self._follow_system_action)
-
-        self._theme_follow_system_slot = (
-            lambda _: self._follow_system_action.setChecked(theme.follow_system)
-        )
-        theme.themeChanged.connect(self._theme_follow_system_slot)
-
         help_menu = menu_bar.addMenu("Help")
         self._menu_icon_items.append((help_menu, 'fa6s.circle-question'))
 
@@ -1122,18 +1092,8 @@ class MainWindow(QMainWindow):
         about_action = _ma('fa6s.circle-info', "About IsotopeTrack",
                            self.show_about_dialog)
         bug_action = _ma('fa6s.bug', "Report a Bug…", self.show_bug_report)
-        self._crash_reports_action = QAction("Send Anonymous Crash Reports", self)
-        self._crash_reports_action.setCheckable(True)
-        from tools.crash_reporting import reports_enabled
-        self._crash_reports_action.setChecked(reports_enabled())
-        self._crash_reports_action.toggled.connect(self._on_crash_reports_toggled)
         update_action = _ma('fa6s.cloud-arrow-down', "Check for Updates…",
                             lambda: self._update_checker.check(silent=False))
-        self._auto_update_action = QAction("Check for Updates on Startup", self)
-        self._auto_update_action.setCheckable(True)
-        from tools.update_checker import auto_check_enabled, set_auto_check_enabled
-        self._auto_update_action.setChecked(auto_check_enabled())
-        self._auto_update_action.toggled.connect(set_auto_check_enabled)
 
         help_menu.addAction(welcome_action)
         help_menu.addSeparator()
@@ -1142,10 +1102,8 @@ class MainWindow(QMainWindow):
         help_menu.addAction(calibration_action)
         help_menu.addSeparator()
         help_menu.addAction(update_action)
-        help_menu.addAction(self._auto_update_action)
         help_menu.addSeparator()
         help_menu.addAction(bug_action)
-        help_menu.addAction(self._crash_reports_action)
         help_menu.addSeparator()
         help_menu.addAction(about_action)
 
@@ -1161,24 +1119,12 @@ class MainWindow(QMainWindow):
             return
         from tools.bug_report_dialog import ask_crash_consent_once
         answer = ask_crash_consent_once(self)
-        if answer is not None:
-            self._sync_crash_reports_actions(answer)
-
-    def _on_crash_reports_toggled(self, enabled):
-        """Store the crash report choice and mirror it in every open window."""
-        from tools.crash_reporting import set_reports_enabled
-        set_reports_enabled(enabled)
-        self._sync_crash_reports_actions(enabled)
-
-    @staticmethod
-    def _sync_crash_reports_actions(enabled):
-        """Set the Help menu tick of every open window without re-triggering it."""
-        for w in getattr(QApplication.instance(), 'main_windows', []):
-            action = getattr(w, '_crash_reports_action', None)
-            if action is not None and action.isChecked() != bool(enabled):
-                action.blockSignals(True)
-                action.setChecked(bool(enabled))
-                action.blockSignals(False)
+        settings_window = getattr(QApplication.instance(), '_settings_window', None)
+        if answer is not None and settings_window is not None:
+            try:
+                settings_window.refresh()
+            except RuntimeError:
+                pass
 
     def open_new_window(self):
         self.user_action_logger.log_action('NEW_WINDOW', 'Opened new analysis window')
@@ -1294,18 +1240,6 @@ class MainWindow(QMainWindow):
         # --- Menu icons ----------------------------------------------------
         for item, icon_name in getattr(self, '_menu_icon_items', []):
             item.setIcon(qta.icon(icon_name, color=p.text_primary))
-
-        # --- Theme switch (sliding sun / moon) -----------------------------
-        if hasattr(self, 'theme_toggle_button'):
-            self.theme_toggle_button.set_palette(p)
-            self.theme_toggle_button.set_dark(theme.is_dark)
-            self.theme_toggle_button.setToolTip(
-                "Switch to light mode" if theme.is_dark else "Switch to dark mode"
-            )
-        if hasattr(self, '_theme_menu_action'):
-            self._theme_menu_action.setText(
-                "Switch to Light Mode" if theme.is_dark else "Switch to Dark Mode"
-            )
 
         if hasattr(self, '_view_btn_time') and hasattr(self, '_view_btn_mz'):
             if hasattr(self, '_view_switch'):
@@ -1449,13 +1383,6 @@ class MainWindow(QMainWindow):
         self._view_btn_mz.clicked.connect(lambda: self.switch_plot_view('mz'))
         self._view_btn_spectrum.clicked.connect(lambda: self.switch_plot_view('spectrum'))
         header.addWidget(self._view_switch, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        self.theme_toggle_button = ThemeSwitch()
-        self.theme_toggle_button.set_palette(theme.palette)
-        self.theme_toggle_button.set_dark(theme.is_dark)
-        self.theme_toggle_button.setToolTip("Toggle light / dark mode")
-        self.theme_toggle_button.clicked.connect(theme.toggle)
-        header.addWidget(self.theme_toggle_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
         wrapper_layout.addLayout(header)
 
@@ -7814,28 +7741,10 @@ class MainWindow(QMainWindow):
         except Exception:
             _itk_log.exception("Could not refresh the summary in the new units")
 
-    def open_units_dialog(self):
-        """Open the Units dialog; the choice applies to every window of the app."""
-        from tools.unit import show_units_dialog
-        show_units_dialog(self)
-
-    def open_autosave_settings(self):
-        """Open the Auto Save Settings dialog."""
-        from save_export.autosave import AutoSaveSettingsDialog
-        from PySide6.QtCore import QSettings
-        from PySide6.QtWidgets import QDialog
-        settings = QSettings("IsotopeTrack", "IsotopeTrack")
-        enabled = settings.value("autosave/enabled", False, type=bool)
-        try:
-            interval_ms = int(settings.value("autosave/interval_ms", 120_000))
-        except (TypeError, ValueError):
-            interval_ms = 120_000
-        dlg = AutoSaveSettingsDialog(enabled, interval_ms, self)
-        result = dlg.exec()
-        release_window(dlg)
-        if result == QDialog.DialogCode.Accepted:
-            new_enabled, new_interval_ms = dlg.result_values()
-            self._autosave.reconfigure(new_enabled, new_interval_ms)
+    def open_settings(self):
+        """Open the Settings window (theme, units, auto save, updates and privacy)."""
+        from ui.dialogs.settings_dialog import open_settings
+        open_settings(self)
 
     def maybe_prompt_dilution(self):
         """Show the one time dilution correction prompt when appropriate."""
@@ -8348,12 +8257,6 @@ class MainWindow(QMainWindow):
             units.unitsChanged.disconnect(self._on_units_changed)
         except (RuntimeError, TypeError):
             _itk_log.exception("Handled exception in closeEvent")
-
-        if hasattr(self, '_theme_follow_system_slot'):
-            try:
-                theme.themeChanged.disconnect(self._theme_follow_system_slot)
-            except (RuntimeError, TypeError):
-                _itk_log.exception("Handled exception in closeEvent")
 
         if getattr(self, 'periodic_table_widget', None) is not None:
             self.periodic_table_widget.close()
