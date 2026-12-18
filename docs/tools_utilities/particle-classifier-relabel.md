@@ -6,7 +6,7 @@ Pure Python, no Qt: given a node's definitions/groups/overlap-mode/
 unmatched-mode configuration and a list of particle dicts for one sample,
 decide which definition (if any) each particle matches, resolve overlaps,
 and relabel matched particles' composition dicts under their assigned
-group label — per ``.claude/PARTICLE_CLASSIFIER_DESIGN.md`` §5, §6, §7.
+group label, as described in the particle classifier design notes §5, §6, §7.
 
 Composition-dict aggregation policy (confirmed against the app's actual
 Mass Fraction Calculator semantics — see ``mainwindow.py``'s
@@ -38,8 +38,8 @@ calculation loop around ``particle['particle_mass_fg'] = ...``):
 
 Diameter fields (``element_diameter_nm``, ``particle_diameter_nm``) are
 never read or written anywhere in this module, per the standing
-project-wide constraint (``.claude/SESSION_CONTEXT.md`` §2 /
-``.claude/PARTICLE_CLASSIFIER_DESIGN.md`` §2).
+project-wide constraint (the project notes §2 /
+the particle classifier design notes §2).
 
 ---
 

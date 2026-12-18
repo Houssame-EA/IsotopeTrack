@@ -14,7 +14,7 @@ destructive collapse still happens exactly as before, so every node that
 reads one composition key at a time is bit-for-bit unaffected; the real
 isotopes just also survive alongside it for the nodes that need them.
 
-See ``.claude/aug24.md``, "Classifier -> viz plotting correctness".
+See the classifier review notes, "Classifier -> viz plotting correctness".
 """
 import pytest
 
@@ -764,7 +764,7 @@ class TestHistogramRoleBehavior:
 
     def test_panels_colors_not_offered(self, qapp):
         """PANELS/COLORS are deliberately deferred for per-key-independent
-        charts (see .claude/aug24.md improvements list) -- they must not be
+        charts (see the classifier review notes' improvements list) -- they must not be
         selectable, and a stale saved role naming one must fall back rather
         than silently rendering something unintended."""
         from results.results_bar_charts import HistogramPlotNode, HistogramSettingsDialog

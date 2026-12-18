@@ -2840,7 +2840,7 @@ class HistogramDisplayDialog(QDialog):
         only GROUPS/OFF (see ``classifier_view._ROLES_BY_ARITY``), neither of
         which re-partitions the data, so nothing but a genuinely multi-sample
         stream needs the multi-panel path. Kept as its own method because the
-        deferred PANELS/COLORS feature (`.claude/aug24.md` improvements list)
+        deferred PANELS/COLORS feature (the classifier review notes' improvements list)
         would make this diverge again, and because several call sites
         (`_get_hist_display_mode`, `_update_stats`, `_download_figure`) must
         agree on one answer -- that they didn't is exactly what made the
@@ -4561,7 +4561,7 @@ class HistogramPlotNode(QObject):
         isotope composition instead, so the histogram renders exactly as if
         no classifier were upstream at all. Those are the only two roles this
         arity offers; PANELS/COLORS are a deferred future feature (see
-        ``.claude/aug24.md``'s improvements list), and ``effective_role``
+        the classifier review notes' improvements list), and ``effective_role``
         cannot return them here.
 
         Aggregation scope, GROUPS only (§ ``results.classifier_view``'s
@@ -7333,7 +7333,7 @@ class ElementBarChartPlotNode(QObject):
         ``classifier_view.composition(..., collapsed=False)``, so the chart
         renders exactly as if no classifier were upstream. Only these two
         roles exist for this arity (per-key-independent) -- see
-        ``.claude/aug24.md``'s improvements list for why PANELS/COLORS are
+        the classifier review notes' improvements list for why PANELS/COLORS are
         deliberately not offered here.
         """
         if not self.input_data:

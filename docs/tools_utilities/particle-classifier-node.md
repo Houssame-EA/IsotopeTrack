@@ -6,7 +6,7 @@ Stage 2 (canvas registration, hard-blocked connectivity restrictions, node
 registry entries, minimal placeholder node item) and Stage 3 (real
 definition storage + the configuration dialog from
 ``tools/particle_classifier_dialog.py``) per
-``.claude/PARTICLE_CLASSIFIER_DESIGN.md`` §14. Output relabeling (§7) is
+the particle classifier design notes §14. Output relabeling (§7) is
 still Stage 4 — ``get_output_data`` still passes upstream data through
 unmodified.
 
@@ -18,7 +18,7 @@ Connectivity (design §2):
                 Visualization node, even though the classifier->viz
                 plotting-correctness redesign that would make several of
                 them scientifically meaningful is hibernated, not done
-                (see .claude/aug24.md's "Classifier -> viz plotting
+                (see the classifier review notes' "Classifier -> viz plotting
                 correctness" section).
 Invalid link attempts must be hard-blocked at the canvas level (the link
 cannot be drawn) with an explicit error dialog — see

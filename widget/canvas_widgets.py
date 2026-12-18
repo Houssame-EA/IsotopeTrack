@@ -6818,7 +6818,7 @@ def validate_classifier_link(src_node, snk_node):
     feeding classifier-relabeled particles into a general-purpose LLM
     assistant isn't a supported use case). ``WIP_EXCLUDED_DOWNSTREAM_TYPES``
     was emptied 2026-08-24 (see ``tools/particle_classifier_node.py`` and
-    ``.claude/aug24.md``'s "Classifier -> viz plotting correctness"
+    the classifier review notes' "Classifier -> viz plotting correctness"
     section) -- connectivity is unblocked for every Visualization node even
     though several of them aren't yet scientifically meaningful on
     classifier output; the ``snk_type in WIP_EXCLUDED_DOWNSTREAM_TYPES``

@@ -13,7 +13,7 @@ Why this module exists
 
 The Particle Classifier collapses each particle's composition dicts to a
 single ``{bucket_label: value}`` entry so a bucket looks "exactly like
-another isotope" downstream (``.claude/PARTICLE_CLASSIFIER_DESIGN.md`` §7).
+another isotope" downstream (the particle classifier design notes §7).
 That works for any node reading one composition key at a time, and breaks
 every node that needs the particle's whole key-SET (co-occurrence
 groupings) or 2+ keys from one particle at once (ratios, correlations,
@@ -21,7 +21,7 @@ ternary vertices). Rather than a bespoke fix per node, the classifier now
 *dual-carries* the untouched originals alongside the collapse, and this
 module is the single seam every viz node reads them through.
 
-See ``.claude/aug24.md``, "Classifier -> viz plotting correctness".
+See the classifier review notes, "Classifier -> viz plotting correctness".
 
 The role model
 --------------
