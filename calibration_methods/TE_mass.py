@@ -379,7 +379,8 @@ class MassMethodWidget(QMainWindow):
             8:  "Enable / set rolling-window size for background",
             9:  "Integration baseline: Background / Threshold / Midpoint",
             10: "Peak-splitting algorithm for overlapping particles",
-            11: "Valley-to-peak ratio for 1D Watershed (lower = fewer splits)",
+            11: "Valley-to-peak ratio for 1D Watershed (lower = fewer splits); "
+                "Auto Watershed (Dev new) sets the split itself",
         }.items():
             item = self.detection_params_table.horizontalHeaderItem(col)
             if item: item.setToolTip(tip)
@@ -1019,8 +1020,15 @@ class MassMethodWidget(QMainWindow):
 
             # ── Col 10: Split Method ───────────────────────────────────
             split_combo = NoWheelComboBox()
-            split_combo.addItems(["No Splitting", "1D Watershed"])
+            split_combo.addItems(["No Splitting", "1D Watershed", "Auto Watershed (Dev new)"])
             split_combo.setCurrentText("1D Watershed")
+            split_combo.setToolTip(
+                "Algorithm used to split overlapping peaks:\n"
+                "  No Splitting – keep merged peaks as-is\n"
+                "  1D Watershed – split at valleys between peaks\n"
+                "  Auto Watershed (Dev new) – split when the valley dip is larger than\n"
+                "    the counting noise, then share the counts with fitted peak shapes"
+            )
             self.detection_params_table.setCellWidget(i, 10, split_combo)
 
             # ── Col 11: Valley Ratio ───────────────────────────────────

@@ -49,13 +49,14 @@ _TOOLTIPS = [
     'iterative background calculation (recommended)',
     'window size for background calculation',
     'integration method',
-    'split method',
+    'split method; Auto Watershed (Dev new) splits with a noise test and shares '
+    'the counts with fitted peak shapes',
     'valley ratio for watershed',
 ]
 
 METHOD_OPTIONS = detection_registry.selectable_labels()
 INTEG_OPTIONS  = ["Background", "Threshold", "Midpoint"]
-SPLIT_OPTIONS  = ["No Splitting", "1D Watershed"]
+SPLIT_OPTIONS  = ["No Splitting", "1D Watershed", "Auto Watershed (Dev new)"]
 
 _SIGMA_HIGHLIGHT_LIGHT = "#FFF3CD"
 _SIGMA_HIGHLIGHT_DARK  = "#3a3a1f"
@@ -263,7 +264,10 @@ def _display(d, col):
         return '☐ —'
     if col == COL_INTEG:     return d.get('integration_method', '')
     if col == COL_SPLIT:     return d.get('split_method', '')
-    if col == COL_VALLEY:    return '{:.2f}'.format(d.get('valley_ratio', 0))
+    if col == COL_VALLEY:
+        if d.get('split_method') == 'Auto Watershed (Dev new)':
+            return 'auto (z > 3)'
+        return '{:.2f}'.format(d.get('valley_ratio', 0))
     return ''
 
 

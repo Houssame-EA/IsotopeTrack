@@ -599,10 +599,178 @@ class CompoundPoissonLognormaltable:
 
 INTEGRATION_METHODS = ["Background", "Threshold", "Midpoint"]
 
+AUTO_WATERSHED = "Auto Watershed (Dev new)"
+
 PEAK_SPLIT_METHODS = [
     "No Splitting",
     "1D Watershed",
+    AUTO_WATERSHED,
 ]
+
+AUTO_Z_LIMIT = 3.0
+AUTO_NOISE_FACTOR = 0.75
+_AUTO_SHAPES = (
+    dict(tau_rise=159.0, beta_rise=1.0, tau_1=364.0, beta_1=1.0, tau_2=767.0, a=0.839),
+    dict(tau_rise=141.0, beta_rise=1.21, tau_1=360.0, beta_1=1.65, tau_2=345.0, a=0.795),
+)
+_AUTO_WIDTHS = (0.6, 0.8, 1.0, 1.3, 1.7, 2.2, 2.8, 3.5)
+_AUTO_CDF = None
+
+
+def _auto_arrival_cdfs():
+    """Fine time grid (µs) and cumulative ion arrival of one particle for each measured shape.
+
+    The shapes were measured on a Nu Vitesse: a long-tailed one (Sn, Bi) and a
+    short-tailed one (Al, Ti).
+
+    Returns:
+        tuple[ndarray, list[ndarray]]: Time grid and one cumulative distribution
+        (with a leading 0) per shape.
+    """
+    global _AUTO_CDF
+    if _AUTO_CDF is None:
+        fine = np.arange(-3000.0, 9000.0, 1.0)
+        t = np.abs(fine)
+        cdfs = []
+        for p in _AUTO_SHAPES:
+            rise = np.exp(-(t / p["tau_rise"]) ** p["beta_rise"])
+            decay = (p["a"] * np.exp(-(t / p["tau_1"]) ** p["beta_1"])
+                     + (1.0 - p["a"]) * np.exp(-t / p["tau_2"]))
+            cdf = np.cumsum(np.where(fine < 0, rise, decay))
+            cdfs.append(np.r_[0.0, cdf / cdf[-1]])
+        _AUTO_CDF = (fine, cdfs)
+    return _AUTO_CDF
+
+
+def auto_valley_z(peak_left, peak_right, valley, noise_factor=AUTO_NOISE_FACTOR):
+    """Size of a valley dip in units of the counting noise expected there.
+
+    Args:
+        peak_left (float): Left maximum.
+        peak_right (float): Right maximum.
+        valley (float): Lowest point between them.
+        noise_factor (float): Variance per count of the detector signal.
+
+    Returns:
+        float: z = (P − V) / sqrt(c · (P + V)), P the smaller maximum.
+    """
+    small = min(peak_left, peak_right)
+    total = max(small + valley, 1e-12)
+    return (small - valley) / np.sqrt(noise_factor * total)
+
+
+def share_counts_by_shape(signal, sub_regions, lambda_bkgd, integration_level, dwell_s,
+                          noise_factor=AUTO_NOISE_FACTOR, return_curves=False):
+    """Share the counts of a split event between its particles with fitted peak shapes.
+
+    One peak shape (tail type, position, size and width) is fitted per particle to
+    the whole event. Each dwell's counts above the integration level are then divided between
+    the particles in proportion to their fitted shapes, so the event total is kept.
+
+    Args:
+        signal (ndarray): Raw signal.
+        sub_regions (list[tuple[int, int]]): Split parts, in order.
+        lambda_bkgd (float | ndarray): Background level.
+        integration_level (float | ndarray): Integration baseline.
+        dwell_s (float): Dwell time in seconds.
+        noise_factor (float): Variance per count used to weight the fit.
+        return_curves (bool): Also return the fitted shapes and the shared counts per dwell.
+
+    Returns:
+        list[float] | None: Counts of each part, or None when the fit fails. With
+        ``return_curves``: ``(counts, fitted, shared)``, the last two of shape
+        (parts, dwells) covering ``sub_regions[0][0]`` to ``sub_regions[-1][1]``.
+    """
+    k = len(sub_regions)
+    if k < 2 or dwell_s <= 0:
+        return None
+    a, b = int(sub_regions[0][0]), int(sub_regions[-1][1])
+    m = b - a + 1
+    if m < 3:
+        return None
+    raw = np.asarray(signal[a:b + 1], dtype=np.float64)
+    lam = (np.asarray(lambda_bkgd[a:b + 1], dtype=np.float64)
+           if not np.isscalar(lambda_bkgd) else np.full(m, float(lambda_bkgd)))
+    lvl = (np.asarray(integration_level[a:b + 1], dtype=np.float64)
+           if not np.isscalar(integration_level) else np.full(m, float(integration_level)))
+    y = raw - lam
+    sw = 1.0 / np.sqrt(noise_factor * (np.maximum(raw, 0.0) + lam) + 1.0)
+    yw = y * sw
+    dw = dwell_s * 1e6
+    fine, cdfs = _auto_arrival_cdfs()
+    edges = np.arange(m + 1) * dw
+
+    options = []
+    for s0, s1 in sub_regions:
+        s0, s1 = int(s0) - a, int(s1) - a
+        guess = (s0 + int(np.argmax(raw[s0:s1 + 1])) + 0.5) * dw
+        pos = np.arange(guess - 2 * dw, guess + 2 * dw + 1e-9, dw / 5.0)
+        opts = []
+        for cs in cdfs:
+            for t0 in pos:
+                for w in _AUTO_WIDTHS:
+                    idx = np.clip(np.searchsorted(fine, (edges - t0) / w), 0, len(fine))
+                    opts.append(cs[idx[1:]] - cs[idx[:-1]])
+        options.append(np.array(opts))
+
+    choice = []
+    for i, (s0, s1) in enumerate(sub_regions):
+        s0, s1 = int(s0) - a, int(s1) - a
+        T = options[i][:, s0:s1 + 1] * sw[s0:s1 + 1]
+        num = T @ yw[s0:s1 + 1]
+        den = np.einsum("ij,ij->i", T, T) + 1e-12
+        choice.append(int(np.argmax(np.where(num > 0, num * num / den, -1.0))))
+
+    W = [opt * sw for opt in options]
+
+    def solve(idx):
+        A = np.stack([W[j][idx[j]] for j in range(k)], 1)
+        amp, *_ = np.linalg.lstsq(A, yw, rcond=None)
+        return amp, float(np.sum((A @ amp - yw) ** 2))
+
+    best_amp, best_sse = solve(choice)
+    for _ in range(3):
+        changed = False
+        for i in range(k):
+            others = [j for j in range(k) if j != i]
+            B = np.stack([W[j][choice[j]] for j in others], 1)
+            Bp = np.linalg.pinv(B)
+            y_perp = yw - B @ (Bp @ yw)
+            C = W[i]
+            C_perp = C - (C @ Bp.T) @ B.T
+            cc = np.einsum("ij,ij->i", C_perp, C_perp)
+            cy = C_perp @ y_perp
+            ok = cc > 1e-12
+            amp_c = np.where(ok, cy / np.where(ok, cc, 1.0), 0.0)
+            sse = float(y_perp @ y_perp) - np.where(ok, cy * cy / np.where(ok, cc, 1.0), 0.0)
+            amp_o = (Bp @ yw)[None, :] - amp_c[:, None] * (C @ Bp.T)
+            valid = ok & (amp_c >= 0) & np.all(amp_o >= 0, axis=1)
+            if not np.any(valid):
+                continue
+            o = int(np.argmin(np.where(valid, sse, np.inf)))
+            if o != choice[i] and sse[o] < best_sse - 1e-9:
+                choice[i] = o
+                best_amp, best_sse = solve(choice)
+                changed = True
+        if not changed:
+            break
+    if not np.all(best_amp >= 0):
+        return None
+
+    curves = np.array([best_amp[i] * options[i][choice[i]] for i in range(k)])
+    total = curves.sum(0)
+    owner = np.zeros(m, dtype=int)
+    for i, (s0, s1) in enumerate(sub_regions):
+        owner[int(s0) - a:int(s1) - a + 1] = i
+    frac = np.zeros((k, m))
+    good = total > 1e-12
+    frac[:, good] = curves[:, good] / total[good]
+    frac[owner[~good], np.where(~good)[0]] = 1.0
+    net = np.where(raw > lvl, raw - lvl, 0.0)
+    shared = frac * net
+    if return_curves:
+        return shared.sum(1).tolist(), curves, shared
+    return shared.sum(1).tolist()
 
 
 # ----------------------------------------------------------------------------------------------------------
@@ -857,7 +1025,9 @@ class PeakDetection:
             window_size       (int):     Window size for background calculation
 
         Returns:
-            dict: Threshold data including background and convergence info
+            dict: Threshold data including background and convergence info.
+            ``history`` lists every step as ``(background, threshold, kind)``,
+            kind being ``"step"`` or ``"aitken"``; means are used with a window.
         """
         overall_mean_signal = np.mean(signal)
 
@@ -900,6 +1070,7 @@ class PeakDetection:
         iters = 0
         iter_eps = 1e-3
         thresh_history = []
+        history = []
         aitken_applied = False
 
         while iters < max_iters or iters == 0:
@@ -926,6 +1097,7 @@ class PeakDetection:
                 max_diff = np.abs(prev_threshold - threshold)
 
             thresh_history.append(thresh_scalar)
+            history.append((float(np.mean(lambda_for_threshold)), thresh_scalar, "step"))
             iters += 1
 
             if max_diff <= iter_eps:
@@ -945,6 +1117,7 @@ class PeakDetection:
                         else:
                             threshold = t_accel
                         aitken_applied = True
+                        history.append((float(np.mean(lambda_for_threshold)), float(t_accel), "aitken"))
                         if abs(t_accel - thresh_scalar) <= iter_eps:
                             break
 
@@ -962,6 +1135,7 @@ class PeakDetection:
             'LOD_MDL': max(0, mean_thresh - mean_bg),
             'iterations': iters,
             'convergence': convergence_tag,
+            'history': history,
             'method_used': method,
             'method_requested': requested_method,
             'window_applied': use_window_size,
@@ -1192,6 +1366,9 @@ class PeakDetection:
                 return self._split_watershed_1d(
                     signal, start_idx, end_idx, lambda_bkgd, threshold,
                     **kwargs)
+            elif split_method == AUTO_WATERSHED:
+                return self._split_auto_watershed_1d(
+                    signal, start_idx, end_idx, lambda_bkgd, threshold)
             else:
                 return [(start_idx, end_idx)]
         except (ValueError, IndexError, ArithmeticError) as exc:
@@ -1299,6 +1476,97 @@ class PeakDetection:
             )
         return result if result else [(start_idx, end_idx)]
 
+
+    @staticmethod
+    def _split_auto_watershed_1d(signal, start_idx, end_idx, lambda_bkgd, threshold,
+                                 z_limit=AUTO_Z_LIMIT, noise_factor=AUTO_NOISE_FACTOR,
+                                 min_peak_distance=2, _depth=0):
+        """
+        1D watershed with a noise test instead of a fixed valley ratio.
+
+        A valley between two maxima splits the region when the dip is larger
+        than ``z_limit`` times the counting noise expected there (see
+        :func:`auto_valley_z`). Recursion handles three or more particles.
+
+        Args:
+            signal            (ndarray):         Full raw signal array
+            start_idx         (int):             Left boundary (inclusive)
+            end_idx           (int):             Right boundary (inclusive)
+            lambda_bkgd       (float | ndarray): Background level
+            threshold         (float | ndarray): Detection threshold
+            z_limit           (float):           Dip size, in noise units, needed to split
+            noise_factor      (float):           Variance per count of the signal
+            min_peak_distance (int):             Minimum samples between two peaks
+
+        Returns:
+            list[tuple[int,int]]: (sub_start, sub_end) pairs
+        """
+        if _depth > 10:
+            return [(start_idx, end_idx)]
+        raw_region = signal[start_idx:end_idx + 1]
+        if len(raw_region) < 3:
+            return [(start_idx, end_idx)]
+        thresh_val = (float(np.mean(threshold[start_idx:end_idx + 1]))
+                      if not np.isscalar(threshold) else float(threshold))
+        peaks, _ = find_peaks(raw_region, height=thresh_val,
+                              distance=max(1, min_peak_distance))
+        if len(peaks) <= 1:
+            return [(start_idx, end_idx)]
+        split_points = []
+        keep = [peaks[0]]
+        for i in range(1, len(peaks)):
+            li, ri = keep[-1], peaks[i]
+            valley_val = float(raw_region[li:ri + 1].min())
+            left_peak = float(raw_region[li])
+            right_peak = float(raw_region[ri])
+            if auto_valley_z(left_peak, right_peak, valley_val, noise_factor) > z_limit:
+                split_points.append(li + int(np.argmin(raw_region[li:ri + 1])))
+                keep.append(peaks[i])
+            elif right_peak > left_peak:
+                keep[-1] = peaks[i]
+        if not split_points:
+            return [(start_idx, end_idx)]
+        sub_regions = []
+        prev = start_idx
+        for sp in split_points:
+            g = start_idx + sp
+            sub_regions.append((prev, g))
+            prev = g + 1
+        sub_regions.append((prev, end_idx))
+        result = []
+        for s, e in sub_regions:
+            if e >= s:
+                result.extend(PeakDetection._split_auto_watershed_1d(
+                    signal, s, e, lambda_bkgd, threshold, z_limit, noise_factor,
+                    min_peak_distance, _depth=_depth + 1))
+        return result if result else [(start_idx, end_idx)]
+
+    @staticmethod
+    def _apply_shared_counts(time, signal, sub_regions, parts, lambda_bkgd, integration_level):
+        """Replace the cut totals of split particles with counts shared by fitted shapes.
+
+        Args:
+            time (ndarray): Time array.
+            signal (ndarray): Raw signal.
+            sub_regions (list[tuple[int, int]]): Split parts.
+            parts (list[dict | None]): Particle of each part, or None if it was rejected.
+            lambda_bkgd (float | ndarray): Background level.
+            integration_level (float | ndarray): Integration baseline.
+        """
+        if len(sub_regions) < 2 or len(time) < 2:
+            return
+        try:
+            shares = share_counts_by_shape(signal, sub_regions, lambda_bkgd, integration_level,
+                                           float(time[1] - time[0]))
+        except (ValueError, IndexError, ArithmeticError, np.linalg.LinAlgError):
+            _itk_log.exception("Handled exception in _apply_shared_counts")
+            return
+        if shares is None:
+            return
+        for p, share in zip(parts, shares):
+            if p is not None and share > 0:
+                p['cut_counts'] = p['total_counts']
+                p['total_counts'] = float(share)
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------particle metrics helper-----------------------------------------------
@@ -1481,14 +1749,15 @@ class PeakDetection:
                     min_valley_ratio=min_valley_ratio,
                 )
 
-                for (ss, se) in sub_regions:
-                    p = self._particle_from_region(
-                        time, signal, ss, se,
-                        lambda_bkgd, threshold, integration_level,
-                        min_continuous_points, integration_method,
-                    )
-                    if p is not None:
-                        particles.append(p)
+                parts = [self._particle_from_region(
+                    time, signal, ss, se,
+                    lambda_bkgd, threshold, integration_level,
+                    min_continuous_points, integration_method,
+                ) for (ss, se) in sub_regions]
+                if split_method == AUTO_WATERSHED:
+                    self._apply_shared_counts(time, signal_f64, sub_regions, parts,
+                                              lambda_bkgd, integration_level)
+                particles.extend(p for p in parts if p is not None)
 
             return particles
 
@@ -1566,17 +1835,21 @@ class PeakDetection:
                 min_valley_ratio=min_valley_ratio,
             )
 
+            kept_regions, parts = [], []
             for (ss, se) in sub_regions:
                 se = min(se, len(raw_signal) - 1)
                 if se <= ss:
                     continue
-                p = self._particle_from_region(
+                kept_regions.append((ss, se))
+                parts.append(self._particle_from_region(
                     time, raw_signal, ss, se,
                     lambda_bkgd, threshold, integration_level,
                     min_continuous_points, integration_method,
-                )
-                if p is not None:
-                    particles.append(p)
+                ))
+            if split_method == AUTO_WATERSHED:
+                self._apply_shared_counts(time, raw_signal, kept_regions, parts,
+                                          lambda_bkgd, integration_level)
+            particles.extend(p for p in parts if p is not None)
 
         return particles
 

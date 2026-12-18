@@ -279,7 +279,7 @@ class BatchElementParametersDialog(QDialog):
 
         grid.addWidget(QLabel("Split Method:"), row, 0)
         self.split_method = QComboBox()
-        self.split_method.addItems(["No Splitting", "1D Watershed"])
+        self.split_method.addItems(["No Splitting", "1D Watershed", "Auto Watershed (Dev new)"])
         self.split_method.setCurrentText("1D Watershed")
         self.split_method.currentTextChanged.connect(self._toggle_valley_ratio)
         grid.addWidget(self.split_method, row, 1)

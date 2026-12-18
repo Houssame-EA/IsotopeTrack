@@ -232,10 +232,15 @@ SECTION_MAIN_WINDOW = dict(
                       background.</li>
                   <li><b>Integration Method</b> — <i>Background</i>,
                       <i>Threshold</i>, or <i>Midpoint</i>.</li>
-                  <li><b>Split Method</b> — <i>No Splitting</i> or
-                      <i>1D Watershed</i> for overlapping events.</li>
+                  <li><b>Split Method</b> — <i>No Splitting</i>,
+                      <i>1D Watershed</i> or <i>Auto Watershed (Dev new)</i>
+                      for overlapping events. Auto Watershed splits when the
+                      valley dip is larger than the counting noise, then
+                      shares each dwell's counts between the particles with
+                      fitted peak shapes.</li>
                   <li><b>Valley Ratio</b> — how deep the valley between two
-                      maxima must be for a watershed split.</li>
+                      maxima must be for a 1D Watershed split (not used by
+                      Auto Watershed).</li>
                 </ul>
                 <p><i>Tip:</i> Help → Detection Methods offers interactive
                 visualizations of each algorithm.</p>
@@ -1451,7 +1456,8 @@ SECTION_DETECTION = dict(
                     Points</b>, <b>Alpha</b>, optional <b>Custom Window
                     Size</b>, <b>Integration Method</b> (Background /
                     Threshold / Midpoint), <b>Split Method</b> (No Splitting
-                    / 1D Watershed) and <b>Valley Ratio</b>.</p>
+                    / 1D Watershed / Auto Watershed (Dev new)) and
+                    <b>Valley Ratio</b> (1D Watershed only).</p>
                     """),
                 dict(
                     id="ok",
