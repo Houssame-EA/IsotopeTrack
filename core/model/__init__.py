@@ -1,5 +1,10 @@
 """The data model: samples in a :class:`SampleStore`, particles in a :class:`ParticleTable`."""
-from core.model.particles import ISOTOPE_FIELDS, ParticleTable
+from core.model.particles import (
+    ISOTOPE_FIELDS,
+    ParticleTable,
+    note_particles_changed,
+    particles_revision,
+)
 from core.model.sample import (
     LEGACY_FIELDS,
     UNSET,
@@ -28,4 +33,6 @@ __all__ = [
     "SampleStore",
     "SampleView",
     "install_legacy_attributes",
+    "note_particles_changed",
+    "particles_revision",
 ]

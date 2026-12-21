@@ -38,6 +38,29 @@ TOTALS = "totals"
 """Particle key that holds the particle's sums, one number per name."""
 
 
+_revision = 0
+
+
+def particles_revision():
+    """How many times particle values were changed in place, in any window.
+
+    Detection replaces a sample's particle list, which is easy to notice.
+    Mass, mole and diameter values are written into the existing particles
+    instead, so whoever keeps something worked out from particles compares
+    this number to know whether it is still up to date.
+
+    Returns:
+        int: A number that grows with every change.
+    """
+    return _revision
+
+
+def note_particles_changed():
+    """Record that values of existing particles were changed in place."""
+    global _revision
+    _revision += 1
+
+
 class _Missing:
     """Marker for a value the particle does not have."""
 
