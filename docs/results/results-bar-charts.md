@@ -18,6 +18,7 @@
 | `DEFAULT_ELEMENT_COLORS` | `['#663399', '#2E86AB', '#A23B72', '#F18F01', '#C73E1D', '…` |
 | `_BROKEN_AXIS_WIDTH` | `70` |
 | `_BROKEN_SEG_PAD` | `0.02` |
+| `_OVERLAID_DL_COLOR` | `'#4B5563'` |
 
 ## Classes
 
@@ -149,6 +150,10 @@ Full settings dialog for histogram node.
 | `_try_done` | `(self)` |  |
 | `_pick_curve_color` | `(self)` |  |
 | `_pick_shade_color_hist` | `(self)` |  |
+| `_build_dl_table` | `(self)` | Table of each isotope's detection limit, with a column for your own value. |
+| `_on_dl_data_type_changed` | `(self, *_args)` | The table belongs to the data type the dialog opened with. |
+| `_reset_dl_overrides` | `(self)` | Clear every typed value so all isotopes use the data values. |
+| `_collect_dl_overrides` | `(self)` | Typed detection limits per data type, keeping those of other data types. |
 | `collect` | `(self) → dict` | Preserved behavior: |
 
 ### `HistogramFormatSettingsDialog` *(extends `QDialog`)*
@@ -209,6 +214,10 @@ extracted data remain unchanged.
 | `_disable_native_pyqtgraph_context_menu` | `(self)` | Disable native PyQtGraph menus locally for Histogram. |
 | `_reset_layout` | `(self)` | Reset histogram layout/ranges without changing scientific settings. |
 | `_refresh` | `(self)` | Rebuild and redraw the histogram canvas from current configuration. |
+| `_detection_limits` | `(self, cfg)` | Per-panel automatic detection limits for the current input. |
+| `_raw_highest_limits` | `(self)` | Detection limits from the data, highest per isotope over all panels. |
+| `_with_overrides` | `(self, limits, cfg)` | Detection limits with the values the user typed for this data type. |
+| `_panel_cfg` | `(self, cfg, panel_name)` | Render config for one panel, carrying that panel's detection limits. |
 | `_draw_subplots` | `(self, plot_data, cfg)` | Draw one subplot per sample using per-element color encoding. |
 | `_draw_side_by_side` | `(self, plot_data, cfg)` | Draw side-by-side sample subplots using per-element color encoding. |
 | `_draw_overlaid` | `(self, plot_data, cfg)` | Draw multi-sample overlaid histogram view. |
@@ -401,6 +410,11 @@ Element particle-count bar chart node with right-click context menu.
 | `_density_curve_status` | `(values, cfg)` | Classify whether density can be attempted for one histogram series. |
 | `_add_median_line` | `(plot_item, values, cfg)` | Add median vertical line with annotation. |
 | `_add_stats_text` | `(plot_item, plot_data, cfg)` | Add statistics text box to histogram plot. |
+| `_set_log_x_axis` | `(plot_item)` | Put the x axis in log mode with readable tick labels. |
+| `_styled_hist_legend` | `(plot_item)` | Histogram legend in the top-right corner, in a framed white box. |
+| `_dl_unit_text` | `(data_type)` | Short unit for a detection-limit label (``cts`` for counts). |
+| `_add_auto_det_limits` | `(plot_item, element_data, cfg, hidden=None)` | Draw one dashed detection-limit line per isotope, in the isotope colour. |
+| `_apply_auto_x_range` | `(plot_item, raw_values, cfg, limits=())` | Set the default x range (see ``results.hist_auto.auto_x_range``). |
 | `_draw_single_histogram` | `(plot_item, element_data, cfg, single_color=None, density_status_out=N` | Draw histogram for one set of element data onto a PyQtGraph PlotItem. |
 | `_sort_elements_for_display` | `(elements, counts, sort_option, input_data=None)` | Sort elements by user preference. |
 | `_draw_single_bar_chart` | `(plot_item, element_counts, cfg, single_color=None, show_y_label=True,` | Draw one element bar chart and tag element-colored bars for sync hooks. |

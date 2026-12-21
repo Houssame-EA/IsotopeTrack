@@ -32,6 +32,9 @@ keep this one consistent with them.
 | `METRIC_KEYS` | `{name: (spec['display'], spec['key']) for name, spec in M…` |
 | `DEFAULT_METRICS` | `['Silhouette', 'Calinski-Harabasz', 'Davies-Bouldin']` |
 | `METRIC_COLORS` | `{name: spec['color'] for name, spec in METRIC_REGISTRY.it…` |
+| `K_RULE_USUAL` | `"Each metric's usual rule"` |
+| `K_RULE_ELBOW` | `'Elbow on every metric'` |
+| `K_RULE_OPTIONS` | `[K_RULE_USUAL, K_RULE_ELBOW]` |
 | `DENSITY_BASED_ALGOS` | `{'DBSCAN', 'HDBSCAN', 'OPTICS', 'Mean Shift'}` |
 | `DEFAULT_K_RANGE` | `list(range(2, 16))` |
 | `PROGRESS_RESOLUTION` | `1000` |
@@ -41,6 +44,9 @@ keep this one consistent with them.
 | `DATA_KEY_MAP` | `{'Counts': 'elements', 'Element Mass (fg)': 'element_mass…` |
 | `ALGO_LINE_STYLES` | `{'K-Means': dict(color='#2563EB', ls='-', marker='o'), 'H…` |
 | `_ELEMENT_PALETTE` | `['#2563EB', '#DC2626', '#16A34A', '#D97706', '#7C3AED', '…` |
+| `_METRIC_CHIP` | `{'Silhouette': 'Sil', 'Calinski-Harabasz': 'CH', 'Davies-…` |
+| `_METRIC_LINE_COLORS` | `['#2563EB', '#E67E22', '#16A085', '#9333EA', '#DC2626', '…` |
+| `_METRIC_SHORT` | `{'Calinski-Harabasz': 'Calinski-H.', 'Davies-Bouldin': 'D…` |
 
 ## Classes
 
@@ -72,6 +78,10 @@ native window normally exists.
 |--------|-----------|-------------|
 | `__init__` | `(self, rows, cols, n_features, sigma=1.0, lr=0.5, n_iter=2000, random_` |  |
 | `fit` | `(self, X, progress_cb=None, snapshot_every=0)` | Train the SOM, optionally reporting live convergence snapshots. |
+| `_fit_batch` | `(self, X, progress_cb=None)` | Train in rounds that use every particle (batch SOM). |
+| `map_quality` | `(self, X, chunk=2048)` | Measure how well the trained map fits ``X`` and whether it is twisted. |
+| `_nearest` | `(X, w, chunk=2048)` | Return the closest neuron for every row of ``X``. |
+| `linear_weights` | `(self, X)` | Lay the grid flat on the plane of the first two principal components. |
 | `predict` | `(self, X)` |  |
 | `get_weights` | `(self)` |  |
 | `get_u_matrix` | `(self)` | Compute the U-matrix: mean Euclidean distance from each neuron to |
@@ -82,10 +92,13 @@ Full settings dialog opened from right-click → Configure.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, config, parent=None, input_data=None)` | Initialise the dialog and build the UI from the supplied config. |
+| `__init__` | `(self, config, parent=None, input_data=None, som_shape=None)` | Initialise the dialog and build the UI from the supplied config. |
 | `_build_ui` | `(self)` |  |
 | `_build_dr_param_form` | `(self, dim_reduction)` | Rebuild the reduction-parameter rows for ``dim_reduction``. |
 | `_collect_dr_params` | `(self)` | Return ``{param: value}`` for the current reduction's widgets. |
+| `_sync_som_training` | `(self, *_)` | Enable only the settings the chosen SOM training reads. |
+| `_som_is_auto` | `(self)` | Return True when the map size is chosen from the data. |
+| `_sync_som_size` | `(self, *_)` | Lock Grid rows and Grid cols while Map size is Auto, and say why. |
 | `collect` | `(self) → dict` | Collect all widget values into a configuration dictionary. |
 
 ### `_ClusterWorker` *(extends `QThread`)*
@@ -105,10 +118,12 @@ Signals:
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, dialog, sel_k, elements, data, enabled, parent=None)` |  |
+| `__init__` | `(self, dialog, sel_k, elements, data, enabled, parent=None, plan=None)` |  |
+| `_at` | `(self, stage, fallback)` | Percent of the run done when ``stage`` starts, weighted by its expected time. |
 | `answer` | `(self, accepted)` | Deliver the user's choice from the memory notice to the waiting run. |
 | `_ask` | `(self, entries)` | Pause until the user answers the memory notice. |
-| `run` | `(self)` | Execute the pipeline on the worker thread and emit results. |
+| `run` | `(self)` | Execute the pipeline on the worker thread, its fits in the helper process. |
+| `_run` | `(self)` | The clustering pipeline itself. |
 
 ### `_EvalWorker` *(extends `QThread`)*
 
@@ -128,7 +143,8 @@ Signals:
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, dialog, elements, parent=None)` |  |
-| `run` | `(self)` | Run preparation and K-evaluation, emitting progress and results. |
+| `run` | `(self)` | Run the job with its own helper process, so Stop ends it at once. |
+| `_run` | `(self)` | Run preparation and K-evaluation, emitting progress and results. |
 
 ### `_BootstrapWorker` *(extends `QThread`)*
 
@@ -161,7 +177,8 @@ Signals:
 |--------|-----------|-------------|
 | `__init__` | `(self, dialog, data, enabled_algos, bootstrap_metrics, n_boot, seed, p` |  |
 | `cancel` | `(self)` | Request cancellation; the loop stops after the current resample. |
-| `run` | `(self)` | Execute the bootstrap loop on the worker thread and emit results. |
+| `run` | `(self)` | Run the job with its own helper process, so Stop ends it at once. |
+| `_run` | `(self)` | Execute the bootstrap loop on the worker thread and emit results. |
 
 ### `_StabilityWorker` *(extends `QThread`)*
 
@@ -193,7 +210,8 @@ Signals:
 |--------|-----------|-------------|
 | `__init__` | `(self, dialog, data, algo, sel_k, ref_labels, n_boot, seed, parent=Non` |  |
 | `cancel` | `(self)` | Request cancellation; the loop stops after the current resample. |
-| `run` | `(self)` | Execute the stability bootstrap loop and emit aggregated results. |
+| `run` | `(self)` | Run the job with its own helper process, so Stop ends it at once. |
+| `_run` | `(self)` | Execute the stability bootstrap loop and emit aggregated results. |
 
 ### `ClusteringDisplayDialog` *(extends `QDialog`)*
 
@@ -210,10 +228,10 @@ Main clustering dialog with toolbar, tabs, and right-click menus.
 | `_on_color_by_changed` | `(self, text)` | Redraw the cluster scatter when the user changes the Color-by selection. |
 | `_build_ui` | `(self)` |  |
 | `_btn_style` | `(self, color)` | Return the stylesheet for a flat coloured action button. |
-| `_make_btn` | `(self, text, color, slot)` |  |
+| `_make_btn` | `(self, text, color, slot)` | Make a toolbar button in the app's style. |
 | `_build_eval_tab` | `(self)` |  |
 | `_ctx_menu` | `(self, pos, tab)` |  |
-| `_make_popout_btn` | `(self, slot)` |  |
+| `_make_popout_btn` | `(self, slot)` | Return the small "Pop out" button that opens a tab's figure in its own window. |
 | `_pop_out_figure` | `(self, tab: str)` | Redraw the requested figure into a standalone resizable window. |
 | `_edit_figure` | `(self, tab: str)` | Open the per-figure display settings dialog. |
 | `_build_overview_tab` | `(self)` |  |
@@ -224,17 +242,33 @@ Main clustering dialog with toolbar, tabs, and right-click menus.
 | `_draw_overview` | `(self)` | Render the Overview tab: composition strips (or heatmap) on the |
 | `_draw_overview_into` | `(self, target_fig)` | Draw the Overview content into an arbitrary Figure. |
 | `_restyle_heatmap_axes` | `(self, ax, fig, cfg)` | Re-apply font and theme to an externally-drawn heatmap axes. |
-| `_on_eval_pick` | `(self, event)` | Click a point on an evaluation curve to set K directly. |
+| `_on_eval_pick` | `(self, event)` | Click a point on an evaluation curve, or a heatmap column, to set K. |
+| `_predicted_som_shape` | `(self)` | Return ``(rows, cols, n_particles)`` an Auto map gets, or None. |
 | `_open_settings` | `(self)` |  |
 | `_sync_live_tab` | `(self)` | Push the shared config into the ④ How it works tab. |
 | `_on_node_changed` | `(self)` |  |
 | `_get_elements` | `(self)` |  |
 | `_prepare_data` | `(self, elements)` | Prepare data matrix — identical logic to original. |
+| `_scaled_matrix` | `(self, elements)` | Build the filtered, scaled particle matrix, before any reduction. |
 | `_keep_fit` | `(self, name, est, data)` | Fit ``est``, remembering it so other tabs need not refit. |
-| `_run_algo` | `(self, name, k, data)` | Fit one algorithm on the prepared matrix and return its labels. |
+| `_helper_for_this_thread` | `(self)` | The helper process of the job running on this thread, if any. |
+| `_drop_helper` | `(self, exc)` | Fall back to fitting in the app when the helper fails. |
+| `_run_with_helper` | `(self, job)` | Run a clustering job on this thread with its own helper process. |
+| `_fit_where_stoppable` | `(self, name, k, data)` | Fit in the job's helper process, so Stop ends it at once. |
+| `_som_where_stoppable` | `(self, k, data, cfg)` | Train the SOM in the job's helper process, so Stop ends it at once. |
+| `_embed_where_stoppable` | `(self, xs, projection, n_dims, params)` | Compute a ③ Clusters display projection in the job's helper process. |
+| `_reduce_where_stoppable` | `(self, method, matrix, params, fitted)` | Run the t-SNE, UMAP or PCA step in the job's helper process. |
+| `_check_stop` | `(self)` | Stop the running ② Cluster or ① Evaluate K if the user pressed Stop. |
+| `_stop_current` | `(self)` | Stop whatever clustering work is running, from the one Stop button. |
+| `_after_stop` | `(self)` | Tell the user the work stopped, once its thread has ended. |
+| `_prepare_stop` | `(self, raises)` | Arm the Stop button for a job that is about to start. |
+| `_timed_metric` | `(self, key, data, labels)` | Compute one validity index, in the job's helper when there is one, and time it. |
+| `_run_algo` | `(self, name, k, data)` | Fit one algorithm and teach the time estimate how long it took. |
+| `_fit_one` | `(self, name, k, data)` | Fit one algorithm on the prepared matrix and return its labels. |
 | `_run_som` | `(self, k, data, cfg, progress_cb=None)` | Train a SOM and cluster the resulting neuron weight vectors. |
 | `_evaluate_data` | `(self, data, *, enabled_algos=None, enabled_metrics=None, min_k=None, ` | Run the full algorithm × K × metric sweep on ``data`` once. |
 | `_pick_optimal_per_metric` | `(self, eval_results)` | Reduce an eval-results dict to ``{metric: K}`` using vote+tiebreak. |
+| `_k_rule` | `(self)` | Return the node's K selection rule, one of :data:`K_RULE_OPTIONS`. |
 | `_evaluate_per_sample` | `(self, data)` | Run the evaluation sweep independently on each sample's particles. |
 | `_run_evaluation` | `(self)` | Launch K-evaluation on a background worker thread. |
 | `_on_eval_done` | `(self, payload)` | Apply evaluation results on the main thread and refresh the UI. |
@@ -246,17 +280,28 @@ Main clustering dialog with toolbar, tabs, and right-click menus.
 | `_on_bootstrap_thread_finished` | `(self)` | Restore the toolbar and progress state after the worker terminates. |
 | `_cancel_bootstrap` | `(self)` | Request the running bootstrap worker to stop after the current pass. |
 | `_determine_optimal_k` | `(self)` | Compute the optimal K independently for each enabled metric. |
-| `_elbow_k` | `(k_vals: list, scores: list) → int` | Kneedle algorithm: find the K at the elbow of a monotone curve. |
-| `_update_optimal_label` | `(self)` |  |
+| `_elbow_k` | `(k_vals: list, scores: list) → int` | Kneedle algorithm: find the K at the elbow of a curve (see :func:`_kneedle_k`). |
+| `_update_optimal_label` | `(self)` | Show the K that ② Cluster will use, marking whether it is the suggested one. |
+| `_fill_k_menu` | `(self)` | List the K values to choose from, with the suggested one marked. |
 | `_update_metric_picks_ui` | `(self)` | Rebuild the per-metric K-pick chips in the toolbar. |
 | `_select_metric_pick` | `(self, metric, k)` | Switch the active K selection to the given metric's suggestion. |
+| `_eval_min_height` | `(self, per_sample)` | Height the ① Evaluation figure needs so no chart gets squeezed. |
 | `_refresh_eval_plot` | `(self)` |  |
+| `_k_in_use` | `(self)` | Return the K ② Cluster will use: the K box, else the suggested K. |
+| `_refresh_eval_plot_later` | `(self)` | Redraw the ① Evaluation summary once the current event is handled. |
+| `_on_k_rule_changed` | `(self, rule)` | Store the K selection rule and re-pick every metric's K with it. |
 | `_run_clustering` | `(self)` | Launch the clustering pipeline on a background worker thread. |
 | `_safe_switch_plan` | `(self, algos, data)` | List the enabled algorithms that cannot fit in memory for ``data``. |
 | `_assign_metric` | `(self, algo)` | Distance used to give unsampled particles their nearest sampled particle's cluster. |
 | `_on_cluster_decision` | `(self, entries)` | Show the memory notice and pass the answer back to the waiting worker. |
 | `_on_cluster_cancelled` | `(self)` | Report that the user cancelled at the memory notice. |
 | `_set_progress` | `(self, pct)` | Set the toolbar progress bar from a 0-100 percentage. |
+| `_particle_count` | `(self)` | Number of particles the next run will cluster, as far as is known. |
+| `_idle_text` | `(self)` | What the bar says when nothing runs: how long ② Cluster would take. |
+| `_eval_seconds` | `(self, algos, metric_names, n, include_prepare)` | Seconds one pass of ① Evaluate K is expected to take. |
+| `_start_job` | `(self, label, prior=None, show_detail=False, message=None)` | Put a new job in the toolbar bar. |
+| `_end_job` | `(self, label=None)` | Take a job off the bar and return it. |
+| `_refresh_bar` | `(self)` | Redraw the toolbar bar from the running job, or the idle estimate. |
 | `_on_cluster_progress` | `(self, pct, message)` | Update the progress bar and status text from worker signals. |
 | `_persist_results_to_node` | `(self, sel_k=None)` | Store the full clustering state on the workflow node so it is |
 | `_send_on` | `(self)` | Record the algorithm shown as the one sent on, and tell connected nodes. |
@@ -298,6 +343,7 @@ Clustering analysis node with matplotlib figures.
 |--------|-----------|-------------|
 | `__init__` | `(self, parent_window=None)` |  |
 | `set_position` | `(self, pos)` |  |
+| `upgrade_restored_config` | `(self)` | Keep a project saved before Auto map size and Linear start as it was. |
 | `configure` | `(self, parent_window)` |  |
 | `process_data` | `(self, input_data)` |  |
 | `get_output_data` | `(self)` | The particles with each cluster as a sample (see :mod:`results.cluster.output`). |
@@ -312,19 +358,26 @@ Clustering analysis node with matplotlib figures.
 | `_sdbw_score` | `(data, labels)` | S_Dbw cluster validity index (lower is better). |
 | `_dunn_sym_score` | `(data, labels, max_points=2000, random_state=0)` | Dunn-Symmetric (Sym-Dunn) cluster validity index (higher is better). |
 | `_c_index_score` | `(data, labels, max_points=2000, random_state=0)` | C-index cluster validity index (lower is better, bounded in ``[0, 1]``). |
-| `_vote_optimal_per_metric` | `(eval_results, elbow_fn, enabled_metrics=None)` | Select an optimal K per metric by voting across algorithms. |
+| `_kneedle_k` | `(k_vals, scores)` | Kneedle: the K at the elbow of a score curve. |
+| `_metric_rule` | `(metric, k_rule=K_RULE_USUAL)` | Return the rule a metric picks its K by: ``'max'``, ``'min'`` or ``'elbow'``. |
+| `_rule_words` | `(metric, k_rule=K_RULE_USUAL)` | Return how a metric's pick is described to the user. |
+| `_metric_pick_k` | `(k_vals, scores, metric, elbow_fn=None, k_rule=K_RULE_USUAL)` | Return the K one algorithm's curve picks for one metric. |
+| `_vote_optimal_per_metric` | `(eval_results, elbow_fn, enabled_metrics=None, k_rule=K_RULE_USUAL)` | Select an optimal K per metric by voting across algorithms. |
 | `normalize_metric` | `(name, default='euclidean')` | Resolve a stored metric name to one :data:`METRIC_OPTIONS` still offers. |
 | `effective_metric` | `(name, params)` | Return the distance metric a configuration will really be fitted with. |
 | `as_flag` | `(value, default)` | Resolve a boolean estimator flag from a configuration value. |
 | `_palette_to_plot` | `(pal)` | Map an app ``Palette`` (or None) to the plot/theme keys used here. |
 | `_current_plot_palette` | `()` | Return the active plot/theme dict from the app ThemeManager. |
 | `_filter_rare_particle_types` | `(matrix, sample_labels, original_indices, min_count)` | Remove particles whose elemental signature occurs fewer than min_count times. |
+| `_principal_axes` | `(X)` | Return the mean and the first two principal axes of ``X``. |
+| `som_auto_shape` | `(X)` | Choose a map's rows and columns from the data (SOM Toolbox rule). |
 | `_contrast_text_for` | `(cmap_name, norm_value)` | Pick black or white text for legibility over a colormap cell. |
 | `_font_scale` | `(cfg, role='label')` | Return a (FontProperties, color) pair scaled for a given text role. |
 | `_text_color` | `(cfg)` | Resolve the colour for figure text in a theme-consistent way. |
 | `_muted_color` | `(cfg)` | Theme-aware muted colour for placeholder / empty-state text. |
 | `_empty_message` | `(ax, cfg, text)` | Draw a centered, theme- and font-consistent placeholder message. |
 | `_plot_theme` | `(cfg)` | Return plot colours (face, grid, text) for the active theme. |
+| `_bar_edge` | `(cfg)` | Return the colour that separates neighbouring bars: the plot background. |
 | `_style_ax` | `(ax, cfg, xlabel='', ylabel='', title='')` | Apply consistent visual styling to a matplotlib Axes. |
 | `_element_color` | `(element, all_elements_sorted)` | Return a deterministic colour for an element symbol. |
 | `_cluster_label_short` | `(cid)` | Return a user-facing display tag for a cluster ID. |
@@ -337,8 +390,19 @@ Clustering analysis node with matplotlib figures.
 | `_draw_composition_strips` | `(ax, char_for_algo, elements, cfg, algo_name='', input_data=None)` | Draw one horizontal stacked bar per cluster showing mass composition. |
 | `_draw_sample_share_strip` | `(ax, char_for_algo, sample_names, cfg, group_by_dominant=True)` | Draw a per-cluster sample-fraction strip for multi-sample input. |
 | `_draw_detection_panel` | `(ax, char_for_algo, selected_elements, cfg, group_by_dominant=True, in` | Draw per-cluster real detection counts for selected elements. |
-| `_draw_evaluation` | `(fig, eval_results, cfg, optimal_k=None, view_algo='All Algorithms', o` | Draw evaluation metric curves on a matplotlib Figure. |
-| `_draw_evaluation_per_sample` | `(fig, per_sample_eval, cfg, per_sample_optk=None, view_algo='All Algor` | Draw per-sample evaluation curves as a single metric × sample grid. |
+| `_eval_font` | `(cfg, role, scale=0.82, bold=False)` | Return a font for the ① Evaluation summary, a little smaller than other figures. |
+| `_style_eval_ax` | `(ax, cfg, title='', xlabel='')` | Style one ① Evaluation chart with the summary's smaller fonts. |
+| `_compact_number` | `(x, _pos=None)` | Format an axis value briefly: 6,072 → 6.1k, 1.5e7 → 15M. |
+| `_k_text` | `(ks)` | Describe one or more candidate K values: ``5``, ``4 or 5``, ``2, 3 or 5``, ``3–9``. |
+| `_scaled_better_up` | `(scores, metric)` | Rescale a metric curve to 0–1 with 1 at its best value. |
+| `_eval_rows` | `(eval_results, algos, metrics)` | Return ``[(algo, metric, k_values, scores)]`` for curves with data. |
+| `_draw_k_card` | `(ax, cfg, pal, metrics, optimal_per_metric, optimal_k, selected_metric` | Draw the "Metrics suggest" card: candidate K, each metric's pick, the K in use. |
+| `_draw_k_heatmap` | `(fig, spec, cfg, pal, rows, picks, used_k, k_rule)` | Draw every algorithm × metric as a row coloured from worst to best, plus a vote row. |
+| `_draw_k_single` | `(fig, spec, cfg, pal, rows, picks, used_k, algo)` | Draw one algorithm's metrics on a shared 0–1 'higher is better' scale. |
+| `_draw_evaluation` | `(fig, eval_results, cfg, optimal_k=None, view_algo='All Algorithms', o` | Draw the ① Evaluation summary on a matplotlib Figure. |
+| `_draw_ps_card` | `(ax, cfg, pal, used_k, sample_picks, k_rule)` | Draw the per-sample card: the pooled K ② Cluster uses and what each sample alone suggests. |
+| `_draw_ps_table` | `(fig, spec, cfg, pal, metrics, pooled_picks, sample_picks, used_k, k_r` | Draw the K each metric picks, pooled and for each sample, as a clickable table. |
+| `_draw_evaluation_per_sample` | `(fig, per_sample_eval, cfg, per_sample_optk=None, view_algo='All Algor` | Draw the per-sample check of ① Evaluation. |
 | `_draw_stability` | `(fig, stab, cfg)` | Draw bootstrap stability results: cluster Jaccard bars + particle histogram. |
 | `_algo_params_str` | `(cfg, algo)` | Return a human-readable parameter summary for one algorithm. |
 | `build_methods_paragraph` | `(cfg, optimal_k=None, algorithm=None, n_particles=None, n_elements=Non` | Generate a publication-ready methods paragraph from the node settings. |

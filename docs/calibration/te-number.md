@@ -57,6 +57,8 @@ QComboBox that ignores mouse-wheel events to prevent accidental changes.
 | `_build_results_calibration_content` | `(self)` | Populate the Results & Calibration collapsible section. |
 | `select_folders` | `(self)` | Enhanced folder/file selection matching main window structure. |
 | `select_tofwerk_files` | `(self)` | Handle TOFWERK .h5 file selection for particle analysis. |
+| `_loaded_snapshot` | `(self)` | The loaded samples, so a load can add to them and an error can put them back. |
+| `_restore_snapshot` | `(self, snapshot)` | Put back the samples recorded by :meth:`_loaded_snapshot`. |
 | `handle_tofwerk_import` | `(self, h5_file_paths)` | Handle TOFWERK .h5 file import for particle analysis. |
 | `select_nu_folders` | `(self)` | Handle NU folder selection for particle analysis. |
 | `select_data_files` | `(self)` | Handle data file selection for CSV, TXT, and Excel formats. |
@@ -94,6 +96,8 @@ QComboBox that ignores mouse-wheel events to prevent accidental changes.
 | `update_calibration_data_table` | `(self)` | Update calibration data table with sample information and default values. |
 | `auto_fill_calibration_data` | `(self)` | Automatically fill calibration data from detection results. |
 | `calculate_transport_rates` | `(self)` | Calculate transport rates for all selected samples. |
+| `_summary_html` | `(self, transport_rates)` | Summary of the transport rates, with the efficiency when a flow rate is set. |
+| `refresh_efficiency` | `(self)` | Redraw the summary after the sample flow rate changed. |
 | `_show_sample_table_menu` | `(self, position)` | Offer to remove the selected samples from the sample table's context menu. |
 | `remove_selected_samples` | `(self)` | Remove the samples selected in the sample table, after confirmation. |
 | `_project_info_for` | `(self, folder_path)` | Return where a sample is stored in the project file, or None. |

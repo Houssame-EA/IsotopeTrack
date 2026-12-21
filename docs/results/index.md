@@ -7,7 +7,7 @@ All plot/analysis result modules (bar charts, isotope ratios, …).
 ### [`results_bar_charts.py`](results-bar-charts.md)
 
 
-**14** classes &nbsp;·&nbsp; **46** functions &nbsp;·&nbsp; **190** methods
+**14** classes &nbsp;·&nbsp; **51** functions &nbsp;·&nbsp; **198** methods
 
 ### [`results_box_plot.py`](results-box-plot.md)
 Distribution Plot Node – Box / Violin / Strip / Bar-with-errors.

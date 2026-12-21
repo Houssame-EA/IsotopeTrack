@@ -324,6 +324,10 @@ Call .build() to get the QGroupBox, then .collect() to read current values.
 | `filter_outliers_percentile` | `(values: np.ndarray, pct: float=99.0) → np.ndarray` | Remove values outside [100-pct, pct] percentile range. |
 | `apply_outlier_filter` | `(values: np.ndarray, cfg: dict) → np.ndarray` | Apply percentile outlier filter when cfg['filter_outliers'] is True. |
 | `_apply_box` | `(plot_item, cfg: dict)` | Show or hide the top + right axes (figure box frame). |
+| `frame_axis_color` | `(plot_item, cfg: dict \| None=None) → None` | Draw all four axes of a figure, ticks included, in the text colour. |
+| `tick_length` | `(cfg: dict \| None) → int` | Tick length for the figure's axes: outside by default, inside with ``ticks_inside``. |
+| `tidy_log_ticks` | `(axis) → None` | Label only readable ticks when *axis* is in log mode. |
+| `mirror_axis` | `(plot_item, mirror: str, source: str) → None` | Make a frame axis carry the same ticks as the axis opposite it. |
 | `_add_shaded_region_hist` | `(plot_item, values: np.ndarray, cfg: dict)` | Vertical shaded statistical band for histogram-type plots. |
 | `_add_hband` | `(plot_item, lo: float, hi: float, color: str='#534AB7', alpha: float=0` | Horizontal shaded band for scatter / box plots (Y-axis range). |
 | `_add_stat_lines_hist` | `(plot_item, values: np.ndarray, cfg: dict)` | Vertical stat lines (median / mean / mode) for histogram plots. |

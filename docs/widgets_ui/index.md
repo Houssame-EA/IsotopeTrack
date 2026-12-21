@@ -44,6 +44,11 @@ Isobaric Correction dialog — calculator-style equation editor.
 
 **1** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **29** methods
 
+### [`modern_controls.py`](modern-controls.md)
+Small custom controls shared by the Settings, Application Log and help windows.
+
+**1** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **7** methods
+
 ### [`numeric_table.py`](numeric-table.md)
 
 
@@ -69,10 +74,15 @@ A combo box of data types that shows them in the app's chosen units.
 
 **1** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **11** methods
 
+### [`wrap_row.py`](wrap-row.md)
+Rows of widgets that wrap onto more lines when the window is narrow.
+
+**2** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **13** methods
+
 ### [`help_dialogs.py`](help-dialogs.md)
 
 
-**11** classes &nbsp;·&nbsp; **13** functions &nbsp;·&nbsp; **59** methods
+**11** classes &nbsp;·&nbsp; **26** functions &nbsp;·&nbsp; **67** methods
 
 ### [`tutorial.py`](tutorial.md)
 

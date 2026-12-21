@@ -42,7 +42,7 @@ Interactive user-guide framework.
 ### [`logging_utils.py`](logging-utils.md)
 
 
-**10** classes &nbsp;·&nbsp; **9** functions &nbsp;·&nbsp; **62** methods
+**10** classes &nbsp;·&nbsp; **12** functions &nbsp;·&nbsp; **65** methods
 
 ### [`mass_fraction_calculator.py`](mass-fraction-calculator.md)
 Mass-fraction calculator dialog is the widget that handles mass fraction

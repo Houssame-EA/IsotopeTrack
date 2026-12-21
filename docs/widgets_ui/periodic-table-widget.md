@@ -72,7 +72,7 @@
 | `_disabled_element_style` | `(self) → str` | Style for an element button whose isotopes aren't in the |
 | `create_elements_data` | `()` |  |
 | `add_control_panel` | `(self)` | Add control panel with preset lists and save/load buttons. |
-| `confirm_selections` | `(self)` | Gather all selected elements and isotopes and emit signal. |
+| `confirm_selections` | `(self)` | Gather all selected elements and isotopes, close, then emit the signal. |
 | `add_save_load_buttons` | `(self)` | Add save and load buttons to the dialog. |
 | `save_selections` | `(self)` | Save selected isotopes to a simple text file. |
 | `load_selections` | `(self)` | Load selected isotopes from a simple text file. |
@@ -85,12 +85,12 @@
 | `get_element_style` | `(self, element, highlighted=False)` | Get the style for an element button. |
 | `update_element_states` | `(self, available_masses, low_count_elements)` | Update element button states based on available masses. |
 | `validate_selections_against_new_range` | `(self)` | Validate and clear selections that are no longer available in the new mass range. |
-| `set_sample_context` | `(self, sample_name, sample_masses, blanking=None)` | Restrict the table to the masses of the sample that is open. |
+| `set_sample_context` | `(self, sample_name, sample_masses, blanking=None, acquisition=None)` | Restrict the table to the masses of the sample that is open. |
 | `_blanking_marks` | `(self, symbol)` | Blanking mark, isotope notes and tooltip text for one element. |
 | `_build_legend` | `(self)` | Legend of the element marks, in the empty space above the transition metals. |
 | `_legend_swatch` | `(self, kind)` | Small picture of one element mark, drawn like the buttons. |
 | `_refresh_legend` | `(self)` | Redraw the legend for the current theme and show it while a sample is open. |
-| `_update_sample_label` | `(self)` | Show which sample the table is following and its mass range. |
+| `_update_sample_label` | `(self)` | Show the followed sample, its mass range, dwell time, accumulations and cycles. |
 | `update_available_masses` | `(self, available_masses)` | Update which elements are available based on detected masses. |
 | `get_element_by_symbol` | `(self, symbol)` | Get element data by symbol using O(1) lookup. |
 | `close_all_isotope_displays_except` | `(self, current_button)` | Close all isotope displays except for the specified button. |

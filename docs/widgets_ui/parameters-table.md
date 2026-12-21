@@ -21,12 +21,13 @@ IsotopeTrack.
 | `COL_INTEG` | `9` |
 | `COL_SPLIT` | `10` |
 | `COL_VALLEY` | `11` |
-| `NUM_COLUMNS` | `12` |
+| `COL_SHARE` | `12` |
+| `NUM_COLUMNS` | `13` |
 | `_HEADERS` | `['Element', 'Include', 'Detection Method', 'Sigma', 'Manu…` |
 | `_TOOLTIPS` | `['element', 'include in analysis', 'detection method; Aut…` |
 | `METHOD_OPTIONS` | `detection_registry.selectable_labels()` |
 | `INTEG_OPTIONS` | `['Background', 'Threshold', 'Midpoint']` |
-| `SPLIT_OPTIONS` | `['No Splitting', '1D Watershed']` |
+| `SPLIT_OPTIONS` | `['No Splitting', '1D Watershed', 'Auto Watershed (Dev new)']` |
 | `_SIGMA_HIGHLIGHT_LIGHT` | `'#FFF3CD'` |
 | `_SIGMA_HIGHLIGHT_DARK` | `'#3a3a1f'` |
 | `_SUP` | `str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')` |
@@ -68,7 +69,7 @@ reads the same on every platform and in light and dark mode.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `paint` | `(self, painter, option, index)` |  |
-| `_paint_check` | `(painter, rect, checked, option)` | Draw a rounded check box centred in the cell. |
+| `_paint_check` | `(painter, rect, checked, option, dimmed=False)` | Draw a rounded check box centred in the cell. |
 | `editorEvent` | `(self, event, model, option, index)` |  |
 | `createEditor` | `(self, parent, option, index)` |  |
 | `setEditorData` | `(self, editor, index)` |  |

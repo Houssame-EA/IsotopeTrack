@@ -96,6 +96,11 @@ Themed collapsible panel. Click header to expand/collapse.
 | `select_calibration_nu_folders` | `(self)` | Handle NU folder selection for ionic calibration. |
 | `select_calibration_data_files` | `(self)` | Handle data file selection for ionic calibration. |
 | `select_calibration_tofwerk_files` | `(self)` | Handle TOFWERK .h5 file selection for ionic calibration. |
+| `_calibration_snapshot` | `(self)` | The loaded calibration standards, so a load adds to them and an error puts them back. |
+| `_restore_calibration` | `(self, snapshot)` | Put back the standards recorded by :meth:`_calibration_snapshot`. |
+| `_calibration_has_sample` | `(self, sample_name, source_type)` | Whether a standard of this name and source is already loaded. |
+| `_particle_snapshot` | `(self)` | The loaded particle samples, so a load adds to them and an error puts them back. |
+| `_restore_particles` | `(self, snapshot)` | Put back the particle samples recorded by :meth:`_particle_snapshot`. |
 | `handle_calibration_tofwerk_import` | `(self, h5_file_paths)` | Handle TOFWERK .h5 file import for ionic calibration. |
 | `process_calibration_folder_selection` | `(self, selected_paths)` | Process selected calibration folders. |
 | `process_calibration_csv_selection` | `(self, file_paths)` | Process selected calibration CSV files. |
@@ -105,6 +110,7 @@ Themed collapsible panel. Click header to expand/collapse.
 | `select_tofwerk_files` | `(self)` | Handle TOFWERK .h5 file selection for particle analysis. |
 | `handle_tofwerk_import` | `(self, h5_file_paths)` | Handle TOFWERK .h5 file import for particle analysis. |
 | `process_folder_selection` | `(self, selected_paths)` | Process selected folders. |
+| `select_data_files` | `(self)` | Handle data file selection for the particle samples. |
 | `process_csv_selection` | `(self, file_paths)` | Process selected CSV files. |
 | `process_csv_import` | `(self, config)` | Process CSV import with given configuration. |
 | `handle_csv_import_finished` | `(self, data, run_info, time_array, sample_name, analysis_datetime)` | Handle completion of CSV import. |
@@ -119,6 +125,8 @@ Themed collapsible panel. Click header to expand/collapse.
 | `extract_concentration_from_sample_name` | `(self, sample_name)` | Extract concentration value from sample name using flexible pattern matching. |
 | `update_concentration_table` | `(self)` | Update the concentration table with selected folders. |
 | `validate_calibration_folders` | `(self, folders)` | Validate that calibration folders have compatible mass ranges. |
+| `_transport_rate_text` | `(self, transport_rate)` | Transport rate for the results table, with the efficiency when a flow rate is set. |
+| `refresh_efficiency` | `(self)` | Rewrite the transport rate cell after the sample flow rate changed. |
 | `calculate_calibration` | `(self)` | Calculate ionic calibration with multiple regression methods using cached data. |
 | `convert_concentration_to_ppb` | `(self, value, unit)` | Convert concentration to ppb. |
 | `perform_ionic_calibration` | `(self, x, y, method, y_std=None, folders=None, sample_names=None)` | Perform the ionic calibration with the shared regression helpers. |

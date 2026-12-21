@@ -61,8 +61,19 @@ that two replicates of one material are never reported as different samples.
 | `ISOTOPE_MIN_PARTICLES` | `20` |
 | `ISOTOPE_ABUNDANCE_GAP` | `0.25` |
 | `ISOTOPE_GROUP_MIN_GAP` | `0.02` |
+| `ISOTOPE_REPLICATE_PARTICLES` | `10` |
 | `ISOTOPE_MODE_SEPARATION` | `0.01` |
 | `ISOTOPE_TRACK_MIN_RHO` | `0.4` |
+| `COMBO_MIN_PARTICLES` | `30` |
+| `COMBO_MAX` | `6` |
+| `COMBO_MAX_ELEMENTS` | `8` |
+| `COMBO_SIGNAL_BINS` | `5` |
+| `ISOTOPE_COMBO_MIN_GAP` | `0.01` |
+| `RATIO_TOP_BINS` | `8` |
+| `RATIO_TOP_MIN_PARTICLES` | `40` |
+| `RATIO_TOP_MAX_BINS` | `3` |
+| `RATIO_TOP_MIN_SHIFT` | `0.005` |
+| `RATIO_TOP_Z` | `3.0` |
 | `TYPES_MIN_PARTICLES` | `300` |
 | `TYPES_MAX_ELEMENTS` | `10` |
 | `TYPES_FIT_SIZE` | `4000` |
@@ -125,11 +136,23 @@ that two replicates of one material are never reported as different samples.
 | `_replicate_agree_card` | `(rr, group, members, metrics, elements, sample_cfg)` | Build the card for a replicate group whose replicates agree. |
 | `merge_group_findings` | `(items, scope_order, n_groups: int) → list` | Merge the same finding reported by several replicate groups into one card. |
 | `isotope_pairs` | `(ctx, max_per_element: int=3) → list[tuple[str, str, str]]` | List the isotope ratios to examine: two isotopes of the same element. |
-| `ratio_cut` | `(ctx, num: str, den: str) → tuple[str, float] \| None` | The signal cut an isotope ratio is measured above. |
+| `_signal_bottom` | `(ctx, num: str, den: str) → tuple[str, float] \| None` | The more abundant isotope and the median of its counts where both are detected. |
+| `ratio_top` | `(ctx, num: str, den: str) → tuple[float, float] \| None` | The signal above which the biggest particles' isotope ratio falls away. |
+| `_ratio_top` | `(ctx, num: str, den: str) → tuple[float, float] \| None` | Work out :func:`ratio_top` on one context. |
+| `ratio_cut` | `(ctx, num: str, den: str) → tuple[str, float, float \| None] \| None` | The signal window an isotope ratio is measured in. |
+| `saturation_classes` | `(ctx, num: str, den: str) → list[dict] \| None` | The signal classes the saturation check compared, as Figure Builder rules. |
+| `_saturation_finding` | `(ctx, symbol: str, num: str, den: str)` | A card saying the biggest particles exceed the detector's linear range, when found. |
+| `analyse_isotope_saturation` | `(ctx, progress=None) → list` | Say when the biggest particles' isotope ratio saturates, and why they are left out. |
+| `ratio_facts` | `(ctx, num: str, den: str) → dict` | The facts an isotope finding records about its signal window. |
 | `ratio_values` | `(ctx, num: str, den: str) → tuple[np.ndarray, np.ndarray]` | Return the particles usable for a ratio, and the ratio in each. |
 | `_natural_ratio` | `(num: str, den: str) → float \| None` | Natural abundance ratio of two isotopes, or ``None`` when unknown. |
 | `_ratio_config` | `(num: str, den: str, x_axis: str) → dict` | Isotopic ratio plot settings for one ratio. |
 | `analyse_isotope_ratios` | `(ctx, progress=None) → list` | Examine every isotope ratio within one material. |
+| `combination_labels` | `(ctx, symbol: str) → list[tuple[str, str]]` | The other elements whose presence or absence makes a particle's combination. |
+| `combination_rule` | `(num: str, den: str, others, present) → str` | Figure Builder rule keeping the particles of one exact combination. |
+| `combination_name` | `(symbol: str, present) → str` | Name of a combination: ``Pb only``, ``Pb + Zn``, ``Pb + Cu + Zn``. |
+| `combination_test` | `(ctx, symbol: str, num: str, den: str, use: np.ndarray)` | Test whether an isotope ratio differs between the particles' element combinations. |
+| `_combination_findings` | `(ctx, tests: list) → list` | Cards for the isotope ratios that differ between element combinations. |
 | `analyse_isotope_groups` | `(ctx, progress=None) → list` | Compare each isotope ratio between replicate groups. |
 | `_type_elements` | `(ctx, matrix, det, multi) → list[str]` | One isotope per element, detected in at least 5 % of the multi-element particles. |
 | `_bootstrap_jaccard` | `(X, labels, k, rng) → np.ndarray` | Mean Jaccard similarity of each cluster with its best match over bootstrap refits. |

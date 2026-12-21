@@ -42,10 +42,16 @@ dark/light palette live.
 
 Compute a projection off the UI thread (t-SNE/UMAP can take seconds).
 
+Inside the clustering window the t-SNE or UMAP step runs in a helper
+process (see :mod:`results.cluster.helper`), so the window's Stop button
+ends it at once; ``stopped`` is emitted instead of ``done`` and the map
+already shown stays.
+
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, input_data, cfg, elements, projection, dims, precomputed=None, ` | Store the projection arguments. |
-| `run` | `(self)` | Build the projection view off the UI thread and emit it. |
+| `_build` | `(self, embed=None)` | Build the view and emit it. |
+| `run` | `(self)` | Build the projection view off the UI thread, in a helper when possible. |
 
 ### `_DetailWorker` *(extends `QThread`)*
 
@@ -81,11 +87,15 @@ shared ``node.config`` is written.
 | `_clustered_embedding` | `(self)` | Return the t-SNE ② Cluster clustered in, when it can be drawn as-is. |
 | `_retire_proj_worker` | `(self, worker)` | Park a superseded worker until its thread has stopped. |
 | `_on_retired_proj_finished` | `(self)` | Release a retired worker once its thread has fully stopped. |
+| `_proj_job_start` | `(self, precomputed)` | Show the projection being computed in the clustering window's progress bar. |
+| `_on_projection_stopped` | `(self)` | The user stopped the projection: keep the map already shown. |
+| `_proj_job_end` | `(self)` | Take the projection off the progress bar and learn how long it took. |
 | `_on_projected` | `(self, view)` | Store the finished view and hand the new state to the widget. |
 | `_current_k` | `(self)` | Return the cluster count K shared with the app (toolbar / config). |
 | `_param_values` | `(self)` | Config-derived value for every algorithm's parameters. |
 | `_cfg_snapshot` | `(self)` | Return the current preprocessing/algorithm config as a plain dict. |
 | `_state_payload` | `(self)` | Assemble the full state dict that is sent to the page. |
+| `_auto_params` | `(self)` | Return the SOM settings the app chooses on the current data, if known. |
 | `get_schema` | `(self)` | Return algorithms, scalings, data types and projections. |
 | `get_theme` | `(self)` | Return the current theme colours. |
 | `get_state` | `(self)` | Return the current view state, building it if needed. |
@@ -102,12 +112,14 @@ shared ``node.config`` is written.
 | `_invalidate_host_matrix` | `(self)` | Drop the dialog's cached matrix so the next run re-prepares it. |
 | `set_param` | `(self, algo, key, value)` | Persist one algorithm parameter to the shared node config. |
 | `run` | `(self, algo, params=None)` | Produce the tab's clustering result for ``algo``. |
+| `host_run_ended` | `(self)` | Clear the running message when ② Cluster ended without a result. |
+| `show` | `(self, algo)` | Show the existing result for ``algo`` without computing a new one. |
 | `_cache_fit` | `(self, res)` | Remember a completed fit so an identical request need not redo it. |
 | `_reusable_labels` | `(self, algo, k)` | Return an existing fit for ``algo`` that this run can adopt as-is. |
 | `_host_matrix` | `(self)` | Return the matrix ② Cluster clustered, when it is still cached. |
 | `_host_estimator` | `(self, algo)` | Return the estimator ② Cluster fitted for ``algo``, if it kept one. |
 | `_host_som` | `(self)` | Return the host's trained self-organising map, if there is one. |
-| `fit` | `(self)` | Show the clustering for the current configuration. |
+| `fit` | `(self, allow_run=False)` | Show the clustering for the current configuration. |
 | `_on_detail_ready` | `(self, payload)` | Deliver a payload built by :class:`_DetailWorker` to the view. |
 | `_request_host_run` | `(self, algo, k)` | Ask ② Cluster to compute the configuration the tab is showing. |
 | `_adopt` | `(self, payload)` | Take on a result and report it. |

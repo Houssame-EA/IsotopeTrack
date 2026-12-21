@@ -27,6 +27,8 @@ without a display server — see ``tests/test_calibration_registry.py``.
 |------|-------|
 | `_TRANSPORT` | `[]` |
 | `IONIC` | `'Ionic Calibration'` |
+| `FLOW_RATE_UNITS` | `{'µL/min': 1.0 / 60.0, 'mL/min': 1000.0 / 60.0, 'µL/s': 1.0}` |
+| `DEFAULT_FLOW_RATE_UNIT` | `'µL/min'` |
 
 ## Classes
 
@@ -56,3 +58,7 @@ Args:
 | `label_to_signal_map` | `()` | Display label -> signal name (the old ``_METHOD_SIGNAL_MAP``). |
 | `is_ionic` | `(name)` | True if ``name`` is the ionic calibration method. |
 | `is_transport_signal` | `(name)` | True if ``name`` is one of the transport-rate *signal* names. |
+| `flow_rate_to_ul_s` | `(value, unit)` | Convert a sample flow rate to µL/s. |
+| `flow_rate_from_ul_s` | `(ul_s, unit)` | Convert a flow rate in µL/s back to *unit*. |
+| `transport_efficiency_percent` | `(transport_rate_ul_s, flow_rate_ul_s)` | Transport efficiency in %, the share of the sample flow that reaches the plasma. |
+| `flow_rate_summary` | `(window)` | The window's sample flow rate and the efficiency of its average transport rate. |

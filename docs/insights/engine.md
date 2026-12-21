@@ -61,7 +61,7 @@ the extra detectors in :mod:`results.insights.discovery`.
 | `_REGISTRY` | `(('clusters', _analyse_clusters, 'across', {'figure_build…` |
 | `_DEFAULT_CARD_LIMIT` | `1` |
 | `WARNING_CATEGORIES` | `frozenset({'quality', 'time'})` |
-| `WARNING_KEYS` | `frozenset({'replicate_flag'})` |
+| `WARNING_KEYS` | `frozenset({'replicate_flag', 'isotope_saturation'})` |
 | `FOCUSED_CARD_LIMIT` | `12` |
 | `CLUSTER_SKIPPED` | `frozenset({'quality', 'time', 'types', 'comparison', 'sig…` |
 | `_MULTI_SAMPLE_CATEGORIES` | `('comparison', 'signature')` |
@@ -101,8 +101,9 @@ Attributes:
     details: ``(label, value)`` pairs with the numbers behind the finding,
         shown in the card's details section.
     facts: Numbers behind the finding in machine-readable form, for the
-        explained figure, such as ``{"ratio_cut": ("208Pb", 45.0)}``
-        for the signal cut an isotope ratio was measured above.        evidence: How well the finding holds up, measured after the detector
+        explained figure, such as ``{"ratio_cut": ("208Pb", 45.0, 900.0)}``
+        for the signal window an isotope ratio was measured in.
+    evidence: How well the finding holds up, measured after the detector
         ran (see :mod:`results.insights.robustness`): its effect, evidence,
         per-replicate checks and chance coincidence. ``None`` for kinds of
         finding that are not measured.
@@ -185,6 +186,10 @@ Attributes:
         the number of elements per particle.
     label: Which part of the scope this context covers: empty for the
         whole scope, or a replicate group's name for a group subset.
+    whole: For a group subset, the context over the whole scope, where
+        properties of the instrument rather than of one material, such as
+        the signal at which isotope ratios start to saturate, are
+        measured on every particle at once.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|

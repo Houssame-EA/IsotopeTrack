@@ -7,22 +7,32 @@ The clustering feature in one package: the dialog, the pipeline sweep, the anima
 ### [`detail.py`](detail.md)
 Detail views and worked examples, built from a finished clustering fit.
 
-**0** classes &nbsp;·&nbsp; **22** functions &nbsp;·&nbsp; **0** methods
+**0** classes &nbsp;·&nbsp; **23** functions &nbsp;·&nbsp; **0** methods
 
 ### [`dialog.py`](dialog.md)
 Clustering analysis dialog — algorithms, validity indices and result figures.
 
-**9** classes &nbsp;·&nbsp; **36** functions &nbsp;·&nbsp; **117** methods
+**9** classes &nbsp;·&nbsp; **54** functions &nbsp;·&nbsp; **157** methods
+
+### [`eta.py`](eta.md)
+Time estimates for clustering work, shown in the one clustering progress bar.
+
+**1** classes &nbsp;·&nbsp; **12** functions &nbsp;·&nbsp; **6** methods
 
 ### [`export_workbook.py`](export-workbook.md)
 Excel export for the Clustering Analysis results.
 
 **0** classes &nbsp;·&nbsp; **19** functions &nbsp;·&nbsp; **0** methods
 
+### [`helper.py`](helper.md)
+Run slow clustering work in a helper process that Stop can end at once.
+
+**3** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **12** methods
+
 ### [`live.py`](live.md)
 Interactive clustering tab for the Clustering Analysis dialog.
 
-**4** classes &nbsp;·&nbsp; **16** functions &nbsp;·&nbsp; **52** methods
+**4** classes &nbsp;·&nbsp; **16** functions &nbsp;·&nbsp; **59** methods
 
 ### [`live_engine.py`](live-engine.md)
 Preprocessing, metrics and the parameter schema behind the Cluster Lab tab.
@@ -42,7 +52,7 @@ Cluster colours shared by every clustering view.
 ### [`params.py`](params.md)
 The one list of clustering parameters every part of the app offers.
 
-**0** classes &nbsp;·&nbsp; **6** functions &nbsp;·&nbsp; **0** methods
+**0** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **0** methods
 
 ### [`prep.py`](prep.md)
 Shared preprocessing rules for every clustering entry point.
@@ -57,4 +67,4 @@ Memory guard for clustering: switch an algorithm to a sampled run when it cannot
 ### [`tools.py`](tools.md)
 Custom Cluster Test — exhaustive pipeline search against known components.
 
-**1** classes &nbsp;·&nbsp; **29** functions &nbsp;·&nbsp; **6** methods
+**2** classes &nbsp;·&nbsp; **29** functions &nbsp;·&nbsp; **11** methods

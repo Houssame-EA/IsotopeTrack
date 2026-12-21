@@ -7,4 +7,4 @@ The central application window.
 ### [`mainwindow.py`](mainwindow.md)
 
 
-**5** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **230** methods
+**5** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **235** methods

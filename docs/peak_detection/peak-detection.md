@@ -7,7 +7,14 @@
 | Name | Value |
 |------|-------|
 | `INTEGRATION_METHODS` | `['Background', 'Threshold', 'Midpoint']` |
-| `PEAK_SPLIT_METHODS` | `['No Splitting', '1D Watershed']` |
+| `AUTO_WATERSHED` | `'Auto Watershed (Dev new)'` |
+| `PEAK_SPLIT_METHODS` | `['No Splitting', '1D Watershed', AUTO_WATERSHED]` |
+| `AUTO_Z_LIMIT` | `3.0` |
+| `AUTO_NOISE_FACTOR` | `0.75` |
+| `AUTO_FLICKER` | `0.05` |
+| `_AUTO_SHAPES` | `(dict(tau_rise=159.0, beta_rise=1.0, tau_1=364.0, beta_1=…` |
+| `_AUTO_WIDTHS` | `(0.6, 0.8, 1.0, 1.3, 1.7, 2.2, 2.8, 3.5)` |
+| `_AUTO_CDF` | `None` |
 
 ## Classes
 
@@ -121,6 +128,8 @@ Peak splitting methods:
 | `split_peak_region` | `(self, signal, start_idx, end_idx, lambda_bkgd, threshold, split_metho` | Dispatcher: apply the chosen splitting method to a single peak region |
 | `_split_no_split` | `(signal, start_idx, end_idx, **kwargs)` | Baseline: return the region unchanged. |
 | `_split_watershed_1d` | `(signal, start_idx, end_idx, lambda_bkgd, threshold, min_valley_ratio=` | 1D Watershed peak splitting — operates directly on the raw signal |
+| `_split_auto_watershed_1d` | `(signal, start_idx, end_idx, lambda_bkgd, threshold, z_limit=AUTO_Z_LI` | 1D watershed with a noise test instead of a fixed valley ratio. |
+| `_apply_shared_counts` | `(time, signal, sub_regions, parts, lambda_bkgd, integration_level)` | Replace the cut totals of split particles with counts shared by fitted shapes. |
 | `_particle_from_region` | `(time, signal, start_idx, end_idx, lambda_bkgd, threshold, integration` | Extract particle metrics from a single [start_idx, end_idx] sub-region. |
 | `find_particles_safe` | `(self, time, raw_signal, lambda_bkgd, threshold, min_width=3, min_cont` | Threading-safe particle detection with configurable integration method |
 | `find_particles_vectorized` | `(self, time, raw_signal, lambda_bkgd, threshold, min_width=3, min_cont` | Vectorized particle detection using NumPy with configurable integration |
@@ -155,4 +164,7 @@ Peak splitting methods:
 | `standard_quantile` | `(p: float \| np.ndarray) → float \| np.ndarray` | Optimized standard normal quantile function. |
 | `compound_poisson_lognormal_quantile_approximation` | `(q: float, lam: float, mu: float, sigma: float) → float` | Compound Poisson log-normal quantile approximation. |
 | `compound_poisson_lognormal_quantile_approximation_fast` | `(q: float, lam: float, mu: float, sigma: float) → float` | Optimized compound Poisson log-normal quantile approximation. |
+| `_auto_arrival_cdfs` | `()` | Fine time grid (µs) and cumulative ion arrival of one particle for each measured shape. |
+| `auto_valley_z` | `(peak_left, peak_right, valley, noise_factor=AUTO_NOISE_FACTOR, flicke` | Size of a valley dip in units of the noise expected there. |
+| `share_counts_by_shape` | `(signal, sub_regions, lambda_bkgd, integration_level, dwell_s, noise_f` | Share the counts of a split event between its particles with fitted peak shapes. |
 | `_assignments_to_regions` | `(assignments: np.ndarray, n_peaks: int, start_idx: int)` | Convert per-sample peak-index assignments to a list of contiguous |

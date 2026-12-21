@@ -19,6 +19,7 @@ Weight-method calibration widget with live preview and direct-rate entry.
 | `_make_line_edit` | `(placeholder, validator)` | Create a QLineEdit with placeholder text and a validator. |
 | `_read_inputs` | `(self)` | Parse and unit-convert all measurement fields. |
 | `_set_preview` | `(self, text, style_key='default')` | Update the preview label's text and style. |
+| `refresh_efficiency` | `(self)` | Redraw the preview after the sample flow rate changed, when all fields are filled. |
 | `_update_preview` | `(self)` | Recalculate and display the transport rate in the preview label. |
 | `export_project_state` | `(self)` | Return the typed values stored inside a project file. |
 | `restore_project_state` | `(self, state)` | Put back the values saved in a project file. |

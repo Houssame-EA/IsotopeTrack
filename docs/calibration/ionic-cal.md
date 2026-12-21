@@ -120,13 +120,14 @@
 | `prev_isotope` | `(self)` |  |
 | `perform_calibration` | `(self, concentrations, progress=None)` | Orchestrate calibration calculations for all selected isotopes. |
 | `load_folders` | `(self)` | Load folders or CSV files for calibration with improved dialog structure. |
+| `_start_load` | `(self)` | Prepare a load that adds new samples to the ones already loaded. |
 | `select_tofwerk_files` | `(self)` | Handle TOFWERK .h5 file selection for calibration. |
 | `handle_tofwerk_import` | `(self, h5_file_paths)` | Handle TOFWERK .h5 file import for calibration. |
 | `select_nu_folders` | `(self)` | Handle NU folder selection for calibration. |
 | `select_data_files` | `(self)` | Handle data file selection for CSV, TXT, and Excel formats. |
 | `handle_csv_import` | `(self, selected_paths)` | Handle CSV/Excel file import using loading.csv. |
 | `handle_folder_import` | `(self, selected_paths)` | Handle folder import with mass range validation. |
-| `load_data` | `(self)` | Load data from folders or files. |
+| `load_data` | `(self, preloaded=None)` | Load data from folders or files. |
 | `prompt_save_changes` | `(self)` | Prompt user to save changes if data is modified. |
 | `closeEvent` | `(self, event)` | Handle window close event. |
 

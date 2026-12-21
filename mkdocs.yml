@@ -109,6 +109,7 @@ nav:
     - "nu_raw_spectrum.py": loading/nu-raw-spectrum.md
     - "nu_tuning.py": loading/nu-tuning.md
     - "sia_stats.py": loading/sia-stats.md
+    - "spectrum.py": loading/spectrum.md
     - "tofwerk_loading.py": loading/tofwerk-loading.md
     - "vitesse_loading.py": loading/vitesse-loading.md
 - Project & I/O:
@@ -176,7 +177,9 @@ nav:
     - Overview: cluster/index.md
     - "detail.py": cluster/detail.md
     - "dialog.py": cluster/dialog.md
+    - "eta.py": cluster/eta.md
     - "export_workbook.py": cluster/export-workbook.md
+    - "helper.py": cluster/helper.md
     - "live.py": cluster/live.md
     - "live_engine.py": cluster/live-engine.md
     - "output.py": cluster/output.md
@@ -219,11 +222,13 @@ nav:
     - "frozen_column.py": widgets_ui/frozen-column.md
     - "interference_database.py": widgets_ui/interference-database.md
     - "isobaric_correction_dialog.py": widgets_ui/isobaric-correction-dialog.md
+    - "modern_controls.py": widgets_ui/modern-controls.md
     - "numeric_table.py": widgets_ui/numeric-table.md
     - "periodic_table_widget.py": widgets_ui/periodic-table-widget.md
     - "results_table_view.py": widgets_ui/results-table-view.md
     - "theme_switch.py": widgets_ui/theme-switch.md
     - "unit_combo.py": widgets_ui/unit-combo.md
+    - "wrap_row.py": widgets_ui/wrap-row.md
     - "help_dialogs.py": widgets_ui/help-dialogs.md
     - "tutorial.py": widgets_ui/tutorial.md
     - "element_picker.py": widgets_ui/element-picker.md
