@@ -27,6 +27,7 @@ from results.shared_plot_utils import (
     MplDraggableCanvas, LABEL_MODES, format_element_label,
     Renderer, get_display_name, download_matplotlib_figure,
     pick_color_hex, release_window)
+from results.isotope_values import IsotopeValues
 from results.utils_sort import sort_elements_by_mass
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
@@ -212,10 +213,6 @@ def _clean_value(v, data_key):
 def _isotope_columns(compositions, labels, data_key):
     """One value column per isotope, 0 for the particles without it.
 
-    Reads only the isotopes each particle holds. A particle has a few of the
-    many isotopes measured, so asking it for every label would spend nearly
-    all the time collecting zeros.
-
     Args:
         compositions (Iterable[dict]): ``{label: value}`` of each particle.
         labels (list): Isotopes to return; others are ignored.
@@ -226,23 +223,11 @@ def _isotope_columns(compositions, labels, data_key):
     Returns:
         dict[str, numpy.ndarray]: One value per particle for each label.
     """
-    found = {label: ([], []) for label in labels}
-    count = 0
-    for composition in compositions:
-        for label, value in composition.items():
-            entry = found.get(label)
-            if entry is not None:
-                entry[0].append(count)
-                entry[1].append(value)
-        count += 1
-    columns = {}
-    for label, (rows, values) in found.items():
-        values = np.array(values, dtype=float)
-        if data_key != 'elements':
-            values[~(values > 0)] = 0
-        column = np.zeros(count)
-        column[np.array(rows, dtype=np.int64)] = values
-        columns[label] = column
+    values = IsotopeValues(compositions, labels)
+    columns = {label: values.column(label) for label in values.labels}
+    if data_key != 'elements':
+        for column in columns.values():
+            column[~(column > 0)] = 0
     return columns
 
 
