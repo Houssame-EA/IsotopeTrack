@@ -34,6 +34,67 @@ from .viewmath import (data_bounds2, data_bounds3, ease, fmt_tick, nice_ticks,
 
 _UNBOUNDED = QRectF(-1e12, -1e12, 2e12, 2e12)
 
+
+class UniformScatter(pg.ScatterPlotItem):
+    """A scatter item whose points all share one symbol, size, pen and brush.
+
+    pyqtgraph looks up the cached marker image point by point, building one
+    Python tuple per point on every ``setData``. With hundreds of thousands
+    of particles that lookup is most of the cost of a redraw or a rotation
+    step. Since every point here has the same style, the image is looked up
+    once and copied to all points with numpy.
+    """
+
+    def __init__(self, *args, **kwargs):
+        self._style_key = None
+        super().__init__(*args, **kwargs)
+
+    def show_points(self, x, y, style_key, brush, size):
+        """Show the points, moving them in place when only positions changed.
+
+        A rotation step keeps every point and its style, so the existing
+        point table is reused and only its coordinates are overwritten,
+        instead of building a new table with ``setData``.
+
+        Args:
+            x (np.ndarray): X coordinates.
+            y (np.ndarray): Y coordinates.
+            style_key (tuple): Anything that identifies the brush and size.
+            brush (QBrush): The brush for every point.
+            size (float): The marker size for every point.
+        """
+        if style_key == self._style_key and len(self.data) == len(x):
+            self.data['x'] = x
+            self.data['y'] = y
+            self.prepareGeometryChange()
+            self.informViewBoundsChanged()
+            self.bounds = [None, None]
+            self.invalidate()
+            self.sigPlotChanged.emit(self)
+            return
+        self.setData(x=x, y=y, brush=brush, size=size)
+        self._style_key = style_key
+
+    def clear(self):
+        self._style_key = None
+        super().clear()
+
+    def updateSpots(self, dataSet=None):
+        if dataSet is None:
+            dataSet = self.data
+        if not (self.opts['pxMode'] and self.opts['useCache']) or len(dataSet) == 0:
+            return super().updateSpots(dataSet)
+        mask = dataSet['sourceRect']['w'] == 0
+        if np.any(mask):
+            first = int(np.flatnonzero(mask)[0])
+            style = next(zip(*self._style(['symbol', 'size', 'pen', 'brush'],
+                                          data=dataSet, idx=slice(first, first + 1))))
+            dataSet['sourceRect'][mask] = self.fragmentAtlas[[style]][0]
+            self._maybeRebuildAtlas()
+            self.invalidate()
+        self._updateMaxSpotSizes(data=dataSet)
+
+
 #: Bit shift applied to the 256-step overlay ramp before grouping points for
 #: drawing. Every distinct colour costs its own ``ScatterPlotItem`` and its own
 #: ``setData`` call on every repaint, so drawing all 256 steps made colour-by-
@@ -996,12 +1057,12 @@ class ClusterScatter(pg.PlotWidget):
             shape (str): The marker shape.
 
         Returns:
-            pg.ScatterPlotItem: The item for that group.
+            UniformScatter: The item for that group.
         """
         it = self._groups.get(key)
         if it is None:
-            it = pg.ScatterPlotItem(pxMode=True, symbol=marker_symbol(shape),
-                                    pen=None, useCache=True)
+            it = UniformScatter(pxMode=True, symbol=marker_symbol(shape),
+                                pen=None, useCache=True)
             self.addItem(it)
             self._groups[key] = it
         return it
@@ -1084,8 +1145,8 @@ class ClusterScatter(pg.PlotWidget):
             it = self._item((colour, dim, shape), shape)
             faint = 0.45 if colour == THEME.noise else 0.88
             alpha = faint * (DIM_ALPHA if dim else 1.0)
-            it.setData(x=P[idxs, 0], y=P[idxs, 1],
-                       brush=pg.mkBrush(_qcolor(colour, alpha)), size=r * 2)
+            it.show_points(P[idxs, 0], P[idxs, 1], (colour, alpha, r),
+                           pg.mkBrush(_qcolor(colour, alpha)), r * 2)
             it.setZValue(0 if dim else 1)
             seen.add((colour, dim, shape))
 

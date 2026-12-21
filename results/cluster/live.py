@@ -919,10 +919,9 @@ class ClusterLiveController(QObject):
         page loading or restoring its own defaults cannot start a run the user
         never asked for.
 
-        When the current configuration has no clustering yet, ② Cluster is
-        asked to run first and the projection is left for afterwards: the run
-        re-arms this tab when it finishes, which projects once. Projecting
-        before the run only produced a view that was thrown away.
+        When the current configuration has no clustering yet, nothing is run:
+        the view says so and waits for the ▶ Cluster button. The run
+        re-arms this tab when it finishes, which projects once.
         """
         if not self._armed:
             return
@@ -938,11 +937,11 @@ class ClusterLiveController(QObject):
             self._retire_proj_worker(old)
         pending = self._host_run_needed()
         if pending is not None:
-            if self._host_busy():
-                if self._view_widget is not None:
+            if self._view_widget is not None:
+                if self._host_busy():
                     self._view_widget.set_busy(True, "Waiting for clustering…")
-                return
-            self._request_host_run(*pending)
+                else:
+                    self._view_widget.needs_run()
             return
         if self._view_widget is not None:
             self._view_widget.projecting(self._proj, self._dims)
@@ -1473,24 +1472,54 @@ class ClusterLiveController(QObject):
         """Produce the tab's clustering result for ``algo``.
 
         Records the algorithm on the shared config so the tab keeps
-        ``selected_algorithm`` in step with ② Cluster, then hands off to
-        :meth:`fit`, which reuses an existing result whenever one applies.
+        ``selected_algorithm`` in step with ② Cluster. When no result matches
+        the settings, or none has been produced in this window yet, ② Cluster
+        runs and re-arms this tab when it finishes; nothing is projected
+        first. Otherwise :meth:`fit` shows the existing result.
 
         Args:
             algo (str): Algorithm name.
             params (dict | None): Unused; the parameters come from the shared
                 config so the two tabs cannot drift apart.
         """
+        try:
+            self._dialog.node.config["selected_algorithm"] = algo
+        except Exception:
+            pass
+        self._requested = None
+        if not self._armed or self._host_run_needed() is not None:
+            self._request_host_run(algo, self._current_k())
+            return
+        if self._view is None:
+            self.rebuild_async()
+            return
+        self.fit(allow_run=True)
+
+    def host_run_ended(self):
+        """Clear the running message when ② Cluster ended without a result."""
+        if (self._view_widget is not None and self._view_widget.S.running
+                and self._host_run_needed() is not None):
+            self._view_widget.needs_run()
+
+    def show(self, algo):
+        """Show the existing result for ``algo`` without computing a new one.
+
+        Used whenever the view changes on its own (new projection, new data,
+        another setting). When no result matches the current settings, the
+        view says so and the clustering waits for the ▶ Cluster button.
+
+        Args:
+            algo (str): Algorithm name.
+        """
         if self._view is None:
             self.rebuild()
         if self._view is None:
-            self.runFinished.emit({"error": "no data"})
             return
         try:
             self._dialog.node.config["selected_algorithm"] = algo
         except Exception:
             pass
-        self.fit()
+        self.fit(allow_run=False)
 
     def _cache_fit(self, res):
         """Remember a completed fit so an identical request need not redo it.
@@ -1578,13 +1607,18 @@ class ClusterLiveController(QObject):
         """Return the host's trained self-organising map, if there is one."""
         return getattr(self._dialog, "_som_obj", None)
 
-    def fit(self):
+    def fit(self, allow_run=False):
         """Show the clustering for the current configuration.
 
         The tab never fits anything itself. It either adopts the result ②
         Cluster already produced, or asks ② Cluster to produce it — that is the
         one and only place in the application a clustering is computed, so the
         two tabs cannot disagree and the same work is never done twice.
+
+        Args:
+            allow_run (bool): Ask ② Cluster to compute a missing result. Only
+                the ▶ Cluster button sets this; otherwise the view is told
+                that the settings still need a run.
         """
         if self._view is None:
             self.rebuild()
@@ -1596,7 +1630,10 @@ class ClusterLiveController(QObject):
         k = self._current_k()
         reused = self._reusable_labels(algo, k)
         if reused is None:
-            self._request_host_run(algo, k)
+            if allow_run:
+                self._request_host_run(algo, k)
+            elif self._view_widget is not None:
+                self._view_widget.needs_run()
             return
         self._requested = None
         old = self._detail_worker
@@ -1754,6 +1791,7 @@ class ClusterLiveTab(QWidget):
         self.backend.attach_view(self.view)
 
         self.view.request_run.connect(self.backend.run)
+        self.view.request_show.connect(self.backend.show)
         self.view.request_config.connect(self.backend.set_config)
         self.view.request_projection.connect(self.backend.set_projection)
         self.view.request_param.connect(self.backend.set_param)

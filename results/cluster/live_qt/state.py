@@ -38,6 +38,10 @@ PICKER_EXTRA = ['#111827', '#475569', '#94A3B8', '#E11D48', '#F59E0B',
                 '#8B5CF6', '#EC4899']
 
 DIM_ALPHA = 0.13
+
+#: Shown when the current settings have no clustering yet. Changing a setting
+#: never starts a run by itself; only the ▶ Cluster button does.
+NEEDS_RUN_NOTE = 'No clusters for these settings yet. Click ▶ Cluster to run.'
 FOCUS_MAX_ZOOM = 9
 TWEEN_MS = 420
 ROT_SENSITIVITY = 0.01

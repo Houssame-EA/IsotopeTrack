@@ -5458,8 +5458,16 @@ class MainWindow(QMainWindow):
         return sum(self.pending_detection().values())
 
     def _update_detect_attention(self):
-        """Pulse Detect Peaks while some isotopes are waiting for detection."""
+        """Pulse Detect Peaks while some isotopes are waiting for detection.
+
+        Skipped while the window is hidden or minimised, or while another
+        application is in front, since nobody can see the button then; the
+        timer catches up within one tick once IsotopeTrack is in front again.
+        """
         if not hasattr(self, 'detect_button'):
+            return
+        if (not self.isVisible() or self.isMinimized()
+                or QGuiApplication.applicationState() != Qt.ApplicationActive):
             return
         try:
             n = self.pending_detection_count()
@@ -5498,8 +5506,7 @@ class MainWindow(QMainWindow):
 
         params = self.sample_parameters.get(sample_name, {}).get(element_key, {})
         regions = []
-        entries = (getattr(self, '_exclusion_regions_by_sample', {}) or {}).get(
-            sample_name, [])
+        entries = self._exclusion_regions_by_sample.get(sample_name) or []
         for e in entries:
             scope = e.get('scope')
             if scope == 'sample' or e.get('element_key') == element_key:

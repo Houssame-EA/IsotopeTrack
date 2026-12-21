@@ -26,7 +26,7 @@ from .insets import InsetBox
 from .legend import ColorPicker, LegendPanel
 from .panel import ControlPanel, SettingsDialog
 from .scatter import ClusterScatter, rebuild_overlay
-from .state import PALETTE, SHAPES, THEME, LiveState
+from .state import NEEDS_RUN_NOTE, PALETTE, SHAPES, THEME, LiveState
 
 
 
@@ -79,6 +79,7 @@ class LiveView(QWidget):
     """The whole live tab below the controller."""
 
     request_run = Signal(str, dict)
+    request_show = Signal(str)
     request_config = Signal(dict)
     request_projection = Signal(str, int)
     request_param = Signal(str, str, object)
@@ -101,7 +102,7 @@ class LiveView(QWidget):
         self._state_seq = None
         self._run_timer = QTimer(self)
         self._run_timer.setSingleShot(True)
-        self._run_timer.timeout.connect(self._do_run)
+        self._run_timer.timeout.connect(self._do_show)
         self._build_ui()
 
     def _build_ui(self):
@@ -246,10 +247,11 @@ class LiveView(QWidget):
         self.apply_theme()
 
     def set_state(self, state):
-        """Adopt a new dataset and schedule a run.
+        """Adopt a new dataset and show its clustering, if one exists.
 
-        Exact re-deliveries are ignored so an unchanged projection does not
-        trigger a second fit.
+        Exact re-deliveries are ignored so an unchanged projection is not
+        shown twice. No clustering is computed here; that waits for the
+        ▶ Cluster button.
 
         Args:
             state (dict | None): The state payload from the controller.
@@ -263,7 +265,7 @@ class LiveView(QWidget):
         self.set_busy(False)
         self._on_state(state)
         if not state.get('empty'):
-            self.schedule_run()
+            self.schedule_show()
 
     def result_ready(self, res):
         """Adopt the clustering result and draw it.
@@ -383,21 +385,35 @@ class LiveView(QWidget):
 
 
 
-    def schedule_run(self):
-        """Debounce a clustering run."""
+    def schedule_show(self):
+        """Debounce showing the existing result for the current settings."""
         self._run_timer.start(160)
 
     def run(self):
-        """Ask for a clustering result immediately."""
+        """Run the clustering now; called only by the ▶ Cluster button."""
         self._run_timer.stop()
         self._do_run()
 
-
-    def _do_run(self):
-        """Ask the controller for the clustering result."""
+    def _do_show(self):
+        """Ask the controller for an existing result, without computing one."""
         S = self.S
         if not S.data or S.data.get('empty'):
             return
+        self.request_show.emit(S.algo)
+
+    def needs_run(self):
+        """Tell the user the current settings have not been clustered yet."""
+        self.S.running = False
+        self.set_busy(False, NEEDS_RUN_NOTE)
+
+
+    def _do_run(self):
+        """Ask the controller for the clustering result.
+
+        Also asked when nothing is drawn yet: before the first run the state
+        is always empty, and this button is what produces it.
+        """
+        S = self.S
         S.result = None
         S.running = True
         self.algo_title.setText(S.algo)
@@ -584,24 +600,28 @@ class LiveView(QWidget):
         self._redraw()
 
     def _on_algorithm(self, name):
-        """Persist the chosen algorithm and schedule a run.
+        """Persist the chosen algorithm and show its result, if one exists.
+
+        A missing result is not computed; that waits for ▶ Cluster.
 
         Args:
             name (str): Algorithm name.
         """
         self.algo_title.setText(name)
         self.request_config.emit({'algorithm': name})
-        self.schedule_run()
+        self.schedule_show()
 
     def _on_param(self, key, value):
-        """Persist one algorithm parameter and schedule a run.
+        """Persist one parameter and show the matching result, if one exists.
+
+        A missing result is not computed; that waits for ▶ Cluster.
 
         Args:
             key (str): Engine parameter key.
             value: The new value.
         """
         self.request_param.emit(self.S.algo, key, value)
-        self.schedule_run()
+        self.schedule_show()
 
     def _on_overlay(self, _key):
         """Recompute the colour-by-element overlay and repaint.

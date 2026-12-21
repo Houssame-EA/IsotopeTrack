@@ -7387,6 +7387,9 @@ class ClusteringDisplayDialog(QDialog):
         self._after_stop()
         self.cluster_btn.setEnabled(True)
         self._cluster_worker = None
+        backend = getattr(getattr(self, '_live_tab', None), 'backend', None)
+        if backend is not None:
+            backend.host_run_ended()
 
     def closeEvent(self, event):
         """Ensure a running clustering worker finishes before teardown.
