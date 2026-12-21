@@ -2781,9 +2781,15 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
         held = Counter(p.get('source_sample') for p in sources[0])
         return sum(held[s] for s in samples)
 
+    def _own_copies(self, particles):
+        """Filtered particles that can be labelled without changing the source."""
+        if self.selected_isotopes:
+            return self._filter(particles)
+        return [p.copy() for p in particles]
+
     def _add_individual(self, name, particles, out):
         """Add a sample's filtered particles under its own name."""
-        for p in self._filter(particles):
+        for p in self._own_copies(particles):
             p['source_sample'] = name
             p.setdefault('original_sample', name)
             out.append(p)
@@ -2791,7 +2797,7 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
     def _add_group(self, gname, members, held, out):
         """Add the filtered particles of summed samples under the group's name."""
         for s in members:
-            for p in self._filter(held[s]):
+            for p in self._own_copies(held[s]):
                 p['source_sample'] = gname
                 p.setdefault('original_sample', s)
                 p['sum_group'] = gname
@@ -2864,7 +2870,7 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
         return False
 
 
-class BatchSampleSelectorNode(WorkflowNode):
+class BatchSampleSelectorNode(_SharesParticles, WorkflowNode):
     """Combines the samples of several main windows into one batch.
 
     Each window contributes a *part* (its samples, particles and means,
@@ -2908,8 +2914,18 @@ class BatchSampleSelectorNode(WorkflowNode):
         return f"W{num} ({proj_name})"
 
     @staticmethod
-    def _window_part(w):
-        """Samples, particles and means one live window adds to the batch."""
+    def _window_part(w, before=None):
+        """Samples, particles and means one live window adds to the batch.
+
+        Args:
+            w: An open main window.
+            before (dict | None): The part this window gave last time. Its
+                particle copies are used again when nothing changed since.
+
+        Returns:
+            dict: The part. ``taken_from`` tells what its particles were
+            copied from.
+        """
         lbl = BatchSampleSelectorNode.window_label(w)
         part = {'label': lbl, 'names': [], 'particles': [], 'data': {},
                 'isos': {}, 'concentration_meta': {}, 'mean_signal': {}}
@@ -2924,13 +2940,24 @@ class BatchSampleSelectorNode(WorkflowNode):
                 part['concentration_meta'][dn] = _sample_concentration_meta(w, sn)
                 part['mean_signal'][dn] = dict(
                     (getattr(w, 'sample_mean_signal', None) or {}).get(sn) or {})
-                if hasattr(w, 'sample_particle_data'):
-                    for p in w.sample_particle_data.get(sn, []):
-                        pc = p.copy()
-                        pc['source_sample'] = dn
-                        pc['source_window'] = lbl
-                        pc['original_sample'] = sn
-                        part['particles'].append(pc)
+        held = getattr(w, 'sample_particle_data', None) or {}
+        names = list(getattr(w, 'data_by_sample', None) or {})
+        sources = [held.get(sn) or _NO_PARTICLES for sn in names]
+        key = (particles_revision(), lbl, tuple(names), tuple(map(len, sources)))
+        part['taken_from'] = (key, sources)
+        old_key, old_sources = (before or {}).get('taken_from') or (None, [])
+        if old_key == key and all(a is b for a, b in zip(old_sources, sources)):
+            part['particles'] = before['particles']
+            return part
+        with _no_garbage_collection():
+            for sn, source in zip(names, sources):
+                dn = f"{sn} [{lbl}]"
+                for p in source:
+                    pc = p.copy()
+                    pc['source_sample'] = dn
+                    pc['source_window'] = lbl
+                    pc['original_sample'] = sn
+                    part['particles'].append(pc)
         return part
 
     @staticmethod
@@ -2980,6 +3007,7 @@ class BatchSampleSelectorNode(WorkflowNode):
                 continue
             part = self._window_parts.pop(id(w), None)
             if part:
+                part.pop('taken_from', None)
                 self._kept_parts[part['label']] = part
         self.selected_windows = still_open
 
@@ -3011,7 +3039,7 @@ class BatchSampleSelectorNode(WorkflowNode):
         live_labels = set()
         live_keys = set()
         for w in self.selected_windows:
-            part = self._window_part(w)
+            part = self._window_part(w, self._window_parts.get(id(w)))
             cached = dict(part)
             cached['data'] = {}
             self._window_parts[id(w)] = cached
@@ -3026,11 +3054,13 @@ class BatchSampleSelectorNode(WorkflowNode):
                  and (self.project_key(lbl) is None or self.project_key(lbl) not in live_keys)] + parts
         if not parts:
             return None
-        names, particles, data, isos = [], [], {}, {}
+        particles = self._share_particles(
+            tuple(part['label'] for part in parts), [part['particles'] for part in parts],
+            lambda: [p for part in parts for p in part['particles']])
+        names, data, isos = [], {}, {}
         concentration_meta, mean_signal = {}, {}
         for part in parts:
             names.extend(part['names'])
-            particles.extend(part['particles'])
             data.update(part.get('data') or {})
             for el, il in (part.get('isos') or {}).items():
                 isos.setdefault(el, set()).update(il)
