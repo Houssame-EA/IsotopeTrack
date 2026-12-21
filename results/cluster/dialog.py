@@ -884,6 +884,7 @@ except ImportError:
 from results.cluster.output import reduction_info, tree_info
 from results.cluster import safe_switch
 from results.cluster import eta
+from results.cluster.particle_matrix import common_types, particle_matrix
 from results.cluster import helper as fit_helper
 
 _StopRequested = fit_helper.StopRequested
@@ -991,10 +992,7 @@ def _filter_rare_particle_types(matrix, sample_labels, original_indices, min_cou
         tuple[np.ndarray, np.ndarray, np.ndarray]: Filtered
             (matrix, sample_labels, original_indices).
     """
-    from collections import Counter
-    type_signatures = [frozenset(np.where(row > 0)[0]) for row in matrix]
-    type_counts = Counter(type_signatures)
-    keep = np.array([type_counts[sig] >= min_count for sig in type_signatures])
+    keep = common_types(matrix, min_count)
     return matrix[keep], sample_labels[keep], original_indices[keep]
 
 
@@ -5556,30 +5554,9 @@ class ClusteringDisplayDialog(QDialog):
         is_multi = self.node.input_data.get('type') == 'multiple_sample_data'
         sample_names = self.node.input_data.get('sample_names', [])
 
-        matrix = []
-        sample_labels = []
-        for p in particles:
-            d = p.get(dk, {})
-            if dt in ('Element Mass %', 'Particle Mass %',
-                      'Element Mole %', 'Particle Mole %'):
-                if 'Mass %' in dt:
-                    total = (sum(d.get(e, 0) for e in elements)
-                             if dt == 'Element Mass %'
-                             else p.get('particle_mass_fg', 0))
-                else:
-                    total = (sum(d.get(e, 0) for e in elements)
-                             if dt == 'Element Mole %'
-                             else p.get('particle_moles_fmol', 0))
-                row = [(d.get(e, 0) / total * 100 if total > 0 else 0)
-                       for e in elements]
-            else:
-                row = [d.get(e, 0) for e in elements]
-            matrix.append(row)
-            sample_labels.append(p.get('source_sample', 'Sample') if is_multi
-                                  else 'Sample')
-
-        matrix = np.array(matrix)
-        sample_labels = np.array(sample_labels)
+        matrix = particle_matrix(particles, dt, dk, elements)
+        sample_labels = np.array([p.get('source_sample', 'Sample') if is_multi else 'Sample'
+                                  for p in particles])
 
         original_indices = np.arange(len(particles))
 

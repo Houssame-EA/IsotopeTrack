@@ -54,6 +54,7 @@ except Exception:
 
 from utils.numba_guard import numba_serial
 from results.cluster.params import som_batch_sigma
+from results.cluster.particle_matrix import common_types, particle_matrix
 
 try:
     from results.cluster.prep import reduction_kwargs, supported_kwargs
@@ -403,10 +404,7 @@ def sample_shape_overrides(cfg):
 
 def _rare_filter(matrix, samples, min_count):
     """Drop particles whose non-zero element signature is rarer than min_count."""
-    from collections import Counter
-    sigs = [frozenset(np.where(r > 0)[0]) for r in matrix]
-    counts = Counter(sigs)
-    keep = np.array([counts[s] >= min_count for s in sigs])
+    keep = common_types(matrix, min_count)
     return matrix[keep], samples[keep], keep
 
 
@@ -616,25 +614,9 @@ def build_view(input_data, cfg, elements, projection="PCA", n_dims=2,
     is_multi = input_data.get("type") == "multiple_sample_data"
     sample_names = input_data.get("sample_names", [])
 
-    rows, samples = [], []
-    for p in particles:
-        d = p.get(dk, {})
-        if dt in ("Element Mass %", "Particle Mass %",
-                  "Element Mole %", "Particle Mole %"):
-            if "Mass %" in dt:
-                total = (sum(d.get(e, 0) for e in elements)
-                         if dt == "Element Mass %" else p.get("particle_mass_fg", 0))
-            else:
-                total = (sum(d.get(e, 0) for e in elements)
-                         if dt == "Element Mole %" else p.get("particle_moles_fmol", 0))
-            row = [(d.get(e, 0) / total * 100 if total > 0 else 0) for e in elements]
-        else:
-            row = [d.get(e, 0) for e in elements]
-        rows.append(row)
-        samples.append(p.get("source_sample", "Sample") if is_multi else "Sample")
-
-    matrix = np.array(rows, dtype=float)
-    samples = np.array(samples)
+    matrix = particle_matrix(particles, dt, dk, elements)
+    samples = np.array([p.get("source_sample", "Sample") if is_multi else "Sample"
+                        for p in particles])
     kept = np.arange(matrix.shape[0])
     if matrix.size == 0:
         return None

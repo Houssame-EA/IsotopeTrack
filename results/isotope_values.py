@@ -52,3 +52,15 @@ class IsotopeValues:
         out = np.zeros(self.count)
         out[rows] = values
         return out
+
+    def matrix(self):
+        """Values of every isotope, 0 where a particle does not have it.
+
+        Returns:
+            np.ndarray: One row per particle, one column per label.
+        """
+        out = np.zeros((self.count, len(self.labels)))
+        for j, label in enumerate(self.labels):
+            rows, values = self._entries[label]
+            out[rows, j] = values
+        return out
