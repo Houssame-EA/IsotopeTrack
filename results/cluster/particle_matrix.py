@@ -5,11 +5,12 @@ import numpy as np
 
 from results.isotope_values import IsotopeValues
 
-ELEMENT_SHARES = ('Element Mass %', 'Element Mole %')
-"""Data types given as a share of the particle's chosen elements."""
+SHARES = ('Element Mass %', 'Particle Mass %', 'Element Mole %', 'Particle Mole %')
+"""Data types given as a share of the sum over the particle's chosen elements.
 
-PARTICLE_SHARES = ('Particle Mass %', 'Particle Mole %')
-"""Data types that are offered but cannot be computed yet."""
+``Particle Mass %`` uses the mass of each element's compound (such as Fe2O3
+for Fe), divided by the sum of all compound masses in the particle.
+"""
 
 
 def particle_matrix(particles, data_type, data_key, elements):
@@ -24,15 +25,11 @@ def particle_matrix(particles, data_type, data_key, elements):
 
     Returns:
         np.ndarray: The values, 0 where a particle does not hold the element.
-
-    Raises:
-        ValueError: For the data types in :data:`PARTICLE_SHARES`.
+        The shares of a particle add up to 100, or are all 0 when it has none.
     """
-    if data_type in PARTICLE_SHARES:
-        raise ValueError(f"{data_type} cannot be calculated yet, please choose another data type")
     held = (p.get(data_key) for p in particles)
     matrix = IsotopeValues((d if isinstance(d, dict) else {} for d in held), elements).matrix()
-    if data_type not in ELEMENT_SHARES:
+    if data_type not in SHARES:
         return matrix
     totals = np.fromiter((sum(row.tolist()) for row in matrix), float, len(matrix))
     known = totals > 0
