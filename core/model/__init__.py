@@ -1,4 +1,5 @@
-"""The data model: one object per sample, grouped in a :class:`SampleStore`."""
+"""The data model: samples in a :class:`SampleStore`, particles in a :class:`ParticleTable`."""
+from core.model.particles import ISOTOPE_FIELDS, ParticleTable
 from core.model.sample import (
     LEGACY_FIELDS,
     UNSET,
@@ -14,8 +15,10 @@ from core.model.sample import (
 )
 
 __all__ = [
+    "ISOTOPE_FIELDS",
     "LEGACY_FIELDS",
     "UNSET",
+    "ParticleTable",
     "Sample",
     "SampleDetection",
     "SampleFlagView",
