@@ -1804,6 +1804,12 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
             return selected, isotopes, True
 
 
+def _restyle(widget, css):
+    """Give a widget a style sheet, unless it already has that one."""
+    if widget.styleSheet() != css:
+        widget.setStyleSheet(css)
+
+
 class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
     """Multi-sample configurator: sample list with group fields, plus isotope chips.
 
@@ -2048,7 +2054,25 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
         """Samples shown under the current search, in list order."""
         return [s for s in self.samples if s in self._row_widgets and not self._row_widgets[s][0].isHidden()]
 
+    _held_changes = 0
+    _change_waiting = False
+
+    @contextmanager
+    def _one_update(self):
+        """Refresh the dialog once after changing many samples, not after each."""
+        self._held_changes += 1
+        try:
+            yield
+        finally:
+            self._held_changes -= 1
+            if self._change_waiting and not self._held_changes:
+                self._change_waiting = False
+                self._update_preview()
+
     def _on_change(self, sample):
+        if self._held_changes:
+            self._change_waiting = True
+            return
         row_w, cb, group_edit = self._row_widgets[sample]
         self.current_sample_config[sample] = {
             'included': cb.isChecked(),
@@ -2063,8 +2087,9 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
             shown = self._visible_samples()
             if sample in shown and self._last_clicked in shown:
                 a, b = sorted((shown.index(self._last_clicked), shown.index(sample)))
-                for s in shown[a:b + 1]:
-                    self._row_widgets[s][1].setChecked(checked)
+                with self._one_update():
+                    for s in shown[a:b + 1]:
+                        self._row_widgets[s][1].setChecked(checked)
         self._last_clicked = sample
 
     def _filter_samples(self, text):
@@ -2073,18 +2098,21 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
             row_w.setVisible(q in s.lower())
 
     def _select_all(self):
-        for s, (row_w, cb, ge) in self._row_widgets.items():
-            if not row_w.isHidden():
-                cb.setChecked(True)
+        with self._one_update():
+            for row_w, cb, ge in self._row_widgets.values():
+                if not row_w.isHidden():
+                    cb.setChecked(True)
 
     def _clear_all(self):
-        for row_w, cb, ge in self._row_widgets.values():
-            if not row_w.isHidden():
-                cb.setChecked(False)
+        with self._one_update():
+            for row_w, cb, ge in self._row_widgets.values():
+                if not row_w.isHidden():
+                    cb.setChecked(False)
 
     def _clear_groups(self):
-        for row_w, cb, ge in self._row_widgets.values():
-            ge.clear()
+        with self._one_update():
+            for row_w, cb, ge in self._row_widgets.values():
+                ge.clear()
 
     def _group_targets(self):
         """The samples Group acts on: the highlighted ones, else the ticked shown ones."""
@@ -2107,10 +2135,11 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
         targets = self._group_targets()
         if not g or not targets:
             return
-        for s in targets:
-            row_w, cb, ge = self._row_widgets[s]
-            ge.setText(g)
-            cb.setChecked(True)
+        with self._one_update():
+            for s in targets:
+                row_w, cb, ge = self._row_widgets[s]
+                ge.setText(g)
+                cb.setChecked(True)
         self._group_input.clear()
 
     def _hl_actions(self):
@@ -2123,18 +2152,21 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
 
     def _include_highlighted(self):
         """Tick the highlighted samples."""
-        for s in self._hl_ordered():
-            self._row_widgets[s][1].setChecked(True)
+        with self._one_update():
+            for s in self._hl_ordered():
+                self._row_widgets[s][1].setChecked(True)
 
     def _exclude_highlighted(self):
         """Untick the highlighted samples."""
-        for s in self._hl_ordered():
-            self._row_widgets[s][1].setChecked(False)
+        with self._one_update():
+            for s in self._hl_ordered():
+                self._row_widgets[s][1].setChecked(False)
 
     def _ungroup_highlighted(self):
         """Clear the group of the highlighted samples."""
-        for s in self._hl_ordered():
-            self._row_widgets[s][2].clear()
+        with self._one_update():
+            for s in self._hl_ordered():
+                self._row_widgets[s][2].clear()
 
     def _hl_changed(self):
         """Keep the suggested group name in step with the highlight."""
@@ -2161,13 +2193,14 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
             root = replicate_root(s)
             groups[root].append(s)
 
-        for root, members in groups.items():
-            if len(members) > 1:
-                for s in members:
-                    if s in self._row_widgets:
-                        _, cb, ge = self._row_widgets[s]
-                        ge.setText(root)
-                        cb.setChecked(True)
+        with self._one_update():
+            for root, members in groups.items():
+                if len(members) > 1:
+                    for s in members:
+                        if s in self._row_widgets:
+                            _, cb, ge = self._row_widgets[s]
+                            ge.setText(root)
+                            cb.setChecked(True)
 
     def _group_colors(self):
         """A colour per group name, in the order the groups first appear."""
@@ -2192,13 +2225,13 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
         for s, (row_w, cb, ge) in self._row_widgets.items():
             g = ge.text().strip()
             c = colors.get(g)
-            self._tags[s].setStyleSheet(
-                f"background:{c}; border-radius:5px;" if c else "background:transparent;")
-            ge.setStyleSheet(
-                f"QLineEdit {{ background:{p.bg_tertiary}; color:{p.text_primary};"
-                f" border:1px solid {c or p.border}; border-radius:4px; padding:2px 6px;"
-                f" font-size:11px; }}"
-                f"QLineEdit:focus {{ border-color:{p.accent}; }}")
+            _restyle(self._tags[s],
+                     f"background:{c}; border-radius:5px;" if c else "background:transparent;")
+            _restyle(ge,
+                     f"QLineEdit {{ background:{p.bg_tertiary}; color:{p.text_primary};"
+                     f" border:1px solid {c or p.border}; border-radius:4px; padding:2px 6px;"
+                     f" font-size:11px; }}"
+                     f"QLineEdit:focus {{ border-color:{p.accent}; }}")
         sugg = self._suggestion()
         self._group_input.setPlaceholderText(f"e.g. {sugg}" if sugg else "Group name…")
         inc = [s for s in self.samples if self.current_sample_config.get(s, {}).get('included')]
