@@ -186,3 +186,41 @@ def test_no_figure_changes_the_shared_particles(canvas):
             node.get_output_data()
     assert source.get_output_data()["particle_data"] is shared
     assert list(shared) == original
+
+
+def test_filter_keeps_only_positive_values_of_chosen_isotopes(node):
+    """0, negative and NaN values are left out; a field that was there stays."""
+    chosen, other = LABELS[0], LABELS[2]
+    source = [
+        {"elements": {chosen: 5.0, other: 9.0}, "element_mass_fg": {chosen: float("nan"), other: 1.0},
+         "particle_mass_fg": {}, "start_time": 1.0},
+        {"elements": {chosen: 0.0, other: 9.0}},
+        {"elements": {chosen: float("nan")}},
+        {"elements": {chosen: -2.0}},
+        {"start_time": 2.0},
+    ]
+    before = copy.deepcopy(source[0]["elements"])
+    assert node._filter(source) == [
+        {"elements": {chosen: 5.0}, "element_mass_fg": {}, "particle_mass_fg": {}, "start_time": 1.0}]
+    assert source[0]["elements"] == before
+
+
+def test_garbage_collection_is_back_on_even_after_an_error(node):
+    assert gc.isenabled()
+    held = sent(node)
+    assert gc.isenabled() and held
+    node.parent_window.sample_particle_data["A"] = [{"elements": {LABELS[0]: "not a number"}}]
+    with pytest.raises(TypeError):
+        node.get_output_data()
+    assert gc.isenabled()
+
+
+def test_a_batch_is_split_into_its_samples():
+    QApplication.instance() or QApplication([])
+    node = multi(Window())
+    data = batch()
+    node.process_data(data)
+    held = node._raw_particles(["B", "missing", "A"])
+    assert {s: len(p) for s, p in held.items()} == {"B": 100, "missing": 0, "A": 100}
+    assert all(p["source_sample"] == s for s, plist in held.items() for p in plist)
+    assert node.get_output_data()["total_particles"] == 200
