@@ -1,6 +1,6 @@
 """Particle Classifier configuration dialog (Stage 3).
 
-Per-sample-first LHS/RHS UI per ``.claude/PARTICLE_CLASSIFIER_DESIGN.md`` §3:
+Per-sample-first LHS/RHS UI as described in the particle classifier design notes §3:
 a table of every incoming sample on the left (checkbox = include in output +
 bulk-apply target; click = navigate, these are deliberately separate
 mechanisms — see ``ParticleFilterDialog`` in ``tools/particle_filter.py`` for

@@ -610,6 +610,10 @@ class CorrelationSettingsDialog(QDialog):
         fl.addRow("Alpha:", self.m_alpha)
         self.show_box_cb = QCheckBox(); self.show_box_cb.setChecked(self._config.get('show_box', True))
         fl.addRow("Figure box (frame):", self.show_box_cb)
+        self.show_box_cb_ticks = QCheckBox()
+        self.show_box_cb_ticks.setChecked(self._config.get('ticks_inside', False))
+        self.show_box_cb_ticks.setToolTip("Draw the axis ticks inside the plot instead of outside")
+        fl.addRow("Ticks Inside:", self.show_box_cb_ticks)
         layout.addWidget(g)
         self._format_groups.append(g)
 
@@ -868,6 +872,7 @@ class CorrelationSettingsDialog(QDialog):
 
         if self._scope in {"format", "all"}:
             cfg['show_box'] = self.show_box_cb.isChecked()
+            cfg['ticks_inside'] = self.show_box_cb_ticks.isChecked()
             cfg['trend_lines'] = self.trend_lines_combo.currentData()
             cfg['trend_color_points'] = self.trend_color_points_cb.isChecked()
             cfg['show_sd_band'] = self.show_sd_band.isChecked()
@@ -1347,6 +1352,7 @@ class CorrelationPlotDisplayDialog(QDialog):
             ('show_sd_band',    'SD Envelope',        False),
             ('show_ref_line',   'Reference Line',     False),
             ('show_box',        'Figure Box (frame)', True),
+            ('ticks_inside',        'Ticks Inside', False),
         ]:
             a = tm.addAction(label); a.setCheckable(True)
             a.setChecked(cfg.get(key, default))

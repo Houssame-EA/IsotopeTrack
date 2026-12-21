@@ -24,15 +24,15 @@ _itk_log = logging.getLogger("IsotopeTrack.results.shared_plot_utils")
 def compute_bin_edges_fixed_geo(values, bin_width, log_x=False, bin_mode='geometric'):
     """Compute bin edges for a single array of (possibly log-transformed) values.
 
-    Geometric mode always uses a fixed 0.25-decade bin width, ignoring
+    Geometric mode always uses a fixed 0.1-decade bin width (10 bins per decade), ignoring
     ``bin_width`` (used by Histogram / Element Bar Chart nodes).
 
     Args:
         values:   1-D array of already-prepared values (log10-transformed when log_x=True).
         bin_width: Bin width in data units for Linear mode; ignored for Geometric mode
-                   (which always uses a fixed 0.25-decade width).
+                   (which always uses a fixed 0.1-decade width).
         log_x:    When True, values are already in log10 space.
-        bin_mode: 'geometric' = equal-width bins in log₁₀ space (0.25-decade fixed);
+        bin_mode: 'geometric' = equal-width bins in log₁₀ space (0.1-decade fixed);
                   'linear'    = equal-width bins in data units using bin_width.
                   These are independent of log_x: all four (mode × axis) combos are valid.
 
@@ -47,8 +47,7 @@ def compute_bin_edges_fixed_geo(values, bin_width, log_x=False, bin_mode='geomet
     v_max = float(np.nanmax(arr))
 
     if bin_mode == 'geometric':
-        # Equal-width bins in log₁₀ space; 0.25 decade per bin.
-        GEO_BW = 0.25
+        GEO_BW = 0.1
         if log_x:
             # Values already in log space → bin directly.
             start = np.floor(v_min / GEO_BW) * GEO_BW
@@ -1895,7 +1894,7 @@ def apply_plot_item_text_styling(
         axis = plot_item.getAxis(axis_name)
         axis.setStyle(tickFont=tick_font, tickTextOffset=10, tickLength=10)
         axis.setTextPen(text_color)
-        axis.setPen(QPen(text_color, 1))
+        axis.setPen(pg.mkPen(text_color, width=1))
         axis.update()
 
     apply_legend_label_style(
@@ -1937,6 +1936,8 @@ def apply_font_to_pyqtgraph(plot_item, config: dict):
             italic=fc['italic'],
             color=fc['color'],
         )
+        for side in ('bottom', 'left'):
+            plot_item.getAxis(side).setStyle(tickLength=tick_length(config))
     except Exception as e:
         _itk_log.exception("Handled exception in apply_font_to_pyqtgraph")
         _itk_log.error(f"Error applying pyqtgraph font settings: {e}")
@@ -4198,14 +4199,144 @@ def _apply_box(plot_item, cfg: dict):
     show the top border, which would otherwise draw a solid line straight
     across the cut seam between stacked panels.
     """
+    for side in ('bottom', 'left'):
+        tidy_log_ticks(plot_item.getAxis(side))
+    frame_axis_color(plot_item, cfg)
     show = cfg.get('show_box', True)
     show_top = show and not getattr(plot_item, '_itk_hide_top_axis', False)
     plot_item.showAxis('top', show_top)
     plot_item.showAxis('right', show)
     if show_top:
         plot_item.getAxis('top').setStyle(showValues=False)
+        mirror_axis(plot_item, 'top', 'bottom')
     if show:
         plot_item.getAxis('right').setStyle(showValues=False)
+        mirror_axis(plot_item, 'right', 'left')
+
+
+def frame_axis_color(plot_item, cfg: dict | None = None) -> None:
+    """Draw all four axes of a figure, ticks included, in the text colour.
+
+    Without this the bottom and left axes take the font colour (black by
+    default) while the top and right sides of the box keep the theme's
+    slate foreground, so the frame has two colours.
+    """
+    color = QColor(get_font_config(cfg).get('color') or '#000000')
+    for side in ('bottom', 'left', 'top', 'right'):
+        try:
+            axis = plot_item.getAxis(side)
+        except Exception:
+            continue
+        axis.setPen(pg.mkPen(color, width=1))
+        axis.setTextPen(color)
+        if side in ('bottom', 'left'):
+            axis.setStyle(tickLength=tick_length(cfg))
+        axis.picture = None
+        axis.update()
+
+
+def tick_length(cfg: dict | None) -> int:
+    """Tick length for the figure's axes: outside by default, inside with ``ticks_inside``.
+
+    PyQtGraph points positive lengths toward the tick labels (outside the
+    plot) and negative ones away from them (into the plot).
+    """
+    return -10 if (cfg or {}).get('ticks_inside', False) else 10
+
+
+def tidy_log_ticks(axis) -> None:
+    """Label only readable ticks when *axis* is in log mode.
+
+    Decades are labelled (``10²``), plus 2 and 5 when less than two decades
+    are visible; the other minor ticks keep their marks without a label, so
+    labels no longer run into each other. Linear axes are not affected.
+    """
+    if getattr(axis, '_itk_tidy_log', False):
+        return
+
+    def tick_strings(values, scale, spacing, axis=axis):
+        labels = pg.AxisItem.logTickStrings(axis, values, scale, spacing)
+        span = abs(float(axis.range[1]) - float(axis.range[0]))
+        keep = (1,) if span > 2.0 else (1, 2, 5)
+        out = []
+        for v, text in zip(values, labels):
+            mant = 10.0 ** (float(v) - np.floor(float(v) + 1e-9))
+            near = int(round(mant))
+            out.append(text if near in keep and abs(mant - near) < 1e-3 else '')
+        return out
+
+    axis.logTickStrings = tick_strings
+    axis._itk_tidy_log = True
+
+
+def mirror_axis(plot_item, mirror: str, source: str) -> None:
+    """Make a frame axis carry the same ticks as the axis opposite it.
+
+    The top and right axes of the figure box are separate axes. On their
+    own they place linear ticks, so they ignore a log axis, custom tick
+    labels or the scientific y axis of the source side. Here the mirror
+    takes its tick positions, log mode, tick spacing and tick length from
+    the source axis every time it is drawn, so the box always matches the
+    bottom and left axes. Labels stay hidden.
+
+    Args:
+        plot_item: Target ``pg.PlotItem``.
+        mirror: ``'top'`` or ``'right'``.
+        source: ``'bottom'`` or ``'left'``.
+    """
+    try:
+        m = plot_item.getAxis(mirror)
+        src = plot_item.getAxis(source)
+    except Exception:
+        return
+    m._itk_mirror_source = src
+    if getattr(m, '_itk_mirrored', False):
+        m.picture = None
+        m.update()
+        return
+    original = m.generateDrawSpecs
+
+    def generate(p, m=m, original=original):
+        src = m._itk_mirror_source
+        m.logMode = getattr(src, 'logMode', False)
+        m._tickLevels = getattr(src, '_tickLevels', None)
+        m._tickSpacing = getattr(src, '_tickSpacing', None)
+        m._tickPen = getattr(src, '_tickPen', None)
+        if getattr(src, '_pen', None) is not None:
+            m._pen = src._pen
+        for key in ('tickLength', 'tickAlpha'):
+            if key in src.style:
+                m.style[key] = src.style[key]
+        return original(p)
+
+    m.tickValues = lambda minVal, maxVal, size, m=m: m._itk_mirror_source.tickValues(
+        minVal, maxVal, size)
+    m.generateDrawSpecs = generate
+    m._itk_mirrored = True
+    if not getattr(src, '_itk_mirror_hooked', False):
+        src_update = src.update
+
+        def update_both(*args, src=src, src_update=src_update):
+            for other in getattr(src, '_itk_mirrors', ()):
+                other.picture = None
+                other.update()
+            return src_update(*args)
+
+        src._itk_mirrors = []
+        src.update = update_both
+        src._itk_mirror_hooked = True
+    if m not in src._itk_mirrors:
+        src._itk_mirrors.append(m)
+
+    def refresh(*_args, m=m):
+        m.picture = None
+        m.update()
+
+    try:
+        plot_item.getViewBox().sigRangeChanged.connect(refresh)
+    except Exception:
+        pass
+    refresh()
 
 
 def _add_shaded_region_hist(plot_item, values: np.ndarray, cfg: dict):

@@ -12,6 +12,7 @@ import math
 from scipy.stats import gaussian_kde
 
 from results.shared_plot_utils import (
+    mirror_axis, tidy_log_ticks, frame_axis_color,
     equalize_panels,
     DEFAULT_SAMPLE_COLORS, make_qfont,
     apply_font_to_pyqtgraph, set_axis_labels, FontSettingsGroup, get_display_name,
@@ -368,6 +369,10 @@ class MolarRatioSettingsDialog(QDialog):
         if self._scope in ('all', 'format'):
             # Format scope owns visual frame presentation controls.
             f4.addRow("Figure Box (frame):", self.box_cb)
+            self.box_cb_ticks = QCheckBox()
+            self.box_cb_ticks.setChecked(self._cfg.get('ticks_inside', False))
+            self.box_cb_ticks.setToolTip("Draw the axis ticks inside the plot instead of outside")
+            f4.addRow("Ticks Inside:", self.box_cb_ticks)
         self.lx_cb = QCheckBox(); self.lx_cb.setChecked(self._cfg.get('log_x', False))
         self.ly_cb = QCheckBox(); self.ly_cb.setChecked(self._cfg.get('log_y', False))
         if self._scope in ('all', 'quantities'):
@@ -696,6 +701,7 @@ class MolarRatioSettingsDialog(QDialog):
                 d['bin_borders'] = self.borders_cb.isChecked()
             if self.box_cb is not None:
                 d['show_box'] = self.box_cb.isChecked()
+                d['ticks_inside'] = self.box_cb_ticks.isChecked()
             if self.median_line_cb is not None:
                 d['show_median_line'] = self.median_line_cb.isChecked()
                 d['median_line_color'] = self._med_color[0]
@@ -843,14 +849,19 @@ def _apply_box(plot_item, cfg):
     flagged with ``_itk_hide_top_axis`` never show the top border, which
     would otherwise draw a solid line across the cut seam.
     """
+    for side in ('bottom', 'left'):
+        tidy_log_ticks(plot_item.getAxis(side))
+    frame_axis_color(plot_item, cfg)
     show = bool(cfg.get('show_box', True))
     show_top = show and not getattr(plot_item, '_itk_hide_top_axis', False)
     plot_item.showAxis('top', show_top)
     plot_item.showAxis('right', show)
     if show_top:
         plot_item.getAxis('top').setStyle(showValues=False)
+        mirror_axis(plot_item, 'top', 'bottom')
     if show:
         plot_item.getAxis('right').setStyle(showValues=False)
+        mirror_axis(plot_item, 'right', 'left')
     else:
         # Ensure hidden-frame state is explicit after any prior enabled state.
         plot_item.getAxis('top').setStyle(showValues=False)
@@ -1207,6 +1218,7 @@ class MolarRatioDisplayDialog(QDialog):
         for key, label in [
             ('show_curve',  'Density Curve'),
             ('show_box',    'Figure Box (frame)'),
+            ('ticks_inside',    'Ticks Inside'),
             ('show_values', 'Values on Bars'),
             ('show_ref_line',    'Reference Line'),
             ('show_median_line', 'Median Line'),
@@ -1388,10 +1400,10 @@ class MolarRatioDisplayDialog(QDialog):
                 cfg['display_mode'] = mode
                 if mode == 'Individual Subplots':
                     self._draw_subplots(plot_data, cfg)
-                    equalize_panels(self.plot_widget, fit_y=cfg.get('auto_y', True))
+                    equalize_panels(self.pw, fit_y=cfg.get('auto_y', True))
                 elif mode == 'Side by Side Subplots':
                     self._draw_side_by_side(plot_data, cfg)
-                    equalize_panels(self.plot_widget, fit_y=cfg.get('auto_y', True))
+                    equalize_panels(self.pw, fit_y=cfg.get('auto_y', True))
                 else:
                     cuts = _get_broken_cuts(cfg)
 

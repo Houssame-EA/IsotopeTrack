@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QGroupBox,
                                QLabel, QFrame, QPushButton, QButtonGroup,
                                QSizePolicy)
 from PySide6.QtCore import Qt, QThread, Signal
+from calibration_methods import calibration_registry
 import numpy as np
 import math
 import time
@@ -577,10 +578,13 @@ def export_data(main_window: MainWindow):
 
 
 def export_saturation_filter_info(main_window, summary_file, selected_samples):
-    """Write the detector non-linearity filter status to the summary
-    export: criteria in use and, per sample, the number of excluded
-    particle events and the analysis time removed. Concentrations in
-    this export are already computed on the corrected analysis time.
+    """Write the detector linear-range filter status to the summary export.
+
+    Lists what happens to particles above the limit, each sample's limit
+    per isotope with where it comes from, and per sample the number of
+    excluded particle events and the analysis time removed.
+    Concentrations in this export are already computed on the corrected
+    analysis time.
 
     Args:
         main_window: MainWindow instance.
@@ -588,25 +592,41 @@ def export_saturation_filter_info(main_window, summary_file, selected_samples):
         selected_samples (list): Samples included in the export.
     """
     enabled = getattr(main_window, 'saturation_filter_enabled', False)
-    summary_file.write("Detector Non-linearity Filter:\n")
+    f = getattr(main_window, 'saturation_filter', None)
+    summary_file.write("Detector Linear-range Filter:\n")
     summary_file.write(f"Status,{'ON' if enabled else 'OFF'}\n")
-    if enabled:
+    if enabled and f is not None:
         summary_file.write(
-            f"Max peak FWHM (ms),{getattr(main_window, 'saturation_filter_ms', 0):g}\n")
+            f"Particles above the limit,{'Removed' if f.remove else 'Kept (highlighted only)'}\n")
+        try:
+            factor_info = f.factor_info()
+        except Exception:
+            _itk_log.exception("Could not measure the day correction of the linear-range limits")
+            factor_info = {'factor': 1.0, 'measured': False, 'pairs': []}
         summary_file.write(
-            f"Min peak SNR,{getattr(main_window, 'saturation_min_snr', 0):g}\n")
-        summary_file.write(
-            f"Min flat-top ratio,{getattr(main_window, 'saturation_flat_ratio', 0):g}\n")
-        summary_file.write(
-            f"Top width level (% of max),{getattr(main_window, 'saturation_top_frac', 0.9) * 100:.0f}\n")
-        summary_file.write(
-            "Sample,Excluded Events,Excluded Time (ms),Analysis Time Correction Applied\n")
+            f"Day correction k,{_fmt(factor_info['factor'], '.3f')},"
+            f"{'Measured on ' + str(len(factor_info['pairs'])) + ' isotope pair(s)' if factor_info['measured'] else 'Not measured (k = 1)'}\n")
+        summary_file.write("Sample,Isotope,Limit (counts/point),Source\n")
         for sample_name in selected_samples:
-            store = getattr(main_window, 'saturation_filtered_peaks', {}).get(sample_name, {})
-            n_events = sum(len(plist) for plist in store.values())
-            excl_s = getattr(main_window, 'saturation_excluded_time_s', {}).get(sample_name, 0.0)
+            try:
+                info = f.limit_info(sample_name)
+            except Exception:
+                _itk_log.exception("Could not compute the linear-range limits of %s", sample_name)
+                continue
+            for (element, mass), item in sorted(info.items(), key=lambda kv: float(kv[0][1])):
+                limit = item['limit']
+                summary_file.write(
+                    f"{sample_name},{round(float(mass))}{element},"
+                    f"{'' if limit is None else _fmt(limit, '.0f')},{item['source']}\n")
+        if f.remove:
             summary_file.write(
-                f"{sample_name},{n_events},{_fmt(excl_s * 1000.0, '.2f')},Yes\n")
+                "Sample,Excluded Events,Excluded Time (ms),Analysis Time Correction Applied\n")
+            for sample_name in selected_samples:
+                store = getattr(main_window, 'saturation_filtered_peaks', {}).get(sample_name, {})
+                n_events = sum(len(plist) for plist in store.values())
+                excl_s = getattr(main_window, 'saturation_excluded_time_s', {}).get(sample_name, 0.0)
+                summary_file.write(
+                    f"{sample_name},{n_events},{_fmt(excl_s * 1000.0, '.2f')},Yes\n")
     summary_file.write("\n")
 
 
@@ -691,6 +711,14 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
     summary_file.write(f"Date: {time.strftime('%Y-%m-%d')}\n")
     summary_file.write(f"Time: {time.strftime('%H:%M:%S')}\n")
     summary_file.write(f"Data Type: {data_type.capitalize()} Type\n\n")
+
+    summary_file.write("Calibration Information:\n")
+    summary_file.write(f"Transport Rate: {_fmt(main_window.average_transport_rate, '.4f')} µL/s\n")
+    flow = calibration_registry.flow_rate_summary(main_window)
+    if flow:
+        summary_file.write(f"Sample Flow Rate: {flow[0]}\n")
+        summary_file.write(f"Transport Efficiency: {flow[1]}\n")
+    summary_file.write("\n")
 
     summary_file.write("SAMPLE STATISTICS SUMMARY\n")
     summary_file.write("-----------------------\n\n")
@@ -978,6 +1006,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                         str(params.get('window_size', 5000)) if use_window else "N/A",
                         params.get('split_method', "1D Watershed"),
                         str(params.get('valley_ratio', 0.50)),
+                        str(params.get('share_split_counts', True)),
                     ]
                     detection_params_data.append(param_row)
 
@@ -1131,7 +1160,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
     summary_file.write(f"Sigma Mode: {sigma_mode}\n")
     summary_file.write(f"Global Sigma: {_fmt(global_sigma, '.3f')}\n\n")
     summary_file.write(
-        "Sample,Element,Include,Method,Sigma,Manual Threshold,Min Points,Alpha (Error Rate),Integration Method,Iterative,Window Size Enabled,Window Size,Split Method,Valley Ratio\n")
+        "Sample,Element,Include,Method,Sigma,Manual Threshold,Min Points,Alpha (Error Rate),Integration Method,Iterative,Window Size Enabled,Window Size,Split Method,Valley Ratio,Split Correction\n")
     for row in detection_params_data:
         summary_file.write(",".join(row) + "\n")
     summary_file.write("\n")
@@ -1178,6 +1207,10 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
 
         f.write("Calibration Information:\n")
         f.write(f"Transport Rate: {_fmt(main_window.average_transport_rate, '.4f')} µL/s\n")
+        flow = calibration_registry.flow_rate_summary(main_window)
+        if flow:
+            f.write(f"Sample Flow Rate: {flow[0]}\n")
+            f.write(f"Transport Efficiency: {flow[1]}\n")
 
         dwell_time_ms = main_window.sample_dwell_times.get(sample_name, 0.0)
         f.write(f"Dwell Time: {_fmt(dwell_time_ms, '.4f')} ms\n\n")
@@ -1327,7 +1360,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
             "Element", "Include", "Method", "Sigma", "Manual Threshold",
             "Min Points", "Alpha (Error Rate)", "Integration Method",
             "Iterative", "Window Size Enabled", "Window Size",
-            "Split Method", "Valley Ratio"
+            "Split Method", "Valley Ratio", "Split Correction"
         ]
         f.write(",".join(det_headers) + "\n")
         sample_params = main_window.sample_parameters.get(sample_name, {})
@@ -1348,6 +1381,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
                 str(params.get('window_size', 5000)) if use_window else "N/A",
                 params.get('split_method', '1D Watershed'),
                 str(params.get('valley_ratio', 0.50)),
+                str(params.get('share_split_counts', True)),
             ]
             f.write(",".join(det_row) + "\n")
         f.write("\n")

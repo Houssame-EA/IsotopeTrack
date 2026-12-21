@@ -48,7 +48,7 @@ class TestDownstreamRule:
         is unblocked for every Visualization node even though the underlying
         plotting-correctness redesign that would make several of these
         scientifically meaningful is hibernated, not done (see
-        .claude/aug24.md's "Classifier -> viz plotting correctness" section
+        the classifier review notes' "Classifier -> viz plotting correctness" section
         and the classifier-ratio-nodes-meaningless memory note)."""
         assert pcn.is_allowed_downstream(node_type, pcn_viz_types()) is True
         assert node_type not in pcn.WIP_EXCLUDED_DOWNSTREAM_TYPES
@@ -137,7 +137,7 @@ class TestAddLinkEnforcement:
 # Formerly-WIP downstream types -- WIP_EXCLUDED_DOWNSTREAM_TYPES was emptied
 # 2026-08-24 (connectivity unblocked; the plotting-correctness redesign that
 # would make several of these scientifically meaningful is hibernated, not
-# done -- see .claude/aug24.md's "Classifier -> viz plotting correctness"
+# done -- see the classifier review notes' "Classifier -> viz plotting correctness"
 # section and the classifier-ratio-nodes-meaningless memory note). These
 # tests pin down that links to these node types succeed, both direct and
 # through a Temp Node chain, mirroring TestAddLinkEnforcement's positive

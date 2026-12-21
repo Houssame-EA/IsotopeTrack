@@ -2249,7 +2249,7 @@ class HeatmapPlotNode(QObject):
         inspect unmatched particles switches the classifier's unmatched
         mode to "unclassified", rather than this node inventing a synthetic
         panel for data the classifier declined to label. (Noted as a known
-        rough edge in ``.claude/aug24.md``.)
+        rough edge in the classifier review notes.)
         """
         from results import classifier_view as cv
         return list(cv.bucket_registry(self.input_data).keys())
@@ -2363,7 +2363,7 @@ def _combo_signature(particle, data_key):
     sharing a bucket would otherwise produce the IDENTICAL one-isotope
     signature ``frozenset({bucket_label})`` -- the exact "degenerates to a
     1x1 diagonal per bucket" failure this whole classifier-heatmap effort
-    exists to fix (``.claude/aug24.md``'s arity taxonomy table). Safe for
+    exists to fix (the classifier review notes' arity taxonomy table). Safe for
     non-classifier data unconditionally: ``composition()`` falls back to
     the particle's own real dict whenever there is no dual-carried raw
     snapshot to read instead, so this is a strict bugfix, not a behavior

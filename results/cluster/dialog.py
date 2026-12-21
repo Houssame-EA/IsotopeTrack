@@ -23,16 +23,17 @@ from PySide6.QtWidgets import (
     QSpinBox, QDoubleSpinBox, QCheckBox, QGroupBox, QPushButton,
     QFrame, QScrollArea, QWidget, QMenu, QTabWidget,
     QDialogButtonBox, QMessageBox, QProgressBar, QStackedWidget,
-    QSlider,
+    QSlider, QSizePolicy, QToolButton,
 )
 from PySide6.QtCore import Qt, Signal, QObject, QThread, QTimer
-from PySide6.QtGui import QCursor
+from PySide6.QtGui import QCursor, QColor
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 import matplotlib.ticker as mticker
 import numpy as np
 import math
 import threading
+import time
 import warnings
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
@@ -579,7 +580,104 @@ DEFAULT_METRICS = ['Silhouette', 'Calinski-Harabasz', 'Davies-Bouldin']
 METRIC_COLORS = {name: spec['color'] for name, spec in METRIC_REGISTRY.items()}
 
 
-def _vote_optimal_per_metric(eval_results, elbow_fn, enabled_metrics=None):
+K_RULE_USUAL = "Each metric's usual rule"
+K_RULE_ELBOW = 'Elbow on every metric'
+K_RULE_OPTIONS = [K_RULE_USUAL, K_RULE_ELBOW]
+"""How each metric picks its K from a score curve.
+
+``K_RULE_USUAL`` follows the metric registry: the highest score for
+higher-is-better indices, the lowest for lower-is-better ones, and the elbow
+for Calinski-Harabasz. ``K_RULE_ELBOW`` takes the elbow (Kneedle) of every
+curve: the K after which more clusters stop improving the score much. On the
+Combo_mass benchmark sweeps the usual rule found the true K more often overall,
+while the elbow did better with five or more true groups and cannot pick the
+first or last K tried.
+"""
+
+
+def _kneedle_k(k_vals, scores):
+    """Kneedle: the K at the elbow of a score curve.
+
+    Both axes are scaled to [0, 1] and the K furthest from the straight line
+    joining the first and last points is returned. Flipping the curve upside
+    down gives the same K, so it serves higher- and lower-is-better scores
+    alike. A flat curve returns the first K.
+
+    Args:
+        k_vals (list[int]): K values, ascending.
+        scores (list[float]): Score at each K.
+
+    Returns:
+        int: The elbow K.
+    """
+    k = np.array(k_vals, dtype=float)
+    v = np.array(scores, dtype=float)
+    if len(k) < 3:
+        return k_vals[0]
+    k_n = (k - k.min()) / max(k.max() - k.min(), 1e-10)
+    v_n = (v - v.min()) / max(v.max() - v.min(), 1e-10)
+    p1, p2 = np.array([k_n[0], v_n[0]]), np.array([k_n[-1], v_n[-1]])
+    d = p2 - p1
+    dists = np.abs(
+        d[1] * k_n - d[0] * v_n + p2[0] * p1[1] - p2[1] * p1[0]
+    ) / (np.linalg.norm(d) + 1e-10)
+    return k_vals[int(np.argmax(dists))]
+
+
+def _metric_rule(metric, k_rule=K_RULE_USUAL):
+    """Return the rule a metric picks its K by: ``'max'``, ``'min'`` or ``'elbow'``.
+
+    Args:
+        metric (str): Metric name from :data:`METRIC_REGISTRY`.
+        k_rule (str): One of :data:`K_RULE_OPTIONS`.
+
+    Returns:
+        str: The rule.
+    """
+    if k_rule == K_RULE_ELBOW:
+        return 'elbow'
+    return METRIC_REGISTRY[metric]['rule']
+
+
+def _rule_words(metric, k_rule=K_RULE_USUAL):
+    """Return how a metric's pick is described to the user.
+
+    Args:
+        metric (str): Metric name.
+        k_rule (str): One of :data:`K_RULE_OPTIONS`.
+
+    Returns:
+        str: ``'highest'``, ``'lowest'`` or ``'elbow'``.
+    """
+    return {'max': 'highest', 'min': 'lowest'}.get(_metric_rule(metric, k_rule), 'elbow')
+
+
+def _metric_pick_k(k_vals, scores, metric, elbow_fn=None, k_rule=K_RULE_USUAL):
+    """Return the K one algorithm's curve picks for one metric.
+
+    Args:
+        k_vals (list[int]): K values, ascending.
+        scores (list[float]): The metric at each K.
+        metric (str): Metric name from :data:`METRIC_REGISTRY`.
+        elbow_fn (callable or None): ``(k_vals, scores) -> int``; defaults to
+            :func:`_kneedle_k`.
+        k_rule (str): One of :data:`K_RULE_OPTIONS`.
+
+    Returns:
+        int: The picked K.
+    """
+    elbow_fn = elbow_fn or _kneedle_k
+    rule = _metric_rule(metric, k_rule)
+    direction = METRIC_REGISTRY[metric]['direction']
+    if rule == 'elbow' and len(scores) >= 3:
+        return int(elbow_fn(k_vals, scores))
+    if rule == 'min' or (rule == 'elbow' and direction == 'min'):
+        return int(k_vals[int(np.argmin(scores))])
+    return int(k_vals[int(np.argmax(scores))])
+
+
+def _vote_optimal_per_metric(eval_results, elbow_fn, enabled_metrics=None,
+                             k_rule=K_RULE_USUAL):
     """Select an optimal K per metric by voting across algorithms.
 
     Generic replacement for the previously hard-coded three-metric blocks. For
@@ -607,6 +705,8 @@ def _vote_optimal_per_metric(eval_results, elbow_fn, enabled_metrics=None):
             the elbow/knee K for monotonic-rising metrics.
         enabled_metrics (list|None): Metric names to consider; defaults to all
             metrics present in the registry.
+        k_rule (str): One of :data:`K_RULE_OPTIONS`; with ``K_RULE_ELBOW``
+            every metric uses the elbow instead of its registry rule.
 
     Returns:
         tuple:
@@ -630,14 +730,7 @@ def _vote_optimal_per_metric(eval_results, elbow_fn, enabled_metrics=None):
             scores = res.get(spec['key'], [])
             if not scores or len(scores) != len(k_vals):
                 continue
-            rule = spec['rule']
-            direction = spec['direction']
-            if rule == 'elbow' and len(scores) >= 3:
-                best = elbow_fn(k_vals, scores)
-            elif rule == 'min' or (rule == 'elbow' and direction == 'min'):
-                best = k_vals[int(np.argmin(scores))]
-            else:
-                best = k_vals[int(np.argmax(scores))]
+            best = _metric_pick_k(k_vals, scores, metric, elbow_fn, k_rule)
             votes[metric][best] = votes[metric].get(best, 0) + 1
             for k, s in zip(k_vals, scores):
                 scores_at_k[metric].setdefault(k, []).append(s)
@@ -670,10 +763,14 @@ DEFAULT_K_RANGE = list(range(2, 16))
 
 
 
+
 PROGRESS_RESOLUTION = 1000
 
 from results.cluster.params import (
     METRIC_ALIASES, METRIC_OPTIONS, ON_OFF, SOM_FINAL_ALGO_OPTIONS,
+    SOM_INIT_LINEAR, SOM_INIT_OPTIONS, SOM_INIT_RANDOM, SOM_LEGACY,
+    SOM_MAX_SIDE, SOM_SIGMA_MAX, SOM_SIZE_AUTO, SOM_SIZE_OPTIONS,
+    SOM_TRAIN_BATCH, SOM_TRAIN_OPTIONS, SOM_TRAIN_SEQUENTIAL, som_batch_sigma,
     SPECTRAL_AFFINITY_OPTIONS,
 )
 
@@ -785,6 +882,10 @@ except ImportError:
 
 from results.cluster.output import reduction_info, tree_info
 from results.cluster import safe_switch
+from results.cluster import eta
+from results.cluster import helper as fit_helper
+
+_StopRequested = fit_helper.StopRequested
 
 try:
     from tools.theme import theme as _app_theme
@@ -896,8 +997,69 @@ def _filter_rare_particle_types(matrix, sample_labels, original_indices, min_cou
     return matrix[keep], sample_labels[keep], original_indices[keep]
 
 
+def _principal_axes(X):
+    """Return the mean and the first two principal axes of ``X``.
+
+    Args:
+        X (np.ndarray): Data matrix (n_samples, n_features).
+
+    Returns:
+        tuple: ``(mean, variances, axes)`` where ``variances`` holds the two
+            largest eigenvalues of the covariance matrix (zero when the data
+            has fewer directions) and ``axes`` is a (2, n_features) array of
+            the matching unit eigenvectors, each signed so its largest
+            component is positive and the result is the same on every machine.
+    """
+    X = np.asarray(X, dtype=np.float64)
+    n, d = X.shape
+    mean = X.mean(axis=0) if n else np.zeros(d)
+    variances = np.zeros(2)
+    axes = np.zeros((2, d))
+    if n < 2 or d < 1:
+        return mean, variances, axes
+    cov = np.atleast_2d(np.cov(X, rowvar=False))
+    vals, vecs = np.linalg.eigh(cov)
+    order = np.argsort(vals)[::-1][:2]
+    for i, j in enumerate(order):
+        v = vecs[:, j]
+        if v[np.argmax(np.abs(v))] < 0:
+            v = -v
+        variances[i] = max(float(vals[j]), 0.0)
+        axes[i] = v
+    return mean, variances, axes
+
+
+def som_auto_shape(X):
+    """Choose a map's rows and columns from the data (SOM Toolbox rule).
+
+    The map gets about 5·√n neurons for n particles, and its sides are in the
+    ratio of the spread along the first two principal components, so the long
+    side follows the direction the particles vary most. Each side is kept
+    between 3 and :data:`SOM_MAX_SIDE`.
+
+    Args:
+        X (np.ndarray): Data matrix (n_samples, n_features).
+
+    Returns:
+        tuple[int, int]: ``(rows, cols)`` with ``rows >= cols``.
+    """
+    n = len(X)
+    units = 5.0 * np.sqrt(max(n, 1))
+    _, variances, _ = _principal_axes(X)
+    ratio = 1.0
+    if variances[1] > 0:
+        ratio = float(np.sqrt(variances[0] / variances[1]))
+    cols = int(round(np.sqrt(units / ratio)))
+    cols = min(max(cols, 3), SOM_MAX_SIDE)
+    rows = int(round(units / cols))
+    rows = min(max(rows, 3), SOM_MAX_SIDE)
+    return max(rows, cols), min(rows, cols)
+
+
 class _SOM:
-    def __init__(self, rows, cols, n_features, sigma=1.0, lr=0.5, n_iter=2000, random_state=42):
+    def __init__(self, rows, cols, n_features, sigma=1.0, lr=0.5, n_iter=2000,
+                 random_state=42, init=SOM_INIT_RANDOM,
+                 training=SOM_TRAIN_SEQUENTIAL, rounds=20):
         rng = np.random.RandomState(random_state)
         self.weights = rng.randn(rows * cols, n_features).astype(np.float32)
         self.rows = rows
@@ -905,6 +1067,9 @@ class _SOM:
         self.sigma = sigma
         self.lr = lr
         self.n_iter = n_iter
+        self.init = init
+        self.training = training
+        self.rounds = max(int(rounds), 1)
         ri, ci = np.meshgrid(np.arange(rows), np.arange(cols), indexing='ij')
         self._coords = np.column_stack([ri.ravel(), ci.ravel()]).astype(np.float32)
 
@@ -925,6 +1090,10 @@ class _SOM:
             _SOM: self.
         """
         X = np.asarray(X, dtype=np.float32)
+        if str(self.init).startswith('Linear'):
+            self.weights = self.linear_weights(X)
+        if str(self.training).startswith('Batch'):
+            return self._fit_batch(X, progress_cb)
         n = len(X)
         rng = np.random.RandomState(42)
         idx_seq = rng.randint(0, n, self.n_iter)
@@ -944,6 +1113,148 @@ class _SOM:
         if progress_cb is not None:
             progress_cb(self.n_iter, self.n_iter, self.weights.copy())
         return self
+
+    def _fit_batch(self, X, progress_cb=None):
+        """Train in rounds that use every particle (batch SOM).
+
+        Each round, every particle finds its closest neuron. Each neuron then
+        moves to the average of all particles, each weighted by a Gaussian of
+        the grid distance between the neuron and that particle's closest
+        neuron. The width starts at :func:`som_batch_sigma` and shrinks
+        linearly to 1 over the rounds, so early rounds order the whole map and
+        late rounds fine-tune it. The Gaussian is split into a row part and a
+        column part, so the neighbourhood is never built as a full
+        neuron-by-neuron matrix. A neuron with no weight near it keeps its
+        place. No random numbers are used, so the same data always gives the
+        same map.
+
+        Args:
+            X (np.ndarray): Training data (n_samples, n_features), float32.
+            progress_cb (callable or None): Called as
+                ``progress_cb(round, rounds, weights_copy)`` after every round.
+
+        Returns:
+            _SOM: self.
+        """
+        Xd = np.asarray(X, dtype=np.float64)
+        m, d = self.rows * self.cols, Xd.shape[1]
+        start = som_batch_sigma(self.rows, self.cols)
+        self.sigma = start
+        r_idx = np.arange(self.rows, dtype=np.float64)
+        c_idx = np.arange(self.cols, dtype=np.float64)
+        w = self.weights.astype(np.float64)
+        for t in range(self.rounds):
+            frac = t / max(self.rounds - 1, 1)
+            sig = start + (1.0 - start) * frac
+            bmu = self._nearest(Xd, w)
+            counts = np.bincount(bmu, minlength=m).astype(np.float64)
+            sums = np.empty((m, d))
+            for j in range(d):
+                sums[:, j] = np.bincount(bmu, weights=Xd[:, j], minlength=m)
+            hr = np.exp(-(r_idx[:, None] - r_idx[None, :]) ** 2 / (2 * sig ** 2))
+            hc = np.exp(-(c_idx[:, None] - c_idx[None, :]) ** 2 / (2 * sig ** 2))
+            num = np.tensordot(hr, sums.reshape(self.rows, self.cols, d), axes=(1, 0))
+            num = np.tensordot(num, hc, axes=(1, 1)).transpose(0, 2, 1).reshape(m, d)
+            den = (hr @ counts.reshape(self.rows, self.cols) @ hc.T).reshape(m)
+            ok = den > 1e-12
+            w[ok] = num[ok] / den[ok, None]
+            if progress_cb is not None:
+                progress_cb(t + 1, self.rounds, w.astype(np.float32))
+        self.weights = w.astype(np.float32)
+        return self
+
+    def map_quality(self, X, chunk=2048):
+        """Measure how well the trained map fits ``X`` and whether it is twisted.
+
+        * Quantization error (QE): the mean Euclidean distance from each
+          particle to its closest neuron. Lower means the neurons sit closer
+          to the particles. It is in the units of the clustered matrix, so it
+          compares maps trained on the same data and scaling only.
+        * Topographic error (TE): the share of particles whose closest and
+          second-closest neurons are not next to each other on the grid (the
+          four neighbours above, below, left and right). 0 means the map keeps
+          the data's neighbourhoods everywhere; a high value means it is
+          folded or twisted.
+
+        Args:
+            X (np.ndarray): The data the map was trained on.
+            chunk (int): Rows handled at once, to bound memory.
+
+        Returns:
+            dict: ``{'qe': float, 'te': float}``; NaN when the map has fewer
+                than two neurons or ``X`` is empty.
+        """
+        X = np.asarray(X, dtype=np.float64)
+        w = self.weights.astype(np.float64)
+        if len(X) == 0 or len(w) < 2:
+            return {'qe': float('nan'), 'te': float('nan')}
+        w_sq = np.einsum('ij,ij->i', w, w)
+        wt = np.ascontiguousarray(w.T)
+        dist_sum = 0.0
+        twisted = 0
+        for a in range(0, len(X), chunk):
+            xb = X[a:a + chunk]
+            d = xb @ wt
+            d *= -2.0
+            d += w_sq
+            two = np.argpartition(d, 1, axis=1)[:, :2]
+            pick = np.take_along_axis(d, two, axis=1)
+            order = np.argsort(pick, axis=1)
+            two = np.take_along_axis(two, order, axis=1)
+            best = np.take_along_axis(d, two[:, :1], axis=1)[:, 0]
+            x_sq = np.einsum('ij,ij->i', xb, xb)
+            dist_sum += float(np.sqrt(np.maximum(best + x_sq, 0.0)).sum())
+            r, c = two // self.cols, two % self.cols
+            grid_steps = np.abs(r[:, 0] - r[:, 1]) + np.abs(c[:, 0] - c[:, 1])
+            twisted += int(np.count_nonzero(grid_steps != 1))
+        return {'qe': dist_sum / len(X), 'te': twisted / len(X)}
+
+    @staticmethod
+    def _nearest(X, w, chunk=2048):
+        """Return the closest neuron for every row of ``X``.
+
+        Args:
+            X (np.ndarray): Data (n_samples, n_features), float64.
+            w (np.ndarray): Neuron weights (n_neurons, n_features), float64.
+            chunk (int): Rows handled at once, to bound memory.
+
+        Returns:
+            np.ndarray: Neuron index per row.
+        """
+        w_sq = np.einsum('ij,ij->i', w, w)
+        wt = np.ascontiguousarray(w.T)
+        out = np.empty(len(X), dtype=np.int64)
+        for a in range(0, len(X), chunk):
+            dist = X[a:a + chunk] @ wt
+            dist *= -2.0
+            dist += w_sq
+            out[a:a + chunk] = dist.argmin(axis=1)
+        return out
+
+    def linear_weights(self, X):
+        """Lay the grid flat on the plane of the first two principal components.
+
+        Each neuron starts at the data mean plus its grid position times the
+        spread along each component: grid positions run from -1 to 1 along
+        each side, and each component is scaled by its standard deviation.
+        The longer side of the map follows the first component. With only one
+        direction in the data, the map is laid along it alone.
+
+        Args:
+            X (np.ndarray): Training data (n_samples, n_features).
+
+        Returns:
+            np.ndarray: Starting weights, shape (rows * cols, n_features).
+        """
+        mean, variances, axes = _principal_axes(X)
+        spans = axes * np.sqrt(variances)[:, None]
+        r = np.linspace(-1.0, 1.0, self.rows) if self.rows > 1 else np.zeros(1)
+        c = np.linspace(-1.0, 1.0, self.cols) if self.cols > 1 else np.zeros(1)
+        rr, cc = np.meshgrid(r, c, indexing='ij')
+        rr, cc = rr.ravel(), cc.ravel()
+        long_pos, short_pos = (rr, cc) if self.rows >= self.cols else (cc, rr)
+        w = mean[None, :] + long_pos[:, None] * spans[0] + short_pos[:, None] * spans[1]
+        return w.astype(np.float32)
 
     def predict(self, X):
         X = np.asarray(X, dtype=np.float32)
@@ -1019,7 +1330,7 @@ def _contrast_text_for(cmap_name, norm_value):
 class ClusteringSettingsDialog(QDialog):
     """Full settings dialog opened from right-click → Configure."""
 
-    def __init__(self, config, parent=None, input_data=None):
+    def __init__(self, config, parent=None, input_data=None, som_shape=None):
         """Initialise the dialog and build the UI from the supplied config.
 
         Args:
@@ -1029,12 +1340,16 @@ class ClusteringSettingsDialog(QDialog):
             parent (QWidget | None): Optional parent widget.
             input_data (dict | None): Node input payload, used to detect whether
                 a transport rate is available for particles-per-mL output.
+            som_shape (tuple | None): ``(rows, cols, n_particles)`` an Auto map
+                gets on the current data, shown under Map size while it is set
+                to Auto.
         """
         super().__init__(parent)
         self.setWindowTitle("Clustering Analysis Settings")
         self.setMinimumWidth(480)
         self._cfg = dict(config)
         self._input_data = input_data
+        self._som_shape = som_shape
         self._build_ui()
 
     def _build_ui(self):
@@ -1250,13 +1565,43 @@ class ClusteringSettingsDialog(QDialog):
         self._algo_pages['Spectral'] = self.algo_stack.addWidget(p3)
 
         p9 = QWidget(); f9 = QFormLayout(p9); f9.setContentsMargins(4, 4, 4, 4)
-        self.som_rows = QSpinBox(); self.som_rows.setRange(3, 30)
+        self.som_size = QComboBox()
+        self.som_size.addItems(SOM_SIZE_OPTIONS)
+        self.som_size.setCurrentText(self._cfg.get('som_size', SOM_SIZE_AUTO))
+        self.som_size.setToolTip(
+            "Auto sizes the map from the data each time it is trained: about "
+            "5·√n neurons for n particles, with the sides in the ratio of the "
+            "spread along the first two principal components.")
+        self.som_size_hint = QLabel()
+        self.som_size_hint.setObjectName("somSizeHint")
+        self.som_size_hint.setStyleSheet(
+            f"font-size: 11px; color: {_current_plot_palette()['text_muted']};")
+        self.som_rows = QSpinBox(); self.som_rows.setRange(3, SOM_MAX_SIDE)
         self.som_rows.setValue(self._cfg.get('som_rows', 10))
-        self.som_cols = QSpinBox(); self.som_cols.setRange(3, 30)
+        self.som_cols = QSpinBox(); self.som_cols.setRange(3, SOM_MAX_SIDE)
         self.som_cols.setValue(self._cfg.get('som_cols', 10))
-        self.som_sigma = QDoubleSpinBox(); self.som_sigma.setRange(0.1, 10.0)
+        self._som_manual = (self.som_rows.value(), self.som_cols.value())
+        self.som_init = QComboBox()
+        self.som_init.addItems(SOM_INIT_OPTIONS)
+        self.som_init.setCurrentText(self._cfg.get('som_init', SOM_INIT_LINEAR))
+        self.som_init.setToolTip(
+            "Linear lays the grid flat on the plane of the first two principal "
+            "components, spread over the data. Random starts from random "
+            "numbers unrelated to the data.")
+        self.som_training = QComboBox()
+        self.som_training.addItems(SOM_TRAIN_OPTIONS)
+        self.som_training.setCurrentText(self._cfg.get('som_training', SOM_TRAIN_BATCH))
+        self.som_training.setToolTip(
+            "Batch uses every particle in every round and gives the same map "
+            "every time; the neighbourhood starts at a quarter of the map's "
+            "longer side and shrinks to 1. Sequential trains on one randomly "
+            "picked particle per step, with Sigma, Learning rate and Iterations.")
+        self.som_rounds = QSpinBox(); self.som_rounds.setRange(1, 500)
+        self.som_rounds.setValue(self._cfg.get('som_rounds', 20))
+        self.som_sigma = QDoubleSpinBox(); self.som_sigma.setRange(0.1, SOM_SIGMA_MAX)
         self.som_sigma.setSingleStep(0.1); self.som_sigma.setDecimals(2)
         self.som_sigma.setValue(self._cfg.get('som_sigma', 1.0))
+        self._som_seq_sigma = self.som_sigma.value()
         self.som_lr = QDoubleSpinBox(); self.som_lr.setRange(0.01, 1.0)
         self.som_lr.setSingleStep(0.05); self.som_lr.setDecimals(3)
         self.som_lr.setValue(self._cfg.get('som_lr', 0.5))
@@ -1267,13 +1612,24 @@ class ClusteringSettingsDialog(QDialog):
         self.som_final_algo.addItems(SOM_FINAL_ALGO_OPTIONS)
         self.som_final_algo.setCurrentText(
             self._cfg.get('som_final_algo', 'Hierarchical (Ward)'))
+        f9.addRow("Map size:", self.som_size)
+        f9.addRow("", self.som_size_hint)
         f9.addRow("Grid rows:", self.som_rows)
         f9.addRow("Grid cols:", self.som_cols)
-        f9.addRow("Sigma (σ):", self.som_sigma)
+        f9.addRow("Start:", self.som_init)
+        f9.addRow("Training:", self.som_training)
+        f9.addRow("Rounds:", self.som_rounds)
+        f9.addRow("Sigma (σ) start:", self.som_sigma)
         f9.addRow("Learning rate:", self.som_lr)
         f9.addRow("Iterations:", self.som_n_iter)
         f9.addRow("Final clustering:", self.som_final_algo)
         self._algo_pages['SOM'] = self.algo_stack.addWidget(p9)
+        self.som_size.currentTextChanged.connect(self._sync_som_size)
+        self._sync_som_size()
+        self.som_training.currentTextChanged.connect(self._sync_som_training)
+        for box in (self.som_rows, self.som_cols):
+            box.valueChanged.connect(self._sync_som_training)
+        self._sync_som_training()
 
         p4 = QWidget(); f4 = QFormLayout(p4); f4.setContentsMargins(4, 4, 4, 4)
         self.mbkm_n_init = QSpinBox(); self.mbkm_n_init.setRange(1, 50)
@@ -1539,6 +1895,65 @@ class ClusteringSettingsDialog(QDialog):
         return {p: get() for p, get in
                 getattr(self, 'dr_param_widgets', {}).items()}
 
+    def _sync_som_training(self, *_):
+        """Enable only the settings the chosen SOM training reads.
+
+        Under Batch the greyed Sigma box shows the width Batch starts from on
+        the map size shown above it; the Sequential value is kept aside and
+        put back when Sequential is chosen again.
+        """
+        batch = self.som_training.currentText().startswith('Batch')
+        sigma = self.som_sigma
+        if batch:
+            if sigma.isEnabled():
+                self._som_seq_sigma = sigma.value()
+            sigma.blockSignals(True)
+            sigma.setValue(som_batch_sigma(self.som_rows.value(), self.som_cols.value()))
+            sigma.blockSignals(False)
+        elif not sigma.isEnabled():
+            sigma.setValue(self._som_seq_sigma)
+        self.som_rounds.setEnabled(batch)
+        for w in (sigma, self.som_lr, self.som_n_iter):
+            w.setEnabled(not batch)
+
+    def _som_is_auto(self):
+        """Return True when the map size is chosen from the data."""
+        return self.som_size.currentText().startswith('Auto')
+
+    def _sync_som_size(self, *_):
+        """Lock Grid rows and Grid cols while Map size is Auto, and say why.
+
+        While Auto is chosen the two boxes show the size an Auto map gets on
+        the current data, when that is known; the values typed for Manual are
+        kept aside and put back when Manual is chosen again.
+        """
+        auto = self._som_is_auto()
+        rows, cols = self.som_rows, self.som_cols
+        if auto:
+            if rows.isEnabled():
+                self._som_manual = (rows.value(), cols.value())
+            if self._som_shape:
+                r, c, n = self._som_shape
+                for box, v in ((rows, r), (cols, c)):
+                    box.blockSignals(True)
+                    box.setValue(int(v))
+                    box.blockSignals(False)
+                self.som_size_hint.setText(
+                    f"For this data: {r} × {c} = {r * c:,} neurons ({n:,} particles)")
+            else:
+                self.som_size_hint.setText(
+                    "Set from the data each time the map is trained (≈ 5·√n neurons)")
+        else:
+            if not rows.isEnabled():
+                rows.setValue(self._som_manual[0])
+                cols.setValue(self._som_manual[1])
+            self.som_size_hint.setText("")
+        rows.setEnabled(not auto)
+        cols.setEnabled(not auto)
+        self.som_size_hint.setVisible(auto)
+        if hasattr(self, 'som_training'):
+            self._sync_som_training()
+
     def collect(self) -> dict:
         """Collect all widget values into a configuration dictionary.
 
@@ -1607,9 +2022,17 @@ class ClusteringSettingsDialog(QDialog):
         out['hdbscan_max_cluster_size'] = self.hdbscan_max_size.value()
         out['hdbscan_allow_single_cluster'] = self.hdbscan_single.isChecked()
 
-        out['som_rows']       = self.som_rows.value()
-        out['som_cols']       = self.som_cols.value()
-        out['som_sigma']      = self.som_sigma.value()
+        out['som_size']       = self.som_size.currentText()
+        out['som_init']       = self.som_init.currentText()
+        out['som_training']   = self.som_training.currentText()
+        out['som_rounds']     = self.som_rounds.value()
+        if self._som_is_auto():
+            out['som_rows'], out['som_cols'] = self._som_manual
+        else:
+            out['som_rows']   = self.som_rows.value()
+            out['som_cols']   = self.som_cols.value()
+        out['som_sigma']      = (self._som_seq_sigma if not self.som_sigma.isEnabled()
+                                 else self.som_sigma.value())
         out['som_lr']         = self.som_lr.value()
         out['som_n_iter']     = self.som_n_iter.value()
         out['som_final_algo']      = self.som_final_algo.currentText()
@@ -1667,6 +2090,10 @@ def _font_scale(cfg, role='label'):
               'legend': 6, 'annot': 6, 'cell': 5}
     fp = make_font_properties(cfg).copy()
     fc = get_font_config(cfg)
+    family = fp.get_family()
+    family = list(family) if isinstance(family, (list, tuple)) else [family]
+    if 'DejaVu Sans' not in family:
+        fp.set_family(family + ['DejaVu Sans'])
     base = fp.get_size_in_points() or fc['size']
     fp.set_size(max(base + offsets.get(role, 0), floors.get(role, 6)))
     if role == 'title':
@@ -1741,6 +2168,15 @@ def _plot_theme(cfg):
         'border': pal.get('border_str', '#CBD5E1'),
         'dark': bool(pal.get('dark', cfg.get('_dark', False))),
     }
+
+
+def _bar_edge(cfg):
+    """Return the colour that separates neighbouring bars: the plot background.
+
+    White edges glow on a dark plot, so bars are outlined in the plot's own
+    face colour instead, which reads as a thin gap in both themes.
+    """
+    return _plot_theme(cfg)['face']
 
 
 def _style_ax(ax, cfg, xlabel='', ylabel='', title=''):
@@ -2113,7 +2549,7 @@ def _draw_composition_strips(ax, char_for_algo, elements, cfg,
         for elem, pct in kept:
             color = _element_color(elem, sorted_elements)
             ax.barh(y, pct, left=left, height=0.85, color=color,
-                    edgecolor='white', linewidth=0.6)
+                    edgecolor=_bar_edge(cfg), linewidth=0.6)
             rendered_elements.add(elem)
 
             if pct >= 8:
@@ -2147,7 +2583,7 @@ def _draw_composition_strips(ax, char_for_algo, elements, cfg,
     if legend_elems:
         from matplotlib.patches import Patch
         handles = [Patch(facecolor=_element_color(e, sorted_elements),
-                         edgecolor='white',
+                         edgecolor=_bar_edge(cfg),
                          label=format_element_label(e, lm,
                                                     Renderer.MATHTEXT))
                    for e in legend_elems]
@@ -2157,6 +2593,7 @@ def _draw_composition_strips(ax, char_for_algo, elements, cfg,
                   ncol=min(len(handles), 12),
                   frameon=False,
                   prop=fp_legend,
+                  labelcolor=col,
                   handlelength=1.0,
                   handletextpad=0.5,
                   columnspacing=1.2,
@@ -2211,7 +2648,7 @@ def _draw_sample_share_strip(ax, char_for_algo, sample_names, cfg,
             if frac <= 0:
                 continue
             ax.barh(y, frac, left=left, height=0.85,
-                    color=sample_colors[sn], edgecolor='white',
+                    color=sample_colors[sn], edgecolor=_bar_edge(cfg),
                     linewidth=0.6)
             left += frac
 
@@ -2230,12 +2667,12 @@ def _draw_sample_share_strip(ax, char_for_algo, sample_names, cfg,
     ax.set_axisbelow(True)
 
     from matplotlib.patches import Patch
-    handles = [Patch(facecolor=sample_colors[sn], edgecolor='white', label=sn)
+    handles = [Patch(facecolor=sample_colors[sn], edgecolor=_bar_edge(cfg), label=sn)
                for sn in sample_names]
     ax.legend(handles=handles, loc='upper center',
               bbox_to_anchor=(0.5, -0.12),
               ncol=min(len(handles), 3), frameon=False,
-              prop=fp_legend)
+              prop=fp_legend, labelcolor=col)
 
 
 def _draw_detection_panel(ax, char_for_algo, selected_elements, cfg,
@@ -2286,7 +2723,7 @@ def _draw_detection_panel(ax, char_for_algo, selected_elements, cfg,
             primary = _cluster_primary(char_for_algo[cid])
             color = _element_color(primary, all_elements) if primary != '?' else '#94A3B8'
             ax.barh(y, sz, left=0, height=0.85, color=color,
-                    edgecolor='white', linewidth=0.6)
+                    edgecolor=_bar_edge(cfg), linewidth=0.6)
             txt = (format_per_ml(sz, Renderer.MATHTEXT, cfg) if per_ml
                    else f'{sz:,}')
             ax.text(sz, y, f' {txt}', va='center', ha='left',
@@ -2332,7 +2769,7 @@ def _draw_detection_panel(ax, char_for_algo, selected_elements, cfg,
             color = _element_color(elem, sorted_elements)
             yi = y - 0.425 + (i + 0.5) * bar_h
             ax.barh(yi, value, left=0, height=bar_h * 0.92, color=color,
-                    edgecolor='white', linewidth=0.4)
+                    edgecolor=_bar_edge(cfg), linewidth=0.4)
 
             if value > 0:
                 sym = format_element_label(
@@ -2375,204 +2812,586 @@ def _draw_detection_panel(ax, char_for_algo, selected_elements, cfg,
     ax.set_axisbelow(True)
 
 
+_METRIC_CHIP = {'Silhouette': 'Sil', 'Calinski-Harabasz': 'CH', 'Davies-Bouldin': 'DB',
+                'S_Dbw': 'S_Dbw', 'Xie-Beni': 'XB', 'PBM': 'PBM', 'Dunn-Sym': 'Dunn',
+                'C-index': 'C-idx'}
+"""Short metric names for the toolbar chips when more than three metrics are on."""
+
+_METRIC_LINE_COLORS = ['#2563EB', '#E67E22', '#16A085', '#9333EA',
+                       '#DC2626', '#0891B2', '#CA8A04', '#DB2777']
+_METRIC_SHORT = {'Calinski-Harabasz': 'Calinski-H.', 'Davies-Bouldin': 'Davies-B.'}
+
+
+def _eval_font(cfg, role, scale=0.82, bold=False):
+    """Return a font for the ① Evaluation summary, a little smaller than other figures.
+
+    The summary packs a card, a heatmap and one chart per metric into one
+    figure, so its text uses the user's font settings at ``scale`` of their
+    usual size.
+
+    Args:
+        cfg (dict): Node configuration with the font settings.
+        role (str): A role accepted by :func:`_font_scale`.
+        scale (float): Size factor.
+        bold (bool): Use a bold weight.
+
+    Returns:
+        matplotlib.font_manager.FontProperties: The font.
+    """
+    fp = _font_scale(cfg, role)[0].copy()
+    fp.set_size(max(fp.get_size_in_points() * scale, 6.5))
+    if bold:
+        fp.set_weight('bold')
+    return fp
+
+
+def _style_eval_ax(ax, cfg, title='', xlabel=''):
+    """Style one ① Evaluation chart with the summary's smaller fonts."""
+    _style_ax(ax, cfg)
+    th = _plot_theme(cfg)
+    tick = _eval_font(cfg, 'tick')
+    for lab in (*ax.get_xticklabels(), *ax.get_yticklabels()):
+        lab.set_fontproperties(tick)
+    ax.tick_params(labelsize=tick.get_size_in_points(), colors=th['text'])
+    if xlabel:
+        ax.set_xlabel(xlabel, fontproperties=_eval_font(cfg, 'label'), color=th['text'])
+    if title:
+        ax.set_title(title, fontproperties=_eval_font(cfg, 'label', bold=True),
+                     color=th['text'], loc='left', pad=6)
+
+
+def _compact_number(x, _pos=None):
+    """Format an axis value briefly: 6,072 → 6.1k, 1.5e7 → 15M."""
+    a = abs(x)
+    if a >= 1e6:
+        return f"{x / 1e6:.3g}M"
+    if a >= 1e4:
+        return f"{x / 1e3:.3g}k"
+    if a >= 1e3:
+        return f"{x:,.0f}"
+    return f"{x:.3g}"
+
+
+def _k_text(ks):
+    """Describe one or more candidate K values: ``5``, ``4 or 5``, ``2, 3 or 5``, ``3–9``."""
+    ks = sorted(set(int(k) for k in ks))
+    if not ks:
+        return '—'
+    if len(ks) == 1:
+        return str(ks[0])
+    if len(ks) <= 3:
+        return ', '.join(str(k) for k in ks[:-1]) + f" or {ks[-1]}"
+    return f"{ks[0]}–{ks[-1]}"
+
+
+def _scaled_better_up(scores, metric):
+    """Rescale a metric curve to 0–1 with 1 at its best value.
+
+    Args:
+        scores (list[float]): The metric at each K.
+        metric (str): Metric name, for its direction.
+
+    Returns:
+        np.ndarray: Values in [0, 1]; NaN where the score is not finite, and
+            0.5 everywhere when the curve is flat.
+    """
+    v = np.asarray(scores, dtype=float)
+    if METRIC_REGISTRY[metric]['direction'] == 'min':
+        v = -v
+    ok = np.isfinite(v)
+    out = np.full(v.shape, np.nan)
+    if not ok.any():
+        return out
+    lo, hi = np.nanmin(v[ok]), np.nanmax(v[ok])
+    out[ok] = 0.5 if hi - lo <= 1e-12 else (v[ok] - lo) / (hi - lo)
+    return out
+
+
+def _eval_rows(eval_results, algos, metrics):
+    """Return ``[(algo, metric, k_values, scores)]`` for curves with data."""
+    rows = []
+    for algo in algos:
+        res = eval_results.get(algo, {})
+        k_vals = list(res.get('k_values', []))
+        for metric in metrics:
+            scores = res.get(METRIC_REGISTRY[metric]['key'], [])
+            if k_vals and scores and len(scores) == len(k_vals):
+                rows.append((algo, metric, k_vals, list(scores)))
+    return rows
+
+
+def _draw_k_card(ax, cfg, pal, metrics, optimal_per_metric, optimal_k,
+                 selected_metric, k_rule, bootstrap_stability, scope=None):
+    """Draw the "Metrics suggest" card: candidate K, each metric's pick, the K in use.
+
+    Args:
+        scope (str or None): An algorithm name when the card shows only that
+            algorithm's picks; None when it shows the picks voted across all
+            algorithms.
+    """
+    from matplotlib.patches import FancyBboxPatch
+    ax.set_axis_off()
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    accent = pal.get('accent', '#2563EB')
+    text = pal.get('text', '#1E293B')
+    muted = pal.get('text_muted', '#64748B')
+    ax.add_patch(FancyBboxPatch((0.01, 0.01), 0.98, 0.98,
+                                boxstyle='round,pad=0,rounding_size=0.03',
+                                transform=ax.transAxes, fc=pal.get('plot_bg', '#FFFFFF'),
+                                ec=accent, lw=1.4, clip_on=False))
+    fp_label = _eval_font(cfg, 'label')
+    fp_small = _eval_font(cfg, 'legend', 0.9)
+    big = _eval_font(cfg, 'title', 1.9, bold=True)
+    picks = {m: optimal_per_metric[m] for m in metrics if m in (optimal_per_metric or {})}
+    ax.text(0.07, 0.92, f"Metrics suggest{f' for {scope}' if scope else ''}",
+            fontproperties=fp_label, color=muted, va='top', transform=ax.transAxes)
+    ax.text(0.07, 0.80, f"K = {_k_text(picks.values())}", fontproperties=big,
+            color=accent, va='top', transform=ax.transAxes)
+    agree = len(set(picks.values()))
+    note = ('all metrics agree' if agree == 1 and picks
+            else f"{len(picks)} metrics, {agree} answers" if picks else 'no metric could pick')
+    ax.text(0.07, 0.63, note, fontproperties=fp_small, color=muted, va='top',
+            transform=ax.transAxes)
+    y = 0.54
+    if len(picks) > 4:
+        rows = []
+        for k in sorted(set(picks.values())):
+            names = [_METRIC_CHIP.get(m, m) for m, v in picks.items() if v == k]
+            rows.append((', '.join(names), k))
+    else:
+        rows = [(f"{_METRIC_SHORT.get(m, m)} · {_rule_words(m, k_rule)}", k)
+                for m, k in picks.items()]
+    step = min(0.075, 0.24 / max(len(rows), 1))
+    for label, k in rows:
+        bold = fp_small.copy()
+        if optimal_k is not None and k == optimal_k:
+            bold.set_weight('bold')
+        ax.text(0.07, y, label, fontproperties=fp_small, color=text, va='top',
+                transform=ax.transAxes)
+        ax.text(0.93, y, f"K = {k}", fontproperties=bold, color=text, va='top',
+                ha='right', transform=ax.transAxes)
+        y -= step
+    if optimal_k is not None:
+        used = f"② Cluster uses K = {optimal_k}"
+        if selected_metric and picks.get(selected_metric) == optimal_k:
+            used += f" ({_METRIC_SHORT.get(selected_metric, selected_metric)})"
+        bold = fp_small.copy()
+        bold.set_weight('bold')
+        ax.text(0.07, 0.27, used, fontproperties=bold, color=text, va='top',
+                transform=ax.transAxes)
+    stab = (bootstrap_stability or {}).get(selected_metric) if selected_metric else None
+    if stab and stab.get('n'):
+        hint = (f"Bootstrap: K = {stab['mode_k']} in {stab['mode_frac']:.0%} "
+                f"of {stab['n']} resamples")
+    elif agree > 1:
+        hint = 'They disagree: Bootstrap K shows\nwhich K is more stable'
+    else:
+        hint = 'Click a point or a column\nto use another K'
+    ax.text(0.07, 0.17, hint, fontproperties=fp_small, color=muted, va='top',
+            transform=ax.transAxes, linespacing=1.3)
+
+
+def _draw_k_heatmap(fig, spec, cfg, pal, rows, picks, used_k, k_rule):
+    """Draw every algorithm × metric as a row coloured from worst to best, plus a vote row."""
+    from matplotlib.colors import LinearSegmentedColormap
+    from matplotlib.patches import Rectangle
+    all_k = sorted({k for _, _, ks, _ in rows for k in ks})
+    grid = np.full((len(rows), len(all_k)), np.nan)
+    stars = []
+    for r, (algo, metric, ks, scores) in enumerate(rows):
+        scaled = _scaled_better_up(scores, metric)
+        for k, v in zip(ks, scaled):
+            grid[r, all_k.index(k)] = v
+        stars.append(all_k.index(picks[(algo, metric)]))
+    votes = np.zeros(len(all_k))
+    for c in stars:
+        votes[c] += 1
+    sub = spec.subgridspec(2, 1, height_ratios=[max(len(rows), 1), 1.3], hspace=0.08)
+    ax = fig.add_subplot(sub[0])
+    vx = fig.add_subplot(sub[1], sharex=ax)
+    face = pal.get('plot_bg', '#FFFFFF')
+    accent = pal.get('accent', '#2563EB')
+    text = pal.get('text', '#1E293B')
+    cmap = LinearSegmentedColormap.from_list('better', [face, accent]).with_extremes(
+        bad=pal.get('surface_alt', '#F1F5F9'))
+    img = ax.imshow(np.ma.masked_invalid(grid), aspect='auto', cmap=cmap, vmin=0, vmax=1,
+                    interpolation='nearest', picker=True)
+    img._eval_k_values = list(all_k)
+    fp_tick = _eval_font(cfg, 'tick')
+    fp_cell = _eval_font(cfg, 'legend', 0.75 if len(rows) > 14 else 0.9)
+    for r, c in enumerate(stars):
+        val = grid[r, c]
+        ax.text(c, r, '★', ha='center', va='center', fontproperties=fp_cell,
+                color='white' if np.isfinite(val) and val > 0.55 else text)
+    prev = None
+    for r, (algo, _, _, _) in enumerate(rows):
+        if prev is not None and algo != prev:
+            ax.axhline(r - 0.5, color=pal.get('bg', '#FFFFFF'), lw=2.5)
+        prev = algo
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([f"{a} · {_METRIC_SHORT.get(m, m)}" for a, m, _, _ in rows],
+                       fontproperties=fp_cell, color=text)
+    ax.tick_params(axis='x', bottom=False, labelbottom=False)
+    ax.tick_params(axis='y', length=0)
+    vimg = vx.imshow(votes[None, :], aspect='auto', cmap=cmap, vmin=0,
+                     vmax=max(votes.max(), 1), interpolation='nearest', picker=True)
+    vimg._eval_k_values = list(all_k)
+    bold = fp_cell.copy()
+    bold.set_weight('bold')
+    for c, v in enumerate(votes):
+        if v:
+            vx.text(c, 0, f"{int(v)}", ha='center', va='center', fontproperties=bold,
+                    color='white' if v > votes.max() / 2 else text)
+    vx.set_yticks([0])
+    vx.set_yticklabels(['Votes'], fontproperties=bold, color=text)
+    vx.set_xticks(range(len(all_k)))
+    vx.set_xticklabels([str(k) for k in all_k], fontproperties=fp_tick, color=text)
+    vx.tick_params(length=0)
+    vx.set_xlabel('Number of clusters (K)', fontproperties=_eval_font(cfg, 'label'),
+                  color=text)
+    for a in (ax, vx):
+        for sp in a.spines.values():
+            sp.set_visible(False)
+    if used_k in all_k:
+        c = all_k.index(used_k)
+        for a, n in ((ax, len(rows)), (vx, 1)):
+            a.add_patch(Rectangle((c - 0.5, -0.5), 1, n, fill=False, ec=accent, lw=2,
+                                  zorder=5))
+    ax.set_title("Every algorithm and metric  ·  darker = better  ·  ★ = each row's pick",
+                 fontproperties=_eval_font(cfg, 'label', bold=True), color=text, loc='left',
+                 pad=6)
+
+
+def _draw_k_single(fig, spec, cfg, pal, rows, picks, used_k, algo):
+    """Draw one algorithm's metrics on a shared 0–1 'higher is better' scale."""
+    ax = fig.add_subplot(spec)
+    _style_eval_ax(ax, cfg, xlabel='Number of clusters (K)',
+                   title=f"{algo}  ·  every metric scaled 0–1, higher = better")
+    for i, (_, metric, ks, scores) in enumerate(rows):
+        color = _METRIC_LINE_COLORS[i % len(_METRIC_LINE_COLORS)]
+        g = _scaled_better_up(scores, metric)
+        ax.plot(ks, g, '-o', color=color, lw=cfg.get('eval_line_width', 1.8) + 0.4,
+                ms=cfg.get('eval_marker_size', 5), label=metric, picker=5)
+        k = picks[(algo, metric)]
+        if k in ks:
+            ax.plot([k], [g[ks.index(k)]], marker='*', ms=15, color=color,
+                    mec=pal.get('plot_bg', '#FFFFFF'), zorder=6)
+    if used_k is not None:
+        ax.axvspan(used_k - 0.4, used_k + 0.4, color=pal.get('accent', '#2563EB'),
+                   alpha=0.12, lw=0)
+    ax.set_ylim(-0.06, 1.1)
+    ax.set_yticks([0, 0.5, 1])
+    ax.set_yticklabels(['worst', '', 'best'])
+    ax.xaxis.set_major_locator(mticker.MaxNLocator(integer=True))
+    leg = ax.legend(prop=_eval_font(cfg, 'legend'), loc='best', framealpha=0.9,
+                    facecolor=pal.get('plot_bg', '#FFFFFF'),
+                    edgecolor=pal.get('border_str', '#CBD5E1'),
+                    labelcolor=pal.get('text', '#1E293B'))
+    if leg:
+        leg.get_frame().set_linewidth(0.5)
+
+
 def _draw_evaluation(fig, eval_results, cfg, optimal_k=None,
                      view_algo='All Algorithms',
-                     optimal_per_metric=None, selected_metric=None):
-    """Draw evaluation metric curves on a matplotlib Figure.
+                     optimal_per_metric=None, selected_metric=None,
+                     bootstrap_stability=None):
+    """Draw the ① Evaluation summary on a matplotlib Figure.
+
+    The top row answers "which K?": a card with the K the metrics suggest
+    (a range when they disagree), each metric's own pick and rule, and the K
+    ② Cluster will use. Next to it, with every algorithm shown, a heatmap has
+    one row per algorithm and metric scaled from worst to best, a ★ at each
+    row's pick and a row counting the votes per K; with one algorithm shown,
+    its metrics share one 0–1 "higher is better" chart instead. The bottom row
+    keeps one chart per metric with the raw values. Clicking a point, a heatmap
+    cell or a vote sets K.
+
     Args:
-        fig (Any): The fig.
-        eval_results (Any): The eval results.
-        cfg (Any): The cfg.
-        optimal_k (Any): Currently-selected K (kept for backward compat).
-        view_algo (Any): Algorithm filter.
-        optimal_per_metric (dict|None): {metric_label: k} suggested per metric.
-        selected_metric (str|None): Which metric's K is the user-active choice.
+        fig (matplotlib.figure.Figure): Figure to draw on.
+        eval_results (dict): ``{algo: {'k_values': [...], '<key>': [...]}}``.
+        cfg (dict): Node configuration (metrics, fonts, theme, ``k_rule``).
+        optimal_k (int or None): The K ② Cluster will use.
+        view_algo (str): ``'All Algorithms'`` or a single algorithm name.
+        optimal_per_metric (dict or None): ``{metric: k}`` picked per metric.
+        selected_metric (str or None): The metric whose K is in use.
+        bootstrap_stability (dict or None): Bootstrap summary per metric.
     """
     fig.clear()
-
-    enabled_metrics = cfg.get('enabled_metrics',
-                              list(DEFAULT_METRICS))
-    active = [(m, METRIC_KEYS[m][0], METRIC_KEYS[m][1])
-              for m in enabled_metrics if m in METRIC_KEYS]
-
-    if not active:
-        ax = fig.add_subplot(111)
-        ax.text(0.5, 0.5, 'No metrics selected', ha='center', va='center',
-                fontproperties=_font_scale(cfg, 'label')[0],
-                color=_muted_color(cfg), transform=ax.transAxes)
-        ax.set_xticks([])
-        ax.set_yticks([])
+    pal = cfg.get('_theme') or _current_plot_palette()
+    k_rule = cfg.get('k_rule', K_RULE_USUAL)
+    enabled_metrics = cfg.get('enabled_metrics', list(DEFAULT_METRICS))
+    metrics = [m for m in enabled_metrics if m in METRIC_REGISTRY]
+    if not metrics:
+        _empty_message(fig.add_subplot(111), cfg, 'No metrics selected')
         return
-
     algos = list(eval_results.keys()) if view_algo == 'All Algorithms' else (
         [view_algo] if view_algo in eval_results else [])
-
-    if not algos:
-        ax = fig.add_subplot(111)
-        ax.text(0.5, 0.5, 'No algorithm data', ha='center', va='center',
-                fontproperties=_font_scale(cfg, 'label')[0],
-                color=_muted_color(cfg), transform=ax.transAxes)
-        ax.set_xticks([])
-        ax.set_yticks([])
+    rows = _eval_rows(eval_results, algos, metrics)
+    if not rows:
+        _empty_message(fig.add_subplot(111), cfg, 'No algorithm data')
         return
-
+    picks = {(a, m): _metric_pick_k(ks, sc, m, k_rule=k_rule) for a, m, ks, sc in rows}
+    shown_metrics = [m for m in metrics if any(r[1] == m for r in rows)]
     gmm_res = (eval_results.get('Gaussian Mixture', {})
                if 'Gaussian Mixture' in algos else {})
     has_bic = bool(gmm_res.get('gmm_bic'))
-    n = len(active) + (1 if has_bic else 0)
-    cols = min(2, n)
-    rows = math.ceil(n / cols)
-
-    axes = []
-    for i in range(n):
-        ax = fig.add_subplot(rows, cols, i + 1)
-        axes.append(ax)
-
-    for i, (metric_label, metric_name, metric_key) in enumerate(active):
-        ax = axes[i]
-
-        for algo_name in algos:
-            res = eval_results.get(algo_name, {})
-            k_vals = res.get('k_values', [])
-            scores = res.get(metric_key, [])
-            if not k_vals or not scores or len(k_vals) != len(scores):
+    n_panels = len(shown_metrics) + (1 if has_bic else 0)
+    cols = min(n_panels, 4)
+    n_rows = math.ceil(n_panels / cols)
+    fig.set_layout_engine('none')
+    fig.subplots_adjust(left=0.055, right=0.985, top=0.965, bottom=0.075)
+    top_in = 3.0
+    rest_in = max(fig.get_figheight() * 0.86 - top_in, 1.0)
+    outer = fig.add_gridspec(2, 1, height_ratios=[top_in, rest_in], hspace=0.3)
+    many = len(algos) > 1
+    top = outer[0].subgridspec(1, 3, width_ratios=[1.0, 0.78 if many else 0.24, 2.45],
+                               wspace=0.0)
+    card_ax = fig.add_subplot(top[0])
+    if many:
+        _draw_k_card(card_ax, cfg, pal, shown_metrics, optimal_per_metric, optimal_k,
+                     selected_metric, k_rule, bootstrap_stability)
+    else:
+        own = {m: picks[(algos[0], m)] for m in shown_metrics if (algos[0], m) in picks}
+        _draw_k_card(card_ax, cfg, pal, shown_metrics, own, optimal_k,
+                     selected_metric, k_rule, bootstrap_stability, scope=algos[0])
+    if many:
+        _draw_k_heatmap(fig, top[2], cfg, pal, rows, picks, optimal_k, k_rule)
+    else:
+        _draw_k_single(fig, top[2], cfg, pal, rows, picks, optimal_k, algos[0])
+    bottom = outer[1].subgridspec(n_rows, cols, hspace=0.55, wspace=0.28)
+    legend_done = False
+    for i, metric in enumerate(shown_metrics):
+        ax = fig.add_subplot(bottom[i // cols, i % cols])
+        for algo, m, ks, scores in rows:
+            if m != metric:
                 continue
-
-            style = ALGO_LINE_STYLES.get(algo_name,
-                                         dict(color='#64748B', ls='-', marker='o'))
-            ax.plot(k_vals, scores,
-                    color=style['color'], linestyle=style['ls'],
-                    marker=style['marker'],
-                    markersize=cfg.get('eval_marker_size', 5),
-                    linewidth=cfg.get('eval_line_width', 1.8),
-                    label=algo_name, alpha=0.85, picker=5)
-
-        panel_opt_k = None
-        if optimal_per_metric and metric_label in optimal_per_metric:
-            panel_opt_k = optimal_per_metric[metric_label]
-            is_active = (metric_label == selected_metric)
-            ax.axvline(
-                panel_opt_k,
-                color='#DC2626' if is_active else '#94A3B8',
-                linestyle='--',
-                linewidth=2.0 if is_active else 1.0,
-                alpha=0.9 if is_active else 0.55,
-                label=(f'{metric_label} K={panel_opt_k}'
-                       + ('  ★ selected' if is_active else '')),
-            )
-        elif optimal_k is not None:
-            ax.axvline(optimal_k, color='#DC2626', linestyle='--',
-                       linewidth=1.5, alpha=0.7,
-                       label=f'Optimal K={optimal_k}')
-
-        title = metric_name + (f'  →  K={panel_opt_k}' if panel_opt_k is not None else '')
-        _style_ax(ax, cfg, xlabel='Number of Clusters (K)',
-                  ylabel=metric_name, title=title)
-
-        leg = ax.legend(prop=_font_scale(cfg, 'legend')[0],
-                        loc='best', framealpha=0.9, edgecolor='#CBD5E1')
-        if leg:
-            leg.get_frame().set_linewidth(0.5)
-
+            style = ALGO_LINE_STYLES.get(algo, dict(color='#64748B', ls='-', marker='o'))
+            ax.plot(ks, scores, color=style['color'], linestyle=style['ls'],
+                    marker=style['marker'], markersize=cfg.get('eval_marker_size', 5) - 1,
+                    linewidth=cfg.get('eval_line_width', 1.8), label=algo, alpha=0.9,
+                    picker=5)
+            if k_rule == K_RULE_ELBOW or _metric_rule(metric, k_rule) == 'elbow':
+                if len(algos) == 1 and len(ks) >= 3:
+                    ax.plot([ks[0], ks[-1]], [scores[0], scores[-1]], ls=':', lw=1,
+                            color=pal.get('text_muted', '#64748B'))
+            k = picks[(algo, metric)]
+            if k in ks:
+                ax.plot([k], [scores[ks.index(k)]], marker='*', ms=11,
+                        color=style['color'], mec=pal.get('plot_bg', '#FFFFFF'), zorder=6)
+        if many:
+            k_metric = (optimal_per_metric or {}).get(metric)
+        else:
+            k_metric = picks.get((algos[0], metric))
+        if k_metric is not None:
+            active = metric == selected_metric and k_metric == optimal_k
+            ax.axvline(k_metric, color=pal.get('accent', '#2563EB') if active
+                       else pal.get('text_muted', '#94A3B8'),
+                       linestyle='--', linewidth=1.6 if active else 1.0,
+                       alpha=0.9 if active else 0.6)
+        arrow = '↓' if METRIC_REGISTRY[metric]['direction'] == 'min' else '↑'
+        _style_eval_ax(ax, cfg, xlabel='K',
+                       title=f"{_METRIC_SHORT.get(metric, metric)} {arrow}  ·  "
+                             f"{_rule_words(metric, k_rule)}"
+                             + (f" → {k_metric}" if k_metric is not None else ''))
         ax.xaxis.set_major_locator(mticker.MaxNLocator(integer=True))
-
+        ax.yaxis.set_major_formatter(mticker.FuncFormatter(_compact_number))
+        if len(algos) > 1 and not legend_done:
+            leg = ax.legend(prop=_eval_font(cfg, 'legend'), loc='best',
+                            framealpha=0.9, facecolor=pal.get('plot_bg', '#FFFFFF'),
+                            edgecolor=pal.get('border_str', '#CBD5E1'),
+                            labelcolor=pal.get('text', '#1E293B'))
+            if leg:
+                leg.get_frame().set_linewidth(0.5)
+            legend_done = True
     if has_bic:
-        ax = axes[len(active)]
+        i = len(shown_metrics)
+        ax = fig.add_subplot(bottom[i // cols, i % cols])
         k_vals = gmm_res.get('k_values', [])
         bic = gmm_res.get('gmm_bic', [])
         aic = gmm_res.get('gmm_aic', [])
         if k_vals and len(bic) == len(k_vals):
             ax.plot(k_vals, bic, color='#9333EA', marker='o',
-                    markersize=cfg.get('eval_marker_size', 5),
-                    linewidth=cfg.get('eval_line_width', 1.8),
-                    label='BIC', alpha=0.85)
+                    markersize=cfg.get('eval_marker_size', 5) - 1,
+                    linewidth=cfg.get('eval_line_width', 1.8), label='BIC', picker=5)
             if len(aic) == len(k_vals):
-                ax.plot(k_vals, aic, color='#F59E0B', marker='s',
-                        linestyle='--',
-                        markersize=cfg.get('eval_marker_size', 5) - 1,
-                        linewidth=cfg.get('eval_line_width', 1.8) - 0.2,
-                        label='AIC', alpha=0.85)
+                ax.plot(k_vals, aic, color='#F59E0B', marker='s', linestyle='--',
+                        markersize=cfg.get('eval_marker_size', 5) - 2,
+                        linewidth=cfg.get('eval_line_width', 1.8) - 0.2, label='AIC',
+                        picker=5)
             best_k = k_vals[int(np.argmin(bic))]
-            ax.axvline(best_k, color='#DC2626', linestyle='--',
-                       linewidth=1.5, alpha=0.7,
-                       label=f'min BIC K={best_k}')
-            _style_ax(ax, cfg, xlabel='Number of Clusters (K)',
-                      ylabel='Information criterion',
-                      title=f'BIC / AIC (GMM)  →  K={best_k}')
-            leg = ax.legend(prop=_font_scale(cfg, 'legend')[0],
-                            loc='best', framealpha=0.9,
-                            edgecolor='#CBD5E1')
+            ax.axvline(best_k, color=pal.get('text_muted', '#94A3B8'), linestyle='--',
+                       linewidth=1.0)
+            _style_eval_ax(ax, cfg, xlabel='K',
+                           title=f"BIC / AIC (GMM) ↓  ·  lowest → {best_k}")
+            ax.xaxis.set_major_locator(mticker.MaxNLocator(integer=True))
+            ax.yaxis.set_major_formatter(mticker.FuncFormatter(_compact_number))
+            leg = ax.legend(prop=_eval_font(cfg, 'legend'), loc='best', framealpha=0.9,
+                            facecolor=pal.get('plot_bg', '#FFFFFF'),
+                            edgecolor=pal.get('border_str', '#CBD5E1'),
+                            labelcolor=pal.get('text', '#1E293B'))
             if leg:
                 leg.get_frame().set_linewidth(0.5)
-            ax.xaxis.set_major_locator(
-                mticker.MaxNLocator(integer=True))
 
-    total = rows * cols
-    for j in range(n, total):
-        fig.add_subplot(rows, cols, j + 1).set_visible(False)
 
-    fig.tight_layout(pad=1.5)
+def _draw_ps_card(ax, cfg, pal, used_k, sample_picks, k_rule):
+    """Draw the per-sample card: the pooled K ② Cluster uses and what each sample alone suggests."""
+    from matplotlib.patches import FancyBboxPatch
+    ax.set_axis_off()
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    accent = pal.get('accent', '#2563EB')
+    text = pal.get('text', '#1E293B')
+    muted = pal.get('text_muted', '#64748B')
+    ax.add_patch(FancyBboxPatch((0.01, 0.01), 0.98, 0.98,
+                                boxstyle='round,pad=0,rounding_size=0.03',
+                                transform=ax.transAxes, fc=pal.get('plot_bg', '#FFFFFF'),
+                                ec=accent, lw=1.4, clip_on=False))
+    fp_label = _eval_font(cfg, 'label')
+    fp_small = _eval_font(cfg, 'legend', 0.9)
+    big = _eval_font(cfg, 'title', 1.9, bold=True)
+    ax.text(0.07, 0.92, '② Cluster uses the pooled K', fontproperties=fp_label,
+            color=muted, va='top', transform=ax.transAxes)
+    ax.text(0.07, 0.80, f"K = {used_k}" if used_k is not None else 'K = —',
+            fontproperties=big, color=accent, va='top', transform=ax.transAxes)
+    ax.text(0.07, 0.62, 'all samples in one fit, so a cluster is the\nsame particle type in every sample',
+            fontproperties=fp_small, color=muted, va='top', transform=ax.transAxes,
+            linespacing=1.25)
+    ax.text(0.07, 0.45, 'Each sample alone suggests', fontproperties=fp_small,
+            color=text, va='top', transform=ax.transAxes)
+    names = list(sample_picks)
+    shown = names[:5]
+    step = min(0.075, 0.27 / max(len(shown), 1))
+    y = 0.37
+    for name in shown:
+        ks = list((sample_picks[name] or {}).values())
+        bold = fp_small.copy()
+        if used_k is not None and used_k in ks:
+            bold.set_weight('bold')
+        label = str(name) if len(str(name)) <= 22 else str(name)[:21] + '…'
+        ax.text(0.07, y, label, fontproperties=fp_small, color=text, va='top',
+                transform=ax.transAxes)
+        ax.text(0.93, y, f"K = {_k_text(ks)}" if ks else '—', fontproperties=bold,
+                color=text, va='top', ha='right', transform=ax.transAxes)
+        y -= step
+    if len(names) > len(shown):
+        ax.text(0.07, y, f"+ {len(names) - len(shown)} more in the table",
+                fontproperties=fp_small, color=muted, va='top', transform=ax.transAxes)
+    agree = sum(1 for n in names if used_k in (sample_picks[n] or {}).values())
+    ax.text(0.07, 0.07, f"{agree} of {len(names)} samples include K = {used_k}"
+            if used_k is not None else '', fontproperties=fp_small, color=muted,
+            va='bottom', transform=ax.transAxes)
+
+
+def _draw_ps_table(fig, spec, cfg, pal, metrics, pooled_picks, sample_picks, used_k,
+                   k_rule):
+    """Draw the K each metric picks, pooled and for each sample, as a clickable table."""
+    from matplotlib.colors import ListedColormap
+    rows = ['Pooled (used by ② Cluster)'] + [str(s) for s in sample_picks]
+    sources = [pooled_picks or {}] + [sample_picks[s] or {} for s in sample_picks]
+    ks = np.full((len(rows), len(metrics)), np.nan)
+    for r, src in enumerate(sources):
+        for c, m in enumerate(metrics):
+            if src.get(m) is not None:
+                ks[r, c] = src[m]
+    match = np.where(np.isnan(ks), np.nan, (ks == used_k).astype(float))
+    ax = fig.add_subplot(spec)
+    accent = pal.get('accent', '#2563EB')
+    text = pal.get('text', '#1E293B')
+    cmap = ListedColormap([pal.get('surface_alt', '#F1F5F9'), accent]).with_extremes(
+        bad=pal.get('plot_bg', '#FFFFFF'))
+    img = ax.imshow(np.ma.masked_invalid(match), aspect='auto', cmap=cmap, vmin=0, vmax=1,
+                    interpolation='nearest', picker=True)
+    img._eval_k_grid = ks
+    fp = _eval_font(cfg, 'legend', 0.95 if len(rows) <= 8 else 0.8)
+    bold = fp.copy()
+    bold.set_weight('bold')
+    for r in range(len(rows)):
+        for c in range(len(metrics)):
+            if np.isfinite(ks[r, c]):
+                on = match[r, c] == 1
+                ax.text(c, r, f"{int(ks[r, c])}", ha='center', va='center',
+                        fontproperties=bold if on else fp,
+                        color='white' if on else text)
+    ax.axhline(0.5, color=pal.get('bg', '#FFFFFF'), lw=4)
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels(rows, fontproperties=fp, color=text)
+    ax.set_xticks(range(len(metrics)))
+    ax.set_xticklabels([f"{_METRIC_SHORT.get(m, m)}\n{_rule_words(m, k_rule)}" for m in metrics],
+                       fontproperties=fp, color=text)
+    ax.xaxis.tick_top()
+    ax.tick_params(length=0)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    ax.set_title(f"K each metric picks  ·  filled = the K in use ({used_k})",
+                 fontproperties=_eval_font(cfg, 'label', bold=True), color=text,
+                 loc='left', pad=34)
 
 
 def _draw_evaluation_per_sample(fig, per_sample_eval, cfg,
                                 per_sample_optk=None,
                                 view_algo='All Algorithms',
-                                selected_metric=None):
-    """Draw per-sample evaluation curves as a single metric × sample grid.
+                                selected_metric=None, used_k=None,
+                                pooled_picks=None):
+    """Draw the per-sample check of ① Evaluation.
 
-    Multi-sample verification view. Layout: one COLUMN per sample, one ROW per
-    enabled metric. Inside each cell, one line per algorithm (same colours and
-    markers as the pooled :func:`_draw_evaluation`) plus a dashed vertical line
-    at *that sample's own* optimal K for the row's metric. A single shared
-    legend lists the algorithms. Everything lands in this one figure.
-
-    Cells auto-scale their y-axis independently — the point of comparison is the
-    shape of each curve and where each sample's K lands, not absolute values
-    across samples (the metrics aren't on a common scale between subsets).
+    ② Cluster always fits every sample together with one K, so this view
+    compares each sample on its own against that pooled K. The top row has a
+    card with the pooled K and what each sample alone suggests, and a table of
+    the K every metric picks, pooled and per sample, filled where it matches
+    the K in use; clicking a cell sets K. Below, one column per sample and one
+    row per metric show the raw curves, one line per algorithm, with a dashed
+    line at that sample's own pick and a shaded band at the K in use. Cells
+    scale their y-axis independently: the shape of each curve and where each
+    sample's K lands matter, not values across samples.
 
     Args:
         fig (Figure): Target figure (cleared and redrawn).
         per_sample_eval (dict): ``{sample_name: eval_results_dict}``.
-        cfg (dict): Config (fonts, metric set, line/marker sizing).
+        cfg (dict): Config (fonts, metric set, line/marker sizing, ``k_rule``).
         per_sample_optk (dict|None): ``{sample_name: {metric_label: k}}``.
         view_algo (str): ``'All Algorithms'`` or a single algorithm name.
-        selected_metric (str|None): Reserved for parity with _draw_evaluation.
+        selected_metric (str|None): The metric whose K is in use.
+        used_k (int|None): The K ② Cluster will use.
+        pooled_picks (dict|None): ``{metric: k}`` from the pooled evaluation.
     """
     fig.clear()
     per_sample_optk = per_sample_optk or {}
-
-    enabled_metrics = cfg.get('enabled_metrics',
-                              list(DEFAULT_METRICS))
+    pal = cfg.get('_theme') or _current_plot_palette()
+    k_rule = cfg.get('k_rule', K_RULE_USUAL)
+    enabled_metrics = cfg.get('enabled_metrics', list(DEFAULT_METRICS))
     active = [(m, METRIC_KEYS[m][0], METRIC_KEYS[m][1])
               for m in enabled_metrics if m in METRIC_KEYS]
     samples = list(per_sample_eval.keys())
-
     if not active or not samples:
-        ax = fig.add_subplot(111)
-        msg = 'No metrics selected' if not active else 'No per-sample data'
-        ax.text(0.5, 0.5, msg, ha='center', va='center',
-                fontproperties=_font_scale(cfg, 'label')[0],
-                color=_muted_color(cfg), transform=ax.transAxes)
-        ax.set_xticks([])
-        ax.set_yticks([])
+        _empty_message(fig.add_subplot(111), cfg,
+                       'No metrics selected' if not active else 'No per-sample data')
         return
-
-    fc = get_font_config(cfg)
-    base = fc['size']
-    fp_annot, _acol = _font_scale(cfg, 'annot')
+    metrics = [m for m, _, _ in active]
+    sample_picks = {s: {m: k for m, k in (per_sample_optk.get(s) or {}).items()
+                        if m in metrics} for s in samples}
+    fig.set_layout_engine('none')
+    fig.subplots_adjust(left=0.07, right=0.985, top=0.94, bottom=0.1)
     n_rows = len(active)
     n_cols = len(samples)
-
+    top_in = 2.5
+    rest_in = max(fig.get_figheight() * 0.85 - top_in, 1.0)
+    outer = fig.add_gridspec(2, 1, height_ratios=[top_in, rest_in], hspace=0.3)
+    top = outer[0].subgridspec(1, 3, width_ratios=[1.0, 0.62, 2.45], wspace=0.0)
+    _draw_ps_card(fig.add_subplot(top[0]), cfg, pal, used_k, sample_picks, k_rule)
+    _draw_ps_table(fig, top[2], cfg, pal, metrics, pooled_picks, sample_picks, used_k,
+                   k_rule)
+    grid = outer[1].subgridspec(n_rows, n_cols, hspace=0.95 if n_rows > 1 else 0.5,
+                                wspace=0.3)
     legend_handles = {}
-
+    accent = pal.get('accent', '#2563EB')
+    muted = pal.get('text_muted', '#64748B')
     for r, (metric_label, metric_name, metric_key) in enumerate(active):
         for c, sname in enumerate(samples):
-            ax = fig.add_subplot(n_rows, n_cols, r * n_cols + c + 1)
+            ax = fig.add_subplot(grid[r, c])
             ev = per_sample_eval.get(sname, {}) or {}
-
             algos = (list(ev.keys()) if view_algo == 'All Algorithms'
                      else ([view_algo] if view_algo in ev else []))
-
             drew_any = False
             for algo_name in algos:
                 res = ev.get(algo_name, {})
@@ -2583,51 +3402,44 @@ def _draw_evaluation_per_sample(fig, per_sample_eval, cfg,
                 style = ALGO_LINE_STYLES.get(
                     algo_name, dict(color='#64748B', ls='-', marker='o'))
                 line, = ax.plot(
-                    k_vals, scores,
-                    color=style['color'], linestyle=style['ls'],
+                    k_vals, scores, color=style['color'], linestyle=style['ls'],
                     marker=style['marker'],
-                    markersize=cfg.get('eval_marker_size', 4),
+                    markersize=cfg.get('eval_marker_size', 4) - 1,
                     linewidth=cfg.get('eval_line_width', 1.6),
-                    alpha=0.85, label=algo_name)
+                    alpha=0.9, label=algo_name, picker=5)
                 legend_handles.setdefault(algo_name, line)
                 drew_any = True
-
+            if used_k is not None:
+                ax.axvspan(used_k - 0.4, used_k + 0.4, color=accent, alpha=0.12, lw=0)
             opt_k = (per_sample_optk.get(sname, {}) or {}).get(metric_label)
             if opt_k is not None:
-                ax.axvline(opt_k, color='#DC2626', linestyle='--',
-                           linewidth=1.5, alpha=0.8)
-                ax.annotate(f'K={opt_k}', xy=(0.97, 0.05),
-                            xycoords='axes fraction', ha='right', va='bottom',
-                            fontproperties=fp_annot, color='#DC2626')
-
+                same = opt_k == used_k
+                ax.axvline(opt_k, color=accent if same else muted, linestyle='--',
+                           linewidth=1.4 if same else 1.1, alpha=0.9)
             if not drew_any:
-                ax.text(0.5, 0.5, 'insufficient\ndata', ha='center',
-                        va='center', fontproperties=fp_annot,
-                        color='#9CA3AF', transform=ax.transAxes)
-
-            top_title = str(sname) if r == 0 else ''
-            y_label = metric_name if c == 0 else ''
-            x_label = 'Number of Clusters (K)' if r == n_rows - 1 else ''
-            _style_ax(ax, cfg, xlabel=x_label, ylabel=y_label, title=top_title)
+                ax.text(0.5, 0.5, 'not enough\nparticles', ha='center', va='center',
+                        fontproperties=_eval_font(cfg, 'legend'), color=muted,
+                        transform=ax.transAxes)
+            arrow = '↓' if METRIC_REGISTRY[metric_label]['direction'] == 'min' else '↑'
+            title = (f"{_METRIC_SHORT.get(metric_label, metric_label)} {arrow}"
+                     + (f" → {opt_k}" if opt_k is not None else ''))
+            _style_eval_ax(ax, cfg, title=title,
+                           xlabel='K' if r == n_rows - 1 else '')
+            if r == 0:
+                ax.annotate(str(sname), xy=(0.5, 1.0), xycoords='axes fraction',
+                            xytext=(0, 22), textcoords='offset points', ha='center',
+                            va='bottom', color=pal.get('text', '#1E293B'),
+                            fontproperties=_eval_font(cfg, 'label', 1.05, bold=True))
             ax.xaxis.set_major_locator(mticker.MaxNLocator(integer=True))
-
+            ax.yaxis.set_major_formatter(mticker.FuncFormatter(_compact_number))
     if legend_handles:
         fig.legend(list(legend_handles.values()), list(legend_handles.keys()),
                    loc='lower center', ncol=min(len(legend_handles), 6),
-                   prop=_font_scale(cfg, 'legend')[0], framealpha=0.9,
-                   edgecolor='#CBD5E1', bbox_to_anchor=(0.5, 0.0))
-        fig.tight_layout(rect=(0, 0.06, 1, 1), pad=1.2)
-    else:
-        fig.tight_layout(pad=1.2)
-
-
-
-
-
-
-
-
-
+                   prop=_eval_font(cfg, 'legend'), framealpha=0.9,
+                   facecolor=pal.get('plot_bg', '#FFFFFF'),
+                   edgecolor=pal.get('border_str', '#CBD5E1'),
+                   labelcolor=pal.get('text', '#1E293B'),
+                   bbox_to_anchor=(0.5, 0.005))
 
 
 def _draw_stability(fig, stab, cfg):
@@ -2805,10 +3617,18 @@ def _algo_params_str(cfg, algo):
             ('branching_factor', g('birch_branching_factor', 50)),
         ],
         'SOM': [
-            ('grid', f"{g('som_rows', 10)} x {g('som_cols', 10)}"),
-            ('sigma', g('som_sigma', 1.0)),
-            ('learning_rate', g('som_lr', 0.5)),
-            ('n_iter', g('som_n_iter', 2000)),
+            ('grid', 'auto (5·√n neurons)'
+             if str(g('som_size', SOM_SIZE_AUTO)).startswith('Auto')
+             else f"{g('som_rows', 10)} x {g('som_cols', 10)}"),
+            ('init', 'linear (PC1 × PC2)'
+             if str(g('som_init', SOM_INIT_LINEAR)).startswith('Linear')
+             else 'random'),
+            *([('training', 'batch'), ('rounds', g('som_rounds', 20)),
+               ('sigma', 'map size / 4 to 1')]
+              if str(g('som_training', SOM_TRAIN_BATCH)).startswith('Batch')
+              else [('training', 'sequential'), ('sigma', g('som_sigma', 1.0)),
+                    ('learning_rate', g('som_lr', 0.5)),
+                    ('n_iter', g('som_n_iter', 2000))]),
             ('neuron_clustering', g('som_final_algo', 'Hierarchical (Ward)')),
         ],
     }.get(algo, [])
@@ -2930,10 +3750,21 @@ def build_methods_paragraph(cfg, optimal_k=None, algorithm=None,
         metrics = g('enabled_metrics') or []
         metric_txt = (', '.join(metrics) if metrics
                       else 'the enabled internal validity indices')
+        if g('k_rule', K_RULE_USUAL) == K_RULE_ELBOW:
+            rule_txt = ("each index proposed the k at the elbow of its curve "
+                        "(Kneedle; Satopää et al., 2011)")
+            refs.append("Satopää, V., Albrecht, J., Irwin, D. & Raghavan, B. "
+                        "(2011). Finding a \"Kneedle\" in a haystack: detecting "
+                        "knee points in system behavior. 31st International "
+                        "Conference on Distributed Computing Systems Workshops, "
+                        "166-171.")
+        else:
+            rule_txt = ("each index proposed the k at its best value, or at the "
+                        "elbow of its curve for Calinski-Harabasz")
         lines.append(f"The number of clusters was evaluated over "
                      f"k = {g('min_clusters', 2)}-{g('max_clusters', 10)} "
-                     f"using {metric_txt}, and the optimal k was chosen by "
-                     f"majority vote across indices.")
+                     f"using {metric_txt}; {rule_txt}, and the k proposed most "
+                     f"often across algorithms was kept for each index.")
         bs_n = g('bootstrap_n', 0)
         if bs_n:
             lines.append(f"Stability of the selected k was assessed with "
@@ -2980,13 +3811,31 @@ class _ClusterWorker(QThread):
     decision_needed = Signal(object)
     cancelled = Signal()
 
-    def __init__(self, dialog, sel_k, elements, data, enabled, parent=None):
+    def __init__(self, dialog, sel_k, elements, data, enabled, parent=None, plan=None):
         super().__init__(parent)
         self._dlg = dialog
         self._sel_k = sel_k
         self._elements = elements
         self._data = data
         self._enabled = enabled
+        self._plan = list(plan or [])
+
+    def _at(self, stage, fallback):
+        """Percent of the run done when ``stage`` starts, weighted by its expected time.
+
+        Args:
+            stage (str): ``prepare``, an algorithm name or ``characterise``.
+            fallback (float): Percent to use when the stage is not in the plan.
+
+        Returns:
+            float: Percent complete.
+        """
+        names = [k for k, _ in self._plan]
+        if stage not in names:
+            return fallback
+        total = sum(w for _, w in self._plan) or 1.0
+        before = sum(w for _, w in self._plan[:names.index(stage)])
+        return 100.0 * before / total
         self._decision_event = threading.Event()
         self._decision = False
 
@@ -3012,12 +3861,16 @@ class _ClusterWorker(QThread):
         return self._decision
 
     def run(self):
-        """Execute the pipeline on the worker thread and emit results."""
+        """Execute the pipeline on the worker thread, its fits in the helper process."""
+        self._dlg._run_with_helper(self._run)
+
+    def _run(self):
+        """The clustering pipeline itself."""
         try:
             dlg = self._dlg
             data = self._data
             if data is None:
-                self.progressed.emit(10, "Preparing data…")
+                self.progressed.emit(self._at('prepare', 10), "Preparing data…")
                 data = dlg._prepare_data(self._elements)
             if data is None:
                 self.failed.emit("No data available after preparation.")
@@ -3025,7 +3878,8 @@ class _ClusterWorker(QThread):
 
             elements_eff = dlg._elements_filtered or self._elements
 
-            self.progressed.emit(15, "Checking memory…")
+            first = self._enabled[0] if self._enabled else None
+            self.progressed.emit(self._at(first, 15), "Checking memory…")
             entries = dlg._safe_switch_plan(self._enabled, data)
             if entries:
                 accepted = self._ask(entries)
@@ -3039,7 +3893,8 @@ class _ClusterWorker(QThread):
             final_results = {}
             n_algos = max(len(self._enabled), 1)
             for i, algo in enumerate(self._enabled):
-                pct = 20 + int(50 * i / n_algos)
+                dlg._check_stop()
+                pct = self._at(algo, 20 + int(50 * i / n_algos))
                 switch = switches.get(algo)
                 if switch is not None:
                     self.progressed.emit(
@@ -3053,7 +3908,7 @@ class _ClusterWorker(QThread):
                 else:
                     self.progressed.emit(pct, f"Fitting {algo}…")
                     if algo == 'SOM':
-                        labels = dlg._run_som(
+                        labels = dlg._som_where_stoppable(
                             self._sel_k, data, dlg.node.config,
                         )
                     else:
@@ -3077,16 +3932,19 @@ class _ClusterWorker(QThread):
                         final_results[algo]['ambiguous'] = int(
                             (max_p < thr).sum())
 
+            dlg._check_stop()
             dlg.final_results = final_results
-            self.progressed.emit(75, "Characterising clusters…")
+            self.progressed.emit(self._at('characterise', 75), "Characterising clusters…")
             dlg._characterise(elements_eff, data)
 
-            self.progressed.emit(95, "Rendering…")
+            self.progressed.emit(99, "Rendering…")
             self.done.emit({
                 'data': data,
                 'elements_eff': elements_eff,
                 'sel_k': self._sel_k,
             })
+        except _StopRequested:
+            _itk_log.info("② Cluster stopped by the user")
         except Exception as exc: 
             _itk_log.exception("Handled exception in run")
             self.failed.emit(str(exc))
@@ -3117,6 +3975,10 @@ class _EvalWorker(QThread):
         self._elements = elements
 
     def run(self):
+        """Run the job with its own helper process, so Stop ends it at once."""
+        self._dlg._run_with_helper(self._run)
+
+    def _run(self):
         """Run preparation and K-evaluation, emitting progress and results."""
         try:
             dlg = self._dlg
@@ -3150,6 +4012,8 @@ class _EvalWorker(QThread):
                 'per_sample_eval': per_sample_eval,
                 'per_sample_optk': per_sample_optk,
             })
+        except _StopRequested:
+            _itk_log.info("① Evaluate K stopped by the user")
         except Exception as exc: 
             _itk_log.exception("Handled exception in run")
             self.failed.emit(str(exc))
@@ -3202,6 +4066,10 @@ class _BootstrapWorker(QThread):
         self._cancel = True
 
     def run(self):
+        """Run the job with its own helper process, so Stop ends it at once."""
+        self._dlg._run_with_helper(self._run)
+
+    def _run(self):
         """Execute the bootstrap loop on the worker thread and emit results."""
         try:
             dlg = self._dlg
@@ -3221,6 +4089,8 @@ class _BootstrapWorker(QThread):
                         data_b, enabled_algos=self._enabled_algos,
                         enabled_metrics=self._metrics, collect_som=False)
                     picks = dlg._pick_optimal_per_metric(eb)
+                except _StopRequested:
+                    break
                 except Exception:
                     _itk_log.exception("Handled exception in run")
                     picks = {}
@@ -3307,6 +4177,10 @@ class _StabilityWorker(QThread):
         self._cancel = True
 
     def run(self):
+        """Run the job with its own helper process, so Stop ends it at once."""
+        self._dlg._run_with_helper(self._run)
+
+    def _run(self):
         """Execute the stability bootstrap loop and emit aggregated results."""
         try:
             dlg = self._dlg
@@ -3330,7 +4204,10 @@ class _StabilityWorker(QThread):
                 u = np.unique(idx)
                 if len(u) < 10:
                     continue
-                lb = dlg._run_algo(self._algo, self._sel_k, data[u])
+                try:
+                    lb = dlg._run_algo(self._algo, self._sel_k, data[u])
+                except _StopRequested:
+                    break
                 if lb is None:
                     continue
                 lb = np.asarray(lb)
@@ -3450,6 +4327,7 @@ class ClusteringDisplayDialog(QDialog):
             _itk_log.exception("Handled exception in __init__")
 
         QTimer.singleShot(0, self._restore_saved_results)
+        QTimer.singleShot(0, fit_helper.warm)
 
     def _on_app_theme_changed(self, _name=None):
         """Re-theme the dialog and redraw figures when the app theme changes.
@@ -3489,6 +4367,11 @@ class ClusteringDisplayDialog(QDialog):
         p = self._pal
         self.node.config['_theme'] = dict(p)
         self.node.config['_dark'] = self._dark
+        ac = QColor(p['accent'])
+        soft = f"rgba({ac.red()}, {ac.green()}, {ac.blue()}, 0.15)"
+        strong = ac.darker(115).name()
+        dc = QColor(p['danger'])
+        danger_soft = f"rgba({dc.red()}, {dc.green()}, {dc.blue()}, 0.12)"
         self.setStyleSheet(f"""
             QDialog, QWidget {{
                 background: {p['bg']};
@@ -3592,12 +4475,42 @@ class ClusteringDisplayDialog(QDialog):
                 background: {p['accent']}; color: white;
             }}
             QScrollArea {{ background: {p['bg']}; border: none; }}
+            QPushButton#toolBtn {{
+                background: {p['surface_alt']}; color: {p['text']};
+                border: 1px solid {p['border_str']}; border-radius: 6px;
+                padding: 4px 12px; font-weight: 600; font-size: 12px;
+            }}
+            QPushButton#toolBtn:hover {{ background: {soft}; border-color: {p['accent']}; }}
+            QPushButton#toolBtn:disabled {{
+                color: {p['text_muted']}; border-color: {p['border']};
+            }}
+            QPushButton#primaryBtn {{
+                background: {p['accent']}; color: white;
+                border: 1px solid {p['accent']}; border-radius: 6px;
+                padding: 4px 14px; font-weight: 700; font-size: 12px;
+            }}
+            QPushButton#primaryBtn:hover {{ background: {strong}; }}
+            QPushButton#primaryBtn:disabled {{
+                background: {p['surface_alt']}; color: {p['text_muted']};
+                border-color: {p['border']};
+            }}
+            QPushButton#stopBtn {{
+                background: transparent; color: {p['danger']};
+                border: 1px solid {p['danger']}; border-radius: 6px;
+                padding: 2px 14px; font-weight: 700; font-size: 12px;
+            }}
+            QPushButton#stopBtn:hover {{ background: {danger_soft}; }}
+            QPushButton#stopBtn:disabled {{
+                color: {p['text_muted']}; border-color: {p['border']};
+            }}
         """)
 
         if hasattr(self, 'optimal_label'):
             self.optimal_label.setStyleSheet(
-                f"font-weight: bold; color: {p['accent']}; "
-                f"padding: 0 8px; font-size: 12px; background: transparent;")
+                f"QToolButton {{ font-weight: bold; color: {p['accent']}; padding: 4px 8px; "
+                f"font-size: 12px; background: transparent; border: none; border-radius: 6px; }}"
+                f"QToolButton:hover {{ background: {soft}; }}"
+                f"QToolButton::menu-indicator {{ image: none; width: 0; }}")
         if hasattr(self, 'status'):
             self.status.setStyleSheet(
                 f"color: {p['text_muted']}; font-size: 11px; "
@@ -3614,6 +4527,8 @@ class ClusteringDisplayDialog(QDialog):
                     canvas.draw_idle()
                 except Exception:
                     _itk_log.exception("Handled exception in _apply_theme")
+        if hasattr(self, 'metric_picks_layout') and getattr(self, 'optimal_per_metric', None):
+            self._update_metric_picks_ui()
 
 
 
@@ -3674,9 +4589,19 @@ class ClusteringDisplayDialog(QDialog):
 
         toolbar = QFrame()
         toolbar.setObjectName("toolbar")
-        toolbar.setFixedHeight(48)
-        tl = QHBoxLayout(toolbar)
-        tl.setContentsMargins(8, 4, 8, 4)
+        toolbar.setFixedHeight(84)
+        tv = QVBoxLayout(toolbar)
+        tv.setContentsMargins(8, 6, 8, 6)
+        tv.setSpacing(6)
+        tl = QHBoxLayout()
+        tl.setSpacing(6)
+        tv.addLayout(tl)
+        self._toolbar_row = tl
+        bl = QHBoxLayout()
+        bl.setSpacing(8)
+        tv.addLayout(bl)
+        self._stop_event = threading.Event()
+        self._stop_raises = False
 
         self.eval_btn = self._make_btn("① Evaluate K", '#2563EB', self._run_evaluation)
         tl.addWidget(self.eval_btn)
@@ -3698,16 +4623,27 @@ class ClusteringDisplayDialog(QDialog):
             "assignment is (cluster-wise Jaccard, Hennig 2007).")
         tl.addWidget(self.stab_btn)
 
-        self.optimal_label = QLabel("Optimal K: —")
+        self.optimal_label = QToolButton()
+        self.optimal_label.setObjectName("kPicker")
+        self.optimal_label.setText("Optimal K: —")
+        self.optimal_label.setPopupMode(QToolButton.InstantPopup)
+        self.optimal_label.setToolTip("K used by ② Cluster. Click to choose another K.")
+        self._k_menu = QMenu(self.optimal_label)
+        self._k_menu.aboutToShow.connect(self._fill_k_menu)
+        self.optimal_label.setMenu(self._k_menu)
         tl.addWidget(self.optimal_label)
 
         self.metric_picks_widget = QWidget()
+        self.metric_picks_widget.setAttribute(Qt.WA_StyledBackground, True)
+        self.metric_picks_widget.setStyleSheet("background: transparent;")
         self.metric_picks_layout = QHBoxLayout(self.metric_picks_widget)
         self.metric_picks_layout.setContentsMargins(0, 0, 8, 0)
         self.metric_picks_layout.setSpacing(4)
         tl.addWidget(self.metric_picks_widget)
 
-        tl.addWidget(QLabel("K:"))
+        k_title = QLabel("K:")
+        k_title.setVisible(False)
+        tl.addWidget(k_title)
         start_k = int((getattr(self.node, 'config', {}) or {}).get('live_k', 4))
         start_k = max(DEFAULT_K_RANGE[0], min(DEFAULT_K_RANGE[-1], start_k))
         self.k_combo = QComboBox()
@@ -3718,6 +4654,9 @@ class ClusteringDisplayDialog(QDialog):
         self.k_combo.setCurrentText(str(start_k))
         self.k_combo.blockSignals(False)
         self.k_combo.currentTextChanged.connect(self._on_k_combo_changed)
+        self.k_combo.currentTextChanged.connect(lambda *_: self._update_optimal_label())
+        self.k_combo.currentTextChanged.connect(lambda *_: self._refresh_eval_plot_later())
+        self.k_combo.setVisible(False)
         tl.addWidget(self.k_combo)
 
         self.k_slider = QSlider(Qt.Horizontal)
@@ -3729,6 +4668,7 @@ class ClusteringDisplayDialog(QDialog):
         self.k_slider.setToolTip(
             "Drag to change K live (Hierarchical / K-Means only)")
         self.k_slider.valueChanged.connect(self._on_k_slider_changed)
+        self.k_slider.setVisible(False)
         tl.addWidget(self.k_slider)
 
         self.live_k_check = QCheckBox("Live")
@@ -3737,9 +4677,10 @@ class ClusteringDisplayDialog(QDialog):
             "Hierarchical recuts its tree instantly; K-Means refits fast.\n"
             "Other algorithms stay on the Cluster button.")
         self.live_k_check.setEnabled(False)
+        self.live_k_check.setVisible(False)
         tl.addWidget(self.live_k_check)
 
-        self.color_by_label = QLabel("Color by:")
+        self.color_by_label = QLabel("Color by")
         tl.addWidget(self.color_by_label)
         self.color_by_combo = QComboBox()
         self.color_by_combo.addItems(['Cluster', 'Sample'])
@@ -3750,7 +4691,9 @@ class ClusteringDisplayDialog(QDialog):
         tl.addWidget(self.color_by_combo)
 
         self.cluster_btn = self._make_btn("② Cluster", '#2563EB', self._run_clustering)
+        self.cluster_btn.setObjectName("primaryBtn")
         tl.addWidget(self.cluster_btn)
+        self._update_optimal_label()
 
         tl.addStretch()
 
@@ -3765,14 +4708,26 @@ class ClusteringDisplayDialog(QDialog):
             "JSON describing this analysis.")
         tl.addWidget(self.methods_btn)
 
+        self._job = None
         self.progress = QProgressBar()
-        self.progress.setFixedWidth(200)
-        self.progress.setFixedHeight(20)
+        self.progress.setMinimumWidth(200)
+        self.progress.setFixedHeight(24)
+        self.progress.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.progress.setRange(0, PROGRESS_RESOLUTION)
         self.progress.setTextVisible(True)
-        self._set_progress(0.0)
-        self.progress.setVisible(False)
-        tl.addWidget(self.progress)
+        bl.addWidget(self.progress, 1)
+        self.stop_btn = QPushButton("■  Stop")
+        self.stop_btn.setObjectName("stopBtn")
+        self.stop_btn.setFixedHeight(28)
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.setToolTip("Stop the clustering work that is running")
+        self.stop_btn.clicked.connect(self._stop_current)
+        bl.addWidget(self.stop_btn)
+        self._bar_timer = QTimer(self)
+        self._bar_timer.setInterval(500)
+        self._bar_timer.timeout.connect(self._refresh_bar)
+        self._bar_timer.start()
+        self._refresh_bar()
 
         layout.addWidget(toolbar)
 
@@ -3813,8 +4768,22 @@ class ClusteringDisplayDialog(QDialog):
         )
 
     def _make_btn(self, text, color, slot):
+        """Make a toolbar button in the app's style.
+
+        The look comes from the dialog's theme stylesheet (``#toolBtn``), so it
+        follows light and dark mode; ``color`` is kept for older callers.
+
+        Args:
+            text (str): Button label.
+            color (str): Unused; the theme decides the colour.
+            slot (callable): Called when the button is clicked.
+
+        Returns:
+            QPushButton: The button.
+        """
         btn = QPushButton(text)
-        btn.setStyleSheet(self._btn_style(color))
+        btn.setObjectName("toolBtn")
+        btn.setFixedHeight(30)
         btn.clicked.connect(slot)
         return btn
 
@@ -3837,6 +4806,20 @@ class ClusteringDisplayDialog(QDialog):
         self.eval_scope_combo.setCurrentText('Per-sample')
         self.eval_scope_combo.currentTextChanged.connect(self._refresh_eval_plot)
         hl.addWidget(self.eval_scope_combo)
+        hl.addSpacing(12)
+        hl.addWidget(QLabel("Pick K by:"))
+        self.k_rule_combo = QComboBox()
+        self.k_rule_combo.addItems(K_RULE_OPTIONS)
+        self.k_rule_combo.setCurrentText(self._k_rule())
+        self.k_rule_combo.setToolTip(
+            "Each metric's usual rule: the highest Silhouette, the elbow of "
+            "Calinski-Harabasz, the lowest Davies-Bouldin, and so on.\n"
+            "Elbow on every metric: the K after which more clusters stop "
+            "improving each metric much. On the Combo_mass benchmark it did "
+            "better with five or more true groups, worse overall, and it never "
+            "picks the first or last K tried.")
+        self.k_rule_combo.currentTextChanged.connect(self._on_k_rule_changed)
+        hl.addWidget(self.k_rule_combo)
         hl.addStretch()
         po = self._make_popout_btn(lambda: self._pop_out_figure('eval'))
         hl.addWidget(po)
@@ -3848,7 +4831,12 @@ class ClusteringDisplayDialog(QDialog):
         self.eval_canvas.customContextMenuRequested.connect(
             lambda pos: self._ctx_menu(pos, 'eval'))
         self.eval_canvas.mpl_connect('pick_event', self._on_eval_pick)
-        vl.addWidget(self.eval_canvas, stretch=1)
+        self.eval_scroll = QScrollArea()
+        self.eval_scroll.setWidgetResizable(True)
+        self.eval_scroll.setFrameShape(QFrame.NoFrame)
+        self.eval_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.eval_scroll.setWidget(self.eval_canvas)
+        vl.addWidget(self.eval_scroll, stretch=1)
 
         self.eval_tab_idx = self.tabs.addTab(tab, "① Evaluation")
 
@@ -3888,13 +4876,16 @@ class ClusteringDisplayDialog(QDialog):
 
 
     def _make_popout_btn(self, slot):
-        btn = QPushButton("⤢")
-        btn.setToolTip("Open in separate window")
-        btn.setFixedSize(26, 22)
-        btn.setStyleSheet(
-            "QPushButton { background: #F1F5F9; border: 1px solid #CBD5E1; "
-            "border-radius: 3px; font-size: 13px; color: #475569; }"
-            "QPushButton:hover { background: #E2E8F0; }")
+        """Return the small "Pop out" button that opens a tab's figure in its own window.
+
+        It takes the toolbar's ``toolBtn`` style so it follows the light and
+        dark themes, and spells out what it does instead of using a glyph some
+        fonts lack.
+        """
+        btn = QPushButton("Pop out ↗")
+        btn.setObjectName("toolBtn")
+        btn.setToolTip("Open this figure in a separate window")
+        btn.setFixedHeight(26)
         btn.clicked.connect(slot)
         return btn
 
@@ -3945,12 +4936,14 @@ class ClusteringDisplayDialog(QDialog):
                 _draw_evaluation_per_sample(
                     new_fig, self.per_sample_eval, self.node.config,
                     per_sample_optk=self.per_sample_optk, view_algo=view,
-                    selected_metric=self.selected_metric)
+                    selected_metric=self.selected_metric, used_k=self._k_in_use(),
+                    pooled_picks=self.optimal_per_metric)
             else:
                 _draw_evaluation(new_fig, self.eval_results, self.node.config,
-                                 self.optimal_k, view,
+                                 self._k_in_use(), view,
                                  optimal_per_metric=self.optimal_per_metric,
-                                 selected_metric=self.selected_metric)
+                                 selected_metric=self.selected_metric,
+                                 bootstrap_stability=self.bootstrap_stability)
         elif tab == 'overview':
             self._draw_overview_into(new_fig)
 
@@ -4376,13 +5369,32 @@ class ClusteringDisplayDialog(QDialog):
 
 
     def _on_eval_pick(self, event):
-        """Click a point on an evaluation curve to set K directly."""
-        if not hasattr(event, 'ind') or len(event.ind) == 0:
-            return
-        line = event.artist
-        xdata = line.get_xdata()
-        idx = event.ind[0]
-        k = int(round(float(xdata[idx])))
+        """Click a point on an evaluation curve, or a heatmap column, to set K."""
+        k_values = getattr(event.artist, '_eval_k_values', None)
+        k_grid = getattr(event.artist, '_eval_k_grid', None)
+        if k_grid is not None:
+            x = getattr(event.mouseevent, 'xdata', None)
+            y = getattr(event.mouseevent, 'ydata', None)
+            if x is None or y is None:
+                return
+            r, c = int(round(float(y))), int(round(float(x)))
+            if not (0 <= r < k_grid.shape[0] and 0 <= c < k_grid.shape[1]) \
+                    or not np.isfinite(k_grid[r, c]):
+                return
+            k = int(k_grid[r, c])
+        elif k_values is not None:
+            x = getattr(event.mouseevent, 'xdata', None)
+            if x is None:
+                return
+            col = int(round(float(x)))
+            if not 0 <= col < len(k_values):
+                return
+            k = int(k_values[col])
+        else:
+            if not hasattr(event, 'ind') or len(event.ind) == 0:
+                return
+            xdata = event.artist.get_xdata()
+            k = int(round(float(xdata[event.ind[0]])))
         combo_idx = self.k_combo.findText(str(k))
         if combo_idx >= 0:
             self.k_combo.setCurrentIndex(combo_idx)
@@ -4392,9 +5404,46 @@ class ClusteringDisplayDialog(QDialog):
 
 
 
+    def _predicted_som_shape(self):
+        """Return ``(rows, cols, n_particles)`` an Auto map gets, or None.
+
+        Uses the matrix ② Cluster clusters when it is prepared. Before any run
+        it builds the filtered, scaled matrix itself, which is the same matrix
+        unless a reduction is applied before clustering; PCA keeps the
+        particles and the spread along the first two components, so the size
+        is the same then too. The answer is remembered until the data or the
+        settings that shape the matrix change.
+
+        Returns:
+            tuple | None: The shape and particle count, or None without data.
+        """
+        data = getattr(self, '_data_matrix_cache', None)
+        if data is not None:
+            key = ('cache', id(data))
+        else:
+            cfg = self.node.config
+            particles = (self.node.input_data or {}).get('particle_data') or []
+            elements = tuple(self._get_elements())
+            key = ('preview', id(particles), len(particles), elements,
+                   cfg.get('data_type_display'), cfg.get('filter_zeros', True),
+                   cfg.get('min_particle_type_count', 5), cfg.get('scaling', 'CLR'))
+        memo = getattr(self, '_som_shape_memo', None)
+        if memo is not None and memo[0] == key:
+            return memo[1]
+        if data is None:
+            scaled = self._scaled_matrix(list(key[3]))
+            data = None if scaled is None else scaled[0]
+        shape = None
+        if data is not None and len(data) >= 2:
+            rows, cols = som_auto_shape(data)
+            shape = (int(rows), int(cols), int(len(data)))
+        self._som_shape_memo = (key, shape)
+        return shape
+
     def _open_settings(self):
         dlg = ClusteringSettingsDialog(self.node.config, self,
-                                       input_data=self.node.input_data)
+                                       input_data=self.node.input_data,
+                                       som_shape=self._predicted_som_shape())
         result = dlg.exec()
         release_window(dlg)
         if result == QDialog.Accepted:
@@ -4457,8 +5506,43 @@ class ClusteringDisplayDialog(QDialog):
 
     def _prepare_data(self, elements):
         """Prepare data matrix — identical logic to original."""
-        if not self.node.input_data or not elements:
+        scaled = self._scaled_matrix(elements)
+        if scaled is None:
             self._elements_filtered = list(elements) if elements else []
+            return None
+        matrix, sample_labels, original_indices, raw, filtered_elements = scaled
+        cfg = self.node.config
+        self._elements_filtered = filtered_elements
+        self._particle_indices = original_indices
+        self._raw_matrix = raw
+        self._particle_samples = sample_labels
+
+        dr = cfg.get('dim_reduction', 'None')
+        fitted = {}
+        t_red = time.perf_counter()
+        matrix = self._reduce_where_stoppable(dr, matrix, cfg.get('dim_reduction_params'), fitted)
+        if dr not in (None, '', 'None'):
+            eta.learn('reduce:' + dr, len(matrix), time.perf_counter() - t_red)
+
+        cfg['_matrix_mode'] = dr if dr != 'UMAP' or _UMAP_OK else 'None'
+        self._reduction_info = reduction_info(cfg['_matrix_mode'], fitted.get('model'),
+                                              filtered_elements)
+        return matrix
+
+    def _scaled_matrix(self, elements):
+        """Build the filtered, scaled particle matrix, before any reduction.
+
+        Changes nothing on the dialog, so it can also be used to preview the
+        data, e.g. to say how big an Auto SOM map will be.
+
+        Args:
+            elements (list[str]): Element columns, in order.
+
+        Returns:
+            tuple | None: ``(matrix, sample_labels, original_indices, raw,
+                elements)``, or None when there is no data.
+        """
+        if not self.node.input_data or not elements:
             return None
 
         cfg = self.node.config
@@ -4466,7 +5550,6 @@ class ClusteringDisplayDialog(QDialog):
         dk = DATA_KEY_MAP.get(dt, 'elements')
         particles = self.node.input_data.get('particle_data', [])
         if not particles:
-            self._elements_filtered = list(elements)
             return None
 
         is_multi = self.node.input_data.get('type') == 'multiple_sample_data'
@@ -4512,11 +5595,7 @@ class ClusteringDisplayDialog(QDialog):
             matrix, sample_labels, original_indices = _filter_rare_particle_types(
                 matrix, sample_labels, original_indices, min_count
             )
-
-        self._elements_filtered = filtered_elements
-        self._particle_indices = original_indices
-        self._raw_matrix = matrix.copy()
-        self._particle_samples = sample_labels
+        raw = matrix.copy()
 
         scaling = cfg.get('scaling', 'CLR')
         if scaling == 'CLR':
@@ -4525,15 +5604,7 @@ class ClusteringDisplayDialog(QDialog):
             matrix = _apply_ilr(matrix)
         elif scaling == 'Robust Z-score':
             matrix = _apply_robust_zscore(matrix)
-
-        dr = cfg.get('dim_reduction', 'None')
-        fitted = {}
-        matrix = apply_reduction(dr, matrix, cfg.get('dim_reduction_params'), keep=fitted)
-
-        cfg['_matrix_mode'] = dr if dr != 'UMAP' or _UMAP_OK else 'None'
-        self._reduction_info = reduction_info(cfg['_matrix_mode'], fitted.get('model'),
-                                              filtered_elements)
-        return matrix
+        return matrix, sample_labels, original_indices, raw, filtered_elements
 
 
     def _keep_fit(self, name, est, data):
@@ -4554,7 +5625,242 @@ class ClusteringDisplayDialog(QDialog):
             _itk_log.exception("Handled exception keeping the fitted estimator")
         return labels
 
+    def _helper_for_this_thread(self):
+        """The helper process of the job running on this thread, if any.
+
+        Each clustering job takes its own helper for its thread (see
+        :meth:`_run_with_helper`); work on any other thread fits in the app.
+
+        Returns:
+            fit_helper.Helper or None: The helper, or None.
+        """
+        return (getattr(self, '_helpers', None) or {}).get(threading.get_ident())
+
+    def _drop_helper(self, exc):
+        """Fall back to fitting in the app when the helper fails.
+
+        Args:
+            exc (Exception): What went wrong with the helper.
+        """
+        _itk_log.warning("Clustering helper unavailable, fitting in the app instead: %s", exc)
+        h = (getattr(self, '_helpers', None) or {}).pop(threading.get_ident(), None)
+        if h is not None:
+            h.kill()
+
+    def _run_with_helper(self, job):
+        """Run a clustering job on this thread with its own helper process.
+
+        Args:
+            job (callable): The worker's pipeline.
+        """
+        h = None
+        try:
+            h = fit_helper.acquire()
+        except Exception:
+            _itk_log.exception("Handled exception starting the clustering helper")
+        helpers = self.__dict__.setdefault('_helpers', {})
+        tid = threading.get_ident()
+        if h is not None:
+            helpers[tid] = h
+        try:
+            job()
+        finally:
+            fit_helper.release(helpers.pop(tid, None))
+
+    def _fit_where_stoppable(self, name, k, data):
+        """Fit in the job's helper process, so Stop ends it at once.
+
+        Outside a clustering job, or when the helper cannot run, the fit
+        happens in the app as before. The helper runs the same code with the same
+        settings, and its fitted model is kept for the ③ Clusters tab.
+
+        Args:
+            name (str): Algorithm name.
+            k (int): Cluster count.
+            data (np.ndarray): The prepared matrix.
+
+        Returns:
+            np.ndarray or None: Integer labels, or None when unavailable.
+        """
+        h = self._helper_for_this_thread()
+        if h is None:
+            return self._fit_one(name, k, data)
+        if name == 'SOM':
+            return self._som_where_stoppable(k, data, self.node.config)
+        try:
+            labels, est, gmm = h.fit(name, k, data, dict(self.node.config), self._stop_event)
+        except fit_helper.HelperFailed as exc:
+            self._drop_helper(exc)
+            return self._fit_one(name, k, data)
+        if est is not None:
+            self._fit_estimators[name] = est
+        if name == 'Gaussian Mixture':
+            self._last_gmm = gmm
+        return labels
+
+    def _som_where_stoppable(self, k, data, cfg):
+        """Train the SOM in the job's helper process, so Stop ends it at once.
+
+        The trained map and its neuron labels come back to
+        ``_som_obj`` / ``_som_neuron_labels``, as :meth:`_run_som` leaves them,
+        so the SOM tab draws the same maps.
+
+        Args:
+            k (int): Number of final clusters.
+            data (np.ndarray): Preprocessed data matrix.
+            cfg (dict): Configuration dictionary.
+
+        Returns:
+            np.ndarray or None: Cluster label per data point.
+        """
+        h = self._helper_for_this_thread()
+        if h is not None:
+            try:
+                labels, som, neuron_labels = h.som(k, data, dict(cfg), self._stop_event)
+                self._som_obj = som
+                self._som_neuron_labels = neuron_labels
+                return labels
+            except fit_helper.HelperFailed as exc:
+                self._drop_helper(exc)
+        return self._run_som(k, data, cfg)
+
+    def _embed_where_stoppable(self, xs, projection, n_dims, params):
+        """Compute a ③ Clusters display projection in the job's helper process.
+
+        Args:
+            xs (np.ndarray): Scaled particle matrix shown in the tab.
+            projection (str): ``PCA``, ``t-SNE`` or ``UMAP``.
+            n_dims (int): 2 or 3.
+            params (dict or None): Reduction settings.
+
+        Returns:
+            tuple: ``(points, variance ratios, projection used, loadings)``.
+        """
+        from results.cluster.live import _embed
+        h = self._helper_for_this_thread()
+        if h is not None:
+            try:
+                return h.embed(xs, projection, n_dims, params, self._stop_event)
+            except fit_helper.HelperFailed as exc:
+                self._drop_helper(exc)
+        return _embed(xs, projection, n_dims, params)
+
+    def _reduce_where_stoppable(self, method, matrix, params, fitted):
+        """Run the t-SNE, UMAP or PCA step in the job's helper process.
+
+        Args:
+            method (str): Reduction name.
+            matrix (np.ndarray): Scaled particle matrix.
+            params (dict or None): Reduction settings.
+            fitted (dict): Receives the fitted reduction model.
+
+        Returns:
+            np.ndarray: The reduced matrix.
+        """
+        h = self._helper_for_this_thread()
+        if h is not None and method not in (None, '', 'None'):
+            try:
+                out, got = h.reduce(method, matrix, params, self._stop_event)
+                fitted.update(got or {})
+                return out
+            except fit_helper.HelperFailed as exc:
+                self._drop_helper(exc)
+        return apply_reduction(method, matrix, params, keep=fitted)
+
+    def _check_stop(self):
+        """Stop the running ② Cluster or ① Evaluate K if the user pressed Stop.
+
+        Called before every fit, so the work ends after the fit in progress.
+
+        Raises:
+            _StopRequested: When Stop was pressed for a job that stops this way.
+        """
+        ev = getattr(self, '_stop_event', None)
+        if ev is not None and ev.is_set() and getattr(self, '_stop_raises', False):
+            raise _StopRequested()
+
+    def _stop_current(self):
+        """Stop whatever clustering work is running, from the one Stop button."""
+        job = getattr(self, '_job', None)
+        if job is None:
+            return
+        self._stop_event.set()
+        self.stop_btn.setEnabled(False)
+        job.report(job.done, "Stopping")
+        if getattr(self, '_bootstrap_worker', None) is not None:
+            self._cancel_bootstrap()
+        elif getattr(self, '_stability_worker', None) is not None:
+            self._cancel_stability()
+        elif job.label in ("② Cluster", "① Evaluate K", "③ Clusters"):
+            self.status.setText("Stopping…")
+        else:
+            self.status.setText("Stopping after the current fit…")
+        self._stopped_after = job.elapsed()
+        self._refresh_bar()
+
+    def _after_stop(self):
+        """Tell the user the work stopped, once its thread has ended."""
+        if self._stop_event.is_set():
+            secs = getattr(self, '_stopped_after', 0.0) or 0.0
+            self.status.setText(
+                f"Stopped by you after {eta.clock_text(secs)} — earlier results kept")
+            self._stop_event.clear()
+
+    def _prepare_stop(self, raises):
+        """Arm the Stop button for a job that is about to start.
+
+        Args:
+            raises (bool): True for jobs stopped between fits (② Cluster,
+                ① Evaluate K); False for those with their own cancel flag
+                (Bootstrap K, Stability).
+        """
+        self._stop_event.clear()
+        self._stop_raises = raises
+
+    def _timed_metric(self, key, data, labels):
+        """Compute one validity index, in the job's helper when there is one, and time it.
+
+        Args:
+            key (str): Metric key in ``CVI_FUNCS``.
+            data (np.ndarray): The prepared matrix.
+            labels (np.ndarray): Cluster labels.
+
+        Returns:
+            float: The index value.
+        """
+        t0 = time.perf_counter()
+        value = None
+        h = self._helper_for_this_thread()
+        if h is not None:
+            try:
+                value = h.metric(key, data, labels, self._stop_event)
+            except fit_helper.HelperFailed as exc:
+                self._drop_helper(exc)
+                h = None
+        if h is None:
+            value = CVI_FUNCS[key](data, labels)
+        eta.learn('metric:' + key, len(data), time.perf_counter() - t0)
+        return value
+
     def _run_algo(self, name, k, data):
+        """Fit one algorithm and teach the time estimate how long it took.
+
+        Args:
+            name (str): Algorithm name.
+            k (int): Cluster count.
+            data (np.ndarray): The prepared matrix.
+
+        Returns:
+            np.ndarray or None: Integer labels, or None when unavailable.
+        """
+        self._check_stop()
+        t0 = time.perf_counter()
+        labels = self._fit_where_stoppable(name, k, data)
+        if labels is not None and data is not None:
+            eta.learn(name, len(data), time.perf_counter() - t0)
+        return labels
+
+    def _fit_one(self, name, k, data):
         """Fit one algorithm on the prepared matrix and return its labels.
 
         The fitted estimator is kept on ``self._fit_estimators`` so the ③
@@ -4729,17 +6035,25 @@ class ClusteringDisplayDialog(QDialog):
             * The input data is cached on the SOM as ``som._fit_X`` so
               hit-count and quantisation-error queries don't need it re-passed.
         """
-        rows = cfg.get('som_rows', 10)
-        cols = cfg.get('som_cols', 10)
+        if str(cfg.get('som_size', SOM_SIZE_AUTO)).startswith('Auto'):
+            rows, cols = som_auto_shape(data)
+        else:
+            rows = cfg.get('som_rows', 10)
+            cols = cfg.get('som_cols', 10)
+        init = cfg.get('som_init', SOM_INIT_LINEAR)
+        training = cfg.get('som_training', SOM_TRAIN_BATCH)
+        rounds = cfg.get('som_rounds', 20)
         sigma = cfg.get('som_sigma', 1.0)
         lr = cfg.get('som_lr', 0.5)
         n_iter = cfg.get('som_n_iter', 2000)
         final_algo = cfg.get('som_final_algo', 'Hierarchical (Ward)')
 
-        som = _SOM(rows, cols, data.shape[1], sigma=sigma, lr=lr, n_iter=n_iter)
+        som = _SOM(rows, cols, data.shape[1], sigma=sigma, lr=lr, n_iter=n_iter,
+                   init=init, training=training, rounds=rounds)
         snap_every = max(n_iter // 40, 1) if progress_cb is not None else 0
         som.fit(data, progress_cb=progress_cb, snapshot_every=snap_every)
         som._fit_X = data
+        som.quality = som.map_quality(data)
         weights = som.get_weights()
         bmu_labels = som.predict(data)
 
@@ -4859,6 +6173,14 @@ class ClusteringDisplayDialog(QDialog):
             total_steps += 1 if algo in DENSITY_BASED_ALGOS else (max_k - min_k + 1)
         total_steps = max(total_steps, 1)
         step = 0
+        n_rows = len(data)
+        metric_keys = [METRIC_REGISTRY[m]['key'] for m in enabled_metrics
+                       if m in METRIC_REGISTRY]
+        per_fit = sum(eta.predict('metric:' + k, n_rows) for k in metric_keys)
+        step_w = {a: eta.predict(a, n_rows) + per_fit + 1e-3 for a in enabled_algos}
+        total_w = sum(step_w[a] * (1 if a in DENSITY_BASED_ALGOS else (max_k - min_k + 1))
+                      for a in enabled_algos) or 1.0
+        done_w = 0.0
 
         results = {}
         for algo in enabled_algos:
@@ -4877,15 +6199,16 @@ class ClusteringDisplayDialog(QDialog):
                                 if metric not in METRIC_REGISTRY:
                                     continue
                                 key = METRIC_REGISTRY[metric]['key']
-                                pending[key] = CVI_FUNCS[key](data, labels)
+                                pending[key] = self._timed_metric(key, data, labels)
                             res['k_values'].append(n_clusters)
                             for mk, sv in pending.items():
                                 res[mk].append(sv)
                         except Exception:
                             _itk_log.exception("Handled exception in _evaluate_data")
                 step += 1
+                done_w += step_w[algo]
                 if progress_cb is not None:
-                    progress_cb(step / total_steps)
+                    progress_cb(done_w / total_w)
                 results[algo] = res
                 continue
 
@@ -4893,8 +6216,9 @@ class ClusteringDisplayDialog(QDialog):
                 labels = self._run_algo(algo, k, data)
                 if labels is None or len(np.unique(labels)) < 2:
                     step += 1
+                    done_w += step_w[algo]
                     if progress_cb is not None:
-                        progress_cb(step / total_steps)
+                        progress_cb(done_w / total_w)
                     continue
                 pending = {}
                 try:
@@ -4902,7 +6226,7 @@ class ClusteringDisplayDialog(QDialog):
                         if metric not in METRIC_REGISTRY:
                             continue
                         key = METRIC_REGISTRY[metric]['key']
-                        pending[key] = CVI_FUNCS[key](data, labels)
+                        pending[key] = self._timed_metric(key, data, labels)
                     if (algo == 'Gaussian Mixture'
                             and getattr(self, '_last_gmm', None) is not None):
                         pending['gmm_bic'] = float(self._last_gmm.bic(data))
@@ -4910,15 +6234,17 @@ class ClusteringDisplayDialog(QDialog):
                 except Exception:
                     _itk_log.exception("Handled exception in _evaluate_data")
                     step += 1
+                    done_w += step_w[algo]
                     if progress_cb is not None:
-                        progress_cb(step / total_steps)
+                        progress_cb(done_w / total_w)
                     continue
                 res['k_values'].append(k)
                 for mk, sv in pending.items():
                     res.setdefault(mk, []).append(sv)
                 step += 1
+                done_w += step_w[algo]
                 if progress_cb is not None:
-                    progress_cb(step / total_steps)
+                    progress_cb(done_w / total_w)
             results[algo] = res
 
         if not collect_som:
@@ -4948,8 +6274,14 @@ class ClusteringDisplayDialog(QDialog):
             return {}
         enabled = self.node.config.get('enabled_metrics', list(DEFAULT_METRICS))
         enabled = [m for m in enabled if m in METRIC_REGISTRY]
-        picks, _ = _vote_optimal_per_metric(eval_results, self._elbow_k, enabled)
+        picks, _ = _vote_optimal_per_metric(eval_results, self._elbow_k, enabled,
+                                            k_rule=self._k_rule())
         return picks
+
+    def _k_rule(self):
+        """Return the node's K selection rule, one of :data:`K_RULE_OPTIONS`."""
+        rule = self.node.config.get('k_rule', K_RULE_USUAL)
+        return rule if rule in K_RULE_OPTIONS else K_RULE_USUAL
 
 
     def _evaluate_per_sample(self, data):
@@ -5032,8 +6364,15 @@ class ClusteringDisplayDialog(QDialog):
             return
 
         self.status.setText("Evaluating cluster numbers…")
-        self.progress.setVisible(True)
-        self._set_progress(0.0)
+        cfg = self.node.config
+        prior = self._eval_seconds(
+            cfg.get('enabled_algorithms', ['K-Means', 'Hierarchical', 'DBSCAN']),
+            cfg.get('enabled_metrics', list(DEFAULT_METRICS)),
+            self._particle_count(), include_prepare=True)
+        if self._is_multi():
+            prior *= 1.5
+        self._prepare_stop(raises=True)
+        self._start_job("① Evaluate K", prior, message="Preparing data…")
         self.eval_btn.setEnabled(False)
         self.bootstrap_results = {}
         self.bootstrap_stability = {}
@@ -5120,7 +6459,8 @@ class ClusteringDisplayDialog(QDialog):
 
     def _on_eval_thread_finished(self):
         """Clean up after the evaluation worker terminates."""
-        self.progress.setVisible(False)
+        self._end_job("① Evaluate K")
+        self._after_stop()
         self.eval_btn.setEnabled(True)
         self._eval_worker = None
 
@@ -5177,16 +6517,13 @@ class ClusteringDisplayDialog(QDialog):
                 "cheaper index (e.g. Silhouette, S_Dbw, Xie-Beni) to bootstrap.")
             return
 
-        self.bs_btn.setText("✕ Stop")
-        self.bs_btn.setStyleSheet(self._btn_style('#DC2626'))
-        try:
-            self.bs_btn.clicked.disconnect()
-        except (RuntimeError, TypeError):
-            _itk_log.exception("Handled exception in _run_bootstrap")
-        self.bs_btn.clicked.connect(self._cancel_bootstrap)
-
-        self.progress.setVisible(True)
-        self._set_progress(0.0)
+        self._prepare_stop(raises=False)
+        self.bs_btn.setEnabled(False)
+        self.stab_btn.setEnabled(False)
+        per_pass = self._eval_seconds(enabled_algos, bootstrap_metrics,
+                                      n_rows, include_prepare=False)
+        self._start_job("↻ Bootstrap K", per_pass * n_boot, show_detail=False,
+                        message=f"0/{n_boot}")
         self.eval_btn.setEnabled(False)
         self.cluster_btn.setEnabled(False)
         self.status.setText(f"Bootstrapping K stability (n={n_boot})…")
@@ -5211,6 +6548,7 @@ class ClusteringDisplayDialog(QDialog):
         self.bootstrap_results = payload.get('results', {})
         self.bootstrap_stability = payload.get('stability', {})
         self._update_metric_picks_ui()
+        self._refresh_eval_plot()
 
         completed = payload.get('completed', 0)
         n_boot = payload.get('n_boot', 0)
@@ -5239,14 +6577,10 @@ class ClusteringDisplayDialog(QDialog):
 
     def _on_bootstrap_thread_finished(self):
         """Restore the toolbar and progress state after the worker terminates."""
-        try:
-            self.bs_btn.clicked.disconnect()
-        except (RuntimeError, TypeError):
-            _itk_log.exception("Handled exception in _on_bootstrap_thread_finished")
-        self.bs_btn.setText("↻ Bootstrap K")
-        self.bs_btn.setStyleSheet(self._btn_style('#7C3AED'))
-        self.bs_btn.clicked.connect(self._run_bootstrap)
-        self.progress.setVisible(False)
+        self.bs_btn.setEnabled(True)
+        self.stab_btn.setEnabled(bool(self.final_results))
+        self._end_job("↻ Bootstrap K")
+        self._after_stop()
         self.eval_btn.setEnabled(True)
         self.cluster_btn.setEnabled(True)
         self._bootstrap_worker = None
@@ -5286,7 +6620,7 @@ class ClusteringDisplayDialog(QDialog):
         enabled = [m for m in enabled if m in METRIC_REGISTRY]
 
         picks, _ = _vote_optimal_per_metric(
-            self.eval_results, self._elbow_k, enabled)
+            self.eval_results, self._elbow_k, enabled, k_rule=self._k_rule())
 
         for metric, chosen_k in picks.items():
             self.optimal_per_metric[metric] = int(chosen_k)
@@ -5318,33 +6652,47 @@ class ClusteringDisplayDialog(QDialog):
 
     @staticmethod
     def _elbow_k(k_vals: list, scores: list) -> int:
-        """Kneedle algorithm: find the K at the elbow of a monotone curve.
-        Normalises both axes to [0,1] and returns the point furthest from
-        the straight line joining the first and last points.
-        """
-        k = np.array(k_vals, dtype=float)
-        v = np.array(scores, dtype=float)
-        if len(k) < 3:
-            return k_vals[0]
-        k_n = (k - k.min()) / max(k.max() - k.min(), 1e-10)
-        v_n = (v - v.min()) / max(v.max() - v.min(), 1e-10)
-        p1, p2 = np.array([k_n[0], v_n[0]]), np.array([k_n[-1], v_n[-1]])
-        d = p2 - p1
-        dists = np.abs(
-            d[1] * k_n - d[0] * v_n + p2[0] * p1[1] - p2[1] * p1[0]
-        ) / (np.linalg.norm(d) + 1e-10)
-        return k_vals[int(np.argmax(dists))]
+        """Kneedle algorithm: find the K at the elbow of a curve (see :func:`_kneedle_k`)."""
+        return _kneedle_k(k_vals, scores)
 
     def _update_optimal_label(self):
-        if self.optimal_k:
-            txt = f"Optimal K: {self.optimal_k}"
-            if self.selected_metric:
-                txt += f"  [{self.selected_metric}]"
-            if self.optimal_algo:
-                txt += f"  ({self.optimal_algo})"
-            self.optimal_label.setText(txt)
+        """Show the K that ② Cluster will use, marking whether it is the suggested one."""
+        if not hasattr(self, 'optimal_label'):
+            return
+        opt = getattr(self, 'optimal_k', None)
+        metric = getattr(self, 'selected_metric', None)
+        algo = getattr(self, 'optimal_algo', None)
+        k_text = self.k_combo.currentText() if hasattr(self, 'k_combo') else ''
+        if opt and k_text == str(opt):
+            txt = f"Optimal K: {opt}  ▾"
+        elif opt and k_text:
+            txt = f"K: {k_text}  (optimal {opt})  ▾"
+        elif k_text:
+            txt = f"K: {k_text}  ▾"
         else:
-            self.optimal_label.setText("Optimal K: —")
+            txt = "Optimal K: —"
+        self.optimal_label.setText(txt)
+        tip = "K used by ② Cluster. Click to choose another K."
+        if opt:
+            why = " ".join(x for x in (
+                f"via {metric}" if metric else "",
+                f"({algo})" if algo else "") if x)
+            tip = f"Suggested K = {opt} {why}".rstrip() + "\n" + tip
+        self.optimal_label.setToolTip(tip)
+
+    def _fill_k_menu(self):
+        """List the K values to choose from, with the suggested one marked."""
+        menu = self._k_menu
+        menu.clear()
+        current = self.k_combo.currentText()
+        opt = getattr(self, 'optimal_k', None)
+        for i in range(self.k_combo.count()):
+            k = self.k_combo.itemText(i)
+            label = f"{k}   · suggested" if opt and k == str(opt) else k
+            act = menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(k == current)
+            act.triggered.connect(lambda _=False, v=k: self.k_combo.setCurrentText(v))
 
     def _update_metric_picks_ui(self):
         """Rebuild the per-metric K-pick chips in the toolbar.
@@ -5363,11 +6711,15 @@ class ClusteringDisplayDialog(QDialog):
         if not self.optimal_per_metric:
             return
 
+        pal = self.node.config.get('_theme') or _current_plot_palette()
+        compact = len(self.optimal_per_metric) > 3
         for metric, k in self.optimal_per_metric.items():
-            color = METRIC_COLORS.get(metric, '#64748B')
+            color = pal.get('accent', METRIC_COLORS.get(metric, '#2563EB'))
             selected = (metric == self.selected_metric)
-            bg = color if selected else '#FFFFFF'
-            fg = 'white' if selected else color
+            bg = color if selected else pal.get('surface_alt', '#FFFFFF')
+            fg = 'white' if selected else pal.get('text', color)
+            edge = color if selected else pal.get('border_str', color)
+            name = _METRIC_CHIP.get(metric, metric) if compact else metric
             algo_hint = self.optimal_algo_per_metric.get(metric, '')
 
             stab = self.bootstrap_stability.get(metric)
@@ -5375,21 +6727,23 @@ class ClusteringDisplayDialog(QDialog):
             if stab and stab.get('n', 0) > 0:
                 dist = stab.get('distribution', {})
                 stab_pct = dist.get(k, 0) / stab['n']
-                label_text = f"{metric}: K={k} ({stab_pct:.0%})"
+                label_text = (f"{name} {k} · {stab_pct:.0%}" if compact
+                              else f"{name}: K={k} ({stab_pct:.0%})")
             else:
-                label_text = f"{metric}: K={k}"
+                label_text = f"{name} {k}" if compact else f"{name}: K={k}"
 
             btn = QPushButton(label_text)
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.setStyleSheet(f"""
                 QPushButton {{
                     background: {bg}; color: {fg};
-                    border: 1.4px solid {color}; padding: 3px 10px;
+                    border: 1px solid {edge}; padding: 3px {6 if compact else 10}px;
                     border-radius: 11px; font-size: 11px;
                     font-weight: {'bold' if selected else 'normal'};
                 }}
-                QPushButton:hover {{ background: {color}; color: white; }}
+                QPushButton:hover {{ background: {color}; color: white; border-color: {color}; }}
             """)
+            btn.setMinimumWidth(btn.sizeHint().width())
             tip = f"Use K={k} (best by {metric}"
             if algo_hint:
                 tip += f", top algo: {algo_hint}"
@@ -5434,23 +6788,97 @@ class ClusteringDisplayDialog(QDialog):
         self.status.setText(
             f"K={k} selected via {metric} — click ② Cluster to apply")
 
+    def _eval_min_height(self, per_sample):
+        """Height the ① Evaluation figure needs so no chart gets squeezed.
+
+        The top row (card and heatmap or table) takes a fixed height and every
+        chart row below gets enough room for its title, values and K axis.
+        When the window is shorter, the tab scrolls.
+
+        Args:
+            per_sample (bool): True for the per-sample view.
+
+        Returns:
+            int: Minimum height in pixels.
+        """
+        cfg = self.node.config
+        metrics = [m for m in cfg.get('enabled_metrics', list(DEFAULT_METRICS))
+                   if m in METRIC_REGISTRY]
+        if per_sample:
+            return 360 + 130 * max(len(metrics), 1)
+        panels = len(metrics) + (1 if 'Gaussian Mixture' in (self.eval_results or {}) else 0)
+        return 380 + 250 * max(math.ceil(panels / 4), 1)
+
     def _refresh_eval_plot(self):
         if not self.eval_results:
             return
         view = self.algo_view.currentText() or 'All Algorithms'
         scope = (self.eval_scope_combo.currentText()
                  if hasattr(self, 'eval_scope_combo') else 'Pooled')
-        if scope == 'Per-sample' and self._is_multi() and self.per_sample_eval:
+        per_sample = scope == 'Per-sample' and self._is_multi() and bool(self.per_sample_eval)
+        if hasattr(self, 'eval_scroll'):
+            self.eval_canvas.setMinimumHeight(self._eval_min_height(per_sample))
+        if per_sample:
             _draw_evaluation_per_sample(
                 self.eval_fig, self.per_sample_eval, self.node.config,
                 per_sample_optk=self.per_sample_optk, view_algo=view,
-                selected_metric=self.selected_metric)
+                selected_metric=self.selected_metric, used_k=self._k_in_use(),
+                pooled_picks=self.optimal_per_metric)
         else:
             _draw_evaluation(self.eval_fig, self.eval_results, self.node.config,
-                             self.optimal_k, view,
+                             self._k_in_use(), view,
                              optimal_per_metric=self.optimal_per_metric,
-                             selected_metric=self.selected_metric)
+                             selected_metric=self.selected_metric,
+                             bootstrap_stability=self.bootstrap_stability)
         self.eval_canvas.draw()
+
+    def _k_in_use(self):
+        """Return the K ② Cluster will use: the K box, else the suggested K."""
+        try:
+            return int(self.k_combo.currentText())
+        except (ValueError, AttributeError):
+            return self.optimal_k
+
+    def _refresh_eval_plot_later(self):
+        """Redraw the ① Evaluation summary once the current event is handled.
+
+        Several K changes can arrive together (the combo, the slider, a metric
+        chip); one short single-shot timer folds them into one redraw.
+        """
+        timer = getattr(self, '_eval_redraw_timer', None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(60)
+            timer.timeout.connect(self._refresh_eval_plot)
+            self._eval_redraw_timer = timer
+        timer.start()
+
+    def _on_k_rule_changed(self, rule):
+        """Store the K selection rule and re-pick every metric's K with it.
+
+        Args:
+            rule (str): One of :data:`K_RULE_OPTIONS`.
+        """
+        if rule not in K_RULE_OPTIONS or rule == self.node.config.get('k_rule', K_RULE_USUAL):
+            return
+        self.node.config['k_rule'] = rule
+        if not self.eval_results:
+            return
+        previous = self.selected_metric
+        self._determine_optimal_k()
+        if previous in self.optimal_per_metric:
+            self.selected_metric = previous
+            self.optimal_k = self.optimal_per_metric[previous]
+            self.optimal_algo = self.optimal_algo_per_metric.get(previous)
+        if self.optimal_k:
+            self.k_combo.setCurrentText(str(self.optimal_k))
+        self._update_optimal_label()
+        self._update_metric_picks_ui()
+        self._refresh_eval_plot()
+        if self.optimal_k:
+            self.status.setText(
+                f"K = {self.optimal_k} by {rule.lower()} — click ② Cluster to apply")
 
 
     def _run_clustering(self):
@@ -5474,12 +6902,15 @@ class ClusteringDisplayDialog(QDialog):
                                        ['K-Means', 'Hierarchical', 'DBSCAN'])
 
         self.status.setText(f"Clustering with K={sel_k}…")
-        self.progress.setVisible(True)
-        self._set_progress(0.0)
+        plan = eta.cluster_plan(enabled, self._particle_count(),
+                                self.node.config.get('dim_reduction', 'None'),
+                                prepare=self._data_matrix_cache is None)
+        self._prepare_stop(raises=True)
+        self._start_job("② Cluster", eta.plan_seconds(plan), message="Starting…")
         self.cluster_btn.setEnabled(False)
 
         worker = _ClusterWorker(self, sel_k, elements,
-                                self._data_matrix_cache, enabled)
+                                self._data_matrix_cache, enabled, plan=plan)
         worker.progressed.connect(self._on_cluster_progress)
         worker.done.connect(self._on_cluster_done)
         worker.failed.connect(self._on_cluster_failed)
@@ -5560,8 +6991,122 @@ class ClusteringDisplayDialog(QDialog):
             pct (float): Completion percentage in the range 0-100.
         """
         pct = max(0.0, min(100.0, float(pct)))
-        self.progress.setValue(int(round(pct / 100.0 * PROGRESS_RESOLUTION)))
-        self.progress.setFormat("%.1f%%" % pct)
+        job = getattr(self, '_job', None)
+        if job is not None:
+            job.report(pct / 100.0)
+        self._refresh_bar()
+
+    def _particle_count(self):
+        """Number of particles the next run will cluster, as far as is known.
+
+        Returns:
+            int: Rows of the prepared matrix, or the input particles before it
+            has been prepared, or 0.
+        """
+        data = getattr(self, '_data_matrix_cache', None)
+        if data is not None:
+            return len(data)
+        try:
+            return len((self.node.input_data or {}).get('particle_data', []) or [])
+        except Exception:
+            _itk_log.exception("Handled exception counting the particles")
+            return 0
+
+    def _idle_text(self):
+        """What the bar says when nothing runs: how long ② Cluster would take."""
+        cfg = getattr(getattr(self, 'node', None), 'config', None)
+        if not cfg:
+            return "Ready"
+        n = self._particle_count()
+        algos = cfg.get('enabled_algorithms', ['K-Means', 'Hierarchical', 'DBSCAN'])
+        if not n or not algos:
+            return "Ready"
+        plan = eta.cluster_plan(algos, n, cfg.get('dim_reduction', 'None'),
+                                prepare=getattr(self, '_data_matrix_cache', None) is None)
+        what = algos[0] if len(algos) == 1 else f"{len(algos)} algorithms"
+        return (f"Ready · ② Cluster with {what} on {n:,} particles: "
+                f"{eta.rough_text(eta.plan_seconds(plan))}")
+
+    def _eval_seconds(self, algos, metric_names, n, include_prepare):
+        """Seconds one pass of ① Evaluate K is expected to take.
+
+        Args:
+            algos (list[str]): Algorithms scored.
+            metric_names (list[str]): Metrics computed for every fit.
+            n (int): Number of particles.
+            include_prepare (bool): Add the data preparation and reduction.
+
+        Returns:
+            float: Predicted seconds.
+        """
+        cfg = self.node.config
+        lo = int(cfg.get('min_clusters', 2))
+        hi = int(cfg.get('max_clusters', 20))
+        keys = [METRIC_REGISTRY[m]['key'] for m in metric_names if m in METRIC_REGISTRY]
+        per_fit = sum(eta.predict('metric:' + k, n) for k in keys)
+        total = 0.0
+        for algo in algos:
+            steps = 1 if algo in DENSITY_BASED_ALGOS else max(hi - lo + 1, 1)
+            total += steps * (eta.predict(algo, n) + per_fit)
+        dr = cfg.get('dim_reduction', 'None')
+        if include_prepare and dr not in (None, '', 'None'):
+            total += eta.predict('reduce:' + dr, n)
+        return total
+
+    def _start_job(self, label, prior=None, show_detail=False, message=None):
+        """Put a new job in the toolbar bar.
+
+        The job's step messages ("Fitting HDBSCAN…") already show in the
+        status line, so by default the bar keeps to what · done · elapsed ·
+        time left and fits the toolbar.
+
+        Args:
+            label (str): What is running, for example ``"② Cluster"``.
+            prior (float or None): Seconds expected before the start.
+            show_detail (bool): Also show the job's messages in the bar.
+            message (str or None): First message to show.
+        """
+        self._job = eta.Progress(label, prior, show_detail=show_detail)
+        if message:
+            self._job.report(0.0, message)
+        self._refresh_bar()
+
+    def _end_job(self, label=None):
+        """Take a job off the bar and return it.
+
+        Args:
+            label (str or None): Only end the job if it is this one, so a job
+                that has already been replaced is left alone.
+
+        Returns:
+            eta.Progress or None: The job that ended.
+        """
+        job = getattr(self, '_job', None)
+        if job is not None and (label is None or job.label == label):
+            self._job = None
+            self._refresh_bar()
+            return job
+        self._refresh_bar()
+        return None
+
+    def _refresh_bar(self):
+        """Redraw the toolbar bar from the running job, or the idle estimate."""
+        bar = getattr(self, 'progress', None)
+        if bar is None or not self.isVisible():
+            return
+        try:
+            job = getattr(self, '_job', None)
+            stop = getattr(self, 'stop_btn', None)
+            if stop is not None:
+                stop.setEnabled(job is not None and not self._stop_event.is_set())
+            if job is None:
+                bar.setValue(0)
+                bar.setFormat(self._idle_text())
+            else:
+                bar.setValue(int(round(job.fraction() * PROGRESS_RESOLUTION)))
+                bar.setFormat(job.text())
+        except Exception:
+            _itk_log.exception("Handled exception refreshing the progress bar")
 
     def _on_cluster_progress(self, pct, message):
         """Update the progress bar and status text from worker signals.
@@ -5571,7 +7116,10 @@ class ClusteringDisplayDialog(QDialog):
                 rendered at one-decimal resolution.
             message (str): Status message to display.
         """
-        self._set_progress(pct)
+        job = getattr(self, '_job', None)
+        if job is not None:
+            job.report(max(0.0, min(100.0, float(pct))) / 100.0, message)
+        self._refresh_bar()
         self.status.setText(message)
 
 
@@ -5835,9 +7383,13 @@ class ClusteringDisplayDialog(QDialog):
 
     def _on_cluster_thread_finished(self):
         """Clean up after the worker thread terminates (success or failure)."""
-        self.progress.setVisible(False)
+        self._end_job("② Cluster")
+        self._after_stop()
         self.cluster_btn.setEnabled(True)
         self._cluster_worker = None
+        backend = getattr(getattr(self, '_live_tab', None), 'backend', None)
+        if backend is not None:
+            backend.host_run_ended()
 
     def closeEvent(self, event):
         """Ensure a running clustering worker finishes before teardown.
@@ -6249,16 +7801,12 @@ class ClusteringDisplayDialog(QDialog):
         sel_k = int(self.final_results[algo].get('n_clusters')
                     or cfg.get('min_clusters', 2))
 
-        self.stab_btn.setText("✕ Stop")
-        self.stab_btn.setStyleSheet(self._btn_style('#DC2626'))
-        try:
-            self.stab_btn.clicked.disconnect()
-        except (RuntimeError, TypeError):
-            _itk_log.exception("Handled exception in _run_stability")
-        self.stab_btn.clicked.connect(self._cancel_stability)
-
-        self.progress.setVisible(True)
-        self._set_progress(0.0)
+        self._prepare_stop(raises=False)
+        self.stab_btn.setEnabled(False)
+        self.bs_btn.setEnabled(False)
+        self._start_job("↻ Stability",
+                        n_boot * eta.predict(algo, len(self._data_matrix_cache)),
+                        show_detail=False, message=f"0/{n_boot}")
         self.eval_btn.setEnabled(False)
         self.cluster_btn.setEnabled(False)
         self.status.setText(
@@ -6314,15 +7862,10 @@ class ClusteringDisplayDialog(QDialog):
 
     def _on_stability_thread_finished(self):
         """Restore the toolbar and progress state after the worker exits."""
-        try:
-            self.stab_btn.clicked.disconnect()
-        except (RuntimeError, TypeError):
-            _itk_log.exception(
-                "Handled exception in _on_stability_thread_finished")
-        self.stab_btn.setText("↻ Stability")
-        self.stab_btn.setStyleSheet(self._btn_style('#2563EB'))
-        self.stab_btn.clicked.connect(self._run_stability)
-        self.progress.setVisible(False)
+        self.stab_btn.setEnabled(True)
+        self.bs_btn.setEnabled(bool(self.eval_results))
+        self._end_job("↻ Stability")
+        self._after_stop()
         self.eval_btn.setEnabled(True)
         self.cluster_btn.setEnabled(True)
         self._stability_worker = None
@@ -6588,6 +8131,10 @@ class ClusteringPlotNode(QObject):
         'optics_metric': 'euclidean',
         'optics_cluster_method': 'xi',
         'gmm_covariance_type': 'full',
+        'som_size': SOM_SIZE_AUTO,
+        'som_init': SOM_INIT_LINEAR,
+        'som_training': SOM_TRAIN_BATCH,
+        'som_rounds': 20,
         'som_rows': 10,
         'som_cols': 10,
         'som_sigma': 1.0,
@@ -6599,6 +8146,7 @@ class ClusteringPlotNode(QObject):
         'max_clusters': 20,
         'auto_select_k': True,
         'enabled_metrics': list(DEFAULT_METRICS),
+        'k_rule': K_RULE_USUAL,
         'font_family': 'Times New Roman',
         'font_size': 12,
         'font_bold': False,
@@ -6636,6 +8184,25 @@ class ClusteringPlotNode(QObject):
         if self.position != pos:
             self.position = pos
             self.position_changed.emit(pos)
+
+    def upgrade_restored_config(self):
+        """Keep a project saved before Auto map size and Linear start as it was.
+
+        Such a project has no ``som_size`` or ``som_init``; it is given the
+        Manual size and Random start it was fitted with, in the node settings
+        and in a saved sweep set-up, so its maps come out exactly as before.
+        New nodes start from :attr:`DEFAULT_CONFIG`, which picks Auto and
+        Linear.
+        """
+        cfg = self.config if isinstance(self.config, dict) else None
+        if cfg is not None:
+            for key, value in SOM_LEGACY.items():
+                cfg.setdefault(key, value)
+        state = getattr(self, '_cluster_test_state', None)
+        som = ((state or {}).get('algos') or {}).get('SOM') if isinstance(state, dict) else None
+        if isinstance(som, dict) and isinstance(som.get('params'), dict):
+            for key, value in SOM_LEGACY.items():
+                som['params'].setdefault(key, [value])
 
     def configure(self, parent_window):
         self._active_dialog = ClusteringDisplayDialog(self, parent_window)

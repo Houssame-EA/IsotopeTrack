@@ -1977,6 +1977,7 @@ def merge_group_findings(items, scope_order, n_groups: int) -> list:
             explain_key=best.explain_key,
             details=list(best.details) + ([("Seen in", ", ".join(g.name for g in groups))]
                                           if n_groups > 1 and groups else []),
+            facts=dict(best.facts),
         ))
     return merged
 
@@ -2006,11 +2007,29 @@ ISOTOPE_ABUNDANCE_GAP = 0.25
 ISOTOPE_GROUP_MIN_GAP = 0.02
 """Smallest relative difference in a ratio between groups worth a card."""
 
+ISOTOPE_REPLICATE_PARTICLES = 10
+"""Particles a replicate needs before its ratio counts in a comparison between groups."""
+
 ISOTOPE_MODE_SEPARATION = 0.01
 """Smallest gap between two ratio populations, in log10 units (about 2.3 %)."""
 
 ISOTOPE_TRACK_MIN_RHO = 0.40
 """Rank correlation between a ratio and another element needed for a card."""
+
+COMBO_MIN_PARTICLES = 30
+"""Particles an element combination needs before its isotope ratio is compared."""
+
+COMBO_MAX = 6
+"""Most element combinations compared, the most common first."""
+
+COMBO_MAX_ELEMENTS = 8
+"""Most other elements whose presence or absence defines a combination."""
+
+COMBO_SIGNAL_BINS = 5
+"""Signal classes the ratio is compared within, so combinations of different size are fair."""
+
+ISOTOPE_COMBO_MIN_GAP = 0.01
+"""Smallest relative difference between combinations, at the same signal, worth a card."""
 
 
 def isotope_pairs(ctx, max_per_element: int = 3) -> list[tuple[str, str, str]]:
@@ -2048,8 +2067,108 @@ def isotope_pairs(ctx, max_per_element: int = 3) -> list[tuple[str, str, str]]:
     return pairs
 
 
-def ratio_cut(ctx, num: str, den: str) -> tuple[str, float] | None:
-    """The signal cut an isotope ratio is measured above.
+RATIO_TOP_BINS = 8
+"""Signal classes, of equal size, the saturation check splits the well-counted particles into."""
+
+RATIO_TOP_MIN_PARTICLES = 40
+"""Particles each signal class needs before the saturation check runs."""
+
+RATIO_TOP_MAX_BINS = 3
+"""Most signal classes, from the top, the saturation check may leave out."""
+
+RATIO_TOP_MIN_SHIFT = 0.005
+"""Smallest relative change in the ratio of the biggest particles that counts as saturation."""
+
+RATIO_TOP_Z = 3.0
+"""How many standard errors that change must reach."""
+
+
+def _signal_bottom(ctx, num: str, den: str) -> tuple[str, float] | None:
+    """The more abundant isotope and the median of its counts where both are detected."""
+    joint = ctx.det_mask[num] & ctx.det_mask[den]
+    if int(joint.sum()) < 2:
+        return None
+    major = num if ctx.det_counts[num] >= ctx.det_counts[den] else den
+    return major, float(np.median(ctx.matrix[major][joint]))
+
+
+def ratio_top(ctx, num: str, den: str) -> tuple[float, float] | None:
+    """The signal above which the biggest particles' isotope ratio falls away.
+
+    Above its linear range a detector under-counts the more abundant isotope
+    (on a ToF whose analog-to-digital converter integrates each ion's pulse,
+    the summed pulses of one mass clip at the converter's ceiling), so the
+    biggest particles read a ratio that is off in one direction. This is a property of the instrument, so it is
+    measured on every particle of the scope at once (``ctx.whole``), not on
+    one group's few. The particles above the lower signal cut (see
+    :func:`ratio_cut`) are split into :data:`RATIO_TOP_BINS` classes of the
+    more abundant isotope's counts. Going down from the top, a class is
+    left out while its ratio of summed counts differs from that of the
+    lower half by at least :data:`RATIO_TOP_MIN_SHIFT` and
+    :data:`RATIO_TOP_Z` standard errors, always in the same direction, and
+    at most :data:`RATIO_TOP_MAX_BINS` classes are left out.
+
+    Args:
+        ctx: Analysis context, of a group or of the whole scope.
+        num: Numerator isotope.
+        den: Denominator isotope.
+
+    Returns:
+        ``(upper, shift)``: the counts of the more abundant isotope from
+        which particles are left out, and the relative change of the ratio
+        above it; ``None`` when the biggest particles agree, or there are too
+        few particles to tell.
+    """
+    whole = getattr(ctx, "whole", None) or ctx
+    key = ("ratio_top", num, den)
+    if key in whole.cache:
+        return whole.cache[key]
+    whole.cache[key] = found = _ratio_top(whole, num, den)
+    return found
+
+
+def _ratio_top(ctx, num: str, den: str) -> tuple[float, float] | None:
+    """Work out :func:`ratio_top` on one context."""
+    if num not in ctx.det_mask or den not in ctx.det_mask:
+        return None
+    bottom = _signal_bottom(ctx, num, den)
+    if bottom is None:
+        return None
+    major, lo = bottom
+    joint = ctx.det_mask[num] & ctx.det_mask[den]
+    use = joint & (ctx.matrix[major] >= lo)
+    if int(use.sum()) < RATIO_TOP_BINS * RATIO_TOP_MIN_PARTICLES:
+        return None
+    from results.figure_builder.core.estimates import estimate
+    signal = ctx.matrix[major][use]
+    a, b = ctx.matrix[num][use], ctx.matrix[den][use]
+    edges = np.quantile(signal, np.linspace(0, 1, RATIO_TOP_BINS + 1))
+    bins = np.clip(np.searchsorted(edges[1:-1], signal, side="right"), 0, RATIO_TOP_BINS - 1)
+    lower = bins < RATIO_TOP_BINS // 2
+    ref = estimate(a[lower] / b[lower], b[lower])
+    if ref is None or not ref.value > 0:
+        return None
+    upper, shift, sign = None, 0.0, 0.0
+    for k in range(RATIO_TOP_BINS - 1, RATIO_TOP_BINS - 1 - RATIO_TOP_MAX_BINS, -1):
+        sel = bins == k
+        est = estimate(a[sel] / b[sel], b[sel])
+        if est is None:
+            break
+        rel = est.value / ref.value - 1
+        se = float(np.hypot(est.se, ref.se))
+        z = (est.value - ref.value) / se if se > 0 else 0.0
+        if abs(rel) < RATIO_TOP_MIN_SHIFT or abs(z) < RATIO_TOP_Z or (sign and np.sign(rel) != sign):
+            break
+        sign = np.sign(rel)
+        upper = float(edges[k])
+        top = signal >= upper
+        whole_top = estimate(a[top] / b[top], b[top])
+        shift = whole_top.value / ref.value - 1 if whole_top is not None else rel
+    return (upper, float(shift)) if upper is not None else None
+
+
+def ratio_cut(ctx, num: str, den: str) -> tuple[str, float, float | None] | None:
+    """The signal window an isotope ratio is measured in.
 
     Args:
         ctx: Analysis context.
@@ -2057,15 +2176,127 @@ def ratio_cut(ctx, num: str, den: str) -> tuple[str, float] | None:
         den: Denominator isotope.
 
     Returns:
-        ``(major, cut)``: the more abundant isotope and the median of its
-        counts in particles carrying both isotopes, or ``None`` when fewer
-        than two particles carry both.
+        ``(major, cut, upper)``: the more abundant isotope, the median of its
+        counts in particles carrying both isotopes, and the counts from which
+        the biggest particles are left out because their ratio saturates
+        (see :func:`ratio_top`), or ``None`` for no upper limit. ``None``
+        when fewer than two particles carry both.
     """
-    joint = ctx.det_mask[num] & ctx.det_mask[den]
-    if int(joint.sum()) < 2:
+    bottom = _signal_bottom(ctx, num, den)
+    if bottom is None:
         return None
-    major = num if ctx.det_counts[num] >= ctx.det_counts[den] else den
-    return major, float(np.median(ctx.matrix[major][joint]))
+    major, cut = bottom
+    top = ratio_top(ctx, num, den)
+    upper = top[0] if top is not None and top[0] > cut else None
+    return major, cut, upper
+
+
+def saturation_classes(ctx, num: str, den: str) -> list[dict] | None:
+    """The signal classes the saturation check compared, as Figure Builder rules.
+
+    Measured on every particle of the scope (see :func:`ratio_top`), so a
+    group's card and the whole scope's give the same classes. Classes at or
+    above the saturation limit are drawn in red, the others in grey.
+
+    Returns:
+        One rule per class, lowest signal first, or ``None`` without
+        saturation.
+    """
+    whole = getattr(ctx, "whole", None) or ctx
+    top = ratio_top(whole, num, den)
+    bottom = _signal_bottom(whole, num, den)
+    if top is None or bottom is None:
+        return None
+    major, lo = bottom
+    joint = whole.det_mask[num] & whole.det_mask[den]
+    signal = whole.matrix[major][joint & (whole.matrix[major] >= lo)]
+    edges = np.quantile(signal, np.linspace(0, 1, RATIO_TOP_BINS + 1))
+    rules = []
+    for k in range(RATIO_TOP_BINS):
+        a, b = float(edges[k]), float(edges[k + 1])
+        last = k == RATIO_TOP_BINS - 1
+        when = f"{num} > 0 and {den} > 0 and {major} >= {a:.6g}"
+        if not last:
+            when += f" and {major} < {b:.6g}"
+        name = f"≥ {a:.4g}" if last else f"{a:.4g}–{b:.4g}"
+        rules.append({"name": name, "when": when,
+                      "color": "#dc2626" if a >= top[0] - 1e-9 else "#6b7280"})
+    return rules
+
+
+def _saturation_finding(ctx, symbol: str, num: str, den: str):
+    """A card saying the biggest particles exceed the detector's linear range, when found."""
+    whole = getattr(ctx, "whole", None) or ctx
+    top = ratio_top(whole, num, den)
+    bottom = _signal_bottom(whole, num, den)
+    rules = saturation_classes(ctx, num, den)
+    if top is None or bottom is None or not rules:
+        return None
+    rr = _rr()
+    major, lo = bottom
+    upper, shift = top
+    joint = whole.det_mask[num] & whole.det_mask[den]
+    above = int((joint & (whole.matrix[major] >= upper)).sum())
+    share = above / max(int(joint.sum()), 1)
+    ratio = f"{num} / {den}"
+    spec = _figure_spec("Counts", kind="estimate", title=f"{num}/{den} by {major} signal",
+                        value=ratio, group_by="rules", rules=rules, show_other=False,
+                        x_label=f"{num}/{den}")
+    return rr.Suggestion(
+        title=f"{num}/{den}: the biggest particles exceed the detector's linear range",
+        reasoning=(
+            f"Above {upper:.4g} counts of {major} the ratio is {shift:+.1%} off ({above:,} "
+            f"particles, {share:.1%}): the detector (ADC) under-counts {major} there. Isotope "
+            "cards leave these particles out."
+        ),
+        category="isotope",
+        confidence=0.85,
+        explain_key="isotope_saturation",
+        details=[("Ratio", f"{num}/{den}"), ("Limit", f"{upper:.4g} counts of {major}"),
+                 ("Change above it", f"{shift:+.2%}"), ("Particles above it", f"{above:,}"),
+                 ("Share of particles", f"{share:.1%}")],
+        node_type="figure_builder",
+        config=spec,
+        elements=(num, den),
+        facts={"ratio_cut": (major, lo, upper), "ratio_top_shift": shift,
+               "saturation_classes": rules},
+    )
+
+
+def analyse_isotope_saturation(ctx, progress=None) -> list:
+    """Say when the biggest particles' isotope ratio saturates, and why they are left out.
+
+    Saturation belongs to the instrument, so this runs once over the whole
+    scope, with one card per isotope ratio where :func:`ratio_top` found it.
+
+    Args:
+        ctx: Analysis context over every sample in scope.
+        progress: Optional callable receiving status strings.
+
+    Returns:
+        The saturation cards, each covering every sample in scope.
+    """
+    pairs = isotope_pairs(ctx)
+    if not pairs:
+        return []
+    rr = _rr()
+    rr._say(progress, "Checking isotope ratios for saturation…")
+    out = []
+    for symbol, num, den in pairs:
+        found = _saturation_finding(ctx, symbol, num, den)
+        if found is not None:
+            found.samples = tuple(ctx.scope.sample_names)
+            out.append(found)
+    return out
+
+
+def ratio_facts(ctx, num: str, den: str) -> dict:
+    """The facts an isotope finding records about its signal window."""
+    facts = {"ratio_cut": ratio_cut(ctx, num, den)}
+    top = ratio_top(ctx, num, den)
+    if top is not None and facts["ratio_cut"] and facts["ratio_cut"][2] is not None:
+        facts["ratio_top_shift"] = top[1]
+    return facts
 
 
 def ratio_values(ctx, num: str, den: str) -> tuple[np.ndarray, np.ndarray]:
@@ -2074,7 +2305,8 @@ def ratio_values(ctx, num: str, den: str) -> tuple[np.ndarray, np.ndarray]:
     Only particles carrying both isotopes count, and of those only the ones in
     the upper half of the more abundant isotope's signal. Near the detection
     limit the minor isotope is only seen when it happens to read high, which
-    would bias the ratio upward.
+    would bias the ratio upward. When the biggest particles' ratio saturates
+    (see :func:`ratio_top`), they are left out as well.
 
     Args:
         ctx: Analysis context.
@@ -2089,8 +2321,10 @@ def ratio_values(ctx, num: str, den: str) -> tuple[np.ndarray, np.ndarray]:
     found = ratio_cut(ctx, num, den)
     if found is None:
         return joint, np.zeros(0)
-    major, cut = found
+    major, cut, upper = found
     use = joint & (ctx.matrix[major] >= cut)
+    if upper is not None:
+        use &= ctx.matrix[major] < upper
     return use, ctx.matrix[num][use] / ctx.matrix[den][use]
 
 
@@ -2139,6 +2373,7 @@ def analyse_isotope_ratios(ctx, progress=None) -> list:
     rr._say(progress, "Examining isotope ratios…")
     out = []
     tracking_tests = []
+    combo_tests = []
     for symbol, num, den in pairs:
         use, ratios = ratio_values(ctx, num, den)
         n = len(ratios)
@@ -2146,7 +2381,7 @@ def analyse_isotope_ratios(ctx, progress=None) -> list:
             continue
         median = float(np.median(ratios))
         natural = _natural_ratio(num, den)
-        facts = {"ratio_cut": ratio_cut(ctx, num, den)}
+        facts = ratio_facts(ctx, num, den)
         natural_text = f", against {natural:.4g} for natural {symbol}" if natural else ""
         out.append(rr.Suggestion(
             title=f"{num}/{den} isotope ratio",
@@ -2210,6 +2445,9 @@ def analyse_isotope_ratios(ctx, progress=None) -> list:
                 elements=(num, den),
                 facts=facts,
             ))
+        found = combination_test(ctx, symbol, num, den, use)
+        if found is not None:
+            combo_tests.append(found)
         log_ratio_all = np.full(ctx.n, np.nan)
         log_ratio_all[use] = np.log10(ratios)
         for other in ctx.frequent_elements():
@@ -2255,8 +2493,173 @@ def analyse_isotope_ratios(ctx, progress=None) -> list:
                 node_type="isotopic_ratio_plot",
                 config=_ratio_config(num, den, other),
                 elements=(num, den, other),
-                facts={"ratio_cut": ratio_cut(ctx, num, den)},
+                facts=ratio_facts(ctx, num, den),
             ))
+    out.extend(_combination_findings(ctx, combo_tests))
+    return out
+
+
+def combination_labels(ctx, symbol: str) -> list[tuple[str, str]]:
+    """The other elements whose presence or absence makes a particle's combination.
+
+    Args:
+        ctx: Analysis context.
+        symbol: The element whose isotope ratio is compared; its own isotopes
+            never count.
+
+    Returns:
+        ``(symbol, label)`` per element, most often detected first, one
+        isotope per element, at most :data:`COMBO_MAX_ELEMENTS`.
+    """
+    out, seen = [], {symbol}
+    for label in ctx.frequent_elements():
+        sym = mass_symbol(label)[1] or str(label)
+        if sym in seen:
+            continue
+        seen.add(sym)
+        out.append((sym, label))
+        if len(out) >= COMBO_MAX_ELEMENTS:
+            break
+    return out
+
+
+def combination_rule(num: str, den: str, others, present) -> str:
+    """Figure Builder rule keeping the particles of one exact combination.
+
+    Args:
+        num: Numerator isotope.
+        den: Denominator isotope.
+        others: ``(symbol, label)`` of every element defining combinations.
+        present: Symbols the combination carries.
+    """
+    parts = [f"{num} > 0", f"{den} > 0"]
+    parts += [f"{label} {'> 0' if sym in present else '== 0'}" for sym, label in others]
+    return " and ".join(parts)
+
+
+def combination_name(symbol: str, present) -> str:
+    """Name of a combination: ``Pb only``, ``Pb + Zn``, ``Pb + Cu + Zn``."""
+    return " + ".join([symbol, *present]) if present else f"{symbol} only"
+
+
+def combination_test(ctx, symbol: str, num: str, den: str, use: np.ndarray):
+    """Test whether an isotope ratio differs between the particles' element combinations.
+
+    Each particle used for the ratio is labelled by which of the other
+    frequent elements it carries (see :func:`combination_labels`). The
+    combinations with at least :data:`COMBO_MIN_PARTICLES` particles, the
+    :data:`COMBO_MAX` most common, are compared. Combinations often differ
+    in particle size, and a small particle's ratio scatters more, so each
+    log ratio is first taken relative to the median of the particles in the
+    same signal class of the major isotope (:data:`COMBO_SIGNAL_BINS`
+    classes of equal size). The combinations are then compared by
+    Kruskal-Wallis on those signal-adjusted ratios, and the effect is the
+    gap between the highest and lowest combination's median.
+
+    Args:
+        ctx: Analysis context.
+        symbol: The element of the two isotopes.
+        num: Numerator isotope.
+        den: Denominator isotope.
+        use: Particles the ratio is measured on (see :func:`ratio_values`).
+
+    Returns:
+        A dict with the test and the combinations, or ``None`` when fewer
+        than two combinations have enough particles.
+    """
+    others = combination_labels(ctx, symbol)
+    if not others or int(use.sum()) < 2 * COMBO_MIN_PARTICLES:
+        return None
+    idx = np.flatnonzero(use)
+    code = np.zeros(idx.size, dtype=np.int64)
+    for bit, (_sym, label) in enumerate(others):
+        code |= ctx.det_mask[label][idx].astype(np.int64) << bit
+    keys, counts = np.unique(code, return_counts=True)
+    order = np.argsort(-counts, kind="stable")
+    kept = [int(keys[i]) for i in order if counts[i] >= COMBO_MIN_PARTICLES][:COMBO_MAX]
+    if len(kept) < 2:
+        return None
+    found = ratio_cut(ctx, num, den)
+    major = found[0] if found else den
+    signal = ctx.matrix[major][idx]
+    lr = np.log10(ctx.matrix[num][idx] / ctx.matrix[den][idx])
+    edges = np.quantile(signal, np.linspace(0, 1, COMBO_SIGNAL_BINS + 1)[1:-1])
+    bins = np.searchsorted(edges, signal, side="right")
+    adjusted = lr.copy()
+    for b in np.unique(bins):
+        sel = bins == b
+        adjusted[sel] = lr[sel] - np.median(lr[sel])
+    combos = []
+    for k in kept:
+        sel = code == k
+        present = [sym for bit, (sym, _l) in enumerate(others) if k >> bit & 1]
+        combos.append({
+            "name": combination_name(symbol, present),
+            "when": combination_rule(num, den, others, set(present)),
+            "n": int(sel.sum()),
+            "median": float(10 ** np.median(lr[sel])),
+            "shift": float(np.median(adjusted[sel])),
+        })
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            p = float(_stats.kruskal(*[adjusted[code == k] for k in kept])[1])
+    except Exception:
+        return None
+    if not np.isfinite(p):
+        return None
+    low = min(combos, key=lambda c: c["shift"])
+    high = max(combos, key=lambda c: c["shift"])
+    return {"symbol": symbol, "num": num, "den": den, "p": p, "major": major,
+            "gap": float(10 ** (high["shift"] - low["shift"]) - 1), "low": low, "high": high,
+            "combos": combos, "n": int(sum(c["n"] for c in combos)),
+            "elements": [label for _s, label in others]}
+
+
+def _combination_findings(ctx, tests: list) -> list:
+    """Cards for the isotope ratios that differ between element combinations.
+
+    The tests of every ratio are corrected together for false discovery, and
+    the signal-adjusted gap must reach :data:`ISOTOPE_COMBO_MIN_GAP`.
+    """
+    if not tests:
+        return []
+    rr = _rr()
+    significant, adjusted = rr._benjamini_hochberg([t["p"] for t in tests])
+    kept = [(t, float(adjusted[k])) for k, t in enumerate(tests)
+            if significant[k] and t["gap"] >= ISOTOPE_COMBO_MIN_GAP]
+    kept.sort(key=lambda x: -x[0]["gap"])
+    out = []
+    for t, q in kept[:ctx.cap(3)]:
+        num, den, low, high = t["num"], t["den"], t["low"], t["high"]
+        out.append(rr.Suggestion(
+            title=f"{num}/{den} differs between particle combinations",
+            reasoning=(
+                f"Particles of {high['name']} carry a {num}/{den} ratio {t['gap']:.1%} higher "
+                f"than particles of {low['name']} at the same {t['major']} signal (medians "
+                f"{high['median']:.4g} and {low['median']:.4g}); {len(t['combos'])} combinations "
+                f"and {t['n']:,} particles compared, Kruskal-Wallis, {rr._fmt_q(q)}. The "
+                f"{t['symbol']} in these particles may come from sources with different isotope "
+                "signatures."
+            ),
+            category="isotope",
+            confidence=min(0.6 + t["gap"] * 5.0, 0.92),
+            explain_key="isotope_combo",
+            details=[("Ratio", f"{num}/{den}"), ("Combinations", str(len(t["combos"]))),
+                     ("Highest", f"{high['name']}: {high['median']:.4g}"),
+                     ("Lowest", f"{low['name']}: {low['median']:.4g}"),
+                     ("Difference at the same signal", f"{t['gap']:.2%}"),
+                     ("Particles", f"{t['n']:,}"),
+                     ("Test", "Kruskal-Wallis on signal-adjusted ratios"),
+                     ("False discovery", rr._fmt_q(q))],
+            node_type="isotopic_ratio_plot",
+            config={**_ratio_config(num, den, den), "split_by": "combination"},
+            elements=(num, den, *t["elements"]),
+            facts={**ratio_facts(ctx, num, den),
+                   "combinations": [{"name": c["name"], "when": c["when"]} for c in t["combos"]],
+                   "combo_low": low["name"], "combo_high": high["name"], "combo_gap": t["gap"],
+                   "combo_major": t["major"]},
+        ))
     return out
 
 
@@ -2265,11 +2668,17 @@ def analyse_isotope_groups(ctx, progress=None) -> list:
 
     Two materials can carry the same amount of an element with different
     isotope signatures, which a concentration comparison cannot see. Each
-    replicate's median ratio is one observation; with every group replicated
-    the groups are compared with a one-way ANOVA on those medians, otherwise
-    with a Kruskal-Wallis test on particle ratios. A difference must be at
-    least :data:`ISOTOPE_GROUP_MIN_GAP` relative, and more than
-    :data:`REPLICATE_MARGIN` times the spread between replicates.
+    replicate's value is the ratio of its summed counts over the particles in
+    the ratio's signal window (see :func:`ratio_values`), the same value an
+    Estimate chart draws, which large, well-counted particles decide; at
+    least :data:`ISOTOPE_REPLICATE_PARTICLES` particles are needed. With every
+    group replicated the groups are compared with a one-way ANOVA on the log
+    replicate values, otherwise with a Kruskal-Wallis test on the particles'
+    log ratios. A difference must be at least :data:`ISOTOPE_GROUP_MIN_GAP`
+    relative, and more than :data:`REPLICATE_MARGIN` times the standard
+    deviation of one replicate within its group, pooled over the groups.
+    The card is titled by the highest and lowest group and covers every
+    group compared, so its figure shows the whole series.
 
     Args:
         ctx: Analysis context over every sample in scope.
@@ -2287,40 +2696,44 @@ def analyse_isotope_groups(ctx, progress=None) -> list:
     tests = []
     for symbol, num, den in pairs:
         use, _ratios = ratio_values(ctx, num, den)
-        log_ratio = np.full(ctx.n, np.nan)
-        log_ratio[use] = np.log10(ctx.matrix[num][use] / ctx.matrix[den][use])
+        a, b = ctx.matrix[num], ctx.matrix[den]
         summaries = []
         for group, indices in groups:
-            medians, pooled = [], []
+            values, pooled = [], []
             for i in indices:
-                values = log_ratio[use & (ctx.sample_idx == i)]
-                if len(values) >= 10:
-                    medians.append(float(np.median(values)))
-                    pooled.append(values)
+                sel = use & (ctx.sample_idx == i)
+                if int(sel.sum()) >= ISOTOPE_REPLICATE_PARTICLES:
+                    values.append(float(np.log10(a[sel].sum() / b[sel].sum())))
+                    pooled.append(np.log10(a[sel] / b[sel]))
             if pooled:
-                summaries.append((group, medians, np.concatenate(pooled)))
+                rows = use & np.isin(ctx.sample_idx, list(indices))
+                whole = float(np.log10(a[rows].sum() / b[rows].sum()))
+                summaries.append((group, values, np.concatenate(pooled), whole))
         if len(summaries) < 2:
             continue
-        replicated = all(len(m) >= 2 for _g, m, _p in summaries)
+        replicated = all(len(v) >= 2 for _g, v, _p, _w in summaries)
         try:
             if replicated:
-                p = float(_stats.f_oneway(*[m for _g, m, _p in summaries])[1])
-                method = "ANOVA on replicate medians"
+                p = float(_stats.f_oneway(*[v for _g, v, _p, _w in summaries])[1])
+                method = "ANOVA on replicate values"
             else:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore", RuntimeWarning)
-                    p = float(_stats.kruskal(*[pl for _g, _m, pl in summaries])[1])
+                    p = float(_stats.kruskal(*[pl for _g, _v, pl, _w in summaries])[1])
                 method = "Kruskal-Wallis on particles"
         except Exception:
             continue
         if not np.isfinite(p):
             continue
-        centres = sorted(((float(np.median(m)) if m else float(np.median(pl)), g)
-                          for g, m, pl in summaries), key=lambda c: c[0])
+        centres = sorted(((float(np.mean(v)) if len(v) >= 2 else w, g)
+                          for g, v, _p, w in summaries), key=lambda c: c[0])
         (lo_c, lo_g), (hi_c, hi_g) = centres[0], centres[-1]
-        spreads = [max(m) - min(m) for _g, m, _p in summaries if len(m) >= 2]
-        tests.append((symbol, num, den, p, hi_c - lo_c, max(spreads) if spreads else 0.0,
-                      hi_g, lo_g, 10 ** hi_c, 10 ** lo_c, method))
+        deviations = [x - float(np.mean(v)) for _g, v, _p, _w in summaries if len(v) >= 2 for x in v]
+        dof = sum(len(v) - 1 for _g, v, _p, _w in summaries if len(v) >= 2)
+        spread = float(np.sqrt(np.sum(np.square(deviations)) / dof)) if dof > 0 else 0.0
+        tests.append((symbol, num, den, p, hi_c - lo_c, spread,
+                      hi_g, lo_g, 10 ** hi_c, 10 ** lo_c, method,
+                      [g for g, _v, _p, _w in summaries]))
     if not tests:
         return []
     significant, adjusted = rr._benjamini_hochberg([t[3] for t in tests])
@@ -2329,30 +2742,31 @@ def analyse_isotope_groups(ctx, progress=None) -> list:
             and t[4] > REPLICATE_MARGIN * t[5]]
     kept.sort(key=lambda x: -x[0][4])
     out = []
-    for (symbol, num, den, _p, gap, spread, hi_g, lo_g, hi_v, lo_v, method), q in kept[:ctx.cap(3)]:
-        rep = (f", more than the {10 ** spread - 1:.1%} spread between replicates"
+    for t, q in kept[:ctx.cap(3)]:
+        symbol, num, den, _p, gap, spread, hi_g, lo_g, hi_v, lo_v, method, compared = t
+        rep = (f", more than twice the {10 ** spread - 1:.1%} scatter of one replicate"
                if spread > 0 else "")
         out.append(rr.Suggestion(
             title=f"{num}/{den}: {hi_g.name} vs {lo_g.name}",
             reasoning=(
-                f"The median {num}/{den} is {hi_v:.4g} in {hi_g.name} and {lo_v:.4g} in "
-                f"{lo_g.name}, {10 ** gap - 1:.1%} apart{rep}. Both are {symbol} isotopes, so "
+                f"The {num}/{den} of the summed counts is {hi_v:.4g} in {hi_g.name} and "
+                f"{lo_v:.4g} in {lo_g.name}, {10 ** gap - 1:.1%} apart{rep}. Both are {symbol} isotopes, so "
                 f"this is a difference in isotope signature, not in how much {symbol} there "
                 f"is. {method}, {rr._fmt_q(q)}."
             ),
             category="isotope",
             confidence=min(0.6 + (10 ** gap - 1) * 3.0, 0.93),
             explain_key="isotope_groups",
-            details=[(f"Median in {hi_g.name}", f"{hi_v:.4g}"),
-                     (f"Median in {lo_g.name}", f"{lo_v:.4g}"),
+            details=[(f"Ratio in {hi_g.name}", f"{hi_v:.4g}"),
+                     (f"Ratio in {lo_g.name}", f"{lo_v:.4g}"),
                      ("Difference", f"{10 ** gap - 1:.2%}"),
-                     ("Spread between replicates", f"{10 ** spread - 1:.2%}" if spread else "no replicates"),
+                     ("Scatter of one replicate", f"{10 ** spread - 1:.2%}" if spread else "no replicates"),
                      ("Test", method), ("False discovery", rr._fmt_q(q))],
             node_type="isotopic_ratio_plot",
             config=_ratio_config(num, den, den),
             elements=(num, den),
-            facts={"ratio_cut": ratio_cut(ctx, num, den)},
-            **rr._group_selection([hi_g, lo_g]),
+            facts=ratio_facts(ctx, num, den),
+            **rr._group_selection(compared),
         ))
     return out
 

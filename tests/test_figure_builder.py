@@ -1179,6 +1179,41 @@ def test_ternary_node_options(table):
     assert report.counts[p['id']] == 300
 
 
+
+def _texts(fig):
+    from matplotlib.offsetbox import AnchoredOffsetbox, TextArea
+    out = [t.get_text() for t in fig.findobj(lambda a: type(a).__name__ == 'Text')]
+    for box in fig.findobj(AnchoredOffsetbox):
+        out += [c.get_text() for c in box.findobj(TextArea)]
+    return '\n'.join(out)
+
+
+@pytest.mark.parametrize('pos', ['upper left', 'upper right', 'stars'])
+def test_ternary_composition_text(table, pos):
+    p, fig, report, _hd = _one(table, kind='ternary', a='mass:Ag', b='mass:Au', c='mass:Fe',
+                               tern_filter='all', group_by='sample', tern_mean=True,
+                               tern_text=True, tern_text_particle=True, tern_text_pos=pos)
+    assert report.errors == {}
+    text = _texts(fig)
+    if pos == 'stars':
+        assert 'Blank: Ag ' in text and 'mass %' in text
+    else:
+        assert '(n = ' in text and 'mass %' in text and 'in the particle' in text and ' ± ' in text
+    p, fig, report, _hd = _one(table, kind='ternary', a='Ag', b='Au', c='Fe', tern_filter='all',
+                               tern_text=True, tern_text_stat='median', tern_text_n=False,
+                               tern_text_cover=False, tern_text_pos=pos)
+    assert report.errors == {}
+    text = _texts(fig)
+    assert '(n = ' not in text and ' ± ' not in text
+    if pos != 'stars':
+        assert '–' in text
+
+
+def test_ternary_composition_text_off(table):
+    p, fig, report, _hd = _one(table, kind='ternary', a='Ag', b='Au', c='Fe', tern_mean=True)
+    assert 'in the particle' not in _texts(fig)
+
+
 def test_network_and_pca(table):
     p, _fig, report, hd = _one(table, kind='network', net_r_min=0.0)
     assert report.errors == {}

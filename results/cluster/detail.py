@@ -705,8 +705,8 @@ def _som(ctx):
     """
     labels, params = ctx["labels"], ctx["params"]
     som = ctx.get("som")
-    rows = int(params.get("som_rows", 6) or 6)
-    cols = int(params.get("som_cols", 6) or 6)
+    rows = int(getattr(som, "rows", 0) or params.get("som_rows", 6) or 6)
+    cols = int(getattr(som, "cols", 0) or params.get("som_cols", 6) or 6)
     ids, counts = _sizes(labels)
     grid = _umatrix(som, rows, cols)
     if grid is None:
@@ -718,21 +718,60 @@ def _som(ctx):
                       [["grid", "map size", f"{rows}x{cols}"],
                        ["clusters", "groups the neurons formed", str(len(ids))]])}
     flat = [float(v) for v in np.asarray(grid, float).ravel()]
+    quality = som_quality(som, ctx.get("X"))
     lines = [["grid", "neurons in the map", f"{rows}x{cols} = {rows * cols}"],
              [r"\max u", "tallest ridge between neighbouring neurons",
-              _n(max(flat) if flat else 0, 4)],
-             [r"n_k", "particles per cluster",
-              ", ".join(str(c) for c in counts) or "—"]]
+              _n(max(flat) if flat else 0, 4)]]
+    if quality:
+        lines += [["QE", "quantization error, lower fits better",
+                   _n(quality["qe"], 4)],
+                  ["TE", "topographic error, lower is less twisted",
+                   f"{100.0 * quality['te']:.1f}%"]]
+    lines += [[r"n_k", "particles per cluster",
+               ", ".join(str(c) for c in counts) or "—"]]
+    batch = str(getattr(som, "training", "")).startswith("Batch")
+    if batch:
+        formula = (r"w_j = \frac{\sum_i h_{c(x_i)j}(t)\,x_i}"
+                   r"{\sum_i h_{c(x_i)j}(t)}")
+    else:
+        formula = r"w_j \leftarrow w_j + \alpha(t)\,h_{cj}(t)\,\bigl(x-w_j\bigr)"
     return {
         **_inset("grid", "U-matrix",
                  "one cell per neuron, shaded by distance to its neighbours — "
                  "ridges are the borders between clusters",
                  rows=rows, cols=cols, values=flat),
-        **_eq("Self-organising map",
-              r"w_j \leftarrow w_j + \alpha(t)\,h_{cj}(t)\,\bigl(x-w_j\bigr)",
-              lines, result=["clusters", str(len(ids))],
+        **_eq("Self-organising map (batch)" if batch else "Self-organising map",
+              formula, lines, result=["clusters", str(len(ids))],
               note="neighbouring neurons hold similar particles, so the map lays "
                    "the data out on a grid you can read directly")}
+
+
+def som_quality(som, X=None):
+    """Return a trained map's quantization and topographic errors.
+
+    Uses the values worked out when the map was trained. A map from a project
+    saved before they existed has none, so they are measured on ``X`` when
+    that is the matrix the map was trained on.
+
+    Args:
+        som: The trained map.
+        X (np.ndarray or None): The matrix that was clustered.
+
+    Returns:
+        dict or None: ``{'qe', 'te'}``, or None when they cannot be known.
+    """
+    if som is None:
+        return None
+    quality = getattr(som, "quality", None)
+    if not quality and X is not None and hasattr(som, "map_quality"):
+        weights = getattr(som, "weights", None)
+        if weights is not None and np.ndim(X) == 2 and X.shape[1] == weights.shape[1]:
+            quality = som.map_quality(X)
+            som.quality = quality
+    if not quality or not all(np.isfinite([quality.get("qe", np.nan),
+                                           quality.get("te", np.nan)])):
+        return None
+    return quality
 
 
 def _umatrix(som, rows, cols):

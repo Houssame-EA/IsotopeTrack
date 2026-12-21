@@ -70,7 +70,8 @@ from results.figure_builder.charts.matrices import (
     HEAT_COL_ORDERS, HEAT_QUANTITIES, HEAT_SEARCH_MODES, HEAT_SORTS, HEAT_SPREADS, ZERO_HANDLING)
 from results.figure_builder.charts.more import LOLLI_STATS, SHARE_MODES, TIME_MODES
 from results.figure_builder.charts.network import NODE_SIZES, PCA_TRANSFORMS
-from results.figure_builder.charts.special import TERNARY_FILTERS
+from results.figure_builder.charts.special import (
+    TERNARY_FILTERS, TERNARY_TEXT_POSITIONS, TERNARY_TEXT_STATS)
 from results.figure_builder.core import massbias as MB
 from results.figure_builder.charts.xy import FIT_LINES
 from results.figure_builder.charts.overlays import (
@@ -484,6 +485,7 @@ FIELDS = [
      'typed value, also used where a sample has none'),
     ('Stats', 'Isotope ratios', 'poisson_band', 'Counting-statistics band (± kσ, 0 = off)', 'float',
      {'scatter'}, (0, 5, 0.5)),
+    ('Stats', 'Isotope ratios', 'band_shared', 'One band for all groups', 'check', {'scatter'}, None),
     ('Stats', 'Isotope ratios', 'natural_line', 'Natural abundance ratio line', 'check', {'scatter'}, None),
     ('Stats', 'Isotope ratios', 'natural_color', 'Line colour', 'color', {'scatter'}, None),
     ('Stats', 'Isotope ratios', 'iso_refs', 'Isotope sources', 'text', {'scatter'},
@@ -513,6 +515,22 @@ FIELDS = [
      {'scatter'}, None),
     ('Stats', 'Could a minor element be seen?', 'refs_button_ptl', '', 'button',
      {'box', 'violin', 'strip', 'scatter'}, 'Reference values…'),
+    ('Stats', 'Composition written on the plot', 'tern_text', 'Write the composition on the plot',
+     'check', {'ternary'}, None),
+    ('Stats', 'Composition written on the plot', 'tern_text_stat', 'Show', 'combo', {'ternary'},
+     TERNARY_TEXT_STATS),
+    ('Stats', 'Composition written on the plot', 'tern_text_n', 'Number of particles (n)', 'check',
+     {'ternary'}, None),
+    ('Stats', 'Composition written on the plot', 'tern_text_corners', 'Share of each corner (%)', 'check',
+     {'ternary'}, None),
+    ('Stats', 'Composition written on the plot', 'tern_text_particle',
+     'Each corner in the whole particle (mass or mol %)', 'check', {'ternary'}, None),
+    ('Stats', 'Composition written on the plot', 'tern_text_cover', 'Share of the particle the three cover',
+     'check', {'ternary'}, None),
+    ('Stats', 'Composition written on the plot', 'tern_text_pos', 'Position', 'combo', {'ternary'},
+     TERNARY_TEXT_POSITIONS),
+    ('Stats', 'Composition written on the plot', 'tern_text_size', 'Text size', 'text', {'ternary'},
+     'blank = legend size, e.g. 8'),
     ('Stats', 'Reference points', 'tern_refs', 'Minerals', 'text', {'ternary'},
      'e.g. kaolinite, illite, upper crust, my clay: K0.6Al2.3Si3.4O10(OH)2'),
     ('Stats', 'Reference points', 'tern_bulk', 'Bulk value (A, B, C)', 'text', {'ternary'},

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 
 import numpy as np
 
@@ -40,11 +41,19 @@ except Exception:
     from . import live_engine as engine
 
 try:
+    from results.cluster import eta
+    from results.cluster.helper import StopRequested
+except Exception:
+    from . import eta
+    from .helper import StopRequested
+
+try:
     from results.cluster import detail
 except Exception:
     from . import detail
 
 from utils.numba_guard import numba_serial
+from results.cluster.params import som_batch_sigma
 
 try:
     from results.cluster.prep import reduction_kwargs, supported_kwargs
@@ -174,7 +183,9 @@ ALGO_PARAM_MAP = {
                 'alpha': 'hdbscan_alpha',
                 'max_cluster_size': 'hdbscan_max_cluster_size',
                 'allow_single_cluster': 'hdbscan_allow_single_cluster'},
-    'SOM': {'som_rows': 'som_rows', 'som_cols': 'som_cols',
+    'SOM': {'som_size': 'som_size', 'som_init': 'som_init',
+            'som_training': 'som_training', 'som_rounds': 'som_rounds',
+            'som_rows': 'som_rows', 'som_cols': 'som_cols',
             'som_iter': 'som_n_iter', 'som_n_iter': 'som_n_iter',
             'som_sigma': 'som_sigma', 'som_lr': 'som_lr',
             'som_final_algo': 'som_final_algo'},
@@ -576,7 +587,7 @@ def _raw_axes(Xs, elements, n_dims):
 
 
 def build_view(input_data, cfg, elements, projection="PCA", n_dims=2,
-               max_points=None, precomputed=None):
+               max_points=None, precomputed=None, embed=None):
     """Build an N-D projection view + aligned raw matrix from the dialog's data.
 
     Mirrors ``ClusteringDisplayDialog._prepare_data`` (scaling, zero filter,
@@ -671,7 +682,7 @@ def build_view(input_data, cfg, elements, projection="PCA", n_dims=2,
     elif reused is not None:
         P, var, proj_used = reused, [float("nan")] * reused.shape[1], "t-SNE"
     else:
-        P, var, proj_used, loadings = _embed(
+        P, var, proj_used, loadings = (embed or _embed)(
             Xs, projection, n_dims, (cfg or {}).get("dim_reduction_params"))
 
     # ILR replaces the elements with D-1 balance coordinates, so a loading no
@@ -741,6 +752,15 @@ def describe_fit(cfg, k, labels, info, xy=None, som=None):
         return {}
     out = detail.build(algo, _sklearn_params(algo, cfg or {}, k), X, labels, k,
                        estimator=(info or {}).get("estimator"), som=som)
+    if algo == "SOM" and som is not None:
+        fitted = {}
+        if str((cfg or {}).get("som_size", "Auto")).startswith("Auto"):
+            fitted.update(som_rows=int(som.rows), som_cols=int(som.cols))
+        if str(getattr(som, "training", "")).startswith("Batch"):
+            fitted["som_sigma"] = float(som_batch_sigma(som.rows, som.cols))
+        if fitted:
+            out = dict(out)
+            out["auto_params"] = fitted
     if algo == "SOM" and xy is not None:
         grid = detail.som_overlay(som, X, xy)
         if grid:
@@ -751,25 +771,44 @@ def describe_fit(cfg, k, labels, info, xy=None, som=None):
 
 
 class _ProjWorker(QThread):
-    """Compute a projection off the UI thread (t-SNE/UMAP can take seconds)."""
+    """Compute a projection off the UI thread (t-SNE/UMAP can take seconds).
+
+    Inside the clustering window the t-SNE or UMAP step runs in a helper
+    process (see :mod:`results.cluster.helper`), so the window's Stop button
+    ends it at once; ``stopped`` is emitted instead of ``done`` and the map
+    already shown stays.
+    """
     done = Signal(object)
+    stopped = Signal()
 
     def __init__(self, input_data, cfg, elements, projection, dims,
-                 precomputed=None, parent=None):
+                 precomputed=None, parent=None, dialog=None):
         """Store the projection arguments."""
         super().__init__(parent)
         self._args = (input_data, cfg, elements, projection, dims, precomputed)
+        self._dialog = dialog
 
-    def run(self):
-        """Build the projection view off the UI thread and emit it."""
+    def _build(self, embed=None):
+        """Build the view and emit it."""
         input_data, cfg, elements, projection, dims, precomputed = self._args
         try:
             v = build_view(input_data, cfg, elements, projection=projection,
-                           n_dims=dims, precomputed=precomputed)
+                           n_dims=dims, precomputed=precomputed, embed=embed)
+        except StopRequested:
+            self.stopped.emit()
+            return
         except Exception:
             _log.exception("projection build failed")
             v = None
         self.done.emit(v)
+
+    def run(self):
+        """Build the projection view off the UI thread, in a helper when possible."""
+        dlg = self._dialog
+        if dlg is None or not hasattr(dlg, "_run_with_helper"):
+            self._build()
+            return
+        dlg._run_with_helper(lambda: self._build(embed=dlg._embed_where_stoppable))
 
 
 class _DetailWorker(QThread):
@@ -856,6 +895,7 @@ class ClusterLiveController(QObject):
             view (LiveView): The widget that state and results are pushed to.
         """
         self._view_widget = view
+        view.host_progress = hasattr(self._dialog, "_start_job")
 
     def rebuild(self):
         """Synchronous rebuild (used for the fast PCA path / fallbacks)."""
@@ -879,10 +919,9 @@ class ClusterLiveController(QObject):
         page loading or restoring its own defaults cannot start a run the user
         never asked for.
 
-        When the current configuration has no clustering yet, ② Cluster is
-        asked to run first and the projection is left for afterwards: the run
-        re-arms this tab when it finishes, which projects once. Projecting
-        before the run only produced a view that was thrown away.
+        When the current configuration has no clustering yet, nothing is run:
+        the view says so and waits for the ▶ Cluster button. The run
+        re-arms this tab when it finishes, which projects once.
         """
         if not self._armed:
             return
@@ -898,17 +937,20 @@ class ClusterLiveController(QObject):
             self._retire_proj_worker(old)
         pending = self._host_run_needed()
         if pending is not None:
-            if self._host_busy():
-                if self._view_widget is not None:
+            if self._view_widget is not None:
+                if self._host_busy():
                     self._view_widget.set_busy(True, "Waiting for clustering…")
-                return
-            self._request_host_run(*pending)
+                else:
+                    self._view_widget.needs_run()
             return
         if self._view_widget is not None:
             self._view_widget.projecting(self._proj, self._dims)
+        precomputed = self._clustered_embedding()
+        self._proj_job_start(precomputed)
         w = _ProjWorker(input_data, cfg, elements, self._proj, self._dims,
-                        precomputed=self._clustered_embedding())
+                        precomputed=precomputed, dialog=self._dialog)
         w.done.connect(self._on_projected)
+        w.stopped.connect(self._on_projection_stopped)
         self._proj_worker = w
         w.start()
 
@@ -1019,8 +1061,54 @@ class ClusterLiveController(QObject):
             _log.exception("waiting on a retired projection worker failed")
         self._retired_projs.discard(worker)
 
+    def _proj_job_start(self, precomputed):
+        """Show the projection being computed in the clustering window's progress bar.
+
+        Args:
+            precomputed: The clustering's own embedding when it is reused, in
+                which case nothing is computed and nothing is learned.
+        """
+        start = getattr(self._dialog, "_start_job", None)
+        if start is None:
+            return
+        try:
+            n = self._dialog._particle_count()
+        except Exception:
+            _log.exception("Handled exception counting particles for the projection")
+            n = 0
+        key = "display:" + str(self._proj)
+        slow = precomputed is None and self._proj not in (None, "None")
+        self._proj_learn = (key, n, time.perf_counter()) if slow else None
+        prepare = getattr(self._dialog, "_prepare_stop", None)
+        if prepare is not None:
+            prepare(raises=True)
+        start("③ Clusters", eta.predict(key, n) if slow else None,
+              message=f"{self._proj} {self._dims}D projection")
+
+    def _on_projection_stopped(self):
+        """The user stopped the projection: keep the map already shown."""
+        self._proj_learn = None
+        self._proj_job_end()
+        after = getattr(self._dialog, "_after_stop", None)
+        if after is not None:
+            after()
+        if self._view_widget is not None:
+            self._view_widget.set_busy(False)
+
+    def _proj_job_end(self):
+        """Take the projection off the progress bar and learn how long it took."""
+        end = getattr(self._dialog, "_end_job", None)
+        if end is not None:
+            end("③ Clusters")
+        learn = getattr(self, "_proj_learn", None)
+        self._proj_learn = None
+        if learn:
+            key, n, t0 = learn
+            eta.learn(key, n, time.perf_counter() - t0)
+
     def _on_projected(self, view):
         """Store the finished view and hand the new state to the widget."""
+        self._proj_job_end()
         self._view = view
         self._last_labels = None
         self._state_seq += 1
@@ -1108,7 +1196,8 @@ class ClusterLiveController(QObject):
                 "sample_shapes": sample_shape_overrides(cfg),
                 "overlay_colormap": overlay_colormap(cfg),
                 "algorithm": self._cfg_snapshot()["algorithm"], "seq": self._state_seq,
-                "param_values": self._param_values(), "theme": _theme_vars()}
+                "param_values": self._param_values(), "theme": _theme_vars(),
+                "auto_params": self._auto_params()}
         if v is None:
             base.update({
                 "n": 0, "n_total": 0, "empty": True,
@@ -1133,6 +1222,35 @@ class ClusterLiveController(QObject):
                          else np.round(np.asarray(v["loadings"], float), 5)),
         })
         return base
+
+    def _auto_params(self):
+        """Return the SOM settings the app chooses on the current data, if known.
+
+        These are the grid an Auto map gets and the neighbourhood width Batch
+        training starts from, for the panel to show in the settings it greys
+        out.
+
+        Returns:
+            dict: Some of ``{'som_rows', 'som_cols', 'som_sigma'}``, or empty.
+        """
+        cfg = getattr(self._dialog.node, "config", {}) or {}
+        out = {}
+        predict = getattr(self._dialog, "_predicted_som_shape", None)
+        if predict is not None:
+            try:
+                shape = predict()
+            except Exception:
+                _log.exception("Handled exception predicting the SOM map size")
+                shape = None
+            if shape:
+                out.update(som_rows=shape[0], som_cols=shape[1])
+        if str(cfg.get("som_size", "Auto")).startswith("Auto"):
+            rows, cols = out.get("som_rows"), out.get("som_cols")
+        else:
+            rows, cols = cfg.get("som_rows", 10), cfg.get("som_cols", 10)
+        if rows and cols:
+            out["som_sigma"] = float(som_batch_sigma(rows, cols))
+        return out
 
     def get_schema(self):
         """Return algorithms, scalings, data types and projections."""
@@ -1354,24 +1472,54 @@ class ClusterLiveController(QObject):
         """Produce the tab's clustering result for ``algo``.
 
         Records the algorithm on the shared config so the tab keeps
-        ``selected_algorithm`` in step with ② Cluster, then hands off to
-        :meth:`fit`, which reuses an existing result whenever one applies.
+        ``selected_algorithm`` in step with ② Cluster. When no result matches
+        the settings, or none has been produced in this window yet, ② Cluster
+        runs and re-arms this tab when it finishes; nothing is projected
+        first. Otherwise :meth:`fit` shows the existing result.
 
         Args:
             algo (str): Algorithm name.
             params (dict | None): Unused; the parameters come from the shared
                 config so the two tabs cannot drift apart.
         """
+        try:
+            self._dialog.node.config["selected_algorithm"] = algo
+        except Exception:
+            pass
+        self._requested = None
+        if not self._armed or self._host_run_needed() is not None:
+            self._request_host_run(algo, self._current_k())
+            return
+        if self._view is None:
+            self.rebuild_async()
+            return
+        self.fit(allow_run=True)
+
+    def host_run_ended(self):
+        """Clear the running message when ② Cluster ended without a result."""
+        if (self._view_widget is not None and self._view_widget.S.running
+                and self._host_run_needed() is not None):
+            self._view_widget.needs_run()
+
+    def show(self, algo):
+        """Show the existing result for ``algo`` without computing a new one.
+
+        Used whenever the view changes on its own (new projection, new data,
+        another setting). When no result matches the current settings, the
+        view says so and the clustering waits for the ▶ Cluster button.
+
+        Args:
+            algo (str): Algorithm name.
+        """
         if self._view is None:
             self.rebuild()
         if self._view is None:
-            self.runFinished.emit({"error": "no data"})
             return
         try:
             self._dialog.node.config["selected_algorithm"] = algo
         except Exception:
             pass
-        self.fit()
+        self.fit(allow_run=False)
 
     def _cache_fit(self, res):
         """Remember a completed fit so an identical request need not redo it.
@@ -1459,13 +1607,18 @@ class ClusterLiveController(QObject):
         """Return the host's trained self-organising map, if there is one."""
         return getattr(self._dialog, "_som_obj", None)
 
-    def fit(self):
+    def fit(self, allow_run=False):
         """Show the clustering for the current configuration.
 
         The tab never fits anything itself. It either adopts the result ②
         Cluster already produced, or asks ② Cluster to produce it — that is the
         one and only place in the application a clustering is computed, so the
         two tabs cannot disagree and the same work is never done twice.
+
+        Args:
+            allow_run (bool): Ask ② Cluster to compute a missing result. Only
+                the ▶ Cluster button sets this; otherwise the view is told
+                that the settings still need a run.
         """
         if self._view is None:
             self.rebuild()
@@ -1477,7 +1630,10 @@ class ClusterLiveController(QObject):
         k = self._current_k()
         reused = self._reusable_labels(algo, k)
         if reused is None:
-            self._request_host_run(algo, k)
+            if allow_run:
+                self._request_host_run(algo, k)
+            elif self._view_widget is not None:
+                self._view_widget.needs_run()
             return
         self._requested = None
         old = self._detail_worker
@@ -1635,6 +1791,7 @@ class ClusterLiveTab(QWidget):
         self.backend.attach_view(self.view)
 
         self.view.request_run.connect(self.backend.run)
+        self.view.request_show.connect(self.backend.show)
         self.view.request_config.connect(self.backend.set_config)
         self.view.request_projection.connect(self.backend.set_projection)
         self.view.request_param.connect(self.backend.set_param)

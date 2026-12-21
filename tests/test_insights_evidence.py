@@ -133,7 +133,7 @@ def test_isotope_figure_measures_and_checks(app, pooled):
     ctx = context(pooled, "isotope_groups", s.elements)
     spec = F.figure_for(s, ctx)
     legend = spec["panels"][-1]["text"]
-    assert "Measured" in legend and "Checks:" in legend
+    assert "Checks:" in legend and "used; ratios not corrected for mass bias" in legend
     assert "replicate medians" in legend and "excess scatter" in legend
     assert any(p.get("iso_refs") == "all" for p in spec["panels"])
     _pool, _units, table = pooled
@@ -148,7 +148,7 @@ def test_mass_bias_correction_reaches_the_ratio_panels(app, pooled):
     spec = F.figure_for(s, context(pooled, "isotope", s.elements, bias))
     ratio_panels = [p for p in spec["panels"] if "206Pb" in str(p.get("value") or p.get("y"))]
     assert any(str(p.get("value") or p.get("y")).startswith("(207Pb / 206Pb) * ") for p in ratio_panels)
-    assert "exponential law" in spec["panels"][-1]["text"]
+    assert "ratios corrected for mass bias" in spec["panels"][-1]["text"]
     _pool, _units, table = pooled
     assert render_problems(spec, table) == []
 

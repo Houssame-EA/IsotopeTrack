@@ -2,10 +2,12 @@ from PySide6.QtWidgets import (
     QApplication, QDialog, QTabWidget, QVBoxLayout, QPushButton,
     QLabel, QScrollArea, QWidget, QHBoxLayout, QSlider,
     QSpinBox, QComboBox, QGridLayout, QGroupBox, QCheckBox,
-    QDoubleSpinBox, QFrame,
+    QDoubleSpinBox, QFrame, QButtonGroup, QStackedWidget,
+    QTableWidget, QTableWidgetItem, QHeaderView,
 )
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import Qt, QTimer, QSize, QUrl
+from PySide6.QtGui import QPixmap, QDesktopServices, QColor
+import qtawesome as qta
 import sys
 import numpy as np
 import pyqtgraph as pg
@@ -118,164 +120,221 @@ except ImportError:
 
 class SPICPToFMSSimulator:
     """
-    Background — compound Poisson-lognormal per bin
-    ------------------------------------------------
-    Each dwell bin receives N ~ Poisson(lambda_bg) ions, where each
-    ion contributes X_i ~ Lognormal(mu_sir, sigma_sir) with E[X_i]=1.
-    Bin signal = sum(X_i).  When N=0 the bin reads exactly zero,
-    producing the characteristic sparse, continuous-valued background
-    seen in real ToF data.
+    Simulated spICP-ToF-MS signal, tuned to measured Nu Vitesse data.
 
-    Particle peak width — derived automatically from dwell time
-    -----------------------------------------------------------
-    Ion cloud transit duration ~ 400 µs (fixed physical constant).
+    Background — compound Poisson-lognormal
+    ---------------------------------------
+    Ions arrive at random times at a mean rate of ``ion_rate`` per dwell.
+    Each ion adds a pulse X ~ Lognormal(ln(sir_median), sigma_sir).
 
-        peak_bins = max(1, round(400 µs / dwell_µs))
+    Single-ion response (``ELEMENT_TYPES`` and ``RESPONSES``)
+    ---------------------------------------------------------
+    Measured on single ions of the A6-10 project (204.4 µs dwell): the
+    pulse is log-normal with σ ≈ 0.63–0.72 and a median that depends on
+    the isotope (0.31 for Sn-120 up to 0.61 for Al-27), so one ion reads
+    0.4–0.8 on average instead of 1.  Dwells that read less than 0.22
+    are recorded as zero.  The "ideal" response (median such that the
+    mean is 1, no floor) is kept for comparison with the theory.
 
-    Particle signal model (compound Poisson + lognormal temporal profile)
-    ---------------------------------------------------------------------
+    The background level ``lambda_bg`` is the mean signal per dwell, as
+    IsotopeTrack measures it; the ion rate is lambda_bg / mean pulse.
+
+    Particle peak shape
+    -------------------
+    The ion arrival rate of one particle in physical time (µs) from its
+    maximum, so the same shape holds at any dwell time:
+
+        rise    f(t) = exp(-(|t| / tau_rise) ** beta_rise)                        t < 0
+        decay   f(t) = a·exp(-(t / tau_1) ** beta_1) + (1-a)·exp(-t / tau_2)     t ≥ 0
+
+    Fitted to the mean profile of bright events at 204.4 µs dwell
+    (samples A6, A9 and A10):
+
+      * ``light`` — Al-27 and Ti-48: the signal falls to 0.64, 0.28 and
+        0.10 of the maximum in the next three dwells.
+      * ``heavy`` — Sn-120 and Bi-209: a longer tail, 0.68, 0.42, 0.26.
+
+    Particle signal model
+    ---------------------
     For each nanoparticle:
-      1. Expected ion yield drawn from Lognormal(µ_size, sigma_size)
-         to represent polydisperse particle size distribution.
-      2. Actual detected ions  N ~ Poisson(expected_yield).
-      3. Each ion contributes  X_i ~ Lognormal(µ_sir, sigma_sir)
-         with E[X_i] = 1  (single-ion response distribution).
-      4. Ions are distributed across peak_bins via Multinomial(N, probs)
-         where probs follow a lognormal temporal envelope:
-           probs[k] ∝ LN_PDF(k + 0.5 | µ_temporal, σ_temporal)
-         This produces the asymmetric peak shape observed in real data:
-         sharp rise as the ion cloud enters the plasma, followed by a
-         longer lognormal tail.
-      5. Per-bin signal = sum of lognormal responses for ions in that bin.
-
+      1. Expected ion yield drawn from Lognormal(ln(particle_mean_ions), sigma_size).
+      2. Detected ions  N ~ Poisson(expected yield).
+      3. Each ion gets an arrival time drawn from the peak shape and a pulse
+         from the single-ion response.
     """
 
-    ION_CLOUD_US = 400.0
-    _TEMPORAL_SIGMA = 0.85
-    _TEMPORAL_SCALE_US = 3.8 * 204.4  
+    PEAK_SHAPES = {
+        "heavy": dict(tau_rise=159.0, beta_rise=1.0, tau_1=364.0, beta_1=1.0,
+                      tau_2=767.0, a=0.839),
+        "light": dict(tau_rise=141.0, beta_rise=1.21, tau_1=360.0, beta_1=1.65,
+                      tau_2=345.0, a=0.795),
+    }
+    RESPONSES = {
+        "heavy": dict(median=0.37, sigma=0.66, floor=0.22),
+        "light": dict(median=0.54, sigma=0.70, floor=0.22),
+    }
 
-    def _temporal_profile(self, dwell_us):
-        """
-        Compute the lognormal temporal probability vector for distributing
-        ions across dwell-time bins.  The profile is defined in physical
-        time (µs) and sampled at the given dwell resolution.
+    @classmethod
+    def _shape(cls, t_us, peak_shape):
+        """Ion arrival rate of one particle at time *t_us* (µs) from its maximum."""
+        p = cls.PEAK_SHAPES[peak_shape]
+        t = np.abs(t_us)
+        rise = np.exp(-(t / p["tau_rise"]) ** p["beta_rise"])
+        decay = (p["a"] * np.exp(-(t / p["tau_1"]) ** p["beta_1"])
+                 + (1.0 - p["a"]) * np.exp(-t / p["tau_2"]))
+        return np.where(t_us < 0, rise, decay)
 
-        The ion cloud temporal envelope is:
-            p(t) ∝ LN_PDF(t | σ=0.64, scale≈630 µs)
-        producing the asymmetric shape observed in real data: fast rise
-        to a peak at ~2 bins (at 204 µs dwell), then a lognormal tail.
+    @classmethod
+    def _arrival_cdf(cls, peak_shape):
+        """Fine time grid (µs) and cumulative distribution of particle ion arrival times."""
+        fine = np.arange(-3000.0, 9000.0, 1.0)
+        cdf = np.cumsum(cls._shape(fine, peak_shape))
+        cdf /= cdf[-1]
+        return fine, cdf
+
+    @classmethod
+    def response(cls, element_type, measured=True, sigma_sir=None):
+        """Single-ion pulse parameters: median, sigma, floor and mean pulse.
 
         Args:
-            dwell_us: Dwell time per bin in microseconds.
+            element_type (str): ``"light"`` or ``"heavy"``.
+            measured (bool): True for the measured Vitesse response,
+                False for the ideal response with a mean pulse of 1.
+            sigma_sir (float | None): Overrides the log-normal sigma.
 
         Returns:
-            probs: ndarray, lognormal temporal probabilities (sums to 1).
-                   Length = number of significant bins for one event.
+            dict: ``median``, ``sigma``, ``floor`` and ``mean``.
         """
-        total_us = 5.0 * self.ION_CLOUD_US
-        n_bins = max(2, round(total_us / dwell_us))
+        r = dict(cls.RESPONSES[element_type])
+        if sigma_sir is not None:
+            r["sigma"] = float(sigma_sir)
+        if not measured:
+            r["median"] = float(np.exp(-0.5 * r["sigma"] ** 2))
+            r["floor"] = 0.0
+        r["mean"] = float(r["median"] * np.exp(0.5 * r["sigma"] ** 2))
+        return r
 
-        t_centers = (np.arange(n_bins, dtype=np.float64) + 0.5) * dwell_us
-        log_t = np.log(t_centers / self._TEMPORAL_SCALE_US)
-        probs = np.exp(-0.5 * (log_t / self._TEMPORAL_SIGMA) ** 2) / t_centers
+    def expected_profile(self, dwell_us, peak_shape="heavy", n_phases=32):
+        """Mean signal of one particle in the dwells around its maximum, maximum = 1.
 
-        peak_val = np.max(probs)
-        significant = probs > peak_val * 0.003
-        if np.any(significant):
-            last_sig = np.where(significant)[0][-1]
-            probs = probs[:last_sig + 1]
+        Args:
+            dwell_us (float): Dwell time in microseconds.
+            peak_shape (str): Key of ``PEAK_SHAPES``.
+            n_phases (int): Number of arrival phases averaged.
 
-        probs = np.maximum(probs, 1e-15)
-        probs /= probs.sum()
-        return probs
+        Returns:
+            ndarray: Profile from 4 dwells before to 8 dwells after the maximum.
+        """
+        fine, cdf = self._arrival_cdf(peak_shape)
+        cs = np.r_[0.0, cdf]
+        n_lo = int(np.ceil(3000.0 / dwell_us)) + 1
+        n_hi = int(np.ceil(9000.0 / dwell_us)) + 1
+        out = []
+        for phase in (np.arange(n_phases) + 0.5) / n_phases:
+            edges = (np.arange(-n_lo, n_hi) + phase) * dwell_us
+            idx = np.clip(np.searchsorted(fine, edges), 0, len(fine))
+            b = cs[idx[1:]] - cs[idx[:-1]]
+            k = int(np.argmax(b))
+            seg = np.array([b[k - 4 + j] if 0 <= k - 4 + j < len(b) else 0.0
+                            for j in range(13)])
+            out.append(seg / seg[4])
+        return np.mean(out, axis=0)
+
+    def peak_width_bins(self, dwell_us, peak_shape="heavy"):
+        """Number of dwells at or above half of the event maximum, on average."""
+        return max(1, int(np.sum(self.expected_profile(dwell_us, peak_shape) >= 0.5)))
 
     def generate(
         self,
         acq_time_s=60.0,
-        dwell_us=76.71,
-        lambda_bg=1.1,
-        n_particles=300,
+        dwell_us=204.4,
+        lambda_bg=0.1,
+        n_particles=None,
         particle_mean_counts=150.0,
         particle_sigma_log=0.5,
-        sigma_sir=0.47,
-        seed=None,
+        sigma_sir=None,
+        seed=42,
+        peak_shape="heavy",
+        measured_response=True,
+        particle_rate=None,
     ):
-        rng = np.random.default_rng(seed)
+        """Generate one simulated trace.
+
+        The trace is built one second at a time, each second from its own
+        random stream, so a longer acquisition keeps the first seconds
+        unchanged and only adds new ones.
+
+        Args:
+            acq_time_s (float): Acquisition time in seconds.
+            dwell_us (float): Dwell time in microseconds.
+            lambda_bg (float): Mean background signal per dwell.
+            n_particles (int | None): Number of particle events in the whole
+                trace; used when ``particle_rate`` is not given.
+            particle_mean_counts (float): Median number of detected ions per particle.
+            particle_sigma_log (float): Log-normal sigma of the particle size distribution.
+            sigma_sir (float | None): Single-ion sigma; None uses the measured value.
+            seed (int): Random seed.
+            peak_shape (str): ``"heavy"`` (Sn, Bi) or ``"light"`` (Al, Ti).
+            measured_response (bool): Measured Vitesse single-ion response
+                (True) or the ideal one with a mean pulse of 1 (False).
+            particle_rate (float | None): Mean number of particles per second.
+
+        Returns:
+            tuple: times, signal, particle_centres, peak_width, particle_totals.
+        """
+        resp = self.response(peak_shape, measured_response, sigma_sir)
+        mu = np.log(resp["median"])
+        if particle_rate is None:
+            particle_rate = (n_particles or 0) / max(acq_time_s, 1e-9)
+        seed = 0 if seed is None else int(seed)
 
         dwell_s = dwell_us * 1e-6
         n_points = max(100, round(acq_time_s / dwell_s))
+        total_s = n_points * dwell_s
         times = np.arange(n_points, dtype=np.float64) * dwell_s
-
-        mu_sir = -0.5 * sigma_sir ** 2  
-
-        bg_ion_counts = rng.poisson(lambda_bg, size=n_points)
-        total_bg_ions = int(np.sum(bg_ion_counts))
         signal = np.zeros(n_points, dtype=np.float64)
-        if total_bg_ions > 0:
-            all_bg_responses = rng.lognormal(mu_sir, sigma_sir, size=total_bg_ions)
-            bg_cumsum = np.cumsum(bg_ion_counts)
-            bg_starts = np.zeros(n_points, dtype=int)
-            bg_starts[1:] = bg_cumsum[:-1]
-            for i in np.where(bg_ion_counts > 0)[0]:
-                signal[i] = np.sum(all_bg_responses[bg_starts[i]:bg_cumsum[i]])
 
-        peak_width = max(1, round(self.ION_CLOUD_US / dwell_us))
+        ion_rate_s = lambda_bg / resp["mean"] / dwell_s
+        fine, cdf = self._arrival_cdf(peak_shape)
+        centres, totals = [], []
 
-        particle_centres = np.array([], dtype=int)
-        particle_totals = np.array([], dtype=float)
+        for block in range(int(np.ceil(total_s))):
+            t0 = float(block)
+            bg_rng = np.random.default_rng([seed, block, 1])
+            n_bg = int(bg_rng.poisson(ion_rate_s))
+            if n_bg:
+                t_ion = t0 + bg_rng.random(n_bg)
+                pulses = bg_rng.lognormal(mu, resp["sigma"], n_bg)
+                idx = (t_ion / dwell_s).astype(np.int64)
+                keep = idx < n_points
+                signal += np.bincount(idx[keep], weights=pulses[keep], minlength=n_points)
 
-        if n_particles > 0 and n_points > 2 * peak_width + 2:
-            mu_size = np.log(particle_mean_counts)
-            expected_yields = rng.lognormal(mu_size, particle_sigma_log, size=n_particles)
+            p_rng = np.random.default_rng([seed, block, 2])
+            n_p = int(p_rng.poisson(particle_rate)) if particle_rate > 0 else 0
+            if not n_p:
+                continue
+            peak_s = t0 + p_rng.random(n_p)
+            z = p_rng.standard_normal(n_p)
+            yields = np.exp(np.log(particle_mean_counts) + particle_sigma_log * z)
+            n_ions = p_rng.poisson(yields)
+            owner = np.repeat(np.arange(n_p), n_ions)
+            arrival_s = peak_s[owner] + np.interp(p_rng.random(owner.size), cdf, fine) * 1e-6
+            pulses = p_rng.lognormal(mu, resp["sigma"], owner.size)
+            idx = (arrival_s / dwell_s).astype(np.int64)
+            keep = (idx >= 0) & (idx < n_points)
+            signal += np.bincount(idx[keep], weights=pulses[keep], minlength=n_points)
+            inside = peak_s < total_s
+            centres.append((peak_s[inside] / dwell_s).astype(int))
+            totals.append(np.bincount(owner, weights=pulses, minlength=n_p)[inside])
 
-            actual_ions = rng.poisson(np.maximum(expected_yields, 0).astype(np.float64))
+        if resp["floor"] > 0:
+            signal[signal < resp["floor"]] = 0.0
 
-            totals = np.zeros(n_particles, dtype=np.float64)
-
-            temporal_probs = self._temporal_profile(dwell_us)
-            event_bins = len(temporal_probs)
-
-            centres = rng.integers(0, n_points - event_bins, size=n_particles)
-
-            for p_idx in range(n_particles):
-                onset = centres[p_idx]
-                n_ions = actual_ions[p_idx]
-                if n_ions <= 0:
-                    continue
-
-                ion_signals = rng.lognormal(mu_sir, sigma_sir, size=int(n_ions))
-                particle_total = np.sum(ion_signals)
-                totals[p_idx] = particle_total
-
-                if event_bins == 1:
-                    signal[onset] += particle_total
-                else:
-                    hi = min(n_points, onset + event_bins)
-                    n_bins = hi - onset
-                    if n_bins <= 0:
-                        continue
-
-                    probs = temporal_probs[:n_bins].copy()
-                    probs /= probs.sum()
-
-                    bin_ion_counts = rng.multinomial(int(n_ions), probs)
-
-                    ion_idx = 0
-                    for b in range(n_bins):
-                        bc = bin_ion_counts[b]
-                        if bc > 0:
-                            signal[onset + b] += np.sum(ion_signals[ion_idx:ion_idx + bc])
-                            ion_idx += bc
-
-            peak_offset = int(np.argmax(temporal_probs))
-            particle_centres = np.minimum(
-                np.asarray(centres, dtype=int) + peak_offset,
-                n_points - 1
-            )
-            particle_totals = totals
-
+        particle_centres = (np.minimum(np.concatenate(centres), n_points - 1)
+                            if centres else np.array([], dtype=int))
+        particle_totals = np.concatenate(totals) if totals else np.array([], dtype=float)
+        peak_width = self.peak_width_bins(dwell_us, peak_shape)
         return times, signal, particle_centres, peak_width, particle_totals
-
 
 # ---------------------------------------------------------------------------
 #  Style helpers
@@ -376,25 +435,21 @@ class InteractiveEquationVisualizer(QWidget):
         self._eq_label.setTextFormat(Qt.RichText)
         self._eq_label.setMinimumHeight(52)
         self._eq_label.setMaximumHeight(72)
-        self._eq_label.setStyleSheet(
-            "QLabel { background:#f0f4ff; border:2px solid #4a90d9; "
-            "border-radius:8px; padding:6px 10px; "
-            "font-family:'Courier New',monospace; font-size:11px; }"
-        )
+        self._eq_label.setObjectName("helpFormulaBanner")
         right_lay.addWidget(self._eq_label)
 
-        trace_lbl = QLabel("<b>Signal trace</b>")
-        trace_lbl.setStyleSheet("font-size:12px; padding:2px;")
+        trace_lbl = QLabel("Signal trace (50 ms shown; drag or zoom to see the whole acquisition)")
+        trace_lbl.setObjectName("helpPlotTitle")
         right_lay.addWidget(trace_lbl)
 
         self._trace_plot = EnhancedPlotWidget()
         self._trace_plot.setLabel("left", "Counts per dwell")
         self._trace_plot.setLabel("bottom", "Time (s)")
         self._trace_plot.setMinimumHeight(260)
-        right_lay.addWidget(self._trace_plot)
+        right_lay.addWidget(_plot_card(self._trace_plot))
 
-        hist_lbl = QLabel("<b>Intensity histogram of detected events</b>")
-        hist_lbl.setStyleSheet("font-size:12px; padding:2px;")
+        hist_lbl = QLabel("Intensity histogram of detected events")
+        hist_lbl.setObjectName("helpPlotTitle")
         right_lay.addWidget(hist_lbl)
 
         self._hist_plot = EnhancedPlotWidget()
@@ -402,7 +457,7 @@ class InteractiveEquationVisualizer(QWidget):
         self._hist_plot.setLabel("bottom", "Intensity (counts per dwell)")
         self._hist_plot.setLabel("left", "Number of detected events")
         self._hist_plot.setMinimumHeight(260)
-        right_lay.addWidget(self._hist_plot)
+        right_lay.addWidget(_plot_card(self._hist_plot))
 
         right_lay.addSpacing(20)
 
@@ -449,12 +504,12 @@ class InteractiveEquationVisualizer(QWidget):
         self._dwell_spin.setRange(25.0, 10000.0)
         self._dwell_spin.setDecimals(2)
         self._dwell_spin.setSingleStep(25.0)
-        self._dwell_spin.setValue(200.0)
+        self._dwell_spin.setValue(204.4)
         self._dwell_spin.setSuffix(" us")
         self._dwell_spin.valueChanged.connect(self._schedule)
         lay.addWidget(self._dwell_spin, 2, 1)
 
-        self._dwell_sl = _slider(10, 10000, 767)
+        self._dwell_sl = _slider(10, 10000, 2044)
         self._dwell_sl.valueChanged.connect(
             lambda v: self._sl_to_spin(self._dwell_spin, v / 10.0))
         self._dwell_spin.valueChanged.connect(
@@ -462,21 +517,14 @@ class InteractiveEquationVisualizer(QWidget):
         lay.addWidget(self._dwell_sl, 3, 0, 1, 2)
 
         self._acq_info = QLabel()
-        self._acq_info.setStyleSheet("color:#555; font-size:10px;")
+        self._acq_info.setObjectName("helpMuted")
         lay.addWidget(self._acq_info, 4, 0, 1, 2)
 
         self._pw_label = QLabel()
-        self._pw_label.setStyleSheet("color:#2060a0; font-size:10px; font-weight:bold;")
+        self._pw_label.setObjectName("helpAccentText")
+        self._pw_label.setWordWrap(True)
         lay.addWidget(self._pw_label, 5, 0, 1, 2)
 
-        lay.addWidget(QLabel("Random seed:"), 6, 0)
-        self._seed_spin = QSpinBox()
-        self._seed_spin.setRange(0, 9999)
-        self._seed_spin.setValue(42)
-        self._seed_spin.setSpecialValueText("random")
-        self._seed_spin.setToolTip("0 = different result each run.")
-        self._seed_spin.valueChanged.connect(self._schedule)
-        lay.addWidget(self._seed_spin, 6, 1)
 
         return grp
 
@@ -498,21 +546,34 @@ class InteractiveEquationVisualizer(QWidget):
         self._bg_spin.setRange(0.01, 50.0)
         self._bg_spin.setDecimals(3)
         self._bg_spin.setSingleStep(0.1)
-        self._bg_spin.setValue(1.1)
+        self._bg_spin.setValue(0.1)
         self._bg_spin.setToolTip(
-            "Poisson mean background per dwell.\n"
+            "Mean background signal per dwell, as IsotopeTrack measures it.\n"
             "lambda < 3: sparse signal, many zero bins (typical ToF).\n"
             "lambda > 10: dense dissolved-element background."
         )
         self._bg_spin.valueChanged.connect(self._schedule)
         lay.addWidget(self._bg_spin, 0, 1)
 
-        self._bg_sl = _slider(1, 500, 11)
+        self._bg_sl = _slider(1, 500, 1)
         self._bg_sl.valueChanged.connect(
             lambda v: self._sl_to_spin(self._bg_spin, v / 10.0))
         self._bg_spin.valueChanged.connect(
             lambda v: self._spin_to_sl(self._bg_sl, int(v * 10)))
         lay.addWidget(self._bg_sl, 1, 0, 1, 2)
+
+        lay.addWidget(QLabel("Single-ion response:"), 2, 0)
+        self._response_combo = QComboBox()
+        self._response_combo.addItem("Measured", True)
+        self._response_combo.addItem("Ideal", False)
+        self._response_combo.setToolTip(
+            "Measured: one ion reads 0.4–0.8 on average (log-normal, σ ≈ 0.7)\n"
+            "and dwells below 0.22 read zero, as in the A6-10 data.\n"
+            "Ideal: one ion reads 1 on average, the model behind the\n"
+            "compound Poisson-lognormal threshold.")
+        self._response_combo.setMaximumWidth(130)
+        self._response_combo.currentIndexChanged.connect(self._schedule)
+        lay.addWidget(self._response_combo, 2, 1)
 
         return grp
 
@@ -529,20 +590,35 @@ class InteractiveEquationVisualizer(QWidget):
         lay = QGridLayout(grp)
         lay.setVerticalSpacing(5)
 
-        lay.addWidget(QLabel("Number of particles:"), 0, 0)
-        self._npart_spin = QSpinBox()
-        self._npart_spin.setRange(0, 30000)
-        self._npart_spin.setSingleStep(100)
-        self._npart_spin.setValue(300)
-        self._npart_spin.setToolTip("Up to 30 000 particle events.")
+        lay.addWidget(QLabel("Element type:"), 4, 0)
+        self._shape_combo = QComboBox()
+        self._shape_combo.addItem("Heavy (Sn, Bi)", "heavy")
+        self._shape_combo.addItem("Light (Al, Ti)", "light")
+        self._shape_combo.setToolTip(
+            "Peak shape and single-ion response measured on a Nu Vitesse\n"
+            "at 204.4 µs dwell. Light elements give short events; heavy\n"
+            "elements keep a longer tail.")
+        self._shape_combo.setMaximumWidth(130)
+        self._shape_combo.currentIndexChanged.connect(self._schedule)
+        lay.addWidget(self._shape_combo, 4, 1)
+
+        lay.addWidget(QLabel("Particles per second:"), 0, 0)
+        self._npart_spin = QDoubleSpinBox()
+        self._npart_spin.setRange(0.0, 500.0)
+        self._npart_spin.setDecimals(1)
+        self._npart_spin.setSingleStep(1.0)
+        self._npart_spin.setValue(5.0)
+        self._npart_spin.setToolTip(
+            "Mean number of particle events per second.\n"
+            "A longer acquisition keeps the same particles and adds new ones.")
         self._npart_spin.valueChanged.connect(self._schedule)
         lay.addWidget(self._npart_spin, 0, 1)
 
-        self._npart_sl = _slider(0, 30000, 300)
+        self._npart_sl = _slider(0, 5000, 50)
         self._npart_sl.valueChanged.connect(
-            lambda v: self._sl_to_spin(self._npart_spin, v))
+            lambda v: self._sl_to_spin(self._npart_spin, v / 10.0))
         self._npart_spin.valueChanged.connect(
-            lambda v: self._spin_to_sl(self._npart_sl, v))
+            lambda v: self._spin_to_sl(self._npart_sl, int(round(v * 10))))
         lay.addWidget(self._npart_sl, 1, 0, 1, 2)
 
         lay.addWidget(QLabel("Size distribution sigma_log:"), 2, 0)
@@ -608,7 +684,7 @@ class InteractiveEquationVisualizer(QWidget):
         self._cpsig_spin = QDoubleSpinBox()
         self._cpsig_spin.setRange(0.01, 2.0)
         self._cpsig_spin.setDecimals(3)
-        self._cpsig_spin.setValue(0.47)
+        self._cpsig_spin.setValue(0.55)
         self._cpsig_spin.setToolTip(
             "Single-ion response log-sigma.\n"
             "Used by the Compound_Poisson method "
@@ -679,7 +755,6 @@ class InteractiveEquationVisualizer(QWidget):
         Args:
             None
         """
-        seed = self._seed_spin.value() if self._seed_spin.value() > 0 else None
 
         (self._times, self._signal,
          self._particle_idx, self._peak_width,
@@ -687,11 +762,13 @@ class InteractiveEquationVisualizer(QWidget):
             acq_time_s=self._acq_spin.value(),
             dwell_us=self._dwell_spin.value(),
             lambda_bg=self._bg_spin.value(),
-            n_particles=self._npart_spin.value(),
+            particle_rate=self._npart_spin.value(),
             particle_mean_counts=150.0,
             particle_sigma_log=self._psig_spin.value(),
-            sigma_sir=self._cpsig_spin.value(),
-            seed=seed,
+            sigma_sir=None if self._response_combo.currentData() else self._cpsig_spin.value(),
+            seed=42,
+            peak_shape=self._shape_combo.currentData(),
+            measured_response=bool(self._response_combo.currentData()),
         )
 
         bg    = self._bg_spin.value()
@@ -715,8 +792,8 @@ class InteractiveEquationVisualizer(QWidget):
         pw    = self._peak_width
         self._acq_info.setText(f"n_points = {n_pts:,}   |   total = {total:.2f} s")
         self._pw_label.setText(
-            f"Peak width = {pw} bin(s)  "
-            f"[round(400 us / {dw:.1f} us)]"
+            f"Peak width = {pw} dwell(s) at half height "
+            f"({self._shape_combo.currentText().split(' ')[0].lower()} element shape)"
         )
 
         self._update_plots()
@@ -734,47 +811,40 @@ class InteractiveEquationVisualizer(QWidget):
         self._draw_histogram()
 
     def _draw_trace(self):
-        """Render the time-domain signal trace with threshold, LOD, and detected events.
+        """Render the signal trace the way the main window does, with detected particles.
+
+        The view opens on a 50 ms window with the most detected particles in the
+        first seconds; drag or zoom to see the rest.
 
         Args:
             None
         """
         p = self._trace_plot
         p.clear()
-        p.addLegend(offset=(10, 10))
+        t, sig = self._times, self._signal
+        bg, thr = self._background, self._threshold
+        dwell_s = self._dwell_spin.value() * 1e-6
+        parts = _detect_like_app(sig, dwell_s, bg, thr)
+        self._detected = parts
+        _plot_like_main(p, t, sig, bg, thr, parts, signal_name="Signal (simulated)")
+        p.setTitle(None)
+        p.getAxis("bottom").enableAutoSIPrefix(False)
 
-        t   = self._times
-        s   = self._signal
-        bg  = self._background
-        thr = self._threshold
-        lod = self._lod
-
-        p.plot(t, s,
-               pen=pg.mkPen("#2060c0", width=1), name="Signal")
-        p.plot(t, np.full_like(t, bg),
-               pen=pg.mkPen("#27ae60", width=1.5, style=Qt.DashLine),
-               name=f"Background  (lambda={bg:.2f})")
-        p.plot(t, np.full_like(t, lod),
-               pen=pg.mkPen("#e67e22", width=1.5, style=Qt.DotLine),
-               name=f"LOD = {lod:.2f}")
-        p.plot(t, np.full_like(t, thr),
-               pen=pg.mkPen("#e74c3c", width=2, style=Qt.DashLine),
-               name=f"Threshold = {thr:.2f}")
-
-        det = s > thr
-        if np.any(det):
-            p.addItem(pg.ScatterPlotItem(
-                t[det], s[det],
-                symbol="o", size=5,
-                pen=pg.mkPen("#c0392b"),
-                brush=pg.mkBrush(231, 76, 60, 180),
-                name="Detected events",
-            ))
-
-        p.setTitle(
-            f"SP-ICP-ToF-MS Trace  |  dwell={self._dwell_spin.value():.1f} us  |  "
-            f"peak width={self._peak_width} bin(s)  |  {len(t):,} points"
-        )
+        win = 0.05
+        if parts:
+            peaks_t = np.array([float(q["peak_time"]) for q in parts])
+            early = peaks_t[peaks_t < min(10.0, float(t[-1]))]
+            if early.size:
+                counts = np.searchsorted(early, early + win * 0.8) - np.arange(early.size)
+                start = max(0.0, float(early[int(np.argmax(counts))]) - win * 0.1)
+            else:
+                start = max(0.0, float(peaks_t[0]) - win * 0.1)
+        else:
+            start = 0.0
+        view = (t >= start) & (t <= start + win)
+        top = max(float(sig[view].max()) if view.any() else thr, thr)
+        p.setXRange(start, start + win, padding=0.01)
+        p.setYRange(0, top * 2.0, padding=0)
 
     def _draw_histogram(self):
         """
@@ -795,7 +865,6 @@ class InteractiveEquationVisualizer(QWidget):
         n_det    = len(detected)
 
         if n_det < 2:
-            p.setTitle("Histogram — no detected events above threshold")
             return
 
         max_val = float(np.percentile(detected, 99.5))
@@ -809,7 +878,7 @@ class InteractiveEquationVisualizer(QWidget):
         p.addItem(pg.BarGraphItem(
             x=centres, height=counts,
             width=width,
-            brush=pg.mkBrush(70, 130, 200, 180),
+            brush=pg.mkBrush(30, 144, 255, 150),
             pen=pg.mkPen(None),
         ))
 
@@ -823,7 +892,7 @@ class InteractiveEquationVisualizer(QWidget):
                 y_fit = pdf * scale_factor
 
                 p.plot(x_fit, y_fit,
-                       pen=pg.mkPen("#e74c3c", width=2.5),
+                       pen=pg.mkPen(color=(46, 204, 113), width=2),
                        name=f"Log-normal fit  sigma={ln_s:.3f}")
 
                 mu_fit = np.log(ln_scale)
@@ -832,7 +901,7 @@ class InteractiveEquationVisualizer(QWidget):
                     f"Log-normal fit:\n"
                     f"  median = {median_fit:.1f}\n"
                     f"  sigma  = {ln_s:.3f}",
-                    color="#c0392b",
+                    color=(46, 204, 113),
                     anchor=(0, 0),
                 )
                 peak_x_idx = np.argmax(y_fit)
@@ -846,29 +915,25 @@ class InteractiveEquationVisualizer(QWidget):
 
         lod_line = pg.InfiniteLine(
             pos=lod, angle=90,
-            pen=pg.mkPen("#e67e22", width=2, style=Qt.DashLine),
+            pen=pg.mkPen(color=(128, 128, 128), width=1, style=Qt.DotLine),
             label=f"LOD = {lod:.1f}",
-            labelOpts={"color": "#e67e22", "position": 0.88,
+            labelOpts={"color": (128, 128, 128), "position": 0.88,
                        "anchors": [(0, 1), (0, 1)]},
         )
         p.addItem(lod_line)
 
         thr_line = pg.InfiniteLine(
             pos=thr, angle=90,
-            pen=pg.mkPen("#8e44ad", width=2, style=Qt.DashDotLine),
+            pen=pg.mkPen(color=(220, 20, 60), width=1, style=Qt.DashLine),
             label=f"Threshold = {thr:.1f}",
-            labelOpts={"color": "#8e44ad", "position": 0.96,
+            labelOpts={"color": (220, 20, 60), "position": 0.96,
                        "anchors": [(0, 1), (0, 1)]},
         )
         p.addItem(thr_line)
 
         p.setLogMode(y=self._log_chk.isChecked())
 
-        method = self._method_combo.currentText()
-        p.setTitle(
-            f"Intensity histogram of detected events  |  "
-            f"{method}  |  n={n_det:,}"
-        )
+        p.setTitle(None)
         p.setLabel("bottom", "Intensity (counts per dwell)")
         p.setLabel("left",
                    "Number of detected events" +
@@ -931,201 +996,441 @@ class InteractiveEquationVisualizer(QWidget):
 # ---------------------------------------------------------------------------
 class PeakIntegrationVisualizer(QWidget):
     """
-    Interactive visualizer showing three peak integration methods:
-      - Background: integrate from where signal crosses background level.
-      - Threshold: integrate only the region above the detection threshold.
-      - Midpoint: integrate from where signal crosses (background + threshold) / 2.
+    One simulated particle integrated with each of the three methods of the
+    parameters table, using IsotopeTrack's own detection code:
+
+      - Background: the region and the area start at the background λ.
+      - Threshold: they start at the detection threshold T.
+      - Midpoint: they start at (λ + T) / 2.
     """
 
-    METHODS = ["Background", "Threshold", "Midpoint"]
-    METHOD_COLORS = {
-        "Background": (100, 100, 255, 100),
-        "Threshold": (255, 100, 100, 100),
-        "Midpoint": (100, 200, 100, 100),
-    }
-    METHOD_FORMULAS = {
-        "Background": (
-            "<b>Background Integration</b><br>"
-            "Bounds: signal crosses background level on each side of the peak.<br>"
-            "<code>Total = Σ (Signal[i] − Background)  for i ∈ [left, right]</code><br>"
-            "Captures the full ion cloud. Used in IsotopeTrack by default."
-        ),
-        "Threshold": (
-            "<b>Threshold Integration</b><br>"
-            "Bounds: only bins where signal exceeds the detection threshold.<br>"
-            "<code>Total = Σ (Signal[i] − Background)  for i where Signal[i] > Threshold</code><br>"
-            "More conservative; may undercount signal in the tails."
-        ),
-        "Midpoint": (
-            "<b>Midpoint Integration</b><br>"
-            "Bounds: signal crosses the midpoint = (Background + Threshold) / 2.<br>"
-            "<code>Total = Σ (Signal[i] − Background)  for i ∈ [left_mid, right_mid]</code><br>"
-            "Compromise between full-cloud and threshold-only approaches."
-        ),
-    }
+    METHODS = ["Background", "Midpoint", "Threshold"]
+    DWELL_US = 204.4
+    N_DWELLS = 80
 
     def __init__(self, parent=None):
-        """Initialise the peak integration visualiser with method controls and a plot.
+        """Initialise the peak integration page with its controls, result card and plot.
 
         Args:
             parent (QWidget | None): Optional parent widget.
         """
         super().__init__(parent)
-        self.setMinimumHeight(500)
-        layout = QVBoxLayout(self)
+        self._cpln = CompoundPoissonLognormal()
 
-        self._formula_label = _styled_label("", bg="#fff8e1", border="#f39c12")
-        self._formula_label.setMinimumHeight(70)
-        layout.addWidget(self._formula_label)
-
-        self.plot = EnhancedPlotWidget()
-
-        layout.addWidget(self.plot)
-
-        controls = QHBoxLayout()
-
-        method_grp = QGroupBox("Integration method")
-        method_lay = QVBoxLayout(method_grp)
         self._method_combo = QComboBox()
         self._method_combo.addItems(self.METHODS)
+
+        self._bg_spin = QDoubleSpinBox()
+        self._bg_spin.setRange(0.05, 20.0)
+        self._bg_spin.setDecimals(2)
+        self._bg_spin.setSingleStep(0.1)
+        self._bg_spin.setValue(2.0)
+
+        self._ions_spin = QSpinBox()
+        self._ions_spin.setRange(50, 5000)
+        self._ions_spin.setSingleStep(50)
+        self._ions_spin.setValue(600)
+
+        self._shape_combo = QComboBox()
+        self._shape_combo.addItem("Heavy", "heavy")
+        self._shape_combo.addItem("Light", "light")
+        self._shape_combo.setToolTip("Heavy: Sn, Bi.  Light: Al, Ti.")
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(24)
+        root.addWidget(_left_column([
+            _section_label("How it works"),
+            _steps_card(
+                ["A particle region starts and ends where the signal crosses the "
+                 "integration level L.",
+                 "The region is kept as a particle when enough of its points are above "
+                 "the threshold T.",
+                 "Its total is the sum of the signal above L, over every dwell above L.",
+                 "L is λ for <b>Background</b> (default), (λ + T) / 2 for <b>Midpoint</b> "
+                 "and T for <b>Threshold</b>."],
+                ["Total = Σ (x<sub>i</sub> − L)   for every x<sub>i</sub> &gt; L"],
+                "Same code as the peak detection of the main window."),
+            None,
+            _section_label("Simulation"),
+            _params_card([
+                ("Integration method", self._method_combo, None,
+                 "Integration Method of the parameters table."),
+                ("Background λ", self._bg_spin, 100, "Mean background per dwell."),
+                ("Particle size (ions)", self._ions_spin, 1,
+                 "Mean number of detected ions of the particle."),
+                ("Element type", self._shape_combo, None,
+                 "Peak shape and single-ion response measured on a Nu Vitesse."),
+            ]),
+        ]))
+
+        right = QVBoxLayout()
+        right.setSpacing(6)
+        right.addWidget(_section_label("Result"))
+        res = QFrame()
+        res.setObjectName("helpPanel")
+        rl = QVBoxLayout(res)
+        rl.setContentsMargins(16, 10, 16, 10)
+        rl.setSpacing(6)
+        self._res_head = QLabel()
+        self._res_head.setObjectName("helpResultHead")
+        rl.addWidget(self._res_head)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(4)
+        self._rows = []
+        for r in range(len(self.METHODS)):
+            cells = []
+            for c in range(4):
+                lbl = QLabel()
+                lbl.setObjectName("helpStepText")
+                lbl.setTextFormat(Qt.RichText)
+                grid.addWidget(lbl, r, c, Qt.AlignRight if c else Qt.AlignLeft)
+                cells.append(lbl)
+            self._rows.append(cells)
+        grid.setColumnStretch(0, 1)
+        rl.addLayout(grid)
+        right.addWidget(res)
+        right.addSpacing(4)
+        right.addWidget(_section_label("Signal"))
+        self.plot = EnhancedPlotWidget()
+        self.plot.setLabel("left", "Counts")
+        self.plot.setLabel("bottom", "Time (ms)")
+        self.plot.setMinimumHeight(300)
+        right.addWidget(_plot_card(self.plot), 1)
+        root.addLayout(right, 1)
+
         self._method_combo.currentTextChanged.connect(self.update_visualization)
-        method_lay.addWidget(self._method_combo)
-        controls.addWidget(method_grp)
-
-        bg_grp = QGroupBox("Background level")
-        bg_lay = QVBoxLayout(bg_grp)
-        self.bg_sl = _slider(5, 30, 10)
-        self.bg_sl.valueChanged.connect(self.update_visualization)
-        bg_lay.addWidget(self.bg_sl)
-        controls.addWidget(bg_grp)
-
-        thr_grp = QGroupBox("Threshold level")
-        thr_lay = QVBoxLayout(thr_grp)
-        self.thr_sl = _slider(20, 70, 40)
-        self.thr_sl.valueChanged.connect(self.update_visualization)
-        thr_lay.addWidget(self.thr_sl)
-        controls.addWidget(thr_grp)
-
-        layout.addLayout(controls)
-
-        self._gen_data()
+        self._bg_spin.valueChanged.connect(self.update_visualization)
+        self._ions_spin.valueChanged.connect(self.update_visualization)
+        self._shape_combo.currentIndexChanged.connect(self.update_visualization)
         self.update_visualization()
 
-    def _gen_data(self):
-        """Generate a fixed synthetic Gaussian peak with Poisson-like noise for demonstration.
+    def _make_event(self, lam, ions, shape):
+        """Simulate one particle on a background, with fixed random streams.
+
+        The background and the particle each use their own stream, so changing
+        one control does not redraw the noise of the other.
 
         Args:
-            None
+            lam (float): Mean background per dwell.
+            ions (int): Mean number of detected ions of the particle.
+            shape (str): ``"heavy"`` or ``"light"``.
+
+        Returns:
+            ndarray: Counts per dwell.
         """
-        self.x = np.linspace(0, 10, 500)
-        self.raw = 100 * np.exp(-(self.x - 5) ** 2 / 0.5) + 10
-        np.random.seed(42)
-        self.raw += np.random.normal(0, 2, len(self.x))
+        n, dw = self.N_DWELLS, self.DWELL_US
+        r = SPICPToFMSSimulator.response(shape)
+        mu = np.log(r["median"])
+        sig = np.zeros(n)
+        bg_rng = np.random.default_rng([11, 1])
+        k = int(bg_rng.poisson(lam / r["mean"] * n))
+        if k:
+            sig += np.bincount(bg_rng.integers(0, n, k),
+                               weights=bg_rng.lognormal(mu, r["sigma"], k), minlength=n)
+        p_rng = np.random.default_rng([11, 2])
+        fine, cdf = SPICPToFMSSimulator._arrival_cdf(shape)
+        k = int(p_rng.poisson(ions))
+        t = 25.4 * dw + np.interp(p_rng.random(k), cdf, fine)
+        idx = (t / dw).astype(int)
+        ok = (idx >= 0) & (idx < n)
+        sig += np.bincount(idx[ok], weights=p_rng.lognormal(mu, r["sigma"], k)[ok], minlength=n)
+        sig[sig < r["floor"]] = 0.0
+        return sig
 
     def update_visualization(self):
-        """Recompute integration bounds for the current method and redraw the plot.
+        """Integrate the event with each method and redraw the result card and the plot.
 
         Args:
             None
         """
-        self.plot.clear()
-        bg = self.bg_sl.value()
-        thr = self.thr_sl.value()
+        p = theme.palette
         method = self._method_combo.currentText()
-        sig = self.raw - 10 + bg
-        midpoint = (bg + thr) / 2.0
+        lam = self._bg_spin.value()
+        shape = self._shape_combo.currentData()
+        sig = self._make_event(lam, self._ions_spin.value(), shape)
+        thr = float(self._cpln.get_threshold(lam, alpha=1e-6, sigma=0.55))
+        dw_s = self.DWELL_US * 1e-6
+        imax = int(np.argmax(sig))
 
-        self._formula_label.setText(self.METHOD_FORMULAS.get(method, ""))
+        found = {}
+        for m in self.METHODS:
+            parts = _detect_like_app(sig, dw_s, lam, thr, integration_method=m)
+            main = [q for q in parts if q["left_idx"] <= imax <= q["right_idx"]]
+            found[m] = (parts, main[0] if main else None)
 
-        self.plot.plot(self.x, sig, pen="b", name="Signal")
-        self.plot.plot(self.x, [bg] * len(self.x),
-                       pen=pg.mkPen("g", style=Qt.DashLine, width=2),
-                       name=f"Background = {bg}")
-        self.plot.plot(self.x, [thr] * len(self.x),
-                       pen=pg.mkPen("r", style=Qt.DashLine, width=2),
-                       name=f"Threshold = {thr}")
+        ref = found["Background"][1]
+        ref_total = ref["total_counts"] if ref else 0.0
+        level = {"Background": lam, "Midpoint": (lam + thr) / 2.0, "Threshold": thr}
+        part = found[method][1]
+        self._res_head.setText(
+            f"{method} integration: {part['total_counts']:,.0f} counts" if part
+            else "No particle above the threshold")
+        for cells, m in zip(self._rows, self.METHODS):
+            q = found[m][1]
+            bold = m == method
+            name = f"<b>{m}</b>" if bold else m
+            cells[0].setText(f"{name}   <span style='color:{p.text_secondary}'>"
+                             f"L = {level[m]:.2f}</span>")
+            if q:
+                n_pts = int(np.count_nonzero(sig[q["left_idx"]:q["right_idx"] + 1] > level[m]))
+                tot = q["total_counts"]
+                cells[1].setText(f"<b>{tot:,.0f}</b> counts" if bold else f"{tot:,.0f} counts")
+                cells[2].setText(f"{n_pts} dwells")
+                cells[3].setText(f"{100 * tot / ref_total:.0f}% of Background" if ref_total else "")
+            else:
+                for c in cells[1:]:
+                    c.setText("")
 
+        pl = self.plot
+        pl.clear()
+        x = np.arange(len(sig)) * self.DWELL_US * 1e-3
+        parts = found[method][0]
+        L = level[method]
+        if part:
+            lo, hi = part["left_idx"], part["right_idx"]
+            xs = x[lo:hi + 1]
+            ys = np.maximum(sig[lo:hi + 1], L)
+            pl.addItem(pg.FillBetweenItem(pg.PlotDataItem(xs, ys), pg.PlotDataItem(xs, np.full(len(xs), L)),
+                                          brush=pg.mkBrush(30, 144, 255, 60)))
+        _plot_like_main(pl, x, sig, lam, thr, parts, signal_name="Signal (simulated)",
+                        integration_method=method)
         if method == "Midpoint":
-            self.plot.plot(self.x, [midpoint] * len(self.x),
-                           pen=pg.mkPen("#8e44ad", style=Qt.DotLine, width=2),
-                           name=f"Midpoint = {midpoint:.1f}")
-
-        half = len(sig) // 2
-
-        if method == "Background":
-            li = ri = half
-            for i in range(half, 0, -1):
-                if sig[i] <= bg:
-                    li = i
-                    break
-            for i in range(half, len(sig)):
-                if sig[i] <= bg:
-                    ri = i
-                    break
-            shade_x = self.x[li:ri + 1]
-            shade_sig = sig[li:ri + 1]
-            shade_base = np.full_like(shade_sig, bg)
-            area = float(np.sum(shade_sig - bg))
-
-        elif method == "Threshold":
-            above = sig > thr
-            li = ri = half
-            for i in range(half, 0, -1):
-                if not above[i]:
-                    li = i + 1
-                    break
-            for i in range(half, len(sig)):
-                if not above[i]:
-                    ri = i - 1
-                    break
-            li = max(li, 0)
-            ri = min(ri, len(sig) - 1)
-            shade_x = self.x[li:ri + 1]
-            shade_sig = sig[li:ri + 1]
-            shade_base = np.full_like(shade_sig, bg)
-            area = float(np.sum(shade_sig - bg))
-
-        else:  
-            li = ri = half
-            for i in range(half, 0, -1):
-                if sig[i] <= midpoint:
-                    li = i
-                    break
-            for i in range(half, len(sig)):
-                if sig[i] <= midpoint:
-                    ri = i
-                    break
-            shade_x = self.x[li:ri + 1]
-            shade_sig = sig[li:ri + 1]
-            shade_base = np.full_like(shade_sig, bg)
-            area = float(np.sum(shade_sig - bg))
-
-        fill_color = self.METHOD_COLORS[method]
-        self.plot.addItem(pg.FillBetweenItem(
-            pg.PlotDataItem(shade_x, shade_sig),
-            pg.PlotDataItem(shade_x, shade_base),
-            brush=pg.mkBrush(*fill_color),
-        ))
-
-        ti = pg.TextItem(
-            f"{method} integration\n"
-            f"Integrated area: {area:.1f} counts\n"
-            f"Bounds: [{self.x[li]:.2f}, {self.x[ri]:.2f}] s",
-            color="k", anchor=(0, 0))
-        ti.setPos(self.x[li], float(np.max(sig)) * 0.85)
-        self.plot.addItem(ti)
-
-        self.plot.setLabel("left", "Signal (counts)")
-        self.plot.setLabel("bottom", "Time (s)")
-        self.plot.setTitle(f"{method} Integration Method")
-        self.plot.addLegend()
+            pl.addItem(pg.PlotCurveItem([x[0], x[-1]], [L, L], name="Midpoint level",
+                                        pen=pg.mkPen("#8e44ad", style=Qt.DotLine, width=1.5)))
+        pl.setXRange(x[0], x[-1], padding=0.01)
+        pl.setYRange(0, max(float(sig.max()), thr) * 1.9, padding=0)
 
 
 # ---------------------------------------------------------------------------
 #  Iterative Threshold Visualizer
 # ---------------------------------------------------------------------------
+def _section_label(text):
+    """Small grey heading placed above a card."""
+    lbl = QLabel(text)
+    lbl.setObjectName("helpSecLabel")
+    return lbl
+
+
+def _steps_card(steps, equations, reference):
+    """Card listing numbered steps, highlighted equations and a small reference.
+
+    Args:
+        steps (list[str]): Rich-text step descriptions, numbered from 1.
+        equations (list[str]): Rich-text equations shown in highlighted boxes.
+        reference (str): Citation shown in small muted text.
+
+    Returns:
+        QFrame: The card.
+    """
+    card = QFrame()
+    card.setObjectName("helpPanel")
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(14, 12, 14, 12)
+    lay.setSpacing(8)
+    for i, text in enumerate(steps, 1):
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        num = QLabel(str(i))
+        num.setObjectName("helpStepNum")
+        num.setAlignment(Qt.AlignCenter)
+        row.addWidget(num, 0, Qt.AlignTop)
+        body = QLabel(text)
+        body.setObjectName("helpStepText")
+        body.setTextFormat(Qt.RichText)
+        body.setWordWrap(True)
+        row.addWidget(body, 1)
+        lay.addLayout(row)
+    for eq in equations:
+        box = QLabel(eq)
+        box.setObjectName("helpEq")
+        box.setTextFormat(Qt.RichText)
+        box.setWordWrap(True)
+        lay.addWidget(box)
+    ref = QLabel(reference)
+    ref.setObjectName("helpRef")
+    ref.setWordWrap(True)
+    lay.addWidget(ref)
+    return card
+
+
+def _linked_slider(spin, scale):
+    """Slider that moves together with *spin*; slider value = spin value × scale."""
+    sl = QSlider(Qt.Horizontal)
+    sl.setRange(int(round(spin.minimum() * scale)), int(round(spin.maximum() * scale)))
+    sl.setValue(int(round(spin.value() * scale)))
+
+    def _from_slider(v):
+        spin.blockSignals(True)
+        spin.setValue(v / scale)
+        spin.blockSignals(False)
+        spin.valueChanged.emit(spin.value())
+
+    def _from_spin(v):
+        sl.blockSignals(True)
+        sl.setValue(int(round(v * scale)))
+        sl.blockSignals(False)
+
+    sl.valueChanged.connect(_from_slider)
+    spin.valueChanged.connect(_from_spin)
+    return sl
+
+
+def _params_card(rows):
+    """Card of parameter rows: name and number box, with an optional slider below.
+
+    Args:
+        rows (list[tuple]): ``(name, spin_box, slider_scale_or_None, tooltip)``.
+
+    Returns:
+        QFrame: The card.
+    """
+    card = QFrame()
+    card.setObjectName("helpPanel")
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(14, 4, 14, 4)
+    lay.setSpacing(0)
+    for i, (name, spin, scale, tip) in enumerate(rows):
+        if i:
+            div = QFrame()
+            div.setObjectName("helpDivider")
+            lay.addWidget(div)
+        w = QWidget()
+        g = QGridLayout(w)
+        g.setContentsMargins(0, 6, 0, 6)
+        g.setVerticalSpacing(2)
+        lbl = QLabel(name)
+        lbl.setObjectName("helpRowName")
+        g.addWidget(lbl, 0, 0)
+        spin.setFixedWidth(118)
+        g.addWidget(spin, 0, 1, Qt.AlignRight)
+        if tip:
+            lbl.setToolTip(tip)
+            spin.setToolTip(tip)
+        if scale is not None:
+            g.addWidget(_linked_slider(spin, scale), 1, 0, 1, 2)
+        lay.addWidget(w)
+    return card
+
+
+def _hide_empty_legend(plot):
+    """Hide the legend box a plot creates by default when nothing is listed in it."""
+    legend = getattr(plot.getPlotItem(), "legend", None)
+    if legend is not None:
+        legend.clear()
+        legend.setVisible(False)
+
+
+def _detect_like_app(signal, dwell_s, lam, thr, integration_method="Background",
+                     split_method="1D Watershed", valley_ratio=0.50):
+    """Detect particles with IsotopeTrack's own detection code.
+
+    Args:
+        signal (ndarray): Counts per dwell.
+        dwell_s (float): Dwell time in seconds.
+        lam (float): Background level.
+        thr (float): Detection threshold.
+        integration_method (str): ``"Background"``, ``"Threshold"`` or ``"Midpoint"``.
+        split_method (str): Split method of the parameters table.
+        valley_ratio (float): Valley Ratio of the parameters table.
+
+    Returns:
+        list[dict]: The particle dictionaries the main window uses.
+    """
+    from processing.peak_detection import PeakDetection
+    signal = np.asarray(signal, dtype=np.float64)
+    time = np.arange(len(signal)) * dwell_s
+    try:
+        return PeakDetection().find_particles_safe(
+            time, signal, float(lam), float(thr),
+            integration_method=integration_method, split_method=split_method,
+            min_valley_ratio=valley_ratio)
+    except (ValueError, IndexError, ArithmeticError):
+        _itk_log.exception("Handled exception in _detect_like_app")
+        return []
+
+
+def _plot_like_main(plot, x, signal, lam, thr, particles=(), signal_name="Signal",
+                    integration_method="Background", legend=True):
+    """Draw a trace with the same colours and markers as the main window's signal plot.
+
+    Args:
+        plot (EnhancedPlotWidget): Target plot (cleared by the caller).
+        x (ndarray): Time axis, one value per dwell.
+        signal (ndarray): Counts per dwell.
+        lam (float): Background level.
+        thr (float): Detection threshold.
+        particles (list[dict]): Particles from :func:`_detect_like_app`.
+        signal_name (str): Legend name of the signal.
+        integration_method (str): Sets which points are marked as integrated.
+        legend (bool): Show the legend.
+    """
+    x = np.asarray(x, dtype=float)
+    signal = np.asarray(signal, dtype=float)
+    lg = getattr(plot.getPlotItem(), "legend", None)
+    if lg is not None:
+        lg.clear()
+        lg.setVisible(bool(legend))
+        if legend:
+            lg.setOffset((10, 10))
+            if hasattr(plot, "_style_legend"):
+                plot._style_legend(lg)
+    elif legend:
+        lg = plot.addLegend(offset=(10, 10))
+        if hasattr(plot, "_style_legend"):
+            plot._style_legend(lg)
+    pen = pg.mkPen(color=(30, 144, 255), width=1)
+    pen.setCosmetic(True)
+    plot.addItem(pg.PlotCurveItem(x, signal, pen=pen, name=signal_name, antialias=False))
+    plot.addItem(pg.PlotCurveItem([x[0], x[-1]], [lam, lam], name="Background Level",
+                                  pen=pg.mkPen(color=(128, 128, 128), style=Qt.DashLine, width=1)))
+    plot.addItem(pg.PlotCurveItem([x[0], x[-1]], [thr, thr], name="Detection Threshold",
+                                  pen=pg.mkPen(color=(220, 20, 60), style=Qt.DashLine, width=1)))
+    level = {"Threshold": thr, "Midpoint": (lam + thr) / 2.0}.get(integration_method, lam)
+    integ, peaks = [], []
+    for part in particles:
+        lo, hi = int(part["left_idx"]), int(part["right_idx"]) + 1
+        if hi <= lo or lo >= len(signal):
+            continue
+        seg = np.arange(lo, min(hi, len(signal)))
+        integ.extend(seg[signal[seg] > level].tolist())
+        peaks.append(lo + int(np.argmax(signal[lo:min(hi, len(signal))])))
+    if integ:
+        plot.addItem(pg.ScatterPlotItem(x[integ], signal[integ], symbol="o", size=5,
+                                        brush=pg.mkBrush(255, 165, 0, 200), pen=pg.mkPen(None),
+                                        name="Integrated points"))
+    if peaks:
+        plot.addItem(pg.ScatterPlotItem(x[peaks], signal[peaks], symbol="o", size=9,
+                                        brush=pg.mkBrush(46, 204, 113, 240), pen=pg.mkPen(None),
+                                        name="Peak Maximum"))
+    return integ, peaks
+
+
+def _left_column(widgets):
+    """Fixed-width scrollable column for the explanation and parameter cards."""
+    inner = QWidget()
+    lay = QVBoxLayout(inner)
+    lay.setContentsMargins(0, 0, 8, 0)
+    lay.setSpacing(4)
+    for w in widgets:
+        if w is None:
+            lay.addSpacing(10)
+        else:
+            lay.addWidget(w)
+    lay.addStretch()
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    scroll.setFixedWidth(350)
+    scroll.setWidget(inner)
+    return scroll
+
+
 class IterativeThresholdVisualizer(QWidget):
     """
+    Interactive view of the iterative threshold.
 
     The algorithm is a fixed-point iteration:
         T_{n+1} = f(mean(signal[signal < T_n]))
@@ -1134,6 +1439,9 @@ class IterativeThresholdVisualizer(QWidget):
     directly to the fixed point:
         T_accel = T0 - (T1 - T0)^2 / (T2 - 2*T1 + T0)
     """
+
+    WINDOW_S = 2.0
+    VIEW_S = 0.05
 
     def __init__(self, parent=None):
         """Initialise the iterative threshold visualiser with parameter controls and convergence plots.
@@ -1145,109 +1453,123 @@ class IterativeThresholdVisualizer(QWidget):
         self.setMinimumHeight(700)
 
         self._sim = SPICPToFMSSimulator()
-        self._cpln = CompoundPoissonLognormal()
 
-        root = QHBoxLayout(self)
-        root.setContentsMargins(2, 2, 2, 2)
-        root.setSpacing(6)
-
-        left_scroll = QScrollArea()
-        left_scroll.setWidgetResizable(True)
-        left_scroll.setFixedWidth(340)
-        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-
-        left_w = QWidget()
-        left_lay = QVBoxLayout(left_w)
-        left_lay.setSpacing(6)
-
-        left_lay.addWidget(_styled_label(
-            "<h3 style='margin:0'>Iterative Threshold Refinement</h3>"
-            "<p style='margin:4px 0 0 0'>"
-            "The threshold depends on the background λ, which in turn "
-            "depends on which points are <i>below</i> the threshold. "
-            "This circular dependency is resolved by iterating:</p>"
-            "<ol style='margin:2px 0'>"
-            "<li>Estimate λ = mean(signal)</li>"
-            "<li>Compute threshold T = f(λ, α, σ)</li>"
-            "<li>Re-estimate λ = mean(signal[signal &lt; T])</li>"
-            "<li>Repeat until T converges</li>"
-            "</ol>"
-            "<p><b>Aitken Δ² acceleration</b> extrapolates from three iterates "
-            "(T₀, T₁, T₂) to the fixed point, typically reaching iteration-6 "
-            "accuracy after only 3 CPLN evaluations.</p>"
-            "<p style='color:#666; font-size:10px'>"
-            "Aitken, A.C. Proc. Roy. Soc. Edinburgh 46, 289–305 (1926).</p>",
-            bg="#eef4ff", border="#4a90d9",
-        ))
-
-        params_grp = QGroupBox("Simulation Parameters")
-        params_lay = QGridLayout(params_grp)
-
-        params_lay.addWidget(QLabel("λ_bg:"), 0, 0)
         self._bg_spin = QDoubleSpinBox()
         self._bg_spin.setRange(0.1, 20.0)
         self._bg_spin.setDecimals(2)
+        self._bg_spin.setSingleStep(0.1)
         self._bg_spin.setValue(1.5)
-        self._bg_spin.valueChanged.connect(self._regenerate)
-        params_lay.addWidget(self._bg_spin, 0, 1)
 
-        params_lay.addWidget(QLabel("Particles:"), 1, 0)
         self._npart_spin = QSpinBox()
-        self._npart_spin.setRange(10, 2000)
-        self._npart_spin.setValue(200)
-        self._npart_spin.valueChanged.connect(self._regenerate)
-        params_lay.addWidget(self._npart_spin, 1, 1)
+        self._npart_spin.setRange(10, 10000)
+        self._npart_spin.setSingleStep(100)
+        self._npart_spin.setValue(3000)
 
-        params_lay.addWidget(QLabel("Alpha:"), 2, 0)
         self._alpha_spin = QDoubleSpinBox()
         self._alpha_spin.setRange(1e-9, 0.1)
         self._alpha_spin.setDecimals(9)
         self._alpha_spin.setValue(1e-6)
-        self._alpha_spin.valueChanged.connect(self._run_iteration)
-        params_lay.addWidget(self._alpha_spin, 2, 1)
 
-        params_lay.addWidget(QLabel("σ_SIR:"), 3, 0)
         self._sigma_spin = QDoubleSpinBox()
         self._sigma_spin.setRange(0.1, 2.0)
         self._sigma_spin.setDecimals(3)
-        self._sigma_spin.setValue(0.47)
-        self._sigma_spin.valueChanged.connect(self._run_iteration)
-        params_lay.addWidget(self._sigma_spin, 3, 1)
+        self._sigma_spin.setSingleStep(0.01)
+        self._sigma_spin.setValue(0.55)
 
-        params_lay.addWidget(QLabel("Max iterations:"), 4, 0)
         self._maxiter_spin = QSpinBox()
         self._maxiter_spin.setRange(1, 20)
-        self._maxiter_spin.setValue(8)
-        self._maxiter_spin.valueChanged.connect(self._run_iteration)
-        params_lay.addWidget(self._maxiter_spin, 4, 1)
+        self._maxiter_spin.setValue(4)
 
-        left_lay.addWidget(params_grp)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(24)
+        root.addWidget(_left_column([
+            _section_label("How it works"),
+            _steps_card(
+                ["Start with λ = mean of the whole signal (particles included, so it is too high).",
+                 "Compute the threshold T from λ, α and σ (compound Poisson-lognormal).",
+                 "Re-estimate λ from the points <b>below</b> T only, and compute T again.",
+                 "After three thresholds, jump to the Aitken Δ² estimate and continue from it.",
+                 "Stop when T changes by 0.001 or less, or after the maximum number of "
+                 "iterations (4 in IsotopeTrack)."],
+                ["T<sub>k</sub> = F<sup>−1</sup>(1 − α ; λ<sub>k</sub>, σ)<br>"
+                 "λ<sub>k+1</sub> = mean( x &lt; T<sub>k</sub> )",
+                 "Aitken Δ²:  T* = T<sub>0</sub> − (T<sub>1</sub> − T<sub>0</sub>)² / "
+                 "(T<sub>2</sub> − 2T<sub>1</sub> + T<sub>0</sub>)"],
+                "Aitken, A.C. Proc. Roy. Soc. Edinburgh 46, 289–305 (1926)."),
+            None,
+            _section_label("Simulation"),
+            _params_card([
+                ("True background λ", self._bg_spin, 10, "Mean background counts per dwell used to simulate the signal."),
+                ("Particles", self._npart_spin, 1, "Number of particle events in the 30 s trace."),
+                ("Alpha", self._alpha_spin, None, "False-positive rate used for the threshold."),
+                ("σ (threshold model)", self._sigma_spin, 100,
+                 "Single-ion σ assumed by the compound Poisson-lognormal threshold.\n"
+                 "The simulated signal uses the measured Vitesse response."),
+                ("Max iterations", self._maxiter_spin, None, None),
+            ]),
+        ]))
 
-        left_lay.addStretch()
-        left_scroll.setWidget(left_w)
-        root.addWidget(left_scroll)
-
-        right_w = QWidget()
-        right_lay = QVBoxLayout(right_w)
-        right_lay.setSpacing(6)
-
+        right = QVBoxLayout()
+        right.setSpacing(6)
+        self._result = _lut_info("", border="#2980b9")
+        right.addWidget(self._result)
+        right.addSpacing(4)
+        right.addWidget(_section_label(
+            f"Signal and threshold ({self.VIEW_S * 1e3:g} ms shown; drag or zoom to see up to "
+            f"{self.WINDOW_S:g} s)"))
         self._trace_plot = EnhancedPlotWidget()
         self._trace_plot.setLabel("left", "Counts")
-        self._trace_plot.setLabel("bottom", "Time (s)")
-        self._trace_plot.setMinimumHeight(280)
-        right_lay.addWidget(self._trace_plot)
-        
+        self._trace_plot.setLabel("bottom", "Time (ms)")
+        self._trace_plot.setMinimumHeight(250)
+        right.addWidget(_plot_card(self._trace_plot), 3)
+
+        bottom = QHBoxLayout()
+        bottom.setSpacing(12)
+        conv_col = QVBoxLayout()
+        conv_col.addWidget(_section_label("Convergence of T"))
         self._conv_plot = EnhancedPlotWidget()
-
-        self._conv_plot.setLabel("left", "Threshold value")
+        self._conv_plot.setLabel("left", "Threshold T")
         self._conv_plot.setLabel("bottom", "Iteration")
-        self._conv_plot.setMinimumHeight(280)
-        right_lay.addWidget(self._conv_plot)
+        self._conv_plot.setMinimumHeight(220)
+        conv_col.addWidget(_plot_card(self._conv_plot), 1)
+        bottom.addLayout(conv_col, 1)
 
-        root.addWidget(right_w, stretch=1)
+        table_col = QVBoxLayout()
+        table_col.addWidget(_section_label("Iterations"))
+        table_card = QFrame()
+        table_card.setObjectName("helpPanel")
+        tl = QVBoxLayout(table_card)
+        tl.setContentsMargins(10, 8, 10, 8)
+        self._table = QTableWidget(0, 5)
+        self._table.setObjectName("helpTable")
+        self._table.setHorizontalHeaderLabels(["k", "Step", "λ", "T", "Points > T"])
+        self._table.verticalHeader().setVisible(False)
+        self._table.setShowGrid(False)
+        self._table.setFocusPolicy(Qt.NoFocus)
+        self._table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self._table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        hh = self._table.horizontalHeader()
+        hh.setSectionResizeMode(QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.Stretch)
+        tl.addWidget(self._table)
+        table_col.addWidget(table_card, 1)
+        bottom.addLayout(table_col, 1)
+        right.addLayout(bottom, 2)
+        root.addLayout(right, 1)
 
         self._signal = np.array([])
         self._times = np.array([])
+
+        self._regen_timer = QTimer(self, singleShot=True, interval=150)
+        self._regen_timer.timeout.connect(self._regenerate)
+        self._iter_timer = QTimer(self, singleShot=True, interval=60)
+        self._iter_timer.timeout.connect(self._run_iteration)
+        self._bg_spin.valueChanged.connect(lambda *_: self._regen_timer.start())
+        self._npart_spin.valueChanged.connect(lambda *_: self._regen_timer.start())
+        self._sigma_spin.valueChanged.connect(lambda *_: self._regen_timer.start())
+        self._alpha_spin.valueChanged.connect(lambda *_: self._iter_timer.start())
+        self._maxiter_spin.valueChanged.connect(lambda *_: self._iter_timer.start())
 
         self._regenerate()
 
@@ -1255,126 +1577,164 @@ class IterativeThresholdVisualizer(QWidget):
         """Generate new signal data and re-run iteration."""
         _, self._signal, _, _, _ = self._sim.generate(
             acq_time_s=30.0,
-            dwell_us=76.71,
+            dwell_us=204.4,
             lambda_bg=self._bg_spin.value(),
             n_particles=self._npart_spin.value(),
             particle_mean_counts=100.0,
             particle_sigma_log=0.5,
-            sigma_sir=self._sigma_spin.value(),
             seed=42,
+            peak_shape="heavy",
         )
-        dwell_s = 76.71e-6
+        dwell_s = 204.4e-6
         self._times = np.arange(len(self._signal)) * dwell_s
         self._run_iteration()
 
+    def _iterate(self):
+        """Run IsotopeTrack's own iterative threshold on the current signal.
+
+        Returns:
+            tuple: ``(rows, result)`` where rows are ``(k, kind, λ, T, points above T)``
+            for every step and result is the dict returned by
+            ``PeakDetection.calculate_iterative_threshold``.
+        """
+        from processing.peak_detection import PeakDetection
+        if getattr(self, "_detector", None) is None:
+            self._detector = PeakDetection()
+        result = self._detector.calculate_iterative_threshold(
+            self._signal, "Compound Poisson LogNormal",
+            alpha=self._alpha_spin.value(),
+            max_iters=self._maxiter_spin.value(),
+            sigma=self._sigma_spin.value())
+        rows = [(k, kind, lam, thr, int(np.count_nonzero(self._signal >= thr)))
+                for k, (lam, thr, kind) in enumerate(result.get("history", []))]
+        return rows, result
+
     def _run_iteration(self):
-        """Run the iterative threshold with and without Aitken, then plot."""
-        signal = self._signal
-        if signal.size == 0:
+        """Run the iteration and redraw the result, plots and table."""
+        if self._signal.size == 0:
             return
+        p = theme.palette
+        rows, result = self._iterate()
+        if not rows:
+            return
+        thresholds = [r[3] for r in rows]
+        final_lam = float(np.mean(result["background"]))
+        final_thr = float(np.mean(result["threshold"]))
+        final_above = int(np.count_nonzero(self._signal >= final_thr))
+        true_bg = self._bg_spin.value()
+        n_iter = int(result.get("iterations", len(rows)))
+        used_aitken = any(r[1] == "aitken" for r in rows)
+        stopped = n_iter >= self._maxiter_spin.value() and len(thresholds) > 1 and \
+            abs(thresholds[-1] - thresholds[-2]) > 1e-3
 
-        alpha = self._alpha_spin.value()
-        sigma = self._sigma_spin.value()
-        max_iters = self._maxiter_spin.value()
-        bg_init = float(np.mean(signal))
+        last_change = abs(thresholds[-1] - thresholds[-2]) if len(thresholds) > 1 else 0.0
+        aitken_note = ", Aitken jump used" if used_aitken else ""
+        head = (f"<b>Stopped at the maximum of {n_iter} iterations</b> "
+                f"(last change in T: {last_change:.3f}{aitken_note})." if stopped
+                else f"<b>Converged after {n_iter} iteration{'s' if n_iter != 1 else ''}</b>"
+                     f" (T changed by {last_change:.3f}{aitken_note}).")
+        self._result.setText(
+            f"{head}  Final λ = {final_lam:.3f} counts · final T = {final_thr:.2f} counts · "
+            f"{final_above:,} points above T.<br>"
+            f"<span style='color:{p.text_secondary}'>Computed with IsotopeTrack's own detection code. "
+            f"The simulation's true λ is {true_bg:.2f}"
+            f"{': particle tails below T keep the estimate higher.' if final_lam > true_bg * 1.05 else '.'}"
+            f"</span>")
 
-        std_thresholds = []
-        std_backgrounds = []
-        lam = bg_init
-        for it in range(max_iters):
-            thr = self._cpln.get_threshold(lam, alpha, sigma=sigma)
-            std_thresholds.append(float(thr))
-            std_backgrounds.append(float(lam))
-            below = signal[signal < thr]
-            lam_new = float(np.mean(below)) if len(below) > 0 else lam
-            if abs(lam_new - lam) < 1e-4 and it > 0:
-                lam = lam_new
-                break
-            lam = lam_new
+        tp = self._trace_plot
+        tp.clear()
+        _hide_empty_legend(tp)
+        m = self._times < self.WINDOW_S
+        t, s = self._times[m] * 1e3, self._signal[m]
+        for i, (_, kind, _, thr, _) in enumerate(rows[:-1]):
+            color = QColor(p.success if kind == "aitken" else p.warning)
+            color.setAlpha(150)
+            tp.addItem(pg.InfiniteLine(pos=thr, angle=0, pen=pg.mkPen(color, width=1, style=Qt.DotLine)))
+        parts = _detect_like_app(s, 204.4e-6, final_lam, final_thr)
+        _plot_like_main(tp, t, s, final_lam, final_thr, parts, signal_name="Signal (simulated ¹²⁰Sn)")
 
-        aitken_thresholds = []
-        aitken_applied_at = None
-        lam = bg_init
-        for it in range(max_iters):
-            thr = self._cpln.get_threshold(lam, alpha, sigma=sigma)
-            aitken_thresholds.append(float(thr))
+        x_end = self.VIEW_S * 1e3
+        start = pg.TextItem(f"T0 = {thresholds[0]:.2f} (start)", color=p.warning, anchor=(1, 1))
+        start.setPos(x_end, thresholds[0])
+        tp.addItem(start)
+        if len(thresholds) > 1:
+            final = pg.TextItem(f"final T = {final_thr:.2f}", color=(220, 20, 60), anchor=(1, 0))
+            final.setPos(x_end, final_thr)
+            tp.addItem(final)
+        view = t < x_end
+        tp.setXRange(0, x_end, padding=0.01)
+        tp.setYRange(0, max(float(s[view].max()) if view.any() else final_thr, final_thr) * 2.4, padding=0)
 
-            if len(aitken_thresholds) == 3 and aitken_applied_at is None:
-                t0, t1, t2 = aitken_thresholds[-3], aitken_thresholds[-2], aitken_thresholds[-1]
-                denom = t2 - 2.0 * t1 + t0
-                if abs(denom) > 1e-15:
-                    t_accel = t0 - (t1 - t0) ** 2 / denom
-                    t_min = min(t0, t1, t2)
-                    t_max = max(t0, t1, t2)
-                    if t_accel > 0 and t_min * 0.8 <= t_accel <= t_max * 1.2:
-                        aitken_thresholds.append(float(t_accel))
-                        aitken_applied_at = len(aitken_thresholds) - 1
-                        break
+        cp = self._conv_plot
+        cp.clear()
+        _hide_empty_legend(cp)
+        it = np.arange(len(thresholds))
+        cp.plot(it, thresholds, pen=pg.mkPen(p.accent, width=2), symbol="o", symbolSize=8,
+                symbolBrush=pg.mkBrush(p.accent), symbolPen=None)
+        for i, (_, kind, _, thr, _) in enumerate(rows):
+            if kind == "aitken":
+                cp.addItem(pg.ScatterPlotItem([i], [thr], symbol="star", size=18,
+                                              brush=pg.mkBrush(p.success), pen=None))
+                label = pg.TextItem("Aitken jump", color=p.success, anchor=(0, 0))
+                label.setPos(i + 0.08, thr)
+                cp.addItem(label)
+        span = max(thresholds) - min(thresholds)
+        pad = span * 0.25 if span > 0 else max(abs(thresholds[0]) * 0.02, 0.1)
+        cp.setYRange(min(thresholds) - pad, max(thresholds) + pad, padding=0)
+        cp.setXRange(-0.2, max(len(thresholds) - 1, 2) + 0.4, padding=0)
 
-            below = signal[signal < thr]
-            lam_new = float(np.mean(below)) if len(below) > 0 else lam
-            if abs(lam_new - lam) < 1e-4 and it > 0:
-                lam = lam_new
-                break
-            lam = lam_new
-
-        p = self._trace_plot
-        p.clear()
-        p.addLegend(offset=(10, 10))
-        p.plot(self._times, signal, pen=pg.mkPen("#2060c0", width=1), name="Signal")
-
-        colors = ["#e74c3c", "#e67e22", "#f1c40f", "#2ecc71", "#3498db",
-                  "#9b59b6", "#1abc9c", "#e91e63"]
-
-        for i, thr_val in enumerate(std_thresholds):
-            col = colors[i % len(colors)]
-            p.plot(self._times, np.full_like(self._times, thr_val),
-                   pen=pg.mkPen(col, width=1.5, style=Qt.DashLine),
-                   name=f"Iter {i}: T={thr_val:.3f}")
-
-        p.setTitle("Signal with iterative threshold convergence")
-
-        p2 = self._conv_plot
-        p2.clear()
-        p2.addLegend(offset=(10, 10))
-
-        iters_std = np.arange(len(std_thresholds))
-        p2.plot(iters_std, std_thresholds,
-                pen=pg.mkPen("#2060c0", width=2),
-                symbol="o", symbolSize=8,
-                symbolBrush=pg.mkBrush("#2060c0"),
-                name=f"Standard ({len(std_thresholds)} iters)")
-
-        iters_aitken = np.arange(len(aitken_thresholds))
-        p2.plot(iters_aitken, aitken_thresholds,
-                pen=pg.mkPen("#e74c3c", width=2),
-                symbol="s", symbolSize=8,
-                symbolBrush=pg.mkBrush("#e74c3c"),
-                name=f"Aitken Δ² ({len(aitken_thresholds)} iters)")
-
-        if aitken_applied_at is not None:
-            p2.addItem(pg.ScatterPlotItem(
-                [aitken_applied_at], [aitken_thresholds[aitken_applied_at]],
-                symbol="star", size=18,
-                pen=pg.mkPen("#27ae60", width=2),
-                brush=pg.mkBrush(39, 174, 96, 180),
-            ))
-            aitken_label = pg.TextItem(
-                "Aitken\nextrapolation",
-                color="#27ae60", anchor=(0, 1))
-            aitken_label.setPos(aitken_applied_at + 0.1,
-                                aitken_thresholds[aitken_applied_at])
-            p2.addItem(aitken_label)
-
-        p2.setTitle("Threshold convergence: standard vs Aitken Δ²")
-
-        final_std = std_thresholds[-1] if std_thresholds else 0
-        final_aitken = aitken_thresholds[-1] if aitken_thresholds else 0
+        self._table.setRowCount(len(rows))
+        for r, (k, kind, lam, thr, n_above) in enumerate(rows):
+            texts = (str(k), "Aitken" if kind == "aitken" else "standard",
+                     f"{lam:.4f}", f"{thr:.3f}", f"{n_above:,}")
+            for c, text in enumerate(texts):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment((Qt.AlignRight if c >= 2 else Qt.AlignCenter) | Qt.AlignVCenter)
+                if kind == "aitken":
+                    item.setForeground(QColor(p.success))
+                self._table.setItem(r, c, item)
 
 
 # ---------------------------------------------------------------------------
 #  Watershed Splitting Visualizer
 # ---------------------------------------------------------------------------
+_REAL_DOUBLE_EVENTS = (
+    dict(label="Sn-120 · small then sharp", sample="A6_25X_1", isotope="Sn-120", lam=0.08,
+         signal=(0.0, 0.0, 1.89, 1.94, 1.28, 8.4, 10.55, 27.63, 17.34, 35.67, 24.77, 17.93, 22.41,
+                 14.52, 14.71, 5.36, 9.17, 8.33, 6.06, 76.59, 69.04, 29.22, 12.87, 8.15, 4.45, 2.49,
+                 2.9, 2.43, 0.56)),
+    dict(label="Sn-120 · broad then very large", sample="A6_25X_1", isotope="Sn-120", lam=0.08,
+         signal=(0.0, 0.0, 0.0, 0.0, 0.0, 8.48, 69.79, 197.96, 272.9, 277.33, 261.75, 244.35, 200.44,
+                 112.82, 83.86, 70.29, 79.33, 777.75, 1638.65, 1202.4, 634.35, 289.69, 164.71, 96.15,
+                 69.32, 32.0, 26.52, 16.04, 11.82, 11.79, 4.1, 4.86, 2.47, 2.53, 1.06)),
+    dict(label="Fe-56 · deep valley", sample="A6_25X_1", isotope="Fe-56", lam=3.79,
+         signal=(2.06, 5.75, 3.56, 3.82, 4.74, 21.79, 235.1, 320.13, 216.08, 122.43, 67.22, 26.29,
+                 28.04, 281.55, 1097.17, 1273.26, 1197.31, 1059.11, 699.93, 307.58, 173.65, 94.48,
+                 43.89, 28.93, 9.11, 5.94, 5.95, 6.88, 4.2)),
+    dict(label="Fe-56 · large then small", sample="A6_25X_1", isotope="Fe-56", lam=3.79,
+         signal=(1.27, 4.89, 4.38, 2.88, 9.46, 114.16, 297.35, 236.13, 110.18, 42.28, 29.06, 55.85,
+                 33.88, 34.65, 9.91, 10.24, 6.39, 3.51, 9.69)),
+    dict(label="Bi-209 · two similar", sample="A9_25X_5", isotope="Bi-209", lam=2.51,
+         signal=(0.92, 1.5, 3.09, 3.41, 8.58, 55.52, 101.69, 63.0, 35.59, 25.05, 49.92, 41.65, 20.3,
+                 19.47, 12.19, 9.49, 7.44, 6.71, 1.47)),
+    dict(label="Sn-120 · bump in the tail", sample="A9_25X_5", isotope="Sn-120", lam=1.967,
+         signal=(3.4, 2.85, 0.42, 1.51, 0.96, 15.21, 175.55, 311.6, 160.96, 90.74, 46.64, 28.59, 35.28,
+                 48.81, 35.9, 21.81, 7.09, 6.5, 5.13, 2.06, 2.34)),
+    dict(label="Bi-209 · long tail", sample="A6_25X_1", isotope="Bi-209", lam=0.158,
+         signal=(1.14, 0.46, 0.35, 0.0, 1.44, 11.63, 112.28, 491.07, 727.41, 495.97, 346.28, 293.46,
+                 211.47, 191.83, 129.73, 112.36, 91.52, 56.18, 42.28, 35.5, 26.89, 18.95, 20.94, 9.77,
+                 14.15, 12.06, 10.88, 7.58, 4.57, 2.46, 4.62, 0.84, 1.16)),
+    dict(label="Sn-120 · shallow dip", sample="A10_25X_3", isotope="Sn-120", lam=0.306,
+         signal=(0.0, 0.73, 0.0, 0.0, 4.85, 33.97, 37.65, 46.03, 17.55, 20.86, 12.06, 5.53, 3.66, 2.87,
+                 2.88, 0.9)),
+    dict(label="Al-27 · one particle", sample="A6_25X_1", isotope="Al-27", lam=0.159,
+         signal=(0.0, 0.0, 0.0, 0.0, 0.0, 8.37, 110.42, 201.67, 128.09, 55.67, 16.5, 8.43, 7.38, 8.88,
+                 6.28, 4.55, 1.46, 0.73, 0.0, 0.0)),
+)
+"""Real events with two or more maxima, measured on a Nu Vitesse at 204.4 µs dwell
+(project A6-10). ``lam`` is the background of that isotope in that sample."""
+
+
 class WatershedSplittingVisualizer(QWidget):
     """
     Interactive visualizer for the 1D watershed peak splitting algorithm.
@@ -1403,336 +1763,341 @@ class WatershedSplittingVisualizer(QWidget):
         super().__init__(parent)
         self.setMinimumHeight(650)
         self._cpln = CompoundPoissonLognormal()
+        self._dwell_us = 204.4
 
-        root = QHBoxLayout(self)
-        root.setContentsMargins(2, 2, 2, 2)
-        root.setSpacing(6)
+        self._example_combo = QComboBox()
+        for ev in _REAL_DOUBLE_EVENTS:
+            self._example_combo.addItem(ev["label"])
+        self._example_info = QLabel()
+        self._example_info.setObjectName("helpRowHint")
+        self._example_info.setWordWrap(True)
 
-        left_scroll = QScrollArea()
-        left_scroll.setWidgetResizable(True)
-        left_scroll.setFixedWidth(360)
-        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-
-        left_w = QWidget()
-        left_lay = QVBoxLayout(left_w)
-        left_lay.setSpacing(6)
-
-        left_lay.addWidget(_styled_label(
-            "<h3 style='margin:0'>1D Watershed Peak Splitting</h3>"
-            "<p style='margin:4px 0 0 0'>"
-            "When two nanoparticles arrive within the same ion cloud transit "
-            "time (~400 µs), their signals overlap and appear as a single "
-            "merged peak. The 1D watershed algorithm detects and separates "
-            "these merged events.</p>"
-            "<p><b>Algorithm:</b></p>"
-            "<ol style='margin:2px 0'>"
-            "<li>Find local maxima above threshold in the region</li>"
-            "<li>For each pair of adjacent maxima, locate the valley minimum</li>"
-            "<li>Check splitting criteria:<br>"
-            "   &nbsp;a) Valley ratio &lt; threshold<br>"
-            "   &nbsp;b) Both sub-peaks have sufficient prominence</li>"
-            "<li>Split at the valley minimum (sharp boundary)</li>"
-            "</ol>"
-            "<p style='color:#666; font-size:10px'>"
-            "Adapted from: Beucher, S. & Lantuéjoul, C. "
-            "\"Use of Watersheds in Contour Detection.\" "
-            "Int. Workshop on Image Processing, CCETT/IRISA, Rennes (1979).<br>"
-            "1D adaptation for spICP-ToF-MS: IsotopeTrack.</p>",
-            bg="#fff0f0", border="#e74c3c",
-        ))
-
-        params_grp = QGroupBox("Peak Parameters")
-        params_lay = QGridLayout(params_grp)
-
-        params_lay.addWidget(QLabel("Peak separation:"), 0, 0)
-        self._sep_spin = QDoubleSpinBox()
-        self._sep_spin.setRange(0.5, 5.0)
-        self._sep_spin.setDecimals(2)
-        self._sep_spin.setSingleStep(0.1)
-        self._sep_spin.setValue(2.0)
-        self._sep_spin.setToolTip("Distance between the two peak centres (a.u.)")
-        self._sep_spin.valueChanged.connect(self._update)
-        params_lay.addWidget(self._sep_spin, 0, 1)
-
-        params_lay.addWidget(QLabel("Peak 1 height:"), 1, 0)
-        self._h1_spin = QDoubleSpinBox()
-        self._h1_spin.setRange(20, 500)
-        self._h1_spin.setValue(100)
-        self._h1_spin.valueChanged.connect(self._update)
-        params_lay.addWidget(self._h1_spin, 1, 1)
-
-        params_lay.addWidget(QLabel("Peak 2 height:"), 2, 0)
-        self._h2_spin = QDoubleSpinBox()
-        self._h2_spin.setRange(20, 500)
-        self._h2_spin.setValue(70)
-        self._h2_spin.valueChanged.connect(self._update)
-        params_lay.addWidget(self._h2_spin, 2, 1)
-
-        params_lay.addWidget(QLabel("Background:"), 3, 0)
-        self._bg_spin = QDoubleSpinBox()
-        self._bg_spin.setRange(1, 30)
-        self._bg_spin.setValue(5)
-        self._bg_spin.valueChanged.connect(self._update)
-        params_lay.addWidget(self._bg_spin, 3, 1)
-
-        left_lay.addWidget(params_grp)
-
-        split_grp = QGroupBox("Splitting Criteria")
-        split_lay = QGridLayout(split_grp)
-
-        split_lay.addWidget(QLabel("Valley ratio:"), 0, 0)
         self._valley_spin = QDoubleSpinBox()
         self._valley_spin.setRange(0.1, 1.0)
         self._valley_spin.setDecimals(2)
         self._valley_spin.setSingleStep(0.05)
         self._valley_spin.setValue(0.5)
-        self._valley_spin.setToolTip(
-            "Maximum valley/peak ratio to allow splitting.\n"
-            "Lower value = more conservative (requires deeper valley)."
-        )
-        self._valley_spin.valueChanged.connect(self._update)
-        split_lay.addWidget(self._valley_spin, 0, 1)
 
-        split_lay.addWidget(QLabel("Min prominence factor:"), 1, 0)
-        self._prom_spin = QDoubleSpinBox()
-        self._prom_spin.setRange(0.1, 5.0)
-        self._prom_spin.setDecimals(2)
-        self._prom_spin.setSingleStep(0.1)
-        self._prom_spin.setValue(1.0)
-        self._prom_spin.setToolTip(
-            "Minimum prominence as fraction of threshold.\n"
-            "Both sub-peaks must exceed: threshold × factor."
-        )
-        self._prom_spin.valueChanged.connect(self._update)
-        split_lay.addWidget(self._prom_spin, 1, 1)
+        self._mode_combo = QComboBox()
+        self._mode_combo.addItem("Auto (Dev new)", "auto")
+        self._mode_combo.addItem("1D Watershed", "ratio")
 
-        left_lay.addWidget(split_grp)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(24)
+        root.addWidget(_left_column([
+            _section_label("How it works"),
+            _steps_card(
+                ["Find the maxima above the threshold in one event, at least 2 dwells apart, "
+                 "and the lowest point (valley V) between neighbours.",
+                 "<b>1D Watershed</b> splits when V is small compared with the smaller "
+                 "maximum P. <b>Auto Watershed (Dev new)</b> splits when the dip P − V is "
+                 "more than 3 times the noise expected there (counting noise plus a 5 % "
+                 "flicker of bright signals).",
+                 "Repeat inside each part, so three or more particles can be separated.",
+                 "<b>Auto</b> then fits one peak shape per particle and shares every dwell's "
+                 "counts between them, so each particle keeps the signal hidden under its "
+                 "neighbour."],
+                ["1D Watershed:  V / P  &lt;  valley ratio",
+                 "Auto:  z = (P − V) / √(0.75 (P + V) + 0.05² (P² + V²))  &gt;  3",
+                 "share<sub>k</sub>(t) = signal(t) · fit<sub>k</sub>(t) / Σ fit(t)"],
+                "Beucher & Lantuéjoul, Int. Workshop on Image Processing, Rennes (1979). "
+                "1D adaptation: IsotopeTrack."),
+            None,
+            _section_label("Real event"),
+            self._example_card(),
+            None,
+            _section_label("Splitting setting"),
+            _params_card([
+                ("Split method", self._mode_combo, None,
+                 "Split Method of the parameters table."),
+                ("Valley ratio", self._valley_spin, 100,
+                 "The Valley Ratio of the parameters table (default 0.50), used by 1D Watershed.\n"
+                 "Lower value = more conservative (requires a deeper valley)."),
+            ]),
+        ]))
 
-        left_lay.addStretch()
-        left_scroll.setWidget(left_w)
-        root.addWidget(left_scroll)
+        right = QVBoxLayout()
+        right.setSpacing(6)
+        right.addWidget(_section_label("Result"))
+        res = QFrame()
+        res.setObjectName("helpPanel")
+        rl = QVBoxLayout(res)
+        rl.setContentsMargins(16, 10, 16, 10)
+        rl.setSpacing(6)
+        self._res_head = QLabel()
+        self._res_head.setObjectName("helpResultHead")
+        rl.addWidget(self._res_head)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(4)
+        self._checks = []
+        self._facts = []
+        for r in range(3):
+            mark = QLabel()
+            text = QLabel()
+            text.setObjectName("helpStepText")
+            fact = QLabel()
+            fact.setObjectName("helpStepText")
+            fact.setTextFormat(Qt.RichText)
+            grid.addWidget(mark, r, 0)
+            grid.addWidget(text, r, 1)
+            grid.addWidget(fact, r, 2, Qt.AlignRight)
+            self._checks.append((mark, text))
+            self._facts.append(fact)
+        grid.setColumnStretch(1, 1)
+        rl.addLayout(grid)
+        right.addWidget(res)
+        right.addSpacing(4)
 
-        right_w = QWidget()
-        right_lay = QVBoxLayout(right_w)
-
+        right.addWidget(_section_label("Measured signal"))
         self._merged_plot = EnhancedPlotWidget()
+        self._merged_plot.setLabel("left", "Counts per dwell")
+        self._merged_plot.setLabel("bottom", "Time (ms)")
+        self._merged_plot.setMinimumHeight(230)
+        right.addWidget(_plot_card(self._merged_plot), 1)
 
-        self._merged_plot.setLabel("left", "Signal (counts)")
-        self._merged_plot.setLabel("bottom", "Bin index")
-        self._merged_plot.setMinimumHeight(280)
-        right_lay.addWidget(self._merged_plot)
+        two = QHBoxLayout()
+        two.setSpacing(12)
+        plots, self._split_cols = [], []
+        for title in ("Cut at the valley", "Shared by fitted shapes (Auto)"):
+            col_w = QWidget()
+            col = QVBoxLayout(col_w)
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(6)
+            col.addWidget(_section_label(title))
+            plot = EnhancedPlotWidget()
+            plot.setLabel("left", "Counts per dwell")
+            plot.setLabel("bottom", "Time (ms)")
+            plot.setMinimumHeight(230)
+            col.addWidget(_plot_card(plot), 1)
+            two.addWidget(col_w, 1)
+            plots.append(plot)
+            self._split_cols.append(col_w)
+        self._split_plot, self._fit_plot = plots
+        right.addLayout(two, 1)
+        root.addLayout(right, 1)
 
-        self._split_plot = EnhancedPlotWidget()
-
-        self._split_plot.setLabel("left", "Signal (counts)")
-        self._split_plot.setLabel("bottom", "Bin index")
-        self._split_plot.setMinimumHeight(280)
-        right_lay.addWidget(self._split_plot)
-
-        root.addWidget(right_w, stretch=1)
+        self._mode_combo.setFixedWidth(170)
+        self._valley_spin.valueChanged.connect(self._update)
+        self._mode_combo.currentIndexChanged.connect(self._update)
+        self._example_combo.currentIndexChanged.connect(self._update)
 
         self._update()
 
+    def _example_card(self):
+        """Card with the real-event chooser and a line about where the event comes from."""
+        card = QFrame()
+        card.setObjectName("helpPanel")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(6)
+        self._example_combo.setMinimumWidth(200)
+        lay.addWidget(self._example_combo)
+        lay.addWidget(self._example_info)
+        return card
+
     def _update(self):
-        """Regenerate the merged peak signal and redraw both before/after watershed plots.
+        """Run the chosen split method on the real event and redraw the result and the plots.
+
+        Both methods call IsotopeTrack's own splitting code; Auto also calls the
+        peak-shape sharing used by the detection.
 
         Args:
             None
         """
-        sep = self._sep_spin.value()
-        h1 = self._h1_spin.value()
-        h2 = self._h2_spin.value()
-        bg = self._bg_spin.value()
-        valley_ratio = self._valley_spin.value()
-        prom_factor = self._prom_spin.value()
-
-  
-        n_pts = 300
-        x = np.linspace(0, 10, n_pts)
-        dx = x[1] - x[0]
-
-        sigma_t = 0.85
-        scale_t = 1.2  
-
-        def lognormal_peak(x_arr, onset, height, scale=scale_t, sigma=sigma_t):
-            """Generate a single lognormal-shaped particle event."""
-            t = x_arr - onset
-            result = np.zeros_like(x_arr)
-            pos = t > 0
-            if not np.any(pos):
-                return result
-            log_t = np.log(t[pos] / scale)
-            result[pos] = np.exp(-0.5 * (log_t / sigma) ** 2) / t[pos]
-            mx = np.max(result)
-            if mx > 0:
-                result = result / mx * height
-            return result
-
-        onset1 = 5.0 - sep / 2 - 0.5  
-        onset2 = 5.0 + sep / 2 - 0.5 
-
-        peak1 = lognormal_peak(x, onset1, h1)
-        peak2 = lognormal_peak(x, onset2, h2)
-
-        sig = peak1 + peak2 + bg
-        np.random.seed(42)
-        sig += np.random.normal(0, 0.3, len(x))
-        sig = np.maximum(sig, 0)
-
-        threshold = self._cpln.get_threshold(bg, alpha=1e-6, sigma=0.47)
-
         from scipy.signal import find_peaks as _find_peaks
-        above_thresh = sig > threshold
-        peak_region = np.where(above_thresh)[0]
-        if len(peak_region) < 3:
-            self._merged_plot.clear()
-            self._split_plot.clear()
+        from processing.peak_detection import (PeakDetection, AUTO_WATERSHED, AUTO_Z_LIMIT,
+                                               AUTO_NOISE_FACTOR, auto_valley_z,
+                                               share_counts_by_shape)
+        p = theme.palette
+        ev = _REAL_DOUBLE_EVENTS[max(self._example_combo.currentIndex(), 0)]
+        dw = self._dwell_us
+        auto = self._mode_combo.currentData() == "auto"
+        self._valley_spin.setEnabled(not auto)
+        self._split_cols[1].setVisible(auto)
+        valley_ratio = self._valley_spin.value()
+        sig = np.asarray(ev["signal"], dtype=float)
+        bg = float(ev["lam"])
+        n = len(sig)
+        x = np.arange(n) * dw * 1e-3
+        threshold = float(self._cpln.get_threshold(bg, alpha=1e-6, sigma=0.55))
+        top = max(float(sig.max()), threshold) * 1.15
+        self._example_info.setText(
+            f"{ev['isotope']} · sample {ev['sample']} · {n} dwells of {dw:.1f} µs · "
+            f"background λ = {bg:g} · threshold = {threshold:.1f} counts")
+
+        mp, sp, fp = self._merged_plot, self._split_plot, self._fit_plot
+        for plot in (mp, sp, fp):
+            plot.clear()
+            _hide_empty_legend(plot)
+
+        method = AUTO_WATERSHED if auto else "1D Watershed"
+        found = _detect_like_app(sig, dw * 1e-6, bg, threshold, split_method=method,
+                                 valley_ratio=valley_ratio)
+        _plot_like_main(mp, x, sig, bg, threshold, found, legend=False)
+        for y, text, col, anchor in ((bg, "background", (128, 128, 128), (0, 0)),
+                                     (threshold, "threshold", (220, 20, 60), (0, 1))):
+            lbl = pg.TextItem(text, color=col, anchor=anchor)
+            lbl.setPos(x[0], y)
+            mp.addItem(lbl)
+        mp.setYRange(0, top, padding=0)
+        mp.setXRange(x[0], x[-1], padding=0.02)
+
+        imax = int(np.argmax(sig))
+        if sig[imax] <= threshold:
+            sp.setYRange(0, top * 1.25, padding=0)
+            self._show_result(None, threshold)
             return
+        start_idx = end_idx = imax
+        while start_idx > 0 and sig[start_idx - 1] > bg:
+            start_idx -= 1
+        while end_idx < n - 1 and sig[end_idx + 1] > bg:
+            end_idx += 1
 
-        start_idx = peak_region[0]
-        end_idx = peak_region[-1]
-        region = sig[start_idx:end_idx + 1]
+        if auto:
+            parts = PeakDetection._split_auto_watershed_1d(sig, start_idx, end_idx, bg, threshold)
 
- 
-        min_prom = max(region) * 0.20
-        raw_peaks, props = _find_peaks(region, prominence=min_prom)
-
-        if len(raw_peaks) < 2:
-            raw_peaks = np.argsort(region)[::-1][:2]
-            raw_peaks = np.sort(raw_peaks)
-
-        if len(raw_peaks) > 2:
-            prominences = props.get("prominences", region[raw_peaks])
-            top2 = np.argsort(prominences)[::-1][:2]
-            raw_peaks = np.sort(raw_peaks[top2])
-
-        maxima = list(raw_peaks)
-
-        p1 = self._merged_plot
-        p1.clear()
-        p1.addLegend(offset=(10, 10))
-
-        p1.plot(x, peak1 + bg, pen=pg.mkPen("#3498db", width=1.5, style=Qt.DotLine),
-                name="Particle 1 (individual)")
-        p1.plot(x, peak2 + bg, pen=pg.mkPen("#e67e22", width=1.5, style=Qt.DotLine),
-                name="Particle 2 (individual)")
-
-        p1.plot(x, sig, pen=pg.mkPen("#2060c0", width=2), name="Merged signal")
-        p1.plot(x, np.full_like(x, bg),
-                pen=pg.mkPen("#27ae60", width=1.5, style=Qt.DashLine),
-                name=f"Background = {bg:.1f}")
-        p1.plot(x, np.full_like(x, threshold),
-                pen=pg.mkPen("#e74c3c", width=1.5, style=Qt.DashLine),
-                name=f"Threshold = {threshold:.1f}")
-
-        split_performed = False
-        valley_info = ""
-        split_point_global = None
-
-        if len(maxima) >= 2:
-            left_idx = maxima[0]
-            right_idx = maxima[1]
-            valley_seg = region[left_idx:right_idx + 1]
-            valley_local = np.argmin(valley_seg)
-            valley_idx = left_idx + valley_local
-            valley_val = region[valley_idx]
-            valley_global = start_idx + valley_idx
-
-            left_peak = region[left_idx]
-            right_peak = region[right_idx]
-            min_peak = min(left_peak, right_peak)
-
-            ratio = valley_val / min_peak if min_peak > 0 else 0.0
-            left_prom = left_peak - valley_val
-            right_prom = right_peak - valley_val
-            min_prom_required = threshold * prom_factor
-
-            if (ratio < valley_ratio and
-                    left_prom >= min_prom_required and
-                    right_prom >= min_prom_required):
-                split_performed = True
-                split_point_global = valley_global
-
-            p1.addItem(pg.ScatterPlotItem(
-                [x[valley_global]], [sig[valley_global]],
-                symbol="t3", size=14,
-                pen=pg.mkPen("#9b59b6", width=2),
-                brush=pg.mkBrush(155, 89, 182, 200),
-            ))
-
-            p1.addItem(pg.InfiniteLine(
-                pos=x[valley_global], angle=90,
-                pen=pg.mkPen("#9b59b6", width=2, style=Qt.DashDotLine),
-            ))
-
-            valley_text = pg.TextItem(
-                f"Valley ratio = {ratio:.3f}\n"
-                f"Left prom = {left_prom:.1f}\n"
-                f"Right prom = {right_prom:.1f}",
-                color="#9b59b6", anchor=(0.5, 1))
-            valley_text.setPos(x[valley_global], valley_val - 3)
-            p1.addItem(valley_text)
-
-
-        p1.setTitle(
-            f"Merged peak analysis  |  {len(maxima)} maxima detected"
-        )
-
-        p2 = self._split_plot
-        p2.clear()
-        p2.addLegend(offset=(10, 10))
-
-        if split_performed and split_point_global is not None:
-            left_mask = np.zeros_like(x, dtype=bool)
-            left_mask[start_idx:split_point_global + 1] = True
-
-            right_mask = np.zeros_like(x, dtype=bool)
-            right_mask[split_point_global + 1:end_idx + 1] = True
-
-            p2.plot(x, sig, pen=pg.mkPen("#cccccc", width=1), name="Original")
-
-            if np.any(left_mask):
-                p2.addItem(pg.FillBetweenItem(
-                    pg.PlotDataItem(x[left_mask], sig[left_mask]),
-                    pg.PlotDataItem(x[left_mask], np.full(np.sum(left_mask), bg)),
-                    brush=pg.mkBrush(52, 152, 219, 120),
-                ))
-                area_left = float(np.sum(sig[left_mask] - bg))
-                p2.plot(x[left_mask], sig[left_mask],
-                        pen=pg.mkPen("#3498db", width=2), name=f"Peak 1 ({area_left:.0f} cts)")
-
-            if np.any(right_mask):
-                p2.addItem(pg.FillBetweenItem(
-                    pg.PlotDataItem(x[right_mask], sig[right_mask]),
-                    pg.PlotDataItem(x[right_mask], np.full(np.sum(right_mask), bg)),
-                    brush=pg.mkBrush(231, 76, 60, 120),
-                ))
-                area_right = float(np.sum(sig[right_mask] - bg))
-                p2.plot(x[right_mask], sig[right_mask],
-                        pen=pg.mkPen("#e74c3c", width=2), name=f"Peak 2 ({area_right:.0f} cts)")
-
-            p2.addItem(pg.InfiniteLine(
-                pos=x[split_point_global], angle=90,
-                pen=pg.mkPen("#9b59b6", width=2, style=Qt.DashDotLine),
-                label="Split point",
-                labelOpts={"color": "#9b59b6", "position": 0.9},
-            ))
-
-            p2.setTitle("After watershed splitting — two separate particle events")
+            def passes(L, R, V):
+                return auto_valley_z(L, R, V) > AUTO_Z_LIMIT
         else:
-            p2.plot(x, sig, pen=pg.mkPen("#2060c0", width=1.5), name="Signal (no split)")
-            p2.addItem(pg.FillBetweenItem(
-                pg.PlotDataItem(x[start_idx:end_idx + 1], sig[start_idx:end_idx + 1]),
-                pg.PlotDataItem(x[start_idx:end_idx + 1],
-                                np.full(end_idx - start_idx + 1, bg)),
-                brush=pg.mkBrush(52, 152, 219, 80),
-            ))
-            p2.setTitle("No split — single particle event retained")
+            parts = PeakDetection._split_watershed_1d(sig, start_idx, end_idx, bg, threshold,
+                                                      min_valley_ratio=valley_ratio)
 
-        p2.plot(x, np.full_like(x, bg),
-                pen=pg.mkPen("#27ae60", width=1, style=Qt.DashLine))
-        p2.plot(x, np.full_like(x, threshold),
-                pen=pg.mkPen("#e74c3c", width=1, style=Qt.DashLine))
+            def passes(L, R, V):
+                return V / min(L, R) < valley_ratio
+
+        region = sig[start_idx:end_idx + 1]
+        maxima, _ = _find_peaks(region, height=threshold, distance=2)
+        valleys = {}
+        keep = [int(maxima[0])] if len(maxima) else []
+        for mi in maxima[1:]:
+            li, ri = keep[-1], int(mi)
+            v_local = li + int(np.argmin(region[li:ri + 1]))
+            L, R, V = float(region[li]), float(region[ri]), float(region[v_local])
+            ok = passes(L, R, V)
+            valleys[start_idx + v_local] = (V / min(L, R), auto_valley_z(L, R, V), ok)
+            if ok:
+                keep.append(ri)
+            elif R > L:
+                keep[-1] = ri
+        pairs = sorted(valleys.items())
+        for v_global, (ratio, z, ok) in pairs:
+            color = p.success if ok else "#9b59b6"
+            mp.addItem(pg.ScatterPlotItem([x[v_global]], [sig[v_global]], symbol="t", size=13,
+                                          brush=pg.mkBrush(color), pen=None))
+            vt = pg.TextItem(f"z {z:.1f}" if auto else f"{ratio:.2f}", color=color, anchor=(0.5, 1))
+            vt.setPos(x[v_global], sig[v_global] + top * 0.03)
+            mp.addItem(vt)
+
+        palette = ("#3498db", "#e74c3c", "#27ae60", "#f39c12", "#8e44ad")
+        split = len(parts) > 1
+        main_pen = pg.mkPen(color=(30, 144, 255), width=1)
+        main_pen.setCosmetic(True)
+        for plot in (sp, fp):
+            plot.plot(x, sig, pen=main_pen)
+            plot.addItem(pg.InfiniteLine(pos=bg, angle=0, pen=pg.mkPen(color=(128, 128, 128), width=1,
+                                                                       style=Qt.DashLine)))
+            plot.addItem(pg.InfiniteLine(pos=threshold, angle=0, pen=pg.mkPen(color=(220, 20, 60), width=1,
+                                                                              style=Qt.DashLine)))
+            plot.setYRange(0, top * 1.3, padding=0)
+            plot.setXRange(x[0], x[-1], padding=0.02)
+
+        cut_areas = []
+        for k, (a_idx, b_idx) in enumerate(parts):
+            rgb = QColor(palette[k % len(palette)] if split else p.accent)
+            lo = a_idx - 1 if k > 0 else a_idx
+            xs, ys = x[lo:b_idx + 1], sig[lo:b_idx + 1]
+            sp.addItem(pg.FillBetweenItem(pg.PlotDataItem(xs, ys), pg.PlotDataItem(xs, np.full(len(xs), bg)),
+                                          brush=pg.mkBrush(rgb.red(), rgb.green(), rgb.blue(), 90)))
+            sp.plot(xs, ys, pen=pg.mkPen(rgb, width=1.5))
+            seg = sig[a_idx:b_idx + 1]
+            area = float(np.sum(np.where(seg > bg, seg - bg, 0.0)))
+            cut_areas.append(area)
+            px = float(x[a_idx + int(np.argmax(seg))])
+            lbl = pg.TextItem(f"{'Peak ' + str(k + 1) if split else 'One event'}\n{area:,.0f} counts",
+                              color=rgb, anchor=(0.5, 0))
+            lbl.setPos(px, top * (1.25 if k % 2 == 0 else 1.1))
+            sp.addItem(lbl)
+            if k > 0:
+                sp.addItem(pg.InfiniteLine(pos=x[a_idx - 1], angle=90,
+                                           pen=pg.mkPen("#9b59b6", width=1.5, style=Qt.DashLine)))
+
+        shared_areas = []
+        if auto and split:
+            res = share_counts_by_shape(sig, parts, bg, bg, dw * 1e-6, AUTO_NOISE_FACTOR,
+                                        return_curves=True)
+            if res is not None:
+                shared_areas, curves, shared = res
+                lo = parts[0][0]
+                xs = x[lo:lo + shared.shape[1]]
+                base = np.full(len(xs), bg)
+                for k in range(len(shared_areas)):
+                    rgb = QColor(palette[k % len(palette)])
+                    upper = base + shared[k]
+                    fp.addItem(pg.FillBetweenItem(pg.PlotDataItem(xs, upper), pg.PlotDataItem(xs, base),
+                                                  brush=pg.mkBrush(rgb.red(), rgb.green(), rgb.blue(), 110)))
+                    fp.plot(xs, bg + curves[k], pen=pg.mkPen(rgb, width=1.3, style=Qt.DashLine))
+                    base = upper
+                    d = 100 * (shared_areas[k] - cut_areas[k]) / cut_areas[k] if cut_areas[k] else 0.0
+                    lbl = pg.TextItem(f"Peak {k + 1}\n{shared_areas[k]:,.0f} counts ({d:+.0f}%)",
+                                      color=rgb, anchor=(0.5, 0))
+                    lbl.setPos(float(xs[int(np.argmax(curves[k]))]), top * (1.25 if k % 2 == 0 else 1.1))
+                    fp.addItem(lbl)
+        elif auto:
+            t = pg.TextItem("One particle: nothing to share", color=p.text_muted, anchor=(0.5, 0))
+            t.setPos(float(x[n // 2]), top * 1.2)
+            fp.addItem(t)
+
+        if split and shared_areas:
+            facts = tuple(f"<span style='color:{p.text_secondary}'>Peak {k + 1}</span>  cut <b>{ca:,.0f}</b>"
+                          f"  →  shared <b>{fa:,.0f}</b>"
+                          for k, (ca, fa) in enumerate(zip(cut_areas, shared_areas)))[:2]
+        elif split:
+            facts = tuple(f"<span style='color:{p.text_secondary}'>Peak {k + 1}</span>  <b>{a:,.0f}</b> counts"
+                          for k, a in enumerate(cut_areas))[:2]
+        else:
+            facts = (f"<span style='color:{p.text_secondary}'>Event</span>  <b>{sum(cut_areas):,.0f}</b> counts",)
+        facts = facts + ("",) * (2 - len(facts))
+        if not pairs:
+            checks = (("Only one maximum above the threshold, so there is no valley to test", False),
+                      ("", None), ("", None))
+        else:
+            rows = []
+            order = sorted(enumerate(pairs), key=lambda t: (-t[1][1][1]) if auto else t[1][1][0])
+            for i, (_, (ratio, z, ok)) in order[:3]:
+                if auto:
+                    rows.append((f"Valley {i + 1}:  z = {z:.1f}  {'>' if ok else '≤'}  {AUTO_Z_LIMIT:.0f}"
+                                 f"  →  {'split' if ok else 'no split'}", ok))
+                else:
+                    rows.append((f"Valley {i + 1}:  ratio {ratio:.2f}  {'<' if ok else '≥'}  {valley_ratio:.2f}"
+                                 f"  →  {'split' if ok else 'no split'}", ok))
+            checks = tuple(rows) + (("", None),) * (3 - len(rows))
+        self._show_result((split, checks, facts), threshold)
+        if split:
+            self._res_head.setText(f"Split into {len(parts)} events")
+
+    def _show_result(self, result, threshold):
+        """Fill the result card with the split decision and the criteria checks."""
+        p = theme.palette
+        if result is None:
+            self._res_head.setText("No event above the threshold")
+            for mark, text in self._checks:
+                mark.clear()
+                text.clear()
+            for f in self._facts:
+                f.clear()
+            return
+        split, checks, facts = result
+        self._res_head.setText("Split into two events" if split else "Not split: kept as one event")
+        for (mark, text), (label, ok) in zip(self._checks, checks):
+            mark.setText("" if ok is None else ("✓" if ok else "✗"))
+            mark.setStyleSheet(f"color:{p.success if ok else p.danger}; font-weight:700;")
+            text.setText(label)
+        self._facts[0].setText(facts[0])
+        self._facts[1].setText(facts[1])
+        self._facts[2].setText(
+            f"<span style='color:{p.text_secondary}'>Threshold</span>  <b>{threshold:.1f}</b> counts")
 
 
 # ---------------------------------------------------------------------------
@@ -1792,138 +2157,508 @@ class HelpManager:
 # ---------------------------------------------------------------------------
 #  Detection Methods Dialog
 # ---------------------------------------------------------------------------
-def _help_dialog_qss() -> str:
-    """Shared QSS for help/info dialogs — palette-aware."""
+def _help_colors():
+    """Surface colours of the help windows for the current palette."""
     p = theme.palette
-    return f"""
-        QDialog {{
-            background-color: {p.bg_primary};
+    dark = p.name == "dark"
+    return {
+        "content": p.bg_primary if dark else p.bg_secondary,
+        "header": p.bg_sidebar_alt if dark else p.bg_tertiary,
+        "card": p.bg_secondary if dark else "#ffffff",
+        "input": p.bg_tertiary if dark else "#ffffff",
+    }
+
+
+_NOTE_TONES = {
+    "#2980b9": "info", "#4a90d9": "info", "#3498db": "info",
+    "#95a5a6": "neutral", "#7f8c8d": "neutral",
+    "#f39c12": "warn", "#e67e22": "warn",
+    "#27ae60": "ok", "#2ecc71": "ok",
+    "#e74c3c": "danger", "#c0392b": "danger",
+}
+
+
+def _note_tone(border):
+    """Map an old hard-coded accent colour to a theme-aware note tone."""
+    return _NOTE_TONES.get(str(border or "").lower(), "info")
+
+
+def _help_dialog_qss() -> str:
+    """Shared QSS for the help windows (Detection Methods, Equations, About).
+
+    Matches the Settings and Application Log windows: a header band, a
+    segmented tab switch, rounded cards and rounded inputs, all from the
+    live theme palette so light and dark modes both read well.
+    """
+    from widget.modern_controls import check_icon, chevron_icon, mix_colors
+
+    p = theme.palette
+    c = _help_colors()
+    dark = p.name == "dark"
+    tab_track = mix_colors(c["header"], p.text_primary, 0.06).name()
+    hover = mix_colors(c["card"], p.text_primary, 0.06).name()
+    up = chevron_icon(p.text_secondary, True)
+    down = chevron_icon(p.text_secondary, False)
+    tick = check_icon("#ffffff")
+    tones = {
+        "info": p.accent,
+        "neutral": p.text_muted,
+        "warn": p.warning,
+        "ok": p.success,
+        "danger": p.danger,
+    }
+    tint = 0.16 if dark else 0.08
+    note_rules = "".join(
+        f"""
+        QLabel#helpNote[tone="{name}"] {{
+            background: {mix_colors(c['card'], color, tint).name()};
+            border: none;
+            border-left: 3px solid {color};
+            border-radius: 8px;
+            padding: 10px 14px;
+            font-size: 12px;
             color: {p.text_primary};
+        }}"""
+        for name, color in tones.items()
+    )
+    return f"""
+        QWidget {{
+            background-color: transparent;
+            color: {p.text_primary};
+        }}
+        QDialog {{
+            background-color: {c['content']};
+            color: {p.text_primary};
+        }}
+        QWidget#helpContent {{
+            background-color: {c['content']};
         }}
         QLabel {{
-            color: {p.text_primary};
             background-color: transparent;
         }}
-        QTabWidget::pane {{
+        QLabel#helpProse {{
+            font-size: 13px;
+            padding: 4px 2px;
+        }}
+        QLabel#helpEquation {{
+            font-size: 13px;
+            padding: 6px 14px;
+            margin: 2px 0 2px 8px;
+            border: none;
+            border-left: 3px solid {p.accent};
+        }}
+        QLabel#helpCode {{
+            background: {c['input']};
             border: 1px solid {p.border};
-            background-color: {p.bg_secondary};
-            border-radius: 6px;
+            border-radius: 8px;
+            padding: 10px 16px;
+            font-family: "Menlo", "SF Mono", "Consolas", monospace;
+            font-size: 12px;
+        }}
+        QLabel#helpFormulaBanner {{
+            background: {mix_colors(c['card'], p.accent, tint).name()};
+            border: 1px solid {mix_colors(c['card'], p.accent, 0.45).name()};
+            border-radius: 10px;
+            padding: 6px 12px;
+            font-family: "Menlo", "SF Mono", "Consolas", monospace;
+            font-size: 11px;
+        }}
+        QLabel#helpPlotTitle {{
+            color: {p.text_muted};
+            font-size: 12px;
+            font-weight: 600;
+            padding: 6px 2px 0 2px;
+        }}
+        QLabel#helpSecLabel {{
+            color: {p.text_muted};
+            font-size: 12px;
+            font-weight: 600;
+            padding: 2px 2px 0 2px;
+        }}
+        QFrame#helpPanel {{
+            background-color: {c['card']};
+            border: 1px solid {p.border};
+            border-radius: 12px;
+        }}
+        QLabel#helpStepNum {{
+            background: {mix_colors(c['card'], p.accent, 0.15).name()};
+            color: {p.accent};
+            border-radius: 10px;
+            font-size: 11px;
+            font-weight: 700;
+            min-width: 20px;
+            max-width: 20px;
+            min-height: 20px;
+            max-height: 20px;
+        }}
+        QLabel#helpStepText {{
+            font-size: 12px;
+        }}
+        QLabel#helpEq {{
+            background: {mix_colors(c['card'], p.accent, tint + 0.02).name()};
+            border-radius: 8px;
+            padding: 8px 10px;
+            font-family: "Menlo", "SF Mono", "Consolas", monospace;
+            font-size: 12px;
+        }}
+        QLabel#helpRef {{
+            color: {p.text_muted};
+            font-size: 10px;
+        }}
+        QLabel#helpRowName {{
+            font-size: 12px;
+        }}
+        QLabel#helpResultHead {{
+            font-size: 14px;
+            font-weight: 700;
+        }}
+        QTableWidget#helpTable {{
+            background: transparent;
+            border: none;
+            font-size: 12px;
+            selection-background-color: {p.accent_soft};
+            selection-color: {p.text_primary};
+        }}
+        QTableWidget#helpTable::item {{
+            padding: 3px 6px;
+            border-bottom: 1px solid {p.border_subtle if not dark else p.border};
+        }}
+        QTableWidget#helpTable QHeaderView::section {{
+            background: transparent;
+            color: {p.text_muted};
+            border: none;
+            border-bottom: 1px solid {p.border};
+            font-size: 11px;
+            font-weight: 600;
+            padding: 4px 6px;
+        }}
+        QFrame#helpSidebar {{
+            background-color: {c['header']};
+            border: none;
+            border-right: 1px solid {p.border};
+        }}
+        QLabel#helpBrand {{
+            font-size: 17px;
+            font-weight: 700;
+            padding-left: 8px;
+        }}
+        QPushButton#helpNav {{
+            text-align: left;
+            padding: 0 12px;
+            border: none;
+            border-radius: 8px;
+            background: transparent;
+            color: {p.text_secondary};
+            font-size: 13px;
+            font-weight: 500;
+            min-width: 0;
+        }}
+        QPushButton#helpNav:hover {{
+            background: {mix_colors(c['header'], p.text_primary, 0.07).name()};
+            color: {p.text_primary};
+            border: none;
+        }}
+        QPushButton#helpNav:checked {{
+            background: {mix_colors(c['header'], p.text_primary, 0.12).name()};
+            color: {p.text_primary};
+            font-weight: 600;
+        }}
+        QLabel#helpPageTitle {{
+            font-size: 24px;
+            font-weight: 700;
+        }}
+        QLabel#helpPageSub {{
+            color: {p.text_secondary};
+            font-size: 13px;
+        }}
+        QFrame#helpCard {{
+            background-color: {p.plot_bg if dark else '#ffffff'};
+            border: 1px solid {p.border};
+            border-radius: 12px;
+        }}
+        QLabel#helpChip {{
+            background: {mix_colors(c['content'], p.accent, 0.14).name()};
+            color: {p.accent};
+            border-radius: 9px;
+            padding: 2px 10px;
+        }}
+        QPushButton#helpLinkRow {{
+            background: transparent;
+            border: none;
+            border-radius: 8px;
+            min-width: 0;
+            padding: 0;
+            text-align: left;
+        }}
+        QPushButton#helpLinkRow:hover {{
+            background: {hover};
+        }}
+        QLabel#helpLinkTitle {{
+            font-size: 13px;
+            font-weight: 600;
+        }}
+        QLabel#helpLinkValue {{
+            color: {p.text_secondary};
+            font-size: 12px;
+        }}
+        QLabel#helpSection {{
+            font-size: 15px;
+            font-weight: 700;
+            padding-top: 6px;
+        }}
+        QLabel#helpMuted {{
+            color: {p.text_secondary};
+            font-size: 11px;
+        }}
+        QLabel#helpAccentText {{
+            color: {p.accent};
+            font-size: 11px;
+            font-weight: 600;
+        }}
+        QFrame#helpDivider {{
+            background: {p.border};
+            border: none;
+            max-height: 1px;
+            min-height: 1px;
+            margin: 4px 0;
+        }}
+        {note_rules}
+        QTabWidget::pane {{
+            border: none;
+            background: transparent;
+            top: 0;
+        }}
+        QTabWidget::tab-bar {{
+            left: 0;
+        }}
+        QTabBar {{
+            background: transparent;
+            qproperty-drawBase: 0;
         }}
         QTabBar::tab {{
-            background-color: {p.bg_tertiary};
+            background: {tab_track};
             color: {p.text_secondary};
             border: 1px solid {p.border};
-            padding: 8px 14px;
-            margin-right: 2px;
-            border-top-left-radius: 6px;
-            border-top-right-radius: 6px;
+            border-left: none;
+            border-right: none;
+            padding: 6px 14px;
+            margin: 0;
+            font-size: 12px;
+            font-weight: 500;
         }}
-        QTabBar::tab:selected {{
-            background-color: {p.bg_secondary};
-            color: {p.accent};
-            font-weight: 600;
-            border-bottom: 1px solid {p.bg_secondary};
+        QTabBar::tab:first {{
+            border-left: 1px solid {p.border};
+            border-top-left-radius: 9px;
+            border-bottom-left-radius: 9px;
+        }}
+        QTabBar::tab:last {{
+            border-right: 1px solid {p.border};
+            border-top-right-radius: 9px;
+            border-bottom-right-radius: 9px;
+        }}
+        QTabBar::tab:only-one {{
+            border: 1px solid {p.border};
+            border-radius: 9px;
         }}
         QTabBar::tab:hover:!selected {{
-            background-color: {p.bg_hover};
+            color: {p.text_primary};
+        }}
+        QTabBar::tab:selected {{
+            background: {c['card']};
+            color: {p.text_primary};
+            font-weight: 600;
         }}
         QScrollArea {{
             border: none;
-            background-color: {p.bg_secondary};
-        }}
-        /* Inner content widget of each scrollable tab — without this the
-           widget stays white on macOS even with the dialog-level bg set. */
-        QWidget {{
-            background-color: {p.bg_secondary};
-            color: {p.text_primary};
-        }}
-        /* Scroll area viewport cascade — catches the widget between the
-           scroll area and the content that otherwise paints white. */
-        QScrollArea > QWidget > QWidget {{
-            background-color: {p.bg_secondary};
+            background: transparent;
         }}
         QScrollBar:vertical {{
-            background: {p.bg_secondary};
+            background: transparent;
             width: 10px;
+            margin: 2px;
             border: none;
         }}
         QScrollBar::handle:vertical {{
-            background: {p.border};
-            border-radius: 5px;
-            min-height: 20px;
+            background: {p.border if not dark else p.disabled};
+            border-radius: 3px;
+            min-height: 24px;
         }}
-        QScrollBar::handle:vertical:hover {{
+        QScrollBar:horizontal {{
+            background: transparent;
+            height: 10px;
+            margin: 2px;
+            border: none;
+        }}
+        QScrollBar::handle:horizontal {{
+            background: {p.border if not dark else p.disabled};
+            border-radius: 3px;
+            min-width: 24px;
+        }}
+        QScrollBar::handle:hover {{
             background: {p.text_muted};
         }}
-        QScrollBar::add-line:vertical,
-        QScrollBar::sub-line:vertical {{
+        QScrollBar::add-line, QScrollBar::sub-line,
+        QScrollBar::add-page, QScrollBar::sub-page {{
+            background: none;
+            width: 0;
             height: 0;
         }}
         QPushButton {{
-            background-color: {p.accent};
-            color: {p.text_inverse};
-            border: none;
-            border-radius: 6px;
+            background-color: {c['card']};
+            color: {p.text_primary};
+            border: 1px solid {p.border};
+            border-radius: 8px;
             padding: 6px 16px;
             font-weight: 600;
-            min-width: 80px;
+            min-width: 70px;
         }}
         QPushButton:hover {{
+            background-color: {hover};
+            border-color: {p.text_muted};
+        }}
+        QGraphicsView QPushButton {{
+            min-width: 0px;
+            padding: 0px;
+        }}
+        QPushButton:default {{
+            background-color: {p.accent};
+            color: #ffffff;
+            border: 1px solid {p.accent};
+        }}
+        QPushButton:default:hover {{
             background-color: {p.accent_hover};
         }}
         QGroupBox {{
-            color: {p.text_primary};
-            background-color: {p.bg_secondary};
+            background-color: {c['card']};
             border: 1px solid {p.border};
-            border-radius: 6px;
-            margin-top: 10px;
-            padding-top: 10px;
-            font-weight: 600;
+            border-radius: 12px;
+            margin-top: 22px;
+            padding: 12px 10px 10px 10px;
+            font-size: 11px;
+            font-weight: 700;
         }}
         QGroupBox::title {{
             subcontrol-origin: margin;
-            padding: 0 6px;
-            color: {p.text_primary};
+            subcontrol-position: top left;
+            left: 4px;
+            top: 2px;
+            padding: 0 2px;
+            color: {p.text_muted};
+            background: transparent;
         }}
-        QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
-            background-color: {p.bg_tertiary};
+        QGroupBox QLabel {{
+            font-size: 12px;
+            font-weight: 400;
+        }}
+        QDialog QLineEdit, QDialog QComboBox, QDialog QSpinBox, QDialog QDoubleSpinBox {{
+            background-color: {c['input']};
             color: {p.text_primary};
             border: 1px solid {p.border};
-            border-radius: 4px;
-            padding: 3px 6px;
+            border-radius: 7px;
+            padding: 3px 8px;
+            min-height: 20px;
+            font-size: 12px;
+            font-weight: 400;
+            selection-background-color: {p.accent};
         }}
-        QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
-            border: 1px solid {p.accent};
+        QDialog QLineEdit:hover, QDialog QComboBox:hover,
+        QDialog QSpinBox:hover, QDialog QDoubleSpinBox:hover {{
+            border-color: {p.text_muted};
+        }}
+        QDialog QLineEdit:focus, QDialog QComboBox:focus,
+        QDialog QSpinBox:focus, QDialog QDoubleSpinBox:focus {{
+            border-color: {p.accent};
+        }}
+        QDialog QComboBox::drop-down {{
+            border: none;
+            width: 22px;
+        }}
+        QDialog QComboBox::down-arrow {{
+            image: url({down});
+            width: 10px;
+            height: 10px;
+        }}
+        QDialog QComboBox QAbstractItemView {{
+            background: {c['card']};
+            color: {p.text_primary};
+            border: 1px solid {p.border};
+            selection-background-color: {p.accent_soft};
+            selection-color: {p.text_primary};
+            outline: 0;
+        }}
+        QDialog QSpinBox, QDialog QDoubleSpinBox {{
+            padding-right: 20px;
+        }}
+        QDialog QSpinBox::up-button, QDialog QDoubleSpinBox::up-button,
+        QDialog QSpinBox::down-button, QDialog QDoubleSpinBox::down-button {{
+            subcontrol-origin: border;
+            width: 18px;
+            border: none;
+            background: transparent;
+        }}
+        QDialog QSpinBox::up-button, QDialog QDoubleSpinBox::up-button {{
+            subcontrol-position: top right;
+            margin-top: 3px;
+        }}
+        QDialog QSpinBox::down-button, QDialog QDoubleSpinBox::down-button {{
+            subcontrol-position: bottom right;
+            margin-bottom: 3px;
+        }}
+        QDialog QSpinBox::up-arrow, QDialog QDoubleSpinBox::up-arrow {{
+            image: url({up});
+            width: 9px;
+            height: 9px;
+        }}
+        QDialog QSpinBox::down-arrow, QDialog QDoubleSpinBox::down-arrow {{
+            image: url({down});
+            width: 9px;
+            height: 9px;
         }}
         QCheckBox {{
-            color: {p.text_primary};
-            spacing: 6px;
+            spacing: 8px;
+            font-size: 12px;
+            font-weight: 400;
         }}
         QCheckBox::indicator {{
-            width: 14px;
-            height: 14px;
-            border-radius: 3px;
+            width: 16px;
+            height: 16px;
+            border-radius: 5px;
         }}
         QCheckBox::indicator:unchecked {{
-            border: 1px solid {p.border};
-            background-color: {p.bg_tertiary};
+            border: 1px solid {p.text_muted if dark else p.border};
+            background-color: {c['input']};
+        }}
+        QCheckBox::indicator:unchecked:hover {{
+            border-color: {p.accent};
         }}
         QCheckBox::indicator:checked {{
             border: 1px solid {p.accent};
             background-color: {p.accent};
+            image: url({tick});
+        }}
+        QSlider {{
+            min-height: 20px;
         }}
         QSlider::groove:horizontal {{
-            border: 1px solid {p.border};
             height: 4px;
-            background: {p.bg_tertiary};
+            background: {p.border if not dark else p.bg_tertiary};
+            border: none;
+            border-radius: 2px;
+        }}
+        QSlider::sub-page:horizontal {{
+            background: {p.accent};
             border-radius: 2px;
         }}
         QSlider::handle:horizontal {{
-            background: {p.accent};
-            border: 1px solid {p.accent};
+            background: #ffffff;
+            border: 1px solid {p.border if not dark else p.disabled};
             width: 14px;
+            height: 14px;
             margin: -6px 0;
-            border-radius: 7px;
+            border-radius: 8px;
+        }}
+        QSlider::handle:horizontal:hover {{
+            border-color: {p.accent};
         }}
     """
 
@@ -1973,46 +2708,38 @@ def _lut_color_for(v, mn, mx):
 
 
 def _lut_info(html, bg="#eaf4fb", border="#2980b9"):
-    """Create a styled info QLabel with a left accent border, theme-aware text colour.
+    """Create a note QLabel with a coloured left bar that follows the theme.
 
     Args:
         html (str): HTML content for the label.
-        bg (str): Background colour string (CSS).
-        border (str): Left-border accent colour string (CSS).
+        bg (str): Ignored; kept so existing callers still work.
+        border (str): Old accent colour, used to pick the note tone
+            (info, neutral, warn, ok or danger).
 
     Returns:
-        QLabel: Styled info label.
+        QLabel: Note label styled by the help window style sheet.
     """
-    p = theme.palette
     lbl = QLabel(html)
     lbl.setWordWrap(True)
     lbl.setTextFormat(Qt.RichText)
-    lbl.setStyleSheet(
-        f"background:{bg}; border-left:4px solid {border}; "
-        f"border-radius:4px; padding:10px 14px; font-size:12px; "
-        f"color:{p.text_primary};"
-    )
+    lbl.setObjectName("helpNote")
+    lbl.setProperty("tone", _note_tone(border))
     return lbl
 
 
 def _lut_eq(html):
-    """Create a monospaced equation QLabel using theme bg/border colours.
+    """Create a monospaced equation QLabel styled by the help window style sheet.
 
     Args:
         html (str): HTML content containing the equation(s).
 
     Returns:
-        QLabel: Styled equation label.
+        QLabel: Equation label.
     """
-    p = theme.palette
     lbl = QLabel(html)
     lbl.setWordWrap(True)
     lbl.setTextFormat(Qt.RichText)
-    lbl.setStyleSheet(
-        f"background:{p.bg_tertiary}; border:1px solid {p.border}; border-radius:6px; "
-        f"padding:10px 16px; font-family:'Courier New',monospace; font-size:12px; "
-        f"color:{p.text_primary};"
-    )
+    lbl.setObjectName("helpCode")
     return lbl
 
 
@@ -2032,7 +2759,7 @@ def _lut_ref(text):
 
 
 def _lut_section(title):
-    """Create a section heading QLabel styled with the current theme text colour.
+    """Create a section heading QLabel styled by the help window style sheet.
 
     Args:
         title (str): Section heading text.
@@ -2040,24 +2767,19 @@ def _lut_section(title):
     Returns:
         QLabel: Heading label.
     """
-    p = theme.palette
-    lbl = QLabel(f"<h3 style='margin:6px 0 2px 0; color:{p.text_primary};'>{title}</h3>")
-    lbl.setTextFormat(Qt.RichText)
+    lbl = QLabel(title)
+    lbl.setObjectName("helpSection")
     return lbl
 
 
 def _lut_hline():
-    """Create a horizontal divider QFrame using the theme border colour.
-
-    Args:
-        None
+    """Create a thin horizontal divider styled by the help window style sheet.
 
     Returns:
-        QFrame: Horizontal line widget.
+        QFrame: Divider widget.
     """
-    p = theme.palette
-    f = QFrame(); f.setFrameShape(QFrame.HLine)
-    f.setStyleSheet(f"color:{p.border}; margin:4px 0;")
+    f = QFrame()
+    f.setObjectName("helpDivider")
     return f
 
 
@@ -2388,7 +3110,7 @@ class _LUTProfileWidget(QWidget):
         plot.setLogMode(x=True, y=False)
         plot.addLegend(offset=(10, 10))
         plot.setMinimumHeight(320)
-        lay.addWidget(plot, stretch=1)
+        lay.addWidget(_plot_card(plot), stretch=1)
 
         targets = {"α = 1×10⁻⁶": (1-1e-6, "#2980b9"),
                    "α = 1×10⁻⁴": (1-1e-4, "#27ae60"),
@@ -2429,33 +3151,27 @@ class DetectionMethodsDialog(QDialog):
             w, h = 1200, 800
         self.resize(w, h)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(8)
-
-        layout.addWidget(_styled_label(
-            "<h2 style='margin:0'>SP-ICP-ToF-MS Signal Simulator &amp; Detection Explorer</h2>"
-            "<p style='margin:4px 0 0 0'>"
-            "Physically realistic background (compound Poisson) and particle signals "
-            "(compound Poisson-lognormal model with multinomial bin distribution). "
-            "Peak width is derived automatically from dwell time.<br>"
-            "<b>Methods:</b> Compound Poisson-Lognormal (analytical, "
-            "Lockwood et al. <i>JAAS</i> 2025), "
-            "Manual.</p>",
-        ))
-
-        tabs = QTabWidget()
-        tabs.addTab(self._tab_simulator(),   "Signal Simulator")
-        tabs.addTab(self._tab_integration(), "Peak Integration")
-        tabs.addTab(self._tab_iterative(),   "Iterative Threshold")
-        tabs.addTab(self._tab_watershed(),   "Watershed Splitting")
-        tabs.addTab(self._tab_lut(),         "Lookup Table")
-        layout.addWidget(tabs)
-
-        btn = QPushButton("Close")
-        btn.setFixedWidth(100)
-        btn.clicked.connect(self.accept)
-        layout.addWidget(btn, alignment=Qt.AlignRight)
+        _build_sidebar_window(self, "Detection Methods", [
+            ("Signal Simulator", "fa6s.wave-square",
+             "Simulate a spICP-ToF-MS trace and see which events the detection method "
+             "keeps. Compound Poisson background, compound Poisson-lognormal particles "
+             "(Lockwood et al., JAAS 2025).",
+             self._tab_simulator()),
+            ("Peak Integration", "fa6s.chart-area",
+             "Compare how each method sets the integration bounds and the area of an event.",
+             self._tab_integration()),
+            ("Iterative Threshold", "fa6s.arrows-rotate",
+             "How the threshold and the background λ are refined together until they converge.",
+             self._tab_iterative()),
+            ("Watershed Splitting", "fa6s.code-branch",
+             "Separate the signals of two particles that arrive in the same ion cloud.",
+             self._tab_watershed()),
+            ("Lookup Table", "fa6s.table-cells",
+             "Compound Poisson-lognormal detection thresholds for each λ and σ. "
+             "Lockwood et al., J. Anal. At. Spectrom. 2025, 40, 2633–2640 · "
+             "DOI: 10.1039/d5ja00230c",
+             self._tab_lut()),
+        ])
 
         theme.themeChanged.connect(self.apply_theme)
         self.apply_theme()
@@ -2467,6 +3183,16 @@ class DetectionMethodsDialog(QDialog):
             None
         """
         self.setStyleSheet(_help_dialog_qss())
+        _tint_nav(self)
+        vis = getattr(self, "_integration_vis", None)
+        if vis is not None:
+            vis.update_visualization()
+        vis = getattr(self, "_iterative_vis", None)
+        if vis is not None:
+            vis._run_iteration()
+        vis = getattr(self, "_watershed_vis", None)
+        if vis is not None:
+            vis._update()
 
     def showEvent(self, event):
         """Reapply the theme each time the dialog becomes visible."""
@@ -2491,85 +3217,38 @@ class DetectionMethodsDialog(QDialog):
         return w
 
     def _tab_integration(self):
-        """Build the Peak Integration sub-tab with method description and visualiser.
-
-        Args:
-            None
+        """Build the Peak Integration sub-tab.
 
         Returns:
-            QScrollArea: Scrollable tab content.
+            QWidget: Page content.
         """
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
-        scroll.viewport().setAutoFillBackground(False)
-        cw = QWidget()
-        cw.setObjectName("helpContent")
-        cw.setAutoFillBackground(True)
-        cl = QVBoxLayout(cw)
-        cl.setContentsMargins(20, 16, 20, 24)
-        cl.setSpacing(10)
-        cl.addWidget(_styled_label(
-            "<h3 style='margin-top:0'>Peak Integration Methods</h3>"
-            "<p>IsotopeTrack supports three integration approaches for quantifying "
-            "the total signal of a detected nanoparticle event. "
-            "Use the selector below to compare how each method defines the "
-            "integration bounds and the resulting area.</p>"
-            "<p><b>Background:</b> integrates from where the signal returns to the "
-            "background level — captures the full ion cloud (default).<br>"
-            "<b>Threshold:</b> integrates only bins exceeding the detection threshold "
-            "— more conservative, avoids noise tails.<br>"
-            "<b>Midpoint:</b> integrates from (background + threshold) / 2 — "
-            "a compromise between the two.</p>",
-        ))
-        cl.addWidget(PeakIntegrationVisualizer())
-        scroll.setWidget(cw)
-        return scroll
+        self._integration_vis = PeakIntegrationVisualizer()
+        self._integration_vis.setMinimumHeight(0)
+        return self._integration_vis
 
     def _tab_iterative(self):
         """Build the Iterative Threshold sub-tab containing the convergence visualiser.
 
-        Args:
-            None
+        The visualiser fits the window; its left column scrolls on its own.
 
         Returns:
-            QScrollArea: Scrollable tab content.
+            QWidget: Page content.
         """
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
-        scroll.viewport().setAutoFillBackground(False)
-        cw = QWidget()
-        cw.setObjectName("helpContent")
-        cw.setAutoFillBackground(True)
-        cl = QVBoxLayout(cw)
-        cl.setContentsMargins(0, 4, 0, 0)
-        cl.addWidget(IterativeThresholdVisualizer())
-        scroll.setWidget(cw)
-        return scroll
+        self._iterative_vis = IterativeThresholdVisualizer()
+        self._iterative_vis.setMinimumHeight(0)
+        return self._iterative_vis
 
     def _tab_watershed(self):
         """Build the Watershed Splitting sub-tab containing the splitting visualiser.
 
-        Args:
-            None
+        The visualiser fits the window; its left column scrolls on its own.
 
         Returns:
-            QScrollArea: Scrollable tab content.
+            QWidget: Page content.
         """
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
-        scroll.viewport().setAutoFillBackground(False)
-        cw = QWidget()
-        cw.setObjectName("helpContent")
-        cw.setAutoFillBackground(True)
-        cl = QVBoxLayout(cw)
-        cl.setContentsMargins(0, 4, 0, 0)
-        cl.addWidget(WatershedSplittingVisualizer())
-        scroll.setWidget(cw)
-        return scroll
-
+        self._watershed_vis = WatershedSplittingVisualizer()
+        self._watershed_vis.setMinimumHeight(0)
+        return self._watershed_vis
 
     def _tab_lut(self):
         """CPLN lookup table — Heatmap and λ Profile sub-tabs."""
@@ -2579,13 +3258,9 @@ class DetectionMethodsDialog(QDialog):
         lay = QVBoxLayout(outer)
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(8)
-        lay.addWidget(_styled_label(
-            "<h3 style='margin:0;'>Compound Poisson-Lognormal Lookup Table</h3>"
-            "<p style='margin:4px 0 0 0; color:#7f8c8d;'>"
-            "Lockwood et al., <i>J. Anal. At. Spectrom.</i> 2025, 40, 2633–2640 · "
-            "DOI: 10.1039/d5ja00230c</p>"
-        ))
+        lay.setContentsMargins(0, 0, 0, 0)
         sub = QTabWidget()
+        sub.setDocumentMode(True)
         sub.addTab(self._lut_sub_heatmap(),  "Heatmap (λ × σ)")
         sub.addTab(self._lut_sub_profile(),  "λ Profile")
         lay.addWidget(sub, stretch=1)
@@ -2644,15 +3319,108 @@ class DetectionMethodsDialog(QDialog):
 
 
 
+def _plot_card(plot):
+    """Put a plot in a rounded card that matches the help window style.
+
+    Args:
+        plot (QWidget): Plot widget to wrap.
+
+    Returns:
+        QFrame: Card containing the plot.
+    """
+    card = QFrame()
+    card.setObjectName("helpCard")
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(8, 8, 8, 8)
+    lay.addWidget(plot)
+    return card
+
+
+def _build_sidebar_window(dialog, title, pages):
+    """Lay out a help window as a sidebar of pages and the selected page.
+
+    Each page shows a large title and a short subtitle above its content,
+    like the Settings window.
+
+    Args:
+        dialog (QDialog): Window to fill.
+        title (str): Heading at the top of the sidebar.
+        pages (list[tuple]): ``(label, icon, subtitle, widget)`` for each page.
+            The label is also the page title; write ``&&`` for an ampersand.
+    """
+    root = QHBoxLayout(dialog)
+    root.setContentsMargins(0, 0, 0, 0)
+    root.setSpacing(0)
+
+    side = QFrame()
+    side.setObjectName("helpSidebar")
+    side.setFixedWidth(236)
+    sl = QVBoxLayout(side)
+    sl.setContentsMargins(12, 22, 12, 16)
+    sl.setSpacing(2)
+    brand = QLabel(title)
+    brand.setObjectName("helpBrand")
+    sl.addWidget(brand)
+    sl.addSpacing(16)
+
+    stack = QStackedWidget()
+    group = QButtonGroup(dialog)
+    group.setExclusive(True)
+    buttons = []
+
+    def _show(index):
+        stack.setCurrentIndex(index)
+        buttons[index].setChecked(True)
+
+    for index, (label, icon, subtitle, widget) in enumerate(pages):
+        btn = QPushButton(label)
+        btn.setObjectName("helpNav")
+        btn.setCheckable(True)
+        btn.setFixedHeight(36)
+        btn.setIconSize(QSize(14, 14))
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setProperty("iconName", icon)
+        btn.clicked.connect(lambda _=False, i=index: _show(i))
+        group.addButton(btn)
+        buttons.append(btn)
+        sl.addWidget(btn)
+
+        page = QWidget()
+        page.setObjectName("helpContent")
+        pl = QVBoxLayout(page)
+        pl.setContentsMargins(36, 28, 36, 20)
+        pl.setSpacing(4)
+        heading = QLabel(label.replace("&&", "&"))
+        heading.setObjectName("helpPageTitle")
+        pl.addWidget(heading)
+        sub = QLabel(subtitle)
+        sub.setObjectName("helpPageSub")
+        sub.setWordWrap(True)
+        pl.addWidget(sub)
+        pl.addSpacing(16)
+        pl.addWidget(widget, 1)
+        stack.addWidget(page)
+
+    sl.addStretch()
+    root.addWidget(side)
+    root.addWidget(stack, 1)
+    dialog._help_nav = buttons
+    dialog._help_stack = stack
+    dialog.show_page = _show
+    _show(0)
+
+
+def _tint_nav(dialog):
+    """Recolour the sidebar icons of *dialog* for the current theme."""
+    p = theme.palette
+    for btn in getattr(dialog, "_help_nav", []):
+        btn.setIcon(qta.icon(btn.property("iconName"),
+                             color=p.text_secondary, color_on=p.text_primary))
+
+
 def _styled_label(html, bg=None, border=None):
     """
-    Rich-text section label — clean prose, no decorative box.
-
-    The old version wrapped each call in a colored, bordered panel. That
-    look was heavy and inconsistent (especially in dark mode). This
-    version ignores bg/border (kept for API compatibility with existing
-    callers) and returns a plain prose section that matches the User
-    Guide dialog.
+    Rich-text prose label styled by the help window style sheet.
 
     Args:
         html (str): HTML content for the label.
@@ -2662,24 +3430,17 @@ def _styled_label(html, bg=None, border=None):
     Returns:
         QLabel: Rich-text label with no box.
     """
-    p = theme.palette
     lbl = QLabel(html)
     lbl.setWordWrap(True)
     lbl.setTextFormat(Qt.RichText)
     lbl.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-    lbl.setStyleSheet(
-        f"font-size:13px; line-height:1.5; padding: 4px 2px; "
-        f"color:{p.text_primary}; background:transparent; border:none;"
-    )
+    lbl.setObjectName("helpProse")
     return lbl
 
 
 def _equation_label(html):
     """
-    Equation block — subtle left accent bar, no full box.
-
-    Reads as an indented quote, matching the User Guide's clean prose
-    style instead of the old bordered cream panel.
+    Equation block with a thin accent bar on the left.
 
     Args:
         html (str): HTML content containing the equation(s).
@@ -2687,15 +3448,10 @@ def _equation_label(html):
     Returns:
         QLabel: Equation-styled label.
     """
-    p = theme.palette
     lbl = QLabel(html)
     lbl.setWordWrap(True)
     lbl.setTextFormat(Qt.RichText)
-    lbl.setStyleSheet(
-        f"font-size:13px; padding:6px 14px; margin:2px 0 2px 8px; "
-        f"border-left: 3px solid {p.accent}; "
-        f"color:{p.text_primary}; background:transparent;"
-    )
+    lbl.setObjectName("helpEquation")
     lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
     return lbl
 
@@ -2713,19 +3469,24 @@ class CalibrationMethodsDialog(QDialog):
         self.setWindowTitle("Equations – IsotopeTrack")
         self.resize(980, 780)
 
-        layout = QVBoxLayout(self)
-        tabs = QTabWidget()
-        tabs.setUsesScrollButtons(True)
-        tabs.addTab(self._tab_ionic(), "Sensitivity")
-        tabs.addTab(self._tab_transport(), "Transport Rate")
-        tabs.addTab(self._topic_tab("detection"), "Detection & SIA")
-        tabs.addTab(self._topic_tab("quantification"), "Quantification")
-        tabs.addTab(self._topic_tab("clustering"), "Clustering")
-        layout.addWidget(tabs)
-
-        btn = QPushButton("Close")
-        btn.clicked.connect(self.accept)
-        layout.addWidget(btn, alignment=Qt.AlignRight)
+        _build_sidebar_window(self, "Equations", [
+            ("Sensitivity", "fa6s.chart-line",
+             "Signal of dissolved standards against their concentration; the model "
+             "with the highest R² is used.",
+             self._tab_ionic()),
+            ("Transport Rate", "fa6s.droplet",
+             "How the transport rate η is calculated, with the equations of each method.",
+             self._tab_transport()),
+            ("Detection && SIA", "fa6s.magnifying-glass",
+             "Detection thresholds and the single-ion area (SIA) equations.",
+             self._topic_tab("detection")),
+            ("Quantification", "fa6s.scale-balanced",
+             "From counts to mass, moles, diameter and concentration.",
+             self._topic_tab("quantification")),
+            ("Clustering", "fa6s.circle-nodes",
+             "How particles are grouped by their composition.",
+             self._topic_tab("clustering")),
+        ])
 
         theme.themeChanged.connect(self.apply_theme)
         self.apply_theme()
@@ -2737,6 +3498,7 @@ class CalibrationMethodsDialog(QDialog):
             None
         """
         self.setStyleSheet(_help_dialog_qss())
+        _tint_nav(self)
 
     def showEvent(self, event):
         """Reapply the theme each time the dialog becomes visible."""
@@ -2791,7 +3553,7 @@ class CalibrationMethodsDialog(QDialog):
         cw.setObjectName("helpContent")
         cw.setAutoFillBackground(True)
         cl = QVBoxLayout(cw)
-        cl.setContentsMargins(20, 16, 20, 24)
+        cl.setContentsMargins(0, 0, 12, 24)
         cl.setSpacing(10)
         for w in widgets:
             cl.addWidget(w)
@@ -2881,6 +3643,11 @@ class CalibrationMethodsDialog(QDialog):
         )
         
 class AboutDialog(QDialog):
+    """About IsotopeTrack: logo, version, short description and useful links."""
+
+    _DOCS_URL = "https://isotopetrack.readthedocs.io/"
+    _SOURCE_URL = "https://github.com/Houssame-EA/IsotopeTrack"
+
     def __init__(self, parent=None):
         """Initialise the About dialog with version info and app icon.
 
@@ -2889,37 +3656,111 @@ class AboutDialog(QDialog):
         """
         super().__init__(parent)
         self.setWindowTitle("About IsotopeTrack")
-        self.setFixedSize(500, 380)
+        self.setFixedSize(460, 500)
         lay = QVBoxLayout(self)
- 
-        title = QLabel("<h1>IsotopeTrack</h1>")
-        title.setAlignment(Qt.AlignCenter)
-        lay.addWidget(title)
- 
+        lay.setContentsMargins(28, 28, 28, 22)
+        lay.setSpacing(6)
+
         logo = QLabel()
         logo.setAlignment(Qt.AlignCenter)
-        logo.setStyleSheet("font-size:52px")
-        logo.setText("")
         try:
             pm = QPixmap(str(get_resource_path("images/isotrack_icon.png")))
             if not pm.isNull():
-                logo.setPixmap(pm.scaled(100, 100, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                logo.setText("")
+                logo.setPixmap(pm.scaled(92, 92, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         except Exception:
             _itk_log.exception("Handled exception in __init__")
         lay.addWidget(logo)
- 
-        lay.addWidget(QLabel(
-            "<h3 align='center'>Version 1.14.0</h3>"
-            "<p align='center'>Advanced SP-ICP-ToF-MS data analysis.<br>"
-            "Peak detection - Calibration - Nanoparticle quantification.</p>"
-        ))
+        lay.addSpacing(6)
+
+        name = QLabel("IsotopeTrack")
+        name.setObjectName("helpPageTitle")
+        name.setAlignment(Qt.AlignCenter)
+        lay.addWidget(name)
+
+        version_row = QHBoxLayout()
+        version_row.addStretch()
+        version = QLabel("<h3 style='margin:0; font-size:11px; font-weight:600;'>Version 1.14.0</h3>")
+        version.setObjectName("helpChip")
+        version_row.addWidget(version)
+        version_row.addStretch()
+        lay.addLayout(version_row)
+
+        about = QLabel("Single-particle ICP-ToF-MS data analysis:\n"
+                       "peak detection, calibration and nanoparticle quantification.")
+        about.setObjectName("helpPageSub")
+        about.setAlignment(Qt.AlignCenter)
+        lay.addSpacing(6)
+        lay.addWidget(about)
+        lay.addSpacing(14)
+
+        card = QFrame()
+        card.setObjectName("helpCard")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(6, 4, 6, 4)
+        cl.setSpacing(0)
+        self._link_rows = []
+        rows = (
+            ("fa6s.cloud-arrow-down", "Check for updates", "", self._check_updates),
+            ("fa6s.book", "Documentation", "isotopetrack.readthedocs.io",
+             lambda: QDesktopServices.openUrl(QUrl(self._DOCS_URL))),
+            ("fa6b.github", "Source code", "github.com/Houssame-EA",
+             lambda: QDesktopServices.openUrl(QUrl(self._SOURCE_URL))),
+            ("fa6s.scale-balanced", "License", "GPL-3.0", None),
+        )
+        for i, (icon, text, value, action) in enumerate(rows):
+            if i:
+                div = QFrame()
+                div.setObjectName("helpDivider")
+                cl.addWidget(div)
+            btn = QPushButton()
+            btn.setObjectName("helpLinkRow")
+            btn.setProperty("iconName", icon)
+            btn.setEnabled(action is not None)
+            if action is not None:
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.clicked.connect(action)
+            row = QHBoxLayout(btn)
+            row.setContentsMargins(10, 0, 10, 0)
+            row.setSpacing(10)
+            icon_lbl = QLabel()
+            icon_lbl.setObjectName("helpLinkIcon")
+            row.addWidget(icon_lbl)
+            title = QLabel(text)
+            title.setObjectName("helpLinkTitle")
+            row.addWidget(title)
+            row.addStretch()
+            if value:
+                val = QLabel(value)
+                val.setObjectName("helpLinkValue")
+                row.addWidget(val)
+            chevron = QLabel()
+            chevron.setObjectName("helpLinkChevron")
+            chevron.setVisible(action is not None)
+            row.addWidget(chevron)
+            btn.setFixedHeight(42)
+            cl.addWidget(btn)
+            self._link_rows.append((btn, icon_lbl, chevron))
+        lay.addWidget(card)
+        lay.addStretch()
+
         btn = QPushButton("Close")
+        btn.setDefault(True)
         btn.clicked.connect(self.accept)
         lay.addWidget(btn, alignment=Qt.AlignCenter)
 
         theme.themeChanged.connect(self.apply_theme)
         self.apply_theme()
+
+    def _check_updates(self):
+        """Run a visible update check from the window that opened About."""
+        owner = self.parent()
+        windows = [owner] if owner is not None else list(
+            getattr(QApplication.instance(), "main_windows", []) or [])
+        for w in windows:
+            checker = getattr(w, "_update_checker", None)
+            if checker is not None:
+                checker.check(silent=False)
+                return
 
     def apply_theme(self):
         """Reapply the palette-aware QSS whenever the theme changes.
@@ -2927,12 +3768,18 @@ class AboutDialog(QDialog):
         Args:
             None
         """
+        p = theme.palette
         self.setStyleSheet(_help_dialog_qss())
+        for btn, icon_lbl, chevron in self._link_rows:
+            icon_lbl.setPixmap(qta.icon(btn.property("iconName"),
+                                        color=p.text_secondary).pixmap(15, 15))
+            chevron.setPixmap(qta.icon("fa6s.chevron-right", color=p.text_muted).pixmap(10, 10))
 
     def showEvent(self, event):
         """Reapply the theme each time the dialog becomes visible."""
         self.apply_theme()
         super().showEvent(event)
+
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)

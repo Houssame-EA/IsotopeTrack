@@ -458,6 +458,7 @@ class AlgoParams(QWidget):
         spec = ((S.schema or {}).get('algorithms') or {}).get(S.algo)
         if not spec:
             return
+        labels = {q['key']: q.get('label') or q['key'] for q in spec.get('params', [])}
         for p in spec.get('params', []):
             f = self._fields.get(p['key'])
             if f is None:
@@ -469,8 +470,37 @@ class AlgoParams(QWidget):
                 other = S.params.get(only_if.get('key'))
                 if any(str(v) == str(other) for v in (only_if.get('not') or [])):
                     off = True
-                    why = 'not applicable with %s = %s' % (only_if['key'], other)
+                    why = only_if.get('why') or 'not applicable with %s = %s' % (
+                        labels.get(only_if['key'], only_if['key']), other)
             f.set_inert(off, why)
+            self._show_value(p, f, off)
+
+    def _show_value(self, p, f, off):
+        """Show what a parameter set elsewhere actually came out as.
+
+        While a parameter is greyed out because another setting chooses it
+        (Grid rows and Grid cols under an Auto map size), its box shows the
+        value the last fit used, from ``S.auto_values``, when there is one.
+        When the parameter is editable again its box goes back to the user's
+        own value. Neither case changes ``S.params`` or emits a change.
+
+        Args:
+            p (dict): The parameter spec.
+            f (_Field): Its field.
+            off (bool): Whether the field is greyed out.
+        """
+        if not p.get('only_if') or p.get('widget') != 'spin':
+            return
+        box = f.findChild(QSpinBox) or f.findChild(QDoubleSpinBox)
+        if box is None:
+            return
+        auto = (getattr(self.S, 'auto_values', None) or {}).get(p['key'])
+        value = auto if (off and auto is not None) else self.S.params.get(p['key'])
+        if value is None:
+            return
+        box.blockSignals(True)
+        box.setValue(value)
+        box.blockSignals(False)
 
 
 class ControlPanel(QWidget):

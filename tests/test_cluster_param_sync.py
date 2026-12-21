@@ -53,6 +53,8 @@ SETTINGS_WIDGETS = {
     'hdbscan_cluster_selection_epsilon': 'hdbscan_sel_eps', 'hdbscan_alpha': 'hdbscan_alpha',
     'hdbscan_max_cluster_size': 'hdbscan_max_size',
     'hdbscan_allow_single_cluster': 'hdbscan_single',
+    'som_size': 'som_size', 'som_init': 'som_init',
+    'som_training': 'som_training', 'som_rounds': 'som_rounds',
     'som_rows': 'som_rows', 'som_cols': 'som_cols', 'som_sigma': 'som_sigma',
     'som_lr': 'som_lr', 'som_n_iter': 'som_n_iter', 'som_final_algo': 'som_final_algo',
 }
@@ -141,7 +143,8 @@ def test_settings_dialog_control(settings, algo, p):
 def _fit_with_empty_config(algo):
     host = types.SimpleNamespace(node=types.SimpleNamespace(config={}),
                                  _fit_estimators={}, _last_gmm=None)
-    for name in ('_keep_fit', '_run_algo', '_run_som'):
+    for name in ('_keep_fit', '_run_algo', '_fit_one', '_fit_where_stoppable',
+                 '_helper_for_this_thread', '_check_stop', '_run_som'):
         setattr(host, name, types.MethodType(getattr(D.ClusteringDisplayDialog, name), host))
     rng = np.random.default_rng(0)
     x = np.vstack([rng.normal(c, 0.3, (30, 4)) for c in (0, 3, 6)])

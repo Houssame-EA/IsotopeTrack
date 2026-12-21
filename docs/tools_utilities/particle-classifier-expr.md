@@ -3,7 +3,7 @@
 Core expression-logic engine for the Particle Classifier node.
 
 Implements the strict composition-logic grammar from
-``.claude/PARTICLE_CLASSIFIER_DESIGN.md`` §8: a tokenizer, a recursive-descent
+the particle classifier design notes §8: a tokenizer, a recursive-descent
 parser producing an AST, an evaluator (exact/partial semantics), and two
 structural (particle-data-independent) analyses used by the UI layer to warn
 users about overlapping or self-contradictory definitions — confound

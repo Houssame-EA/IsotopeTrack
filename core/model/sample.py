@@ -300,6 +300,10 @@ class SampleStore:
         """The sample called *name*, or *default*."""
         return self._samples.get(name, default)
 
+    def values(self):
+        """All samples, in order, without copying the list."""
+        return self._samples.values()
+
     def names(self):
         """Names of all samples, in order.
 
@@ -402,7 +406,10 @@ class SampleView(MutableMapping):
         return iter([n for n in self._store if self._value(self._store[n]) is not UNSET])
 
     def __len__(self):
-        return sum(1 for n in self._store if self._value(self._store[n]) is not UNSET)
+        return sum(1 for s in self._store.values() if self._value(s) is not UNSET)
+
+    def __bool__(self):
+        return any(self._value(s) is not UNSET for s in self._store.values())
 
     def __contains__(self, key):
         sample = self._store.get(key)
@@ -462,7 +469,10 @@ class SampleFlagView(MutableSet):
         return iter([n for n in self._store if self._flag(self._store[n])])
 
     def __len__(self):
-        return sum(1 for n in self._store if self._flag(self._store[n]))
+        return sum(1 for s in self._store.values() if self._flag(s))
+
+    def __bool__(self):
+        return any(self._flag(s) for s in self._store.values())
 
     def add(self, key):
         """Turn the flag on for *key*, creating the sample if needed."""

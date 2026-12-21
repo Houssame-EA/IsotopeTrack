@@ -102,6 +102,31 @@ def test_selector_fed_by_a_batch_drops_the_batch_when_deleted(canvas):
     assert multi.selected_samples == ["A", "B"]
 
 
+def test_deleting_a_plot_keeps_the_insights_caches(canvas):
+    """A plot feeds nothing Insights reads, so its findings are not searched again."""
+    app, sc, multi, owner, factories = canvas
+    from results.insights import engine
+    plot = plot_on(sc, multi, factories, owner)
+    app.processEvents()
+    batch = particles(50, "A", 3)
+    split = engine._split_batch(batch)
+    sc.delete_node(sc.node_items[plot])
+    app.processEvents()
+    assert engine._split_batch(batch) is split
+
+
+def test_deleting_a_batch_selector_empties_the_insights_caches(canvas):
+    """A selector holding batch particles changes what Insights searches."""
+    app, sc, multi, owner, factories = canvas
+    from results.insights import engine
+    from widget.canvas_widgets import EnhancedCanvasScene
+    batch = particles(50, "A", 4)
+    split = engine._split_batch(batch)
+    multi.batch_particle_data = batch
+    EnhancedCanvasScene._release_node_data(multi)
+    assert engine._split_batch(batch) is not split
+
+
 def open_and_close(app, node, owner):
     """Open a node's figure window, let it draw, and close it as the user would."""
     dlg = node.configure(owner)

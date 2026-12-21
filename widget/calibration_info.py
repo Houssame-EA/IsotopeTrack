@@ -405,16 +405,17 @@ class CalibrationInfoDialog(QDialog):
 
     def setup_transport_rate_table(self):
         self.transport_rate_table.setRowCount(3)
-        self.transport_rate_table.setColumnCount(4)
+        self.transport_rate_table.setColumnCount(5)
         self.transport_rate_table.setHorizontalHeaderLabels([
-            "Method", "Transport Rate (μL/s)", "Status", "Use in Calculation"
+            "Method", "Transport Rate (μL/s)", "Efficiency (%)", "Status", "Use in Calculation"
         ])
 
         header = self.transport_rate_table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.Stretch)
+        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
 
         self.transport_rate_table.setAlternatingRowColors(True)
         self.transport_rate_table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -540,16 +541,24 @@ class CalibrationInfoDialog(QDialog):
                 status_item.setBackground(QBrush(QColor(p.tier_critical)))
                 status_item.setForeground(QBrush(self._tier_text_color()))
 
+            eff = calibration_registry.transport_efficiency_percent(
+                self.calibration_results[method]['transport_rate'] if is_calibrated else None,
+                getattr(self.parent(), 'sample_flow_rate_ul_s', None))
+            eff_item = QTableWidgetItem(f"{eff:.2f}" if eff is not None else "—")
+            eff_item.setToolTip("Transport rate ÷ sample flow rate. Set the flow rate on the Transport Rate page.")
+
             rate_item.setFlags(rate_item.flags() & ~Qt.ItemIsEditable)
+            eff_item.setFlags(eff_item.flags() & ~Qt.ItemIsEditable)
             status_item.setFlags(status_item.flags() & ~Qt.ItemIsEditable)
 
             self.transport_rate_table.setItem(row, 1, rate_item)
-            self.transport_rate_table.setItem(row, 2, status_item)
+            self.transport_rate_table.setItem(row, 2, eff_item)
+            self.transport_rate_table.setItem(row, 3, status_item)
 
             checkbox = QCheckBox()
             checkbox.setChecked(method in self.selected_methods)
             checkbox.stateChanged.connect(self.update_average_transport_rate)
-            self.transport_rate_table.setCellWidget(row, 3, checkbox)
+            self.transport_rate_table.setCellWidget(row, 4, checkbox)
 
     def populate_ionic_calibration_table(self):
         ionic_data = self.calibration_results.get("Ionic Calibration", {})
@@ -682,7 +691,7 @@ class CalibrationInfoDialog(QDialog):
             p = theme.palette
             text_color = self._tier_text_color()
             for row in range(self.transport_rate_table.rowCount()):
-                status_item = self.transport_rate_table.item(row, 2)
+                status_item = self.transport_rate_table.item(row, 3)
                 if not status_item:
                     continue
                 if status_item.text() == "Calibrated":
@@ -799,7 +808,7 @@ class CalibrationInfoDialog(QDialog):
 
         for row in range(self.transport_rate_table.rowCount()):
             method = self.transport_rate_table.item(row, 0).text()
-            checkbox = self.transport_rate_table.cellWidget(row, 3)
+            checkbox = self.transport_rate_table.cellWidget(row, 4)
             if checkbox and checkbox.isChecked():
                 self.selected_methods.append(method)
                 if (
@@ -827,10 +836,14 @@ class CalibrationInfoDialog(QDialog):
         p = theme.palette
         count = len(self.selected_methods)
         if count > 0:
-            self.avg_rate_label.setText(
-                f"Average transport rate: {self.average_transport_rate:.4f} μL/s "
-                f"(from {count} selected method{'s' if count > 1 else ''})"
-            )
+            text = (f"Average transport rate: {self.average_transport_rate:.4f} μL/s "
+                    f"(from {count} selected method{'s' if count > 1 else ''})")
+            flow = calibration_registry.flow_rate_summary(self.parent())
+            eff = calibration_registry.transport_efficiency_percent(
+                self.average_transport_rate, getattr(self.parent(), 'sample_flow_rate_ul_s', None))
+            if flow and eff is not None:
+                text += f" · flow rate {flow[0]} · efficiency {eff:.2f} %"
+            self.avg_rate_label.setText(text)
             color = p.accent
         else:
             self.avg_rate_label.setText("No transport rate methods selected")
@@ -895,17 +908,22 @@ class CalibrationInfoDialog(QDialog):
                 writer = csv.writer(csvfile)
 
                 writer.writerow(["TRANSPORT RATE CALIBRATION"])
-                writer.writerow(["Method", "Rate (μL/s)", "Selected"])
+                writer.writerow(["Method", "Rate (μL/s)", "Efficiency (%)", "Selected"])
 
                 for row in range(self.transport_rate_table.rowCount()):
                     method = self.transport_rate_table.item(row, 0).text()
                     rate = self.transport_rate_table.item(row, 1).text()
-                    checkbox = self.transport_rate_table.cellWidget(row, 3)
+                    eff = self.transport_rate_table.item(row, 2).text()
+                    checkbox = self.transport_rate_table.cellWidget(row, 4)
                     selected = "Yes" if checkbox and checkbox.isChecked() else "No"
-                    writer.writerow([method, rate, selected])
+                    writer.writerow([method, rate, eff, selected])
 
                 writer.writerow([])
                 writer.writerow([f"Average Rate: {self.average_transport_rate:.4f} μL/s"])
+                flow = calibration_registry.flow_rate_summary(self.parent())
+                if flow:
+                    writer.writerow([f"Sample Flow Rate: {flow[0]}"])
+                    writer.writerow([f"Transport Efficiency: {flow[1]}"])
                 writer.writerow([])
 
                 writer.writerow(["IONIC CALIBRATION"])

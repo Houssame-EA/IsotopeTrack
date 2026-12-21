@@ -14,9 +14,10 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QPainter, QPen, QBrush, QColor, QDrag, QPixmap, QPainterPath, QCursor,
-    QLinearGradient, QFont, QPainterPathStroker, QRadialGradient,QFontMetrics,
+    QLinearGradient, QFont, QPainterPathStroker, QFontMetrics,
     QShortcut, QKeySequence, QIcon, QTransform, QCursor, QWheelEvent
 )
+import math
 import numpy as np
 from collections import deque
 from pathlib import Path
@@ -82,6 +83,26 @@ def _ual():
     except Exception:
         _itk_log.exception("Handled exception in _ual")
         return None
+
+def _node_available_samples(parent_window, wf):
+    """Samples a sample node can choose from: its batch input's, else the main window's.
+
+    Args:
+        parent_window: The main window.
+        wf: The sample node.
+
+    Returns:
+        set | None: Sample names, or None when they cannot be told.
+    """
+    if getattr(wf, 'batch_samples', None):
+        return set(wf.batch_samples)
+    if getattr(wf, 'batch_particle_data', None) is not None:
+        return None
+    mapping = getattr(parent_window, 'sample_to_folder_map', None)
+    if mapping is None:
+        return None
+    return set(mapping.keys())
+
 
 def _collect_main_windows():
     """
@@ -229,6 +250,9 @@ class DS:
     NODE_RADIUS     = 12
     NODE_HEADER_H   = 36
     ANCHOR_R        = 8
+    PORT_R          = 5
+    PORT_NEAR_R     = 30
+    PORT_NEAR_SCALE = 1.9
     GRID_SIZE       = 24
     GRID_DOT_ALPHA  = 35
 
@@ -397,8 +421,9 @@ class AnchorPoint(QGraphicsEllipseItem):
         r = self.radius
         self.setRect(QRectF(-r, -r, r * 2, r * 2))
 
-        self._base_color = QColor(DS.SUCCESS) if is_input else QColor(DS.ORANGE)
-        self._apply_style(hover=False)
+        self._state = 'none'
+        self.setPen(QPen(Qt.NoPen))
+        self.setBrush(Qt.NoBrush)
 
         self.setAcceptHoverEvents(True)
         self.setFlag(QGraphicsItem.ItemSendsScenePositionChanges, True)
@@ -406,14 +431,41 @@ class AnchorPoint(QGraphicsEllipseItem):
         self.setCursor(QCursor(Qt.CrossCursor))
 
     def _apply_style(self, hover=False):
-        c = self._base_color
-        r = self.radius * (1.2 if hover else 1.0)
-        grad = QRadialGradient(0, 0, r)
-        grad.setColorAt(0, c.lighter(150 if hover else 120))
-        grad.setColorAt(1, c)
-        self.setBrush(QBrush(grad))
-        border = c.darker(130)
-        self.setPen(QPen(border, 2.0 if hover else 1.5))
+        self._state = 'hover' if hover else 'none'
+        self.update()
+
+    def set_near(self, on):
+        """Grow the port while the pointer is close to it, so it is easy to grab.
+
+        Ignored while a connection is being dragged, when the drop-target
+        states take over.
+
+        Args:
+            on (bool): Whether the pointer is within ``DS.PORT_NEAR_R``.
+        """
+        if self._state in ('candidate', 'snap'):
+            return
+        self._state = 'near' if on else 'none'
+        self.setScale(DS.PORT_NEAR_SCALE if on else 1.0)
+        self.update()
+
+    def paint(self, painter, option, widget=None):
+        """Draw the port as a small grey dot: hollow for an input, filled for an output.
+
+        Having the pointer close by, or being a valid drop target while a
+        connection is dragged, draws it in the accent colour; the port the
+        wire will snap to is filled with it.
+        """
+        p = _app_theme.palette
+        ring = QColor(DS.ACCENT) if self._state != 'none' else QColor(p.text_muted)
+        if self._state == 'snap' or not self.is_input:
+            fill = ring
+        else:
+            fill = QColor(p.bg_primary)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(ring, 2.0 if self._state != 'none' else 1.5))
+        painter.setBrush(fill)
+        painter.drawEllipse(QPointF(0, 0), DS.PORT_R, DS.PORT_R)
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemScenePositionHasChanged:
@@ -421,22 +473,22 @@ class AnchorPoint(QGraphicsEllipseItem):
         return super().itemChange(change, value)
     
     def shape(self):
-        """Creates an invisible, larger hitbox for easier clicking and dragging."""
+        """Creates an invisible, larger hitbox for easier clicking and dragging.
+
+        The hitbox keeps the same size on screen when the port grows, so a
+        grown port does not reach further over its node.
+        """
         path = QPainterPath()
-        hitbox_radius = self.radius + 12
+        hitbox_radius = (self.radius + 12) / max(self.scale(), 1.0)
         path.addEllipse(QRectF(-hitbox_radius, -hitbox_radius, hitbox_radius * 2, hitbox_radius * 2))
         return path
 
     def hoverEnterEvent(self, event):
-        self._apply_style(hover=True)
-        self.setScale(1.3)
         label = "Input (Connect here)" if self.is_input else "Output (Drag to connect to multiple nodes)"
         QToolTip.showText(event.screenPos(), label)
         super().hoverEnterEvent(event)
 
     def hoverLeaveEvent(self, event):
-        self._apply_style(hover=False)
-        self.setScale(1.0)
         super().hoverLeaveEvent(event)
 
     def set_drag_target(self, state):
@@ -445,24 +497,9 @@ class AnchorPoint(QGraphicsEllipseItem):
         state: 'none', 'candidate' (a valid drop target), or 'snap' (the wire
         is about to connect here).
         """
-        c = self._base_color
-        if state == 'snap':
-            grad = QRadialGradient(0, 0, self.radius * 1.7)
-            grad.setColorAt(0, c.lighter(185))
-            grad.setColorAt(1, c)
-            self.setBrush(QBrush(grad))
-            self.setPen(QPen(c.lighter(160), 2.8))
-            self.setScale(1.6)
-        elif state == 'candidate':
-            grad = QRadialGradient(0, 0, self.radius * 1.35)
-            grad.setColorAt(0, c.lighter(165))
-            grad.setColorAt(1, c)
-            self.setBrush(QBrush(grad))
-            self.setPen(QPen(c.lighter(140), 2.2))
-            self.setScale(1.28)
-        else:
-            self._apply_style(hover=False)
-            self.setScale(1.0)
+        self._state = state if state in ('candidate', 'snap') else 'none'
+        self.setScale({'snap': DS.PORT_NEAR_SCALE, 'candidate': 1.4}.get(self._state, 1.0))
+        self.update()
 
 class NodeItem(QGraphicsWidget):
 
@@ -486,9 +523,72 @@ class NodeItem(QGraphicsWidget):
         if hasattr(workflow_node, 'position_changed'):
             workflow_node.position_changed.connect(self.setPos)
 
+        self._attention_anim = None
+        self._attention_phase = None
+
+    def needs_attention(self):
+        """Whether the node should pulse to ask the user to open it.
+
+        Returns:
+            bool: False here; sample nodes override it.
+        """
+        return False
+
+    def acknowledge_attention(self):
+        """Note that the user opened the node, so what it reported is now seen."""
+
+    def refresh_attention(self):
+        """Start or stop the pulsing ring to match :meth:`needs_attention`."""
+        try:
+            on = bool(self.needs_attention())
+        except Exception:
+            _itk_log.exception("Could not check whether a node needs attention")
+            on = False
+        if on and self._attention_anim is None:
+            anim = QVariantAnimation(self)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setDuration(1400)
+            anim.setLoopCount(-1)
+            anim.valueChanged.connect(self._on_attention_step)
+            self._attention_anim = anim
+            anim.start()
+        elif not on and self._attention_anim is not None:
+            self._attention_anim.stop()
+            self._attention_anim.deleteLater()
+            self._attention_anim = None
+            self._attention_phase = None
+            self.update()
+
+    def _on_attention_step(self, value):
+        self._attention_phase = float(value)
+        self.update()
+
+    def paint_attention(self, painter, cx, cy, r):
+        """Draw the amber ring that grows and fades around the node's circle.
+
+        Args:
+            painter (QPainter): Active painter.
+            cx (float): Circle centre x.
+            cy (float): Circle centre y.
+            r (float): Circle radius.
+        """
+        v = self._attention_phase
+        if v is None:
+            return
+        color = QColor(243, 156, 18, int(230 * math.sin(math.pi * v)))
+        painter.setPen(QPen(color, 3.0))
+        painter.setBrush(Qt.NoBrush)
+        rr = r + 3 + 12 * v
+        painter.drawEllipse(QPointF(cx, cy), rr, rr)
+
     def paint_icon_node(self, painter, grad_colors, icon_name, label_text,
                         badge_text="", badge_color=None):
         """Paint a circular icon node with its label.
+
+        The circle is one flat, slightly muted fill of the node's colour with a
+        white icon. Hovering draws a faint ring and selecting a solid one, both
+        in the theme's text colour; there is no shadow, shine or glow.
 
         When ``badge_text`` is given it is drawn as a small rounded pill on the
         upper-right of the circle (used to show how many figures a viz node has
@@ -501,58 +601,21 @@ class NodeItem(QGraphicsWidget):
         cy = d / 2 + 4
         r = d / 2
 
-        for i in range(5):
-            s = 6 - i
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(0, 0, 0, 6 + i * 4))
-            painter.drawEllipse(QPointF(cx + 1, cy + 2), r + s, r + s)
+        self.paint_attention(painter, cx, cy, r)
 
+        fill = QColor(grad_colors[1])
+        fill.setHsl(fill.hslHue(), int(fill.hslSaturation() * 0.55), fill.lightness())
+        self.link_colour = QColor(fill)
+        ring = QColor(_app_theme.palette.text_primary)
         if self.isSelected():
-            painter.setPen(Qt.NoPen)
-            glow = QRadialGradient(cx, cy, r + 10)
-            glow.setColorAt(0.7, QColor(DS.ACCENT).lighter(120))
-            glow.setColorAt(1.0, QColor(0, 0, 0, 0))
-            painter.setBrush(QBrush(glow))
-            painter.drawEllipse(QPointF(cx, cy), r + 10, r + 10)
+            painter.setPen(QPen(ring, 2.0))
         elif self.is_hovered:
-            painter.setPen(Qt.NoPen)
-            glow = QRadialGradient(cx, cy, r + 7)
-            gc = QColor(grad_colors[0])
-            gc.setAlpha(80)
-            glow.setColorAt(0.7, gc)
-            glow.setColorAt(1.0, QColor(0, 0, 0, 0))
-            painter.setBrush(QBrush(glow))
-            painter.drawEllipse(QPointF(cx, cy), r + 7, r + 7)
-
-        # ── main circle with gradient ──────────────────────────────────────
-        grad = QRadialGradient(cx - r * 0.3, cy - r * 0.3, d * 0.8)
-        grad.setColorAt(0.0, QColor(grad_colors[0]).lighter(130))
-        grad.setColorAt(0.5, QColor(grad_colors[0]))
-        grad.setColorAt(1.0, QColor(grad_colors[1]).darker(120))
-        painter.setBrush(QBrush(grad))
-
-        if self.isSelected():
-            painter.setPen(QPen(QColor(DS.ACCENT), 2.5))
-        elif self.is_hovered:
-            painter.setPen(QPen(QColor(grad_colors[0]).lighter(160), 2.0))
+            ring.setAlpha(140)
+            painter.setPen(QPen(ring, 1.5))
         else:
-            painter.setPen(QPen(QColor(grad_colors[1]).darker(140), 1.5))
-
+            painter.setPen(Qt.NoPen)
+        painter.setBrush(fill)
         painter.drawEllipse(QPointF(cx, cy), r, r)
-
-        highlight = QPainterPath()
-        hr = r * 0.85
-        highlight.addEllipse(QPointF(cx, cy - r * 0.1), hr, hr * 0.7)
-        clip_rect = QRectF(cx - r, cy - r, d, r * 0.8)
-        clip_path = QPainterPath()
-        clip_path.addRect(clip_rect)
-        shine = highlight & clip_path
-        painter.setPen(Qt.NoPen)
-        shine_grad = QLinearGradient(cx, cy - r, cx, cy)
-        shine_grad.setColorAt(0.0, QColor(255, 255, 255, 55))
-        shine_grad.setColorAt(1.0, QColor(255, 255, 255, 0))
-        painter.setBrush(QBrush(shine_grad))
-        painter.drawPath(shine)
 
         icon_size = int(d * 0.48)
         cache_key = f"{icon_name}_{icon_size}"
@@ -576,7 +639,7 @@ class NodeItem(QGraphicsWidget):
         label_y = cy + r + 8
         label_color = _app_theme.palette.text_primary
         painter.setPen(QPen(QColor(label_color)))
-        painter.setFont(DS.font(DS.FONT_SMALL, bold=True))
+        painter.setFont(DS.font(DS.FONT_SMALL, bold=False))
         label_rect = QRectF(0, label_y, self.width, 20)
         painter.drawText(label_rect, Qt.AlignHCenter | Qt.AlignTop, label_text)
 
@@ -616,7 +679,7 @@ class NodeItem(QGraphicsWidget):
         size = max(18, QFontMetrics(f).horizontalAdvance(t) + 10)
         rect = QRectF(cx - r * 0.62 - size / 2, cy - r * 0.62 - 9, size, 18)
         painter.setPen(QPen(QColor(_app_theme.palette.bg_primary), 2))
-        painter.setBrush(QColor("#1F2937"))
+        painter.setBrush(QColor(_app_theme.palette.text_muted))
         painter.drawRoundedRect(rect, 9, 9)
         painter.setPen(QColor("#FFFFFF"))
         painter.setFont(f)
@@ -816,35 +879,27 @@ class LinkCurveItem(QGraphicsWidget):
         return stroke.createStroke(self.__curve_path).boundingRect()
 
     def paint(self, painter, option, widget=None):
+        """Draw the link and three small dots that keep moving along it.
+
+        The dots stop when the app is busy, so they double as a sign that
+        the interface is still responding.
+        """
         if self.__curve_path.isEmpty():
             return
         painter.setRenderHint(QPainter.Antialiasing)
-
-        shadow = QPainterPath(self.__curve_path)
-        shadow.translate(1.5, 2)
-        painter.setPen(QPen(QColor(0, 0, 0, 40), self.__pen.widthF() + 2))
-        painter.drawPath(shadow)
-
-        if self.hover:
-            grad = QLinearGradient(
-                self.__curve_path.pointAtPercent(0),
-                self.__curve_path.pointAtPercent(1))
-            grad.setColorAt(0, QColor(DS.ACCENT))
-            grad.setColorAt(1, QColor(DS.PURPLE))
-            pen = QPen(QBrush(grad), 3.5)
-        else:
-            pen = QPen(self.__pen)
-        pen.setCapStyle(Qt.RoundCap)
+        parent = self.parentItem()
+        pen = parent.current_pen() if isinstance(parent, LinkItem) else QPen(self.__pen)
         painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
         painter.drawPath(self.__curve_path)
 
-        dot_color = QColor(DS.TEXT_PRIMARY) if not self.hover else QColor("#FFF")
+        dot = QColor(pen.color())
+        dot.setAlpha(255)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(dot_color)
+        painter.setBrush(dot)
         for i in range(3):
             t = (self._dot_offset + i * 0.33) % 1.0
-            pt = self.__curve_path.pointAtPercent(t)
-            painter.drawEllipse(pt, 2.5, 2.5)
+            painter.drawEllipse(self.__curve_path.pointAtPercent(t), 2.2, 2.2)
 
     def hoverEnterEvent(self, event):
         self.hover = True
@@ -927,17 +982,33 @@ class LinkItem(QGraphicsWidget):
 
             self.curve_item.set_curve_path(path)
 
-            if self.isSelected():
-                pen = QPen(QColor(DS.WARNING), 3.5)
-            elif self.is_hovered:
-                pen = QPen(QColor(DS.ACCENT_HOVER), 3.0)
-            else:
-                pen = QPen(QColor(DS.ACCENT), 2.5)
-            pen.setCapStyle(Qt.RoundCap)
-            self.curve_item.set_pen(pen)
+            self.curve_item.set_pen(self.current_pen())
         except Exception as e:
             _itk_log.exception("Handled exception in __update_curve")
             _itk_log.error(f"Link update error: {e}")
+
+    def current_pen(self):
+        """Pen for the link in its current state.
+
+        A link takes the muted colour of the node it feeds (a little lighter
+        on a dark canvas), faint when idle and solid when hovered; a selected
+        link is drawn in the accent
+        colour. A link not yet attached to a node (one being dragged) is grey.
+        """
+        node = self.sink_anchor.parentItem() if self.sink_anchor else None
+        colour = getattr(node, 'link_colour', None)
+        c = QColor(colour) if colour is not None else QColor(_app_theme.palette.text_muted)
+        if colour is not None and _app_theme.is_dark:
+            c = c.lighter(135)
+        if self.isSelected():
+            pen = QPen(QColor(DS.ACCENT), 2.5)
+        elif self.is_hovered or self.curve_item.hover:
+            pen = QPen(c, 2.4)
+        else:
+            c.setAlpha(170)
+            pen = QPen(c, 1.6)
+        pen.setCapStyle(Qt.RoundCap)
+        return pen
 
     def boundingRect(self):
         return self.curve_item.boundingRect()
@@ -2630,6 +2701,16 @@ class MultipleSampleSelectorNode(WorkflowNode):
 
 
 class BatchSampleSelectorNode(WorkflowNode):
+    """Combines the samples of several main windows into one batch.
+
+    Each window contributes a *part* (its samples, particles and means,
+    labelled ``W<n> (<project>)``). When a selected window is closed, its
+    last part is kept so the batch and everything downstream keep their data;
+    the dialog lists it as a closed window, and it leaves the batch only when
+    the user unticks or removes it. A batch reopened from a saved project is
+    split back into one kept part per window in the same way.
+    """
+
     def __init__(self, parent_window=None):
         super().__init__("Batch Windows", "batch_sample_selector")
         self.parent_window = parent_window
@@ -2637,78 +2718,190 @@ class BatchSampleSelectorNode(WorkflowNode):
         self.output_channels = ["output"]
         self.selected_windows = []
         self._saved_output_snapshot = None
+        self._kept_parts = {}
+        self._window_parts = {}
+
+    @staticmethod
+    def project_key(label):
+        """Project name inside a window label (``W2 (B7-8)`` → ``b7-8``), or None.
+
+        Two windows of the same project hold the same samples, so a batch may
+        include only one of them. Unsaved windows (``Unnamed``) never match.
+        """
+        import re as _re
+        m = _re.search(r"\(([^()]*)\)\s*$", str(label or ""))
+        name = (m.group(1) if m else "").strip()
+        if not name or name.lower() == "unnamed":
+            return None
+        return name.lower()
+
+    @staticmethod
+    def window_label(w):
+        """Label of a window inside batch sample names, e.g. ``W2 (B7-8)``."""
+        num = getattr(w, 'window_number', '?')
+        fp = getattr(w, '_project_filepath', None)
+        proj_name = Path(fp).stem if fp else "Unnamed"
+        return f"W{num} ({proj_name})"
+
+    @staticmethod
+    def _window_part(w):
+        """Samples, particles and means one live window adds to the batch."""
+        lbl = BatchSampleSelectorNode.window_label(w)
+        part = {'label': lbl, 'names': [], 'particles': [], 'data': {},
+                'isos': {}, 'concentration_meta': {}, 'mean_signal': {}}
+        if hasattr(w, 'selected_isotopes'):
+            for el, il in w.selected_isotopes.items():
+                part['isos'].setdefault(el, set()).update(il)
+        if hasattr(w, 'data_by_sample'):
+            for sn, sd in w.data_by_sample.items():
+                dn = f"{sn} [{lbl}]"
+                part['names'].append(dn)
+                part['data'][dn] = sd
+                part['concentration_meta'][dn] = _sample_concentration_meta(w, sn)
+                part['mean_signal'][dn] = dict(
+                    (getattr(w, 'sample_mean_signal', None) or {}).get(sn) or {})
+                if hasattr(w, 'sample_particle_data'):
+                    for p in w.sample_particle_data.get(sn, []):
+                        pc = p.copy()
+                        pc['source_sample'] = dn
+                        pc['source_window'] = lbl
+                        pc['original_sample'] = sn
+                        part['particles'].append(pc)
+        return part
+
+    @staticmethod
+    def split_snapshot(snap):
+        """Split a saved batch output into one kept part per source window."""
+        import re as _re
+        parts = {}
+        isos = {k: set(v) for k, v in (snap.get('available_isotopes') or {}).items()}
+
+        def part_for(label):
+            return parts.setdefault(label, {
+                'label': label, 'names': [], 'particles': [], 'data': {},
+                'isos': {k: set(v) for k, v in isos.items()},
+                'concentration_meta': {}, 'mean_signal': {}})
+
+        label_of = {}
+        for name in snap.get('sample_names') or []:
+            m = _re.search(r"\[([^\[\]]+)\]\s*$", str(name))
+            label = m.group(1) if m else "Saved batch"
+            label_of[name] = label
+            part = part_for(label)
+            part['names'].append(name)
+            part['concentration_meta'][name] = (snap.get('concentration_meta') or {}).get(name)
+            part['mean_signal'][name] = (snap.get('mean_signal') or {}).get(name) or {}
+        for p in snap.get('particle_data') or []:
+            label = p.get('source_window') or label_of.get(p.get('source_sample'), "Saved batch")
+            part_for(label)['particles'].append(p)
+        return parts
+
+    @staticmethod
+    def _is_open(w):
+        """Whether a window is still an open main window."""
+        try:
+            return w in _collect_main_windows()
+        except Exception:
+            return False
+
+    def _sync_closed(self):
+        """Keep the data of selected windows that have been closed since."""
+        if self._saved_output_snapshot and not self._kept_parts:
+            self._kept_parts = self.split_snapshot(self._saved_output_snapshot)
+            self._saved_output_snapshot = None
+        still_open = []
+        for w in self.selected_windows:
+            if self._is_open(w):
+                still_open.append(w)
+                continue
+            part = self._window_parts.pop(id(w), None)
+            if part:
+                self._kept_parts[part['label']] = part
+        self.selected_windows = still_open
+
+    def kept_parts(self):
+        """Parts kept from closed windows or a saved project, by window label."""
+        self._sync_closed()
+        return dict(self._kept_parts)
+
+    def has_data(self):
+        """Whether the batch holds any window, open or kept."""
+        return bool(self.selected_windows or self._kept_parts or self._saved_output_snapshot)
+
+    def apply_selection(self, windows, kept_labels):
+        """Use these open windows plus the kept parts named in *kept_labels*."""
+        self._sync_closed()
+        self.selected_windows = list(windows)
+        self._kept_parts = {k: v for k, v in self._kept_parts.items() if k in set(kept_labels)}
+        self._saved_output_snapshot = None
+        live = {id(w) for w in self.selected_windows}
+        self._window_parts = {k: v for k, v in self._window_parts.items() if k in live}
 
     def get_output_data(self):
-        """Combined dataset for the selected windows.
+        """Combined dataset of the open windows and the kept closed windows.
 
-        Aggregates live data from the currently selected windows. When no live
-        windows are linked (e.g. after reopening a single-window project that
-        baked the batch results), the saved output snapshot is replayed instead.
-        Returns None when there is neither live selection nor a snapshot.
+        Returns None when the batch holds no window at all.
         """
-        if not self.selected_windows:
-            snap = getattr(self, '_saved_output_snapshot', None)
-            if snap:
-                out = dict(snap)
-                out['parent_window'] = self.parent_window
-                return out
+        self._sync_closed()
+        parts = []
+        live_labels = set()
+        live_keys = set()
+        for w in self.selected_windows:
+            part = self._window_part(w)
+            cached = dict(part)
+            cached['data'] = {}
+            self._window_parts[id(w)] = cached
+            key = self.project_key(part['label'])
+            if key is not None and key in live_keys:
+                continue
+            live_keys.add(key)
+            live_labels.add(part['label'])
+            parts.append(part)
+        parts = [p for lbl, p in self._kept_parts.items()
+                 if lbl not in live_labels
+                 and (self.project_key(lbl) is None or self.project_key(lbl) not in live_keys)] + parts
+        if not parts:
             return None
         names, particles, data, isos = [], [], {}, {}
-        concentration_meta = {}
-        mean_signal = {}
-        for w in self.selected_windows:
-            num = getattr(w, 'window_number', '?')
-            fp = getattr(w, '_project_filepath', None)
-            proj_name = Path(fp).stem if fp else "Unnamed"
-            lbl = f"W{num} ({proj_name})"
-            if hasattr(w, 'selected_isotopes'):
-                for el, il in w.selected_isotopes.items():
-                    isos.setdefault(el, set()).update(il)
-            if hasattr(w, 'data_by_sample'):
-                for sn, sd in w.data_by_sample.items():
-                    dn = f"{sn} [{lbl}]"
-                    names.append(dn)
-                    data[dn] = sd
-                    concentration_meta[dn] = _sample_concentration_meta(w, sn)
-                    mean_signal[dn] = dict(
-                        (getattr(w, 'sample_mean_signal', None) or {}).get(sn) or {})
-                    if hasattr(w, 'sample_particle_data'):
-                        for p in w.sample_particle_data.get(sn, []):
-                            pc = p.copy()
-                            pc['source_sample'] = dn
-                            pc['source_window'] = lbl
-                            pc['original_sample'] = sn
-                            particles.append(pc)
+        concentration_meta, mean_signal = {}, {}
+        for part in parts:
+            names.extend(part['names'])
+            particles.extend(part['particles'])
+            data.update(part.get('data') or {})
+            for el, il in (part.get('isos') or {}).items():
+                isos.setdefault(el, set()).update(il)
+            concentration_meta.update(part.get('concentration_meta') or {})
+            mean_signal.update(part.get('mean_signal') or {})
         return {
             'type': 'batch_sample_list', 'sample_names': names,
             'particle_data': particles, 'data': data,
             'available_isotopes': {k: list(v) for k, v in isos.items()},
             'concentration_meta': concentration_meta,
             'mean_signal': mean_signal,
-            'is_batch': True, 'source_windows': len(self.selected_windows),
+            'is_batch': True, 'source_windows': len(parts),
             'parent_window': self.parent_window,
         }
 
     def configure(self, parent_window):
-        """Open the window selector; selecting live windows rebuilds the batch.
+        """Open the window selector.
 
-        When a saved batch snapshot was loaded from a project, it is shown in the
-        dialog and kept as-is unless the user selects live windows, in which case
-        the batch switches back to live aggregation.
+        Open windows can be ticked; windows closed since they were added (or
+        restored from a saved project) are listed with their kept data and
+        stay in the batch until they are unticked or removed.
         """
         dlg = BatchSampleSelectorDialog(
             parent_window,
             previously_selected=self.selected_windows,
-            saved_snapshot=self._saved_output_snapshot)
+            kept_parts=self.kept_parts())
         result = dlg.exec()
         release_window(dlg)
         if result == QDialog.Accepted:
             if not _warn_before_apply_changes(parent_window, self):
                 return False
-            sel = dlg.get_selection()
-            if sel:
-                self.selected_windows = sel
-                self._saved_output_snapshot = None
+            windows, kept = dlg.get_selection()
+            before = (list(self.selected_windows), sorted(self._kept_parts))
+            self.apply_selection(windows, kept)
+            if self.has_data() or (list(self.selected_windows), sorted(self._kept_parts)) != before:
                 self.configuration_changed.emit()
                 return True
         return False
@@ -3059,7 +3252,15 @@ class ManageConnectionsDialog(QDialog):
 
 
 class BatchSampleSelectorDialog(QDialog):
-    def __init__(self, parent_window, previously_selected=None, saved_snapshot=None):
+    """Pick the windows of a batch.
+
+    Open windows are listed with a checkbox. Windows that were in the batch
+    and have been closed (or come from a saved project) are listed after them
+    as "window closed · data kept", ticked, with a Remove button; their data
+    stays in the batch until they are unticked or removed.
+    """
+
+    def __init__(self, parent_window, previously_selected=None, kept_parts=None):
         super().__init__(parent_window)
         self.setWindowTitle("Batch Window Selector")
         self.setModal(True)
@@ -3069,46 +3270,42 @@ class BatchSampleSelectorDialog(QDialog):
 
         self.parent_window = parent_window
         self.previously_selected = previously_selected or []
-        self.saved_snapshot = saved_snapshot
+        self.kept_parts = dict(kept_parts or {})
         self.all_windows = _collect_main_windows()
         self.window_checkboxes = []
+        self.kept_checkboxes = {}
+        self.kept_rows = {}
         self._build()
 
     def _restyle_base(self):
         """Re-apply the dialog's base stylesheet after a theme switch."""
         self.setStyleSheet(_dialog_base_style())
 
+    @staticmethod
+    def _part_counts(part):
+        return len(part.get('names') or []), len(part.get('particles') or [])
+
     def _build(self):
         layout = QVBoxLayout(self)
         layout.setSpacing(16)
         layout.setContentsMargins(20, 20, 20, 20)
 
+        p = _app_theme.palette
         hdr = QLabel("Select Windows to Include")
-        hdr.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {DS.TEXT_PRIMARY};")
+        hdr.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {p.text_primary};")
         layout.addWidget(hdr)
-
-        if self.saved_snapshot:
-            p = _app_theme.palette
-            snap = self.saved_snapshot
-            ns = len(snap.get('sample_names', []) or [])
-            npart = len(snap.get('particle_data', []) or [])
-            nwin = snap.get('source_windows', 0)
-            banner = QLabel(
-                f"✓  Saved batch results kept: {nwin} window(s) · {ns} samples "
-                f"· {npart:,} particles, loaded from the saved project. They stay "
-                f"connected as-is. Select windows below only if you want to rebuild "
-                f"the batch from the currently open windows instead.")
-            banner.setWordWrap(True)
-            banner.setStyleSheet(
-                f"padding:10px; background:{p.accent_soft}; border:1px solid {p.accent};"
-                f" border-radius:6px; color:{p.text_primary}; font-weight:600;")
-            layout.addWidget(banner)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        scroll.viewport().setAutoFillBackground(False)
 
         sw = QWidget()
+        sw.setObjectName("batchWindowList")
+        sw.setStyleSheet(
+            f"#batchWindowList {{ background: transparent; }}"
+            f" QCheckBox {{ color: {p.text_primary}; }}")
         sl = QVBoxLayout(sw)
         sl.setSpacing(8)
         sl.setContentsMargins(12, 12, 12, 12)
@@ -3122,12 +3319,45 @@ class BatchSampleSelectorDialog(QDialog):
             label = f"Window {num} ({proj_name})  —  {sc} samples, {pc:,} particles"
 
             cb = QCheckBox(label)
-            was_selected = w in self.previously_selected
-            cb.setChecked(was_selected)
+            cb.setChecked(w in self.previously_selected)
             cb.window_ref = w
+            cb.project_key = BatchSampleSelectorNode.project_key(
+                BatchSampleSelectorNode.window_label(w))
+            cb.stateChanged.connect(lambda _st, c=cb: self._on_ticked(c))
             cb.stateChanged.connect(self._preview)
             sl.addWidget(cb)
             self.window_checkboxes.append(cb)
+
+        for lbl, part in self.kept_parts.items():
+            ns, npart = self._part_counts(part)
+            row = QFrame()
+            row.setStyleSheet(
+                f"QFrame {{ background:{p.accent_soft}; border:1px solid {p.border};"
+                f" border-radius:6px; }}")
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(8, 4, 8, 4)
+            col = QVBoxLayout()
+            col.setSpacing(0)
+            cb = QCheckBox(f"Window {lbl[1:]}  —  {ns} samples, {npart:,} particles"
+                           if lbl.startswith("W") else f"{lbl}  —  {ns} samples, {npart:,} particles")
+            cb.setChecked(True)
+            cb.setStyleSheet("QCheckBox { background:transparent; border:none; }")
+            cb.project_key = BatchSampleSelectorNode.project_key(lbl)
+            cb.stateChanged.connect(lambda _st, c=cb: self._on_ticked(c))
+            cb.stateChanged.connect(self._preview)
+            note = QLabel("window closed · data kept in the batch · untick or remove to drop it")
+            note.setStyleSheet(
+                f"background:transparent; border:none; color:{p.text_secondary}; font-size:11px;")
+            col.addWidget(cb)
+            col.addWidget(note)
+            rl.addLayout(col, 1)
+            rm = QPushButton("Remove")
+            rm.setToolTip("Remove this closed window's data from the batch")
+            rm.clicked.connect(lambda _=False, k=lbl: self._remove_kept(k))
+            rl.addWidget(rm)
+            sl.addWidget(row)
+            self.kept_checkboxes[lbl] = cb
+            self.kept_rows[lbl] = row
 
         sl.addStretch()
         scroll.setWidget(sw)
@@ -3136,6 +3366,8 @@ class BatchSampleSelectorDialog(QDialog):
         self.preview_label = QLabel("No windows selected")
         self.preview_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.preview_label)
+        self._resolve_initial_duplicates()
+        self._mark_duplicates()
         self._preview()
 
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -3143,34 +3375,85 @@ class BatchSampleSelectorDialog(QDialog):
         bb.rejected.connect(self.reject)
         layout.addWidget(bb)
 
+    def _all_checkboxes(self):
+        return list(self.window_checkboxes) + list(self.kept_checkboxes.values())
+
+    def _on_ticked(self, cb):
+        """Ticking a window unticks the other windows of the same project.
+
+        The same project opened twice (or kept and reopened) holds the same
+        samples, so only one of them can be in the batch.
+        """
+        if not cb.isChecked() or cb.project_key is None:
+            return
+        for other in self._all_checkboxes():
+            if other is not cb and other.project_key == cb.project_key and other.isChecked():
+                other.blockSignals(True)
+                other.setChecked(False)
+                other.blockSignals(False)
+
+    def _mark_duplicates(self):
+        """Tooltip on windows that share a project with another listed window."""
+        by_key = {}
+        for cb in self._all_checkboxes():
+            if cb.project_key is not None:
+                by_key.setdefault(cb.project_key, []).append(cb)
+        for group in by_key.values():
+            for cb in group:
+                cb.setToolTip(
+                    "Same project as another window in this list: only one of them "
+                    "can be included, ticking one unticks the others."
+                    if len(group) > 1 else "")
+
+    def _resolve_initial_duplicates(self):
+        """If two windows of one project start ticked, keep the open one."""
+        seen = set()
+        for cb in self._all_checkboxes():
+            if not cb.isChecked() or cb.project_key is None:
+                continue
+            if cb.project_key in seen:
+                cb.blockSignals(True)
+                cb.setChecked(False)
+                cb.blockSignals(False)
+            seen.add(cb.project_key)
+
+    def _remove_kept(self, label):
+        """Drop a closed window from the list; it leaves the batch on OK."""
+        row = self.kept_rows.pop(label, None)
+        self.kept_checkboxes.pop(label, None)
+        if row is not None:
+            row.hide()
+            row.deleteLater()
+        self._preview()
+
     def _preview(self):
         p = _app_theme.palette
         sel = [cb for cb in self.window_checkboxes if cb.isChecked()]
-        if not sel and self.saved_snapshot:
-            snap = self.saved_snapshot
-            ns = len(snap.get('sample_names', []) or [])
-            self.preview_label.setText(
-                f"Keeping saved batch results · {snap.get('source_windows', 0)} "
-                f"window(s) · {ns} samples")
-            self.preview_label.setStyleSheet(
-                f"padding:12px; background:{p.accent_soft}; border:1px solid {p.accent};"
-                f" border-radius:6px; color:{p.text_primary}; font-weight:bold;")
-        elif not sel:
+        kept = [k for k, cb in self.kept_checkboxes.items() if cb.isChecked()]
+        if not sel and not kept:
             self.preview_label.setText("No windows selected")
             self.preview_label.setStyleSheet(
                 f"padding:12px; background:{p.bg_tertiary}; border:1px solid {p.border};"
                 f" border-radius:6px; color:{p.text_secondary}; font-weight:600;")
-        else:
-            ts = sum(len(getattr(cb.window_ref, 'data_by_sample', {})) for cb in sel)
-            tp = sum(sum(len(p2) for p2 in getattr(cb.window_ref, 'sample_particle_data', {}).values()) for cb in sel)
-            self.preview_label.setText(
-                f"{len(sel)} window(s)  •  {ts} samples  •  {tp:,} particles")
-            self.preview_label.setStyleSheet(
-                f"padding:12px; background:{p.accent_soft}; border:1px solid {p.accent};"
-                f" border-radius:6px; color:{p.text_primary}; font-weight:bold;")
+            return
+        ts = sum(len(getattr(cb.window_ref, 'data_by_sample', {})) for cb in sel)
+        tp = sum(sum(len(p2) for p2 in getattr(cb.window_ref, 'sample_particle_data', {}).values())
+                 for cb in sel)
+        for k in kept:
+            ns, npart = self._part_counts(self.kept_parts[k])
+            ts += ns
+            tp += npart
+        self.preview_label.setText(
+            f"{len(sel) + len(kept)} window(s)  •  {ts} samples  •  {tp:,} particles")
+        self.preview_label.setStyleSheet(
+            f"padding:12px; background:{p.accent_soft}; border:1px solid {p.accent};"
+            f" border-radius:6px; color:{p.text_primary}; font-weight:bold;")
 
     def get_selection(self):
-        return [cb.window_ref for cb in self.window_checkboxes if cb.isChecked()]
+        """Return ``(open windows ticked, labels of kept windows still ticked)``."""
+        windows = [cb.window_ref for cb in self.window_checkboxes if cb.isChecked()]
+        kept = [k for k, cb in self.kept_checkboxes.items() if cb.isChecked()]
+        return windows, kept
 
 class _CalculationWorker(QThread):
     """Runs a node's ``get_output_data()`` off the GUI thread.
@@ -3230,10 +3513,12 @@ class _StatusNodeMixin:
         """
         s = self.scene()
         if not s:
+            self._finish_refresh()
             return
         has_sink = any(lk.source_node == self.workflow_node
                        for lk in s.workflow_links)
         if not has_sink:
+            self._finish_refresh()
             return
 
         if not hasattr(self, "_calc_workers"):
@@ -3264,6 +3549,14 @@ class _StatusNodeMixin:
                         _itk_log.exception("Handled exception in _on_calc_done")
                         _itk_log.error(f"Data flow error: {exc}")
         self.update()
+        self._finish_refresh()
+
+    def _finish_refresh(self):
+        """Report the end of a canvas refresh calculation to whoever asked for it."""
+        callback = getattr(self, "_after_calc", None)
+        if callback is not None:
+            self._after_calc = None
+            callback(self)
 
     def _on_calc_failed(self, message):
         """Handle a failed background calculation.
@@ -3273,6 +3566,7 @@ class _StatusNodeMixin:
         """
         _itk_log.error(f"Calculation error: {message}")
         self.update()
+        self._finish_refresh()
 
     def _cleanup_finished_worker(self):
         """Release the worker that just finished, on the GUI thread.
@@ -3351,6 +3645,39 @@ class SampleSelectorNodeItem(NodeItem, _StatusNodeMixin):
     def configure_node(self):
         if self.parent_window:
             self.workflow_node.configure(self.parent_window)
+            self.refresh_attention()
+
+    def samples_used(self):
+        """Samples whose results this node shows.
+
+        Returns:
+            set | None: Sample names, or None when it takes them from a batch.
+        """
+        wf = self.workflow_node
+        if wf.batch_particle_data is not None:
+            return None
+        if wf.sum_replicates and wf.replicate_samples:
+            return set(wf.replicate_samples)
+        return {wf.selected_sample} if wf.selected_sample else set()
+
+    def needs_attention(self):
+        """Pulse when the node's sample (or one of its replicates) is gone from the project.
+
+        A node with no sample yet does not pulse: it reads the newest data
+        as soon as it is set up.
+
+        Returns:
+            bool: Whether the node should be opened.
+        """
+        wf = self.workflow_node
+        if not (wf.selected_sample or (wf.sum_replicates and wf.replicate_samples)):
+            return False
+        available = _node_available_samples(self.parent_window, wf)
+        if available is None:
+            return False
+        wanted = list(wf.replicate_samples) if (wf.sum_replicates and wf.replicate_samples) \
+            else [wf.selected_sample]
+        return any(s not in available for s in wanted)
 
     def _build_tooltip_lines(self):
         wf = self.workflow_node
@@ -4043,6 +4370,44 @@ class MultipleSampleSelectorNodeItem(NodeItem, _StatusNodeMixin):
     def configure_node(self):
         if self.parent_window:
             self.workflow_node.configure(self.parent_window)
+            self.acknowledge_attention()
+            self.refresh_attention()
+
+    def acknowledge_attention(self):
+        """Remember the samples the user has seen in the node's dialog."""
+        self._known_samples = _node_available_samples(self.parent_window, self.workflow_node)
+
+    def samples_used(self):
+        """Samples whose results this node shows.
+
+        Returns:
+            set | None: Sample names, or None when it takes them from a batch.
+        """
+        wf = self.workflow_node
+        if wf.batch_particle_data is not None:
+            return None
+        return set(wf.selected_samples or [])
+
+    def needs_attention(self):
+        """Pulse when one of the node's samples is gone or new samples arrived.
+
+        A node with no samples yet does not pulse: it lists every sample as
+        soon as it is opened.
+
+        Returns:
+            bool: Whether the node should be opened.
+        """
+        wf = self.workflow_node
+        if not wf.selected_samples:
+            return False
+        available = _node_available_samples(self.parent_window, wf)
+        if available is None:
+            return False
+        if getattr(self, '_known_samples', None) is None:
+            self._known_samples = available
+        if any(s not in available for s in wf.selected_samples):
+            return True
+        return bool(available - self._known_samples)
 
     def _build_tooltip_lines(self):
         wf = self.workflow_node
@@ -4111,7 +4476,7 @@ class BatchSampleSelectorNodeItem(NodeItem, _StatusNodeMixin):
     def paint(self, painter, option, widget=None):
         wf = self.workflow_node
         badge, bc = "", None
-        if wf.selected_windows or getattr(wf, '_saved_output_snapshot', None):
+        if wf.has_data():
             badge, bc = "✓", DS.SUCCESS
         else:
             badge, bc = "!", DS.ERROR
@@ -4131,6 +4496,35 @@ class BatchSampleSelectorNodeItem(NodeItem, _StatusNodeMixin):
     def configure_node(self):
         if self.parent_window:
             self.workflow_node.configure(self.parent_window)
+            self.acknowledge_attention()
+            self.refresh_attention()
+
+    def acknowledge_attention(self):
+        """Remember the windows that were open when the user last opened the node."""
+        self._known_windows = {id(w) for w in _collect_main_windows()}
+
+    def samples_used(self):
+        """A batch gathers every sample of its windows, so it always updates.
+
+        Returns:
+            None: Always.
+        """
+        return None
+
+    def needs_attention(self):
+        """Pulse when a window has been opened since the batch was last opened.
+
+        An empty batch does not pulse: it lists every window when opened.
+
+        Returns:
+            bool: Whether the node should be opened.
+        """
+        if not self.workflow_node.has_data():
+            return False
+        if getattr(self, '_known_windows', None) is None:
+            self.acknowledge_attention()
+            return False
+        return any(id(w) not in self._known_windows for w in _collect_main_windows())
 
 def _make_viz_icon_node(grad_colors, icon_name, label, dialog_class, multi_figure=False):
     """Factory: creates a circular icon node for each visualization type."""
@@ -4944,6 +5338,11 @@ class EnhancedCanvasScene(QGraphicsScene):
         self._suppress_data_flow = False
         units.unitsChanged.connect(self._on_units_changed)
 
+        self._attention_timer = QTimer(self)
+        self._attention_timer.setInterval(1500)
+        self._attention_timer.timeout.connect(self.refresh_attention)
+        self._attention_timer.start()
+
         self.setSceneRect(self.BASE_RECT)
         self.selectionChanged.connect(self._on_selection)
         self._rect_timer = QTimer(self)
@@ -5129,12 +5528,17 @@ class EnhancedCanvasScene(QGraphicsScene):
         it is restored (see :meth:`undo`). Only what arrived through a link,
         the windows built from it and what was computed from it are dropped,
         never a node's own settings: a Clustering node also loses its saved
-        clustering, so an undone one has to be run again, and the Insights
-        caches are emptied.
+        clustering, so an undone one has to be run again. The Insights caches
+        are emptied only when the node held data Insights reads (a selector's
+        batch particles, a saved clustering or its own Insights pool), so
+        deleting a plot leaves the findings as they are.
 
         Args:
             node: The workflow node just removed from the canvas.
         """
+        feeds_insights = any(
+            getattr(node, name, None) is not None
+            for name in ('batch_particle_data', 'saved_cluster_state', '_insights_pool'))
         if getattr(node, 'input_data', None) is not None:
             node.input_data = None
         try:
@@ -5159,6 +5563,8 @@ class EnhancedCanvasScene(QGraphicsScene):
             node.saved_cluster_state = None
         if getattr(node, '_insights_pool', None) is not None:
             node._insights_pool = None
+        if not feeds_insights:
+            return
         try:
             from results.insights.engine import invalidate_context_cache
             invalidate_context_cache()
@@ -5698,6 +6104,67 @@ class EnhancedCanvasScene(QGraphicsScene):
             except (RuntimeError, TypeError):
                 pass
 
+    def refresh_sources(self, changed_samples=None, progress=None):
+        """Recalculate the sample, Multi-Sample and Batch nodes that use changed samples.
+
+        Each sample node calculates in a background thread, like after OK in
+        its dialog, and then hands its data to the nodes it feeds. A Batch
+        node gathers its windows on the GUI thread, since it reads the open
+        windows; the sample nodes it feeds then follow in the background.
+
+        Args:
+            changed_samples (set | None): Changed sample names; every sample
+                when None.
+            progress (callable | None): Called as ``progress(remaining, total)``
+                whenever a node finishes.
+        """
+        feeds = {lk.source_node for lk in self.workflow_links}
+        batch_fed = {lk.sink_node for lk in self.workflow_links
+                     if getattr(lk.source_node, 'node_type', None) == 'batch_sample_selector'}
+        jobs, followers = [], {}
+        for wf, item in list(self.node_items.items()):
+            uses = getattr(item, 'samples_used', None)
+            if uses is None or wf not in feeds or wf in batch_fed:
+                continue
+            used = uses()
+            if used is not None and not used:
+                continue
+            if changed_samples is not None and used is not None and not (used & changed_samples):
+                continue
+            jobs.append(item)
+            if wf.node_type == 'batch_sample_selector':
+                followers[item] = [self.node_items[lk.sink_node] for lk in self.workflow_links
+                                   if lk.source_node is wf and lk.sink_node in feeds
+                                   and hasattr(self.node_items.get(lk.sink_node), 'samples_used')]
+        total = len(jobs) + sum(len(v) for v in followers.values())
+        state = {'remaining': total}
+
+        def done(item):
+            state['remaining'] -= 1
+            for follower in followers.pop(item, []):
+                follower._after_calc = done
+                follower._run_calculation_async()
+            if progress:
+                progress(state['remaining'], total)
+
+        if progress:
+            progress(total, total)
+        for item in jobs:
+            if item.workflow_node.node_type == 'batch_sample_selector':
+                item._trigger()
+                done(item)
+            else:
+                item._after_calc = done
+                item._run_calculation_async()
+
+    def refresh_attention(self):
+        """Let every node start or stop its pulsing ring, e.g. after samples were added."""
+        for item in list(self.node_items.values()):
+            try:
+                item.refresh_attention()
+            except RuntimeError:
+                pass
+
     def flush_data_flow(self):
         """Push each node's output to its sinks exactly once, sources first.
 
@@ -5889,7 +6356,34 @@ class EnhancedCanvasScene(QGraphicsScene):
                 if self.temp_link_item.sink_anchor:
                     self.temp_link_item.sink_anchor.setPos(pos)
         else:
+            self._update_near_port(event.scenePos())
             super().mouseMoveEvent(event)
+
+    def _update_near_port(self, pos):
+        """Grow the port closest to the pointer, and shrink the one it left.
+
+        Args:
+            pos (QPointF): Pointer position in scene coordinates.
+        """
+        r = DS.PORT_NEAR_R
+        best, bestd = None, float(r) * float(r)
+        for it in self.items(QRectF(pos.x() - r, pos.y() - r, 2 * r, 2 * r)):
+            if isinstance(it, AnchorPoint) and it.parentItem() is not None:
+                ap = it.scenePos()
+                d = (ap.x() - pos.x()) ** 2 + (ap.y() - pos.y()) ** 2
+                if d < bestd:
+                    best, bestd = it, d
+        old = getattr(self, '_near_port', None)
+        if best is old:
+            return
+        if old is not None:
+            try:
+                old.set_near(False)
+            except RuntimeError:
+                _itk_log.debug("Near port was already deleted")
+        if best is not None:
+            best.set_near(True)
+        self._near_port = best
 
     def mouseReleaseEvent(self, event):
         if self.dragging_connection:
@@ -5917,6 +6411,7 @@ class EnhancedCanvasScene(QGraphicsScene):
         Every valid input anchor on other nodes is highlighted as a candidate
         drop target so the connection is easy to land.
         """
+        self._update_near_port(QPointF(-1e9, -1e9))
         self.dragging_connection = True
         self.drag_start_anchor = anchor
         self.temp_link_item = LinkItem()
@@ -6323,7 +6818,7 @@ def validate_classifier_link(src_node, snk_node):
     feeding classifier-relabeled particles into a general-purpose LLM
     assistant isn't a supported use case). ``WIP_EXCLUDED_DOWNSTREAM_TYPES``
     was emptied 2026-08-24 (see ``tools/particle_classifier_node.py`` and
-    ``.claude/aug24.md``'s "Classifier -> viz plotting correctness"
+    the classifier review notes' "Classifier -> viz plotting correctness"
     section) -- connectivity is unblocked for every Visualization node even
     though several of them aren't yet scientifically meaningful on
     classifier output; the ``snk_type in WIP_EXCLUDED_DOWNSTREAM_TYPES``
@@ -6385,6 +6880,38 @@ class CanvasResultsDialog(QDialog):
         if ual:
             ual.log_action('NEW_WINDOW', 'Opened Workflow Builder canvas',
                            {'dialog': 'CanvasResultsDialog'})
+
+    def refresh_data(self, changed_samples=None):
+        """Update the nodes that use samples whose results changed.
+
+        The canvas window is kept between Results clicks, and its nodes only
+        receive data when they are linked. After detection, the linear-range
+        filter or a calibration changes the particles, the sample, Multi-Sample
+        and Batch nodes that use the changed samples recalculate in the
+        background and pass their new data on to the nodes they feed.
+
+        Args:
+            changed_samples (set | None): Changed sample names; every sample
+                when None.
+        """
+        try:
+            self.canvas.scene.refresh_sources(changed_samples, self._show_refresh_progress)
+        except RuntimeError:
+            _itk_log.exception("Could not refresh the canvas after the results changed")
+
+    def _show_refresh_progress(self, remaining, total):
+        """Show in the status bar how many nodes are still updating.
+
+        Args:
+            remaining (int): Nodes still calculating.
+            total (int): Nodes being updated.
+        """
+        if total == 0:
+            self.status_label.setText("No node uses the changed samples")
+        elif remaining:
+            self.status_label.setText(f"Updating nodes… {total - remaining}/{total}")
+        else:
+            self.status_label.setText(f"Updated {total} node(s)")
 
     def _apply_chrome_theme(self):
         """Re-style the dialog chrome and its header controls for the current theme.

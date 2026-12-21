@@ -32,6 +32,8 @@ from results.shared_plot_utils import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.ionic_CAL")
 from tools.logging_utils import log_context
+from ui.progress import run_in_background
+from ui.native_picker import run_native_import
 
 # ── user-action logging ──────────────────────────────────────────────────────
 def _ual():
@@ -2559,6 +2561,7 @@ class IonicCalibrationWindow(QMainWindow):
                 self.table.removeRow(row)
         finally:
             self.ignore_item_changed = False
+        self._row_folders = list(self.folder_paths)
 
         for excluded in self.excluded_points.values():
             for folder in removed_folders:
@@ -2697,8 +2700,18 @@ class IonicCalibrationWindow(QMainWindow):
         Update table rows with loaded folder data.
         
         Populates first column with sample names and initializes other
-        columns with -1 values.
+        columns with -1 values. Samples that were already in the table keep
+        the values entered for them.
         """
+        previous = {}
+        for row, folder in enumerate(getattr(self, '_row_folders', []) or []):
+            if row >= self.table.rowCount():
+                break
+            previous[folder] = [
+                (self.table.item(row, col).text() if self.table.item(row, col) else "-1")
+                for col in range(1, self.table.columnCount())]
+        self._row_folders = list(self.folder_paths)
+
         self.table.setRowCount(len(self.folder_paths))
         for i, folder in enumerate(self.folder_paths):
             try:
@@ -2714,8 +2727,10 @@ class IonicCalibrationWindow(QMainWindow):
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.table.setItem(i, 0, item)
             
+            kept_values = previous.get(folder)
             for j in range(1, self.table.columnCount()):
-                self.table.setItem(i, j, QTableWidgetItem("-1"))
+                value = kept_values[j - 1] if kept_values and j - 1 < len(kept_values) else "-1"
+                self.table.setItem(i, j, QTableWidgetItem(value))
 
     def update_table_columns(self):
         """
@@ -3909,9 +3924,17 @@ class IonicCalibrationWindow(QMainWindow):
         Load folders or CSV files for calibration with improved dialog structure.
         
         Displays dialog allowing user to choose between NU folders (with run.info),
-        data files (CSV, TXT, Excel formats), or TOFWERK .h5 files.
+        data files (CSV, TXT, Excel formats), or TOFWERK .h5 files. New samples
+        are added to the ones already loaded; samples are removed with the
+        window's delete option. On macOS the native Open panel takes folders
+        and files together; several types at once are refused with a message.
         """
-        if not self.prompt_save_changes():
+        if run_native_import(
+                self,
+                {'nu': self.handle_folder_import,
+                 'csv': self.handle_csv_import,
+                 'tofwerk': self.handle_tofwerk_import},
+                title="Load Calibration Data"):
             return
 
         dialog = QDialog(self)
@@ -3937,7 +3960,7 @@ class IonicCalibrationWindow(QMainWindow):
         radio_layout.addWidget(tofwerk_radio)
         layout.addLayout(radio_layout)
 
-        folder_desc = QLabel("• Select folders containing NU instrument data with run.info files\n• Supports multiple folders for batch processing\n• ⚠️ Mass ranges must match main analysis")
+        folder_desc = QLabel("• Select folders containing NU instrument data with run.info files\n• Supports multiple folders for batch processing\n• A run folder holding several sample folders loads each sample\n• ⚠️ Mass ranges must match main analysis")
         folder_desc.setObjectName("helpMuted")
         
         csv_desc = QLabel("• Select Data Files with mass spectrometry data\n• Configure column mappings and time settings\n• ✅ No mass range validation required")
@@ -3984,6 +4007,15 @@ class IonicCalibrationWindow(QMainWindow):
                     ual.log_action('FILE_OP', 'Load Folders — TOFWERK .h5 files selected')
                 self.select_tofwerk_files()
                 
+    def _start_load(self):
+        """Prepare a load that adds new samples to the ones already loaded.
+
+        Returns:
+            set: Paths already loaded, which the load skips.
+        """
+        self.all_masses = set(self.all_masses or [])
+        return set(self.folder_paths)
+
     def select_tofwerk_files(self):
         """
         Handle TOFWERK .h5 file selection for calibration.
@@ -4028,15 +4060,15 @@ class IonicCalibrationWindow(QMainWindow):
             progress.show()
             QApplication.processEvents()
             
-            self.data = {}
-            self.folder_paths = []
-            self.all_masses = set()
-            
+            kept = self._start_load()
+
             total_files = len(h5_file_paths)
-            
+
             for i, h5_path in enumerate(h5_file_paths):
                 if progress.wasCanceled():
                     return
+                if h5_path in kept:
+                    continue
                     
                 progress.setValue(int((i / total_files) * 90))
                 h5_file = Path(h5_path)
@@ -4142,6 +4174,7 @@ class IonicCalibrationWindow(QMainWindow):
                         'OPEN',
                         ', '.join(selected_paths[:3]) + ('…' if len(selected_paths) > 3 else ''),
                         {'source': 'NU folders', 'count': len(selected_paths)})
+                selected_paths = loading.vitesse_loading.expand_nu_run_folders(selected_paths)
                 self.handle_folder_import(selected_paths)
                     
         except Exception as e:
@@ -4204,10 +4237,8 @@ class IonicCalibrationWindow(QMainWindow):
             progress.show()
             QApplication.processEvents()
             
-            self.data = {}
-            self.folder_paths = []
-            self.all_masses = set()
-            
+            kept = self._start_load()
+
             from loading.csv import DataProcessThread
             
             process_thread = DataProcessThread(config)
@@ -4230,6 +4261,8 @@ class IonicCalibrationWindow(QMainWindow):
                 masses_array = np.array(masses)
                 
                 sample_path = f"{sample_name}"
+                if sample_path in kept:
+                    continue
                 self.data[sample_path] = {
                     'masses': masses_array,
                     'signals': signals_array,
@@ -4282,27 +4315,40 @@ class IonicCalibrationWindow(QMainWindow):
         progress.show()
         QApplication.processEvents()
         
-        self.folder_paths = selected_paths
-        
+        kept = self._start_load()
+        kept_paths = list(self.folder_paths)
+        selected_paths = [p for p in selected_paths if p not in kept]
+        if not selected_paths:
+            progress.close()
+            self.statusBar.showMessage("These folders are already loaded", 5000)
+            return
+
         progress.setLabelText("Validating folders...")
         progress.setValue(10)
         QApplication.processEvents()
         
         reference_masses = None
+        if kept_paths and kept_paths[0] in self.data:
+            reference_masses = self.data[kept_paths[0]].get('masses')
         mass_tolerance = 0.1
         valid_folders = []
-        
-        for i, folder in enumerate(self.folder_paths):
+        reads = {}
+        n_folders = len(selected_paths)
+
+        for i, folder in enumerate(selected_paths):
             if progress.wasCanceled():
                 return
-                
-            folder_progress = 10 + int((i / len(self.folder_paths)) * 40)
+
+            folder_progress = 10 + int((i / n_folders) * 80)
             progress.setValue(folder_progress)
-            progress.setLabelText(f"Checking {Path(folder).name}...")
+            progress.setLabelText(
+                f"Reading {Path(folder).name} ({i + 1}/{n_folders})...")
             QApplication.processEvents()
-            
+
             try:
-                masses, _, _ = loading.vitesse_loading.read_nu_directory(folder)
+                read = run_in_background(loading.vitesse_loading.read_nu_directory, folder)
+                reads[folder] = read
+                masses = read[0]
 
                 mismatch_msg = None
 
@@ -4396,15 +4442,15 @@ class IonicCalibrationWindow(QMainWindow):
             progress.close()
             raise ValueError("No valid folders found after mass validation")
         
-        progress.setValue(60)
+        progress.setValue(90)
         progress.setLabelText("Loading data...")
         QApplication.processEvents()
-        
-        self.folder_paths = valid_folders
-        
-        self.load_data()
-        
-        progress.setValue(80)
+
+        self.folder_paths = kept_paths + valid_folders
+
+        self.load_data(preloaded=reads)
+
+        progress.setValue(95)
         progress.setLabelText("Updating interface...")
         QApplication.processEvents()
         
@@ -4422,18 +4468,30 @@ class IonicCalibrationWindow(QMainWindow):
         progress.close()
         
     
-    def load_data(self):
+    def load_data(self, preloaded=None):
         """
         Load data from folders or files.
-        
+
         Reads mass spectrometry data from all folder/file paths using appropriate
         loading method (vitesse_loading for NU, tofwerk_loading for TOFWERK),
-        updates data dictionary and all_masses set.
+        updates data dictionary and all_masses set. Nu folders are read in a
+        background thread so the window keeps responding.
+
+        Args:
+            preloaded (dict | None): Folder -> ``(masses, signals, run_info)``
+                already read, e.g. while checking the masses, so they are not
+                read a second time.
         """
-        self.data = {}
+        preloaded = preloaded or {}
+        kept = {f: self.data[f] for f in self.folder_paths if f in (self.data or {})}
+        self.data = dict(kept)
         self.all_masses = set()
-        
+        for entry in kept.values():
+            self.all_masses.update(entry['masses'])
+
         for folder_path in self.folder_paths:
+            if folder_path in kept:
+                continue
             try:
                 path = Path(folder_path)
 
@@ -4477,7 +4535,11 @@ class IonicCalibrationWindow(QMainWindow):
                         QMessageBox.warning(self, "Error", f"Failed to load TOFWERK file {path.name}: {e!s}")
                         continue
                 
-                masses, signals, run_info = loading.vitesse_loading.read_nu_directory(folder_path)
+                if folder_path in preloaded:
+                    masses, signals, run_info = preloaded[folder_path]
+                else:
+                    masses, signals, run_info = run_in_background(
+                        loading.vitesse_loading.read_nu_directory, folder_path)
                 self.data[folder_path] = {'masses': masses, 'signals': signals, 'run_info': run_info}
                 self.all_masses.update(masses)
                 

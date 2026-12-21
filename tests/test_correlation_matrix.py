@@ -22,7 +22,7 @@ a finding instead of blending into a wall of guaranteed 1s.
 Dialogs are built through a ``_FigureView``, never the bare node -- that is
 the path the app actually uses for multi-figure viz nodes, and testing the
 node directly is how a whole day of heatmap work shipped broken while the
-suite stayed green (see ``.claude/aug24.md``).
+suite stayed green (see the classifier review notes).
 """
 import numpy as np
 import pytest

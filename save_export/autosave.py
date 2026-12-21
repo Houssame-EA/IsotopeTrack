@@ -65,6 +65,8 @@ _FINGERPRINT_FIELDS = (
     '_sigma_mode',
     'detection_states',
     'saturation_filter_enabled',
+    'saturation_remove',
+    'saturation_limit_overrides',
 )
 
 

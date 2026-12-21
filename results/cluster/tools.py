@@ -51,6 +51,8 @@ from sklearn.metrics import (
 )
 import logging
 from results.utils_sort import sort_isotopes_by_mass
+from results.cluster import eta
+from results.cluster import helper as fit_helper
 _itk_log = logging.getLogger("IsotopeTrack.results.cluster.tools")
 
 try:
@@ -100,6 +102,10 @@ except ImportError:
 
 from results.compositional import (
     _apply_clr, _apply_ilr, _apply_robust_zscore,
+)
+from results.cluster.params import (
+    SOM_INIT_LINEAR, SOM_INIT_OPTIONS, SOM_MAX_SIDE, SOM_SIGMA_MAX, SOM_SIZE_AUTO,
+    SOM_SIZE_OPTIONS, SOM_TRAIN_BATCH, SOM_TRAIN_OPTIONS,
 )
 
 try:
@@ -428,20 +434,32 @@ ALGO_PARAM_SPECS = {
     },
     'SOM': {
         'density': False, 'needs_k': True, 'needs_som': True,
-        'som_param_keys': ('som_rows', 'som_cols', 'som_sigma', 'som_lr',
+        'som_param_keys': ('som_size', 'som_init', 'som_rows', 'som_cols',
+                           'som_training', 'som_rounds', 'som_sigma', 'som_lr',
                            'som_n_iter', 'som_final_algo'),
         'params': {
             'k':              {'kind': 'int_range', 'label': 'Final clusters (K)',
                               'default': list(range(2, 11)), 'min': 2, 'max': 100},
-            'som_rows':       {'kind': 'int_range', 'label': 'Grid rows',
-                              'default': [10], 'min': 3, 'max': 30},
-            'som_cols':       {'kind': 'int_range', 'label': 'Grid cols',
-                              'default': [10], 'min': 3, 'max': 30},
-            'som_sigma':      {'kind': 'float_range', 'label': 'Sigma (σ)',
-                              'default': [1.0], 'min': 0.1, 'max': 10.0},
-            'som_lr':         {'kind': 'float_range', 'label': 'Learning rate',
+            'som_size':       {'kind': 'choice', 'label': 'Map size',
+                              'options': SOM_SIZE_OPTIONS,
+                              'default': [SOM_SIZE_AUTO]},
+            'som_rows':       {'kind': 'int_range', 'label': 'Grid rows (Manual size)',
+                              'default': [10], 'min': 3, 'max': SOM_MAX_SIDE},
+            'som_cols':       {'kind': 'int_range', 'label': 'Grid cols (Manual size)',
+                              'default': [10], 'min': 3, 'max': SOM_MAX_SIDE},
+            'som_init':       {'kind': 'choice', 'label': 'Start',
+                              'options': SOM_INIT_OPTIONS,
+                              'default': [SOM_INIT_LINEAR]},
+            'som_training':   {'kind': 'choice', 'label': 'Training',
+                              'options': SOM_TRAIN_OPTIONS,
+                              'default': [SOM_TRAIN_BATCH]},
+            'som_rounds':     {'kind': 'int_range', 'label': 'Rounds (Batch)',
+                              'default': [20], 'min': 1, 'max': 500},
+            'som_sigma':      {'kind': 'float_range', 'label': 'Sigma (σ) start (Sequential)',
+                              'default': [1.0], 'min': 0.1, 'max': SOM_SIGMA_MAX},
+            'som_lr':         {'kind': 'float_range', 'label': 'Learning rate (Sequential)',
                               'default': [0.5], 'min': 0.01, 'max': 1.0},
-            'som_n_iter':     {'kind': 'int_range', 'label': 'Iterations',
+            'som_n_iter':     {'kind': 'int_range', 'label': 'Iterations (Sequential)',
                               'default': [2000], 'min': 100, 'max': 20000},
             'som_final_algo': {'kind': 'choice', 'label': 'Final algorithm',
                               'options': SOM_FINAL_ALGO_OPTIONS,
@@ -453,6 +471,14 @@ ALGO_PARAM_SPECS = {
 ALGORITHMS = list(ALGO_PARAM_SPECS.keys())
 
 SWEEP_SEED = 42
+
+SOM_QUALITY_COLS = ('SOM QE', 'SOM TE')
+"""Sweep columns for a SOM row's quantization error and topographic error.
+
+Both are lower-is-better and only exist for SOM rows; other rows show a dash.
+TE is a fraction (0–1) of particles whose two closest neurons are not grid
+neighbours.
+"""
 
 DATA_TYPES = list(DATA_KEY_MAP.keys())
 SCALINGS = ['None', 'Robust Z-score', 'CLR', 'ILR']
@@ -932,6 +958,7 @@ class Preprocessor:
         self.elements = list(elements)
         self.tsne_rs = tsne_random_state
         self.min_type_count = max(1, int(min_type_count))
+        self.runner = None
 
         counts = np.array([_row_for_particle(p, 'Counts', self.elements)
                            for p in particle_data], dtype=float)
@@ -1010,8 +1037,11 @@ class Preprocessor:
             return self._reduced_cache[key]
         m = self._scaled(data_type, scaling)
         if m.shape[1] > 1:
-            m = apply_reduction(dim_reduction, m, params,
-                                default_random_state=self.tsne_rs)
+            if self.runner is not None:
+                m = self.runner.reduce(dim_reduction, m, params, self.tsne_rs)
+            else:
+                m = apply_reduction(dim_reduction, m, params,
+                                    default_random_state=self.tsne_rs)
         self._reduced_cache[key] = m
         return m
 
@@ -1251,7 +1281,10 @@ def run_algorithm(name, params, data, som_runner=None, capture=None):
             som_keys = ALGO_PARAM_SPECS['SOM'].get('som_param_keys', ())
             som_params = {key: params[key] for key in som_keys if key in params}
             try:
-                return som_runner(k, data, som_params)
+                labels = som_runner(k, data, som_params)
+                if capture is not None:
+                    capture['som_quality'] = getattr(som_runner, 'last_quality', None)
+                return labels
             except TypeError:
                 _itk_log.exception("Handled exception in run_algorithm")
                 return som_runner(k, data)
@@ -1285,6 +1318,10 @@ def make_host_som_runner(host_dialog):
     can vary the whole map geometry without mutating ``node.config``. Keys the
     sweep does not specify fall back to the host's current configuration values.
 
+    After each call the runner's ``last_quality`` attribute holds the trained
+    map's quantization and topographic errors (``{'qe', 'te'}``), for the
+    sweep table.
+
     Args:
         host_dialog (QDialog): The owning clustering dialog exposing
             ``_run_som`` and ``node.config``.
@@ -1313,12 +1350,17 @@ def make_host_som_runner(host_dialog):
         cfg = dict(host_dialog.node.config)
         if som_params:
             cfg.update(som_params)
+        _runner.last_quality = None
         try:
-            return host_dialog._run_som(k, data, cfg)
+            labels = host_dialog._run_som(k, data, cfg)
+            _runner.last_quality = getattr(getattr(host_dialog, '_som_obj', None),
+                                           'quality', None)
+            return labels
         finally:
             host_dialog._som_obj = obj_backup
             host_dialog._som_neuron_labels = labels_backup
 
+    _runner.last_quality = None
     return _runner
 
 
@@ -1342,6 +1384,12 @@ def build_param_grid(name, selections):
     ``metric='euclidean'`` and de-duplicated here, so one Ward configuration
     yields exactly one fit. Every other linkage keeps the full metric list.
 
+    A SOM ignores some of its settings depending on others: an Auto map size
+    ignores Grid rows and Grid cols, Batch training ignores Sigma, Learning
+    rate and Iterations, and Sequential training ignores Rounds. Those
+    combinations are collapsed onto the first value selected for each ignored
+    setting and de-duplicated the same way.
+
     Args:
         name (str): Algorithm key.
         selections (dict): ``{param_name: [values...]}``; missing parameters use
@@ -1360,11 +1408,21 @@ def build_param_grid(name, selections):
         keys.append(pname)
         value_lists.append(list(vals))
     grid = [dict(zip(keys, combo)) for combo in itertools.product(*value_lists)]
-    if name == 'Hierarchical':
+    if name in ('Hierarchical', 'SOM'):
+        first = {k: v[0] for k, v in zip(keys, value_lists) if v}
         seen, deduped = set(), []
         for params in grid:
             if params.get('linkage') == 'ward':
                 params = dict(params, metric='euclidean')
+            ignored = []
+            if str(params.get('som_size', '')).startswith('Auto'):
+                ignored += ['som_rows', 'som_cols']
+            if str(params.get('som_training', '')).startswith('Batch'):
+                ignored += ['som_sigma', 'som_lr', 'som_n_iter']
+            elif str(params.get('som_training', '')).startswith('Sequential'):
+                ignored += ['som_rounds']
+            if ignored:
+                params = dict(params, **{k: first.get(k) for k in ignored})
             sig = tuple(sorted(params.items()))
             if sig in seen:
                 continue
@@ -1489,13 +1547,78 @@ def _params_str(algo, params):
     return ', '.join(f"{k}={params[k]}" for k in order if k in params)
 
 
+class HelperRunner:
+    """Run a sweep's fits, reductions and indices in a helper process.
+
+    Pressing Stop ends the one in progress at once (it raises
+    :class:`results.cluster.helper.StopRequested`), and :func:`run_sweep`
+    returns everything finished before it. A SOM fit uses the clustering
+    window's own SOM there, started from the window's settings; without them,
+    or when the helper cannot run, the work happens in the app.
+
+    Args:
+        helper (results.cluster.helper.Helper): The helper process.
+        stop_event (threading.Event): Set by Stop.
+        host_config (dict or None): The clustering window's settings, for SOM.
+    """
+
+    def __init__(self, helper, stop_event, host_config=None):
+        self.helper = helper
+        self.stop_event = stop_event
+        self.host_config = host_config
+
+    def _failed(self, exc):
+        """Stop using a helper that failed; later work runs in the app."""
+        _itk_log.warning("Sweep helper unavailable, running in the app instead: %s", exc)
+        if self.helper is not None:
+            self.helper.kill()
+        self.helper = None
+
+    def fit(self, algo, params, data, som_runner=None, capture=None):
+        """Fit one pipeline, as :func:`run_algorithm` would.
+
+        Args:
+            capture (dict or None): Receives ``'som_quality'`` for a SOM fit.
+        """
+        som_here = algo == 'SOM' and (self.host_config is None or som_runner is None)
+        if self.helper is not None and not som_here:
+            try:
+                return self.helper.sweep_fit(algo, params, data, self.stop_event,
+                                             cfg=self.host_config if algo == 'SOM' else None,
+                                             capture=capture)
+            except fit_helper.HelperFailed as exc:
+                self._failed(exc)
+        return run_algorithm(algo, params, data, som_runner=som_runner, capture=capture)
+
+    def reduce(self, method, matrix, params, random_state):
+        """Reduce a matrix, as :func:`apply_reduction` would."""
+        if self.helper is not None:
+            try:
+                out, _ = self.helper.reduce(method, matrix, params, self.stop_event,
+                                            default_random_state=random_state)
+                return out
+            except fit_helper.HelperFailed as exc:
+                self._failed(exc)
+        return apply_reduction(method, matrix, params, default_random_state=random_state)
+
+    def score(self, key, data, labels):
+        """One validity index on the non-noise particles."""
+        if self.helper is not None:
+            try:
+                return self.helper.metric(key, data, labels, self.stop_event, drop_noise=True)
+            except fit_helper.HelperFailed as exc:
+                self._failed(exc)
+        mask = labels >= 0
+        return CVI_FUNCS[key](data[mask], labels[mask])
+
+
 def run_sweep(particle_data, elements, components, *,
               data_types, scalings, dim_reductions=None, dr_selections=None,
               algo_selections, internal_metrics, external_metrics,
               other_flags=None, filter_zeros=True,
               truth_presence_threshold=0.0,
               min_type_count=1, min_clusters=2, max_clusters=30,
-              som_runner=None, progress_cb=None, cancel_event=None):
+              som_runner=None, progress_cb=None, cancel_event=None, runner=None):
     """Run the full pipeline grid and score every result against ground truth.
 
     Args:
@@ -1532,6 +1655,9 @@ def run_sweep(particle_data, elements, components, *,
         som_runner (callable or None): Optional SOM hook.
         progress_cb (callable or None): ``f(done, total, message)``.
         cancel_event (threading.Event or None): Set to abort early.
+        runner (HelperRunner or None): Runs the fits, reductions and indices
+            in a helper process so Stop ends the one in progress at once;
+            None runs them here, between which Stop is checked.
 
     Returns:
         dict: ``{'results', 'truth', 'completed', 'total', 'cancelled',
@@ -1559,6 +1685,7 @@ def run_sweep(particle_data, elements, components, *,
     """
     pre = Preprocessor(particle_data, elements, filter_zeros=filter_zeros,
                        min_type_count=min_type_count)
+    pre.runner = runner
     if pre.n_rows < 2:
         return {'results': [], 'truth': {}, 'completed': 0, 'total': 0,
                 'cancelled': False, 'failures': [], 'attempts': {},
@@ -1599,6 +1726,9 @@ def run_sweep(particle_data, elements, components, *,
             progress_cb(done, total, f"Reducing · {tag}")
         try:
             data = pre.matrix(dt, sc, dr, dr_params)
+        except fit_helper.StopRequested:
+            cancelled = True
+            break
         except Exception:
             _itk_log.exception("Handled exception in run_sweep")
             for a, s in algo_selections.items():
@@ -1637,7 +1767,17 @@ def run_sweep(particle_data, elements, components, *,
                                     + (f" · params: {pstr}" if pstr else ""))
                     continue
                 t0 = time.perf_counter()
-                labels = run_algorithm(algo, params, data, som_runner=som_runner)
+                captured = {}
+                try:
+                    if runner is not None:
+                        labels = runner.fit(algo, params, data, som_runner=som_runner,
+                                            capture=captured)
+                    else:
+                        labels = run_algorithm(algo, params, data, som_runner=som_runner,
+                                               capture=captured)
+                except fit_helper.StopRequested:
+                    cancelled = True
+                    break
                 elapsed = time.perf_counter() - t0
                 done += 1
                 attempts[algo] += 1
@@ -1684,6 +1824,10 @@ def run_sweep(particle_data, elements, components, *,
                                              if sizes else 0.0),
                     'runtime_s': round(elapsed, 4),
                 }
+                quality = captured.get('som_quality') if algo == 'SOM' else None
+                if quality:
+                    row['SOM QE'] = float(quality.get('qe', float('nan')))
+                    row['SOM TE'] = float(quality.get('te', float('nan')))
                 for m in external_metrics:
                     try:
                         row[m] = EXTERNAL_METRICS[m]['func'](truth_labels, labels)
@@ -1699,11 +1843,18 @@ def run_sweep(particle_data, elements, components, *,
                         mask = labels >= 0
                         if len(np.unique(labels[mask])) < 2:
                             row[m] = float('nan')
+                        elif runner is not None:
+                            row[m] = runner.score(spec['key'], data, labels)
                         else:
                             row[m] = CVI_FUNCS[spec['key']](data[mask], labels[mask])
+                    except fit_helper.StopRequested:
+                        cancelled = True
+                        break
                     except Exception:
                         _itk_log.exception("Handled exception in run_sweep")
                         row[m] = float('nan')
+                if cancelled:
+                    break
                 results.append(row)
             if cancelled:
                 break
@@ -2020,7 +2171,7 @@ try:
         QTableView, QApplication,
     )
     from PySide6.QtCore import (Qt, Signal, QThread, QAbstractTableModel,
-                                QModelIndex)
+                                QModelIndex, QTimer)
     from PySide6.QtGui import QColor, QFont
     _QT_OK = True
 except Exception:
@@ -2550,17 +2701,30 @@ if _QT_OK:
             self.cancel_event = threading.Event()
 
         def run(self):
-            """Execute the sweep and emit progress, result or failure."""
+            """Execute the sweep, its fits in a helper process, and emit the outcome.
+
+            Stop ends the fit, reduction or index in progress at once; the
+            sweep then returns everything finished before it.
+            """
+            h = None
+            try:
+                h = fit_helper.acquire()
+            except Exception:
+                _itk_log.exception("Handled exception starting the sweep helper")
+            runner = (HelperRunner(h, self.cancel_event, getattr(self, 'host_config', None))
+                      if h is not None else None)
             try:
                 def cb(done, total, msg):
                     """Forward engine progress to the GUI thread."""
                     self.progressed.emit(done, total, msg)
                 res = run_sweep(progress_cb=cb, cancel_event=self.cancel_event,
-                                **self._kwargs)
+                                runner=runner, **self._kwargs)
                 self.done.emit(res)
             except Exception as exc:
                 _itk_log.exception("Handled exception in run")
                 self.failed.emit(str(exc))
+            finally:
+                fit_helper.release(runner.helper if runner is not None else h)
 
     class CustomClusterTestDialog(QDialog):
         """Configure, run, and review a custom pipeline sweep against truth.
@@ -2836,18 +3000,32 @@ if _QT_OK:
             est_btn.clicked.connect(self._update_estimate)
             self.run_btn = QPushButton("▶ Run sweep")
             self.run_btn.clicked.connect(self._run)
-            self.cancel_btn = QPushButton("Cancel")
+            self.cancel_btn = QPushButton("■  Stop")
+            self.cancel_btn.setObjectName("stopBtn")
+            self.cancel_btn.setFixedHeight(28)
+            self.cancel_btn.setToolTip("Stop the sweep at once; the results finished so far are kept")
             self.cancel_btn.setEnabled(False)
             self.cancel_btn.clicked.connect(self._cancel)
             ctl.addWidget(est_btn)
             ctl.addWidget(self.estimate_lbl, 1)
-            ctl.addWidget(self.cancel_btn)
             ctl.addWidget(self.run_btn)
             outer.addLayout(ctl)
 
+            self._job = None
             self.progress = QProgressBar()
-            self.progress.setVisible(False)
-            outer.addWidget(self.progress)
+            self.progress.setRange(0, 1000)
+            self.progress.setFixedHeight(22)
+            self.progress.setTextVisible(True)
+            bar_row = QHBoxLayout()
+            bar_row.setSpacing(8)
+            bar_row.addWidget(self.progress, 1)
+            bar_row.addWidget(self.cancel_btn)
+            outer.addLayout(bar_row)
+            self._bar_timer = QTimer(self)
+            self._bar_timer.setInterval(500)
+            self._bar_timer.timeout.connect(self._refresh_bar)
+            self._bar_timer.start()
+            self._refresh_bar()
 
             self.progress_detail = QLabel("")
             self.progress_detail.setVisible(False)
@@ -3106,12 +3284,14 @@ if _QT_OK:
             self._last_min_type = kw['min_type_count']
             self.run_btn.setEnabled(False)
             self.cancel_btn.setEnabled(True)
-            self.progress.setVisible(True)
-            self.progress.setRange(0, 100)
-            self.progress.setValue(0)
+            self._job = eta.Progress("Sweep", None)
+            self._job.report(0.0, "Starting", count=(0, n))
+            self._refresh_bar()
             self.progress_detail.setText("")
             self.progress_detail.setVisible(False)
             self._worker = _SweepWorker(kw)
+            self._worker.host_config = (dict(self.node.config)
+                                        if self.node is not None else None)
             self._worker.progressed.connect(self._on_progress)
             self._worker.done.connect(self._on_done)
             self._worker.failed.connect(self._on_failed)
@@ -3123,12 +3303,23 @@ if _QT_OK:
                 self._worker.cancel_event.set()
                 self.cancel_btn.setEnabled(False)
 
+        def _refresh_bar(self):
+            """Redraw the bar from the running sweep, in the same words as the clustering window."""
+            job = self._job
+            if job is None:
+                self.progress.setValue(0)
+                self.progress.setFormat("Ready")
+                return
+            self.progress.setValue(int(round(job.fraction() * 1000)))
+            self.progress.setFormat(job.text())
+
         def _on_progress(self, done, total, msg):
             """Update the progress bar from worker progress signals."""
-            pct = int(100 * done / total) if total else 0
-            self.progress.setValue(pct)
             head, _, detail = msg.partition(' · params: ')
-            self.progress.setFormat(f"{done}/{total} — {head}")
+            if self._job is not None:
+                self._job.report(done / total if total else 0.0, head,
+                                 count=(done, total))
+            self._refresh_bar()
             self.progress.setToolTip(msg.replace(' · params: ', '\n'))
             self.progress_detail.setVisible(bool(detail))
             self.progress_detail.setText(detail)
@@ -3137,7 +3328,8 @@ if _QT_OK:
             """Restore controls and report a sweep failure."""
             self.run_btn.setEnabled(True)
             self.cancel_btn.setEnabled(False)
-            self.progress.setVisible(False)
+            self._job = None
+            self._refresh_bar()
             self.progress_detail.setVisible(False)
             QMessageBox.critical(self, "Sweep failed", msg)
 
@@ -3145,7 +3337,8 @@ if _QT_OK:
             """Store and display results once the sweep finishes."""
             self.run_btn.setEnabled(True)
             self.cancel_btn.setEnabled(False)
-            self.progress.setVisible(False)
+            self._job = None
+            self._refresh_bar()
             self.progress_detail.setVisible(False)
             self._detail_pre = None
             if payload.get('error'):
@@ -3243,6 +3436,8 @@ if _QT_OK:
                     ('K', 'n_clusters', 'int'),
                     ('Noise', 'n_noise', 'int')]
             cols += [(m, m, 'float') for m in ext + intl]
+            cols += [(m, m, 'float') for m in SOM_QUALITY_COLS
+                     if any(m in r for r in self._ranked)]
             if borda_col:
                 cols.append((borda_col, 'borda_score', 'score'))
             self.table.setSortingEnabled(False)
@@ -3610,7 +3805,8 @@ if _QT_OK:
             results = rank_results(self._last['results'], rank_by)
             failures = self._last.get('failures', [])
             metric_cols = ([m for m in EXTERNAL_METRICS if m in results[0]] +
-                           [m for m in METRIC_REGISTRY if m in results[0]])
+                           [m for m in METRIC_REGISTRY if m in results[0]] +
+                           [m for m in SOM_QUALITY_COLS if any(m in r for r in results)])
             n_particles = self._last.get('n_particles', '')
             n_features = self._last.get('n_features', '')
             truth_counts = self._last.get('truth_counts_str', '')
@@ -3765,7 +3961,7 @@ if _QT_OK:
     def attach_to_dialog(host_dialog):
         """Add a 'Custom Test' button to an existing clustering dialog.
 
-        Inserts a button next to the host's Export button that opens the
+        Inserts a button after the host's ② Cluster button that opens the
         :class:`CustomClusterTestDialog`.  Returns the created button, or
         ``None`` if the host layout could not be found.
 
@@ -3776,10 +3972,8 @@ if _QT_OK:
             QPushButton or None: The created button.
         """
         btn = QPushButton("Everything at once")
-        try:
-            btn.setStyleSheet(host_dialog._btn_style("#2D839A"))
-        except Exception:
-            _itk_log.exception("Handled exception in attach_to_dialog")
+        btn.setObjectName("toolBtn")
+        btn.setFixedHeight(30)
 
         def _open():
             """Open the custom-test dialog wired to the host's data and SOM."""
@@ -3796,8 +3990,13 @@ if _QT_OK:
         btn.clicked.connect(_open)
         try:
             export = getattr(host_dialog, 'export_btn', None)
-            if export is not None and export.parent() is not None:
+            lay = getattr(host_dialog, '_toolbar_row', None)
+            if lay is None and export is not None and export.parent() is not None:
                 lay = export.parent().layout()
+            after = getattr(host_dialog, 'cluster_btn', None)
+            if lay is not None and after is not None and lay.indexOf(after) >= 0:
+                lay.insertWidget(lay.indexOf(after) + 1, btn)
+            elif lay is not None and export is not None:
                 idx = lay.indexOf(export)
                 lay.insertWidget(max(idx, 0), btn)
         except Exception:
