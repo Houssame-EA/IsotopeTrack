@@ -643,6 +643,93 @@ def _auto_arrival_cdfs():
     return _AUTO_CDF
 
 
+@jit(nopython=True, nogil=True)
+def _several_maxima(signal, starts, ends, least):
+    """Which events have at least two maxima, so that they might be split.
+
+    Finds the same maxima as ``scipy.signal.find_peaks``: a point, or a flat
+    top, higher than both its neighbours and not at the edge of the event.
+    Both watershed methods keep an event whole when it has fewer than two.
+
+    Args:
+        signal (ndarray): Raw signal.
+        starts (ndarray): First index of each event.
+        ends (ndarray): Last index of each event, inclusive.
+        least (ndarray): Height a maximum needs in each event.
+
+    Returns:
+        ndarray: True for each event to pass on to the split method.
+    """
+    out = np.zeros(len(starts), dtype=np.bool_)
+    for k in range(len(starts)):
+        last = min(ends[k], len(signal) - 1)
+        found = 0
+        i = starts[k] + 1
+        while i < last:
+            if signal[i - 1] < signal[i]:
+                ahead = i + 1
+                while ahead < last and signal[ahead] == signal[i]:
+                    ahead += 1
+                if signal[ahead] < signal[i]:
+                    if signal[i] >= least[k]:
+                        found += 1
+                        if found == 2:
+                            out[k] = True
+                            break
+                    i = ahead
+            i += 1
+    return out
+
+
+@jit(nopython=True, nogil=True)
+def _lowest_threshold(threshold, starts, ends):
+    """Lowest value of a changing threshold within each event.
+
+    Args:
+        threshold (ndarray): Threshold at each point.
+        starts (ndarray): First index of each event.
+        ends (ndarray): Last index of each event, inclusive.
+
+    Returns:
+        ndarray: One value per event.
+    """
+    out = np.empty(len(starts))
+    for k in range(len(starts)):
+        lowest = threshold[starts[k]]
+        for i in range(starts[k] + 1, min(ends[k] + 1, len(threshold))):
+            if threshold[i] < lowest:
+                lowest = threshold[i]
+        out[k] = lowest
+    return out
+
+
+def events_to_split(signal, starts, ends, threshold):
+    """Events that the watershed methods need to look at.
+
+    The others have fewer than two maxima above the threshold and are always
+    kept whole. The split methods compare maxima with the mean threshold of
+    the event; its lowest value is used here, slightly reduced for rounding,
+    which can only let more events through.
+
+    Args:
+        signal (ndarray): Raw signal, as float64.
+        starts (Sequence[int]): First index of each event.
+        ends (Sequence[int]): Last index of each event, inclusive.
+        threshold (float | ndarray): Detection threshold.
+
+    Returns:
+        ndarray: True for each event that may be split.
+    """
+    starts = np.array(starts, dtype=np.int64)
+    ends = np.array(ends, dtype=np.int64)
+    if np.isscalar(threshold):
+        least = np.full(len(starts), float(threshold))
+    else:
+        least = _lowest_threshold(np.asarray(threshold, dtype=np.float64), starts, ends)
+        least = least - 1e-9 * np.abs(least)
+    return _several_maxima(signal, starts, ends, least)
+
+
 def auto_valley_z(peak_left, peak_right, valley, noise_factor=AUTO_NOISE_FACTOR,
                   flicker=AUTO_FLICKER):
     """Size of a valley dip in units of the noise expected there.
@@ -707,18 +794,15 @@ def share_counts_by_shape(signal, sub_regions, lambda_bkgd, integration_level, d
     fine, cdfs = _auto_arrival_cdfs()
     edges = np.arange(m + 1) * dw
 
+    widths = np.array(_AUTO_WIDTHS)
     options = []
     for s0, s1 in sub_regions:
         s0, s1 = int(s0) - a, int(s1) - a
         guess = (s0 + int(np.argmax(raw[s0:s1 + 1])) + 0.5) * dw
         pos = np.arange(guess - 2 * dw, guess + 2 * dw + 1e-9, dw / 5.0)
-        opts = []
-        for cs in cdfs:
-            for t0 in pos:
-                for w in _AUTO_WIDTHS:
-                    idx = np.clip(np.searchsorted(fine, (edges - t0) / w), 0, len(fine))
-                    opts.append(cs[idx[1:]] - cs[idx[:-1]])
-        options.append(np.array(opts))
+        idx = np.searchsorted(fine, (edges - pos[:, None, None]) / widths[:, None])
+        options.append(np.concatenate(
+            [(cs[idx[..., 1:]] - cs[idx[..., :-1]]).reshape(-1, m) for cs in cdfs]))
 
     choice = []
     for i, (s0, s1) in enumerate(sub_regions):
@@ -1748,11 +1832,13 @@ class PeakDetection:
                     integration_level_arr,
                 )
 
+            may_split = events_to_split(signal_f64, starts, ends, threshold)
+
             particles = []
             for i in range(len(starts)):
                 s_idx, e_idx = starts[i], ends[i]
 
-                sub_regions = self.split_peak_region(
+                sub_regions = [(s_idx, e_idx)] if not may_split[i] else self.split_peak_region(
                     signal_f64, s_idx, e_idx,
                     lambda_bkgd, threshold,
                     split_method=split_method, sigma=sigma,
