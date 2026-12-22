@@ -893,7 +893,80 @@ def _fit_tick_labels(labels, width_px, char_px=7.5):
     return out
 
 
-def _draw_box(plot_item, x, values, color, alpha, width, cfg):
+class _BoxMarks:
+    """Collects what the boxes of one plot are made of and adds it in one go.
+
+    Every item added to a plot costs more than the one before it, and each box
+    has up to seven lines and markers. All lines with the same pen are therefore
+    drawn by one item, and so are all outliers and all means. The coloured
+    bodies stay separate items, since each one can be recoloured by itself.
+
+    Attributes:
+        layer (int): Where new marks go. A higher layer is drawn on top.
+    """
+
+    def __init__(self, plot_item):
+        """Start an empty collection.
+
+        Args:
+            plot_item (pg.PlotItem): Plot that :meth:`flush` adds the marks to.
+        """
+        self._plot = plot_item
+        self._layers = {}
+        self.layer = 0
+
+    def _current(self):
+        """The bodies, lines and points of the current layer."""
+        return self._layers.setdefault(self.layer, ([], {}, {}))
+
+    def add_body(self, item):
+        """Add a coloured body, such as a box, violin or cloud of dots."""
+        self._current()[0].append(item)
+
+    def add_line(self, x, y, color, width):
+        """Add a straight line between two points; one that is not finite is left out.
+
+        Args:
+            x (Sequence[float]): The two x positions.
+            y (Sequence[float]): The two y positions.
+            color (str): Pen colour.
+            width (float): Pen width in pixels.
+        """
+        if np.isfinite(x).all() and np.isfinite(y).all():
+            xs, ys = self._current()[1].setdefault((color, width), ([], []))
+            xs.extend(x)
+            ys.extend(y)
+
+    def add_points(self, x, y, kind, **style):
+        """Add markers that share one look.
+
+        Args:
+            x (Sequence[float]): X positions.
+            y (Sequence[float]): Y positions.
+            kind (str): ``'outliers'`` or ``'means'``; means are drawn on top.
+            **style: Look of the markers, as for ``pg.ScatterPlotItem``.
+        """
+        xs, ys, _ = self._current()[2].setdefault(kind, ([], [], style))
+        xs.extend(x)
+        ys.extend(y)
+
+    def flush(self):
+        """Add everything collected to the plot, lowest layer first."""
+        for _, (bodies, lines, points) in sorted(self._layers.items()):
+            for item in bodies:
+                self._plot.addItem(item)
+            for (color, width), (xs, ys) in lines.items():
+                self._plot.addItem(pg.PlotDataItem(
+                    np.array(xs, dtype=float), np.array(ys, dtype=float),
+                    connect='pairs', pen=pg.mkPen(color, width=width)))
+            for kind in ('outliers', 'means'):
+                if kind in points:
+                    xs, ys, style = points[kind]
+                    self._plot.addItem(pg.ScatterPlotItem(x=xs, y=ys, **style))
+        self._layers = {}
+
+
+def _draw_box(marks, x, values, color, alpha, width, cfg):
     if len(values) < 2:
         return
     q1, median, q3 = np.percentile(values, [25, 50, 75])
@@ -904,35 +977,33 @@ def _draw_box(plot_item, x, values, color, alpha, width, cfg):
     box.setBrush(pg.mkBrush(co.red(), co.green(), co.blue(), alpha))
     box.setPen(pg.mkPen(color, width=2))
     _tag_box_color_identity(box, cfg)
-    plot_item.addItem(box)
+    marks.add_body(box)
 
     if cfg.get('show_median', True):
-        plot_item.addItem(pg.PlotDataItem(
-            [x - width/2, x + width/2], [median, median], pen=pg.mkPen('black', width=3)))
+        marks.add_line([x - width/2, x + width/2], [median, median], 'black', 3)
 
     lo = max(q1 - 1.5*iqr, min(values))
     hi = min(q3 + 1.5*iqr, max(values))
-    wp = pg.mkPen('black', width=2)
-    plot_item.addItem(pg.PlotDataItem([x, x], [q1, lo], pen=wp))
-    plot_item.addItem(pg.PlotDataItem([x, x], [q3, hi], pen=wp))
+    marks.add_line([x, x], [q1, lo], 'black', 2)
+    marks.add_line([x, x], [q3, hi], 'black', 2)
     cw = width * 0.3
-    plot_item.addItem(pg.PlotDataItem([x-cw/2, x+cw/2], [lo, lo], pen=wp))
-    plot_item.addItem(pg.PlotDataItem([x-cw/2, x+cw/2], [hi, hi], pen=wp))
+    marks.add_line([x-cw/2, x+cw/2], [lo, lo], 'black', 2)
+    marks.add_line([x-cw/2, x+cw/2], [hi, hi], 'black', 2)
 
     if cfg.get('show_outliers', True):
         outliers = [v for v in values if v < q1 - 1.5*iqr or v > q3 + 1.5*iqr]
         if outliers:
-            plot_item.addItem(pg.ScatterPlotItem(
-                x=[x]*len(outliers), y=outliers, pen=pg.mkPen('black'),
-                brush=pg.mkBrush('red'), size=6, symbol='o'))
+            marks.add_points(
+                [x]*len(outliers), outliers, 'outliers', pen=pg.mkPen('black'),
+                brush=pg.mkBrush('red'), size=6, symbol='o')
 
     if cfg.get('show_mean', True):
-        plot_item.addItem(pg.ScatterPlotItem(
-            x=[x], y=[np.mean(values)], pen=pg.mkPen('white', width=2),
-            brush=pg.mkBrush('blue'), size=8, symbol='s'))
+        marks.add_points(
+            [x], [np.mean(values)], 'means', pen=pg.mkPen('white', width=2),
+            brush=pg.mkBrush('blue'), size=8, symbol='s')
 
 
-def _draw_violin(plot_item, x, values, color, alpha, width, cfg):
+def _draw_violin(marks, x, values, color, alpha, width, cfg):
     if len(values) < 2:
         return
     try:
@@ -947,52 +1018,49 @@ def _draw_violin(plot_item, x, values, color, alpha, width, cfg):
         co = QColor(color)
         ha = alpha // 2
 
-        plot_item.addItem(pg.PlotDataItem(x=x - nd, y=yv, pen=pg.mkPen(color, width=2),
+        marks.add_body(pg.PlotDataItem(x=x - nd, y=yv, pen=pg.mkPen(color, width=2),
             fillLevel=x, brush=pg.mkBrush(co.red(), co.green(), co.blue(), ha)))
-        plot_item.addItem(pg.PlotDataItem(x=x + nd, y=yv, pen=pg.mkPen(color, width=2),
+        marks.add_body(pg.PlotDataItem(x=x + nd, y=yv, pen=pg.mkPen(color, width=2),
             fillLevel=x, brush=pg.mkBrush(co.red(), co.green(), co.blue(), ha)))
 
         q1, med, q3 = np.percentile(values, [25, 50, 75])
         if cfg.get('show_median', True):
-            plot_item.addItem(pg.PlotDataItem(
-                [x - width/4, x + width/4], [med, med], pen=pg.mkPen('white', width=4)))
-        plot_item.addItem(pg.PlotDataItem(
-            [x - width/6, x + width/6], [q1, q1], pen=pg.mkPen('white', width=2)))
-        plot_item.addItem(pg.PlotDataItem(
-            [x - width/6, x + width/6], [q3, q3], pen=pg.mkPen('white', width=2)))
+            marks.add_line([x - width/4, x + width/4], [med, med], 'white', 4)
+        marks.add_line([x - width/6, x + width/6], [q1, q1], 'white', 2)
+        marks.add_line([x - width/6, x + width/6], [q3, q3], 'white', 2)
 
         if cfg.get('show_mean', True):
-            plot_item.addItem(pg.ScatterPlotItem(
-                x=[x], y=[np.mean(values)], pen=pg.mkPen('white', width=2),
-                brush=pg.mkBrush('red'), size=8, symbol='d'))
+            marks.add_points(
+                [x], [np.mean(values)], 'means', pen=pg.mkPen('white', width=2),
+                brush=pg.mkBrush('red'), size=8, symbol='d')
     except Exception:
         _itk_log.exception("Handled exception in _draw_violin")
-        _draw_box(plot_item, x, values, color, alpha, width, cfg)
+        _draw_box(marks, x, values, color, alpha, width, cfg)
 
 
-def _draw_box_violin(plot_item, x, values, color, alpha, width, cfg):
-    _draw_violin(plot_item, x, values, color, alpha // 2, width, cfg)
+def _draw_box_violin(marks, x, values, color, alpha, width, cfg):
+    _draw_violin(marks, x, values, color, alpha // 2, width, cfg)
     box_cfg = dict(cfg); box_cfg['show_median'] = True; box_cfg['show_mean'] = False
-    _draw_box(plot_item, x, values, color, alpha, width * 0.3, box_cfg)
+    marks.layer = 1
+    _draw_box(marks, x, values, color, alpha, width * 0.3, box_cfg)
+    marks.layer = 0
 
 
-def _draw_strip(plot_item, x, values, color, alpha, width, cfg):
+def _draw_strip(marks, x, values, color, alpha, width, cfg):
     jitter = cfg.get('strip_jitter', 0.2)
     np.random.seed(42)
     xj = x + np.random.uniform(-jitter, jitter, len(values))
     co = QColor(color)
-    plot_item.addItem(pg.ScatterPlotItem(
+    marks.add_body(pg.ScatterPlotItem(
         x=xj, y=values, pen=pg.mkPen(color),
         brush=pg.mkBrush(co.red(), co.green(), co.blue(), alpha), size=6, symbol='o'))
     if cfg.get('show_mean', True):
-        plot_item.addItem(pg.PlotDataItem(
-            [x - width/2, x + width/2], [np.mean(values)]*2, pen=pg.mkPen('red', width=3)))
+        marks.add_line([x - width/2, x + width/2], [np.mean(values)]*2, 'red', 3)
     if cfg.get('show_median', True):
-        plot_item.addItem(pg.PlotDataItem(
-            [x - width/2, x + width/2], [np.median(values)]*2, pen=pg.mkPen('blue', width=2)))
+        marks.add_line([x - width/2, x + width/2], [np.median(values)]*2, 'blue', 2)
 
 
-def _draw_half_violin_box(plot_item, x, values, color, alpha, width, cfg):
+def _draw_half_violin_box(marks, x, values, color, alpha, width, cfg):
     co = QColor(color)
     try:
         bw = cfg.get('violin_bandwidth', 0.2)
@@ -1003,7 +1071,7 @@ def _draw_half_violin_box(plot_item, x, values, color, alpha, width, cfg):
         d = kde(yv)
         mx = np.max(d)
         nd = (d / mx * width/2) if mx > 0 else np.zeros_like(d)
-        plot_item.addItem(pg.PlotDataItem(x=x - nd, y=yv, pen=pg.mkPen(color, width=2),
+        marks.add_body(pg.PlotDataItem(x=x - nd, y=yv, pen=pg.mkPen(color, width=2),
             fillLevel=x, brush=pg.mkBrush(co.red(), co.green(), co.blue(), alpha // 2)))
     except Exception:
         _itk_log.exception("Handled exception in _draw_half_violin_box")
@@ -1012,13 +1080,12 @@ def _draw_half_violin_box(plot_item, x, values, color, alpha, width, cfg):
     box = pg.QtWidgets.QGraphicsRectItem(x, q1, width/2, q3 - q1)
     box.setBrush(pg.mkBrush(co.red(), co.green(), co.blue(), alpha))
     box.setPen(pg.mkPen(color, width=2))
-    plot_item.addItem(box)
+    marks.add_body(box)
     if cfg.get('show_median', True):
-        plot_item.addItem(pg.PlotDataItem(
-            [x, x + width/2], [med, med], pen=pg.mkPen('black', width=3)))
+        marks.add_line([x, x + width/2], [med, med], 'black', 3)
 
 
-def _draw_notched_box(plot_item, x, values, color, alpha, width, cfg):
+def _draw_notched_box(marks, x, values, color, alpha, width, cfg):
     q1, med, q3 = np.percentile(values, [25, 50, 75])
     iqr = q3 - q1
     n = len(values)
@@ -1032,21 +1099,19 @@ def _draw_notched_box(plot_item, x, values, color, alpha, width, cfg):
            (x - width/2, q3), (x - width/2, nu), (x - nw/2, med), (x - width/2, nl)]
     xc = [p[0] for p in pts] + [pts[0][0]]
     yc = [p[1] for p in pts] + [pts[0][1]]
-    plot_item.addItem(pg.PlotDataItem(x=xc, y=yc, pen=pg.mkPen(color, width=2),
+    marks.add_body(pg.PlotDataItem(x=xc, y=yc, pen=pg.mkPen(color, width=2),
         brush=pg.mkBrush(co.red(), co.green(), co.blue(), alpha)))
 
     if cfg.get('show_median', True):
-        plot_item.addItem(pg.PlotDataItem(
-            [x - nw/2, x + nw/2], [med, med], pen=pg.mkPen('black', width=3)))
+        marks.add_line([x - nw/2, x + nw/2], [med, med], 'black', 3)
 
     lo = max(q1 - 1.5*iqr, min(values))
     hi = min(q3 + 1.5*iqr, max(values))
-    wp = pg.mkPen('black', width=2)
-    plot_item.addItem(pg.PlotDataItem([x, x], [q1, lo], pen=wp))
-    plot_item.addItem(pg.PlotDataItem([x, x], [q3, hi], pen=wp))
+    marks.add_line([x, x], [q1, lo], 'black', 2)
+    marks.add_line([x, x], [q3, hi], 'black', 2)
 
 
-def _draw_bar_errors(plot_item, x, values, color, alpha, width, cfg):
+def _draw_bar_errors(marks, x, values, color, alpha, width, cfg):
     mean_v = np.mean(values)
     sem = np.std(values) / np.sqrt(len(values))
     co = QColor(color)
@@ -1054,16 +1119,15 @@ def _draw_bar_errors(plot_item, x, values, color, alpha, width, cfg):
     bar = pg.QtWidgets.QGraphicsRectItem(x - width/2, 0, width, mean_v)
     bar.setBrush(pg.mkBrush(co.red(), co.green(), co.blue(), alpha))
     bar.setPen(pg.mkPen(color, width=2))
-    plot_item.addItem(bar)
+    marks.add_body(bar)
 
-    ep = pg.mkPen('black', width=2)
     cw = width * 0.3
     for sign in [1, -1]:
         ev = mean_v + sign * sem
         if sign == -1:
             ev = max(0, ev)
-        plot_item.addItem(pg.PlotDataItem([x, x], [mean_v, ev], pen=ep))
-        plot_item.addItem(pg.PlotDataItem([x - cw/2, x + cw/2], [ev, ev], pen=ep))
+        marks.add_line([x, x], [mean_v, ev], 'black', 2)
+        marks.add_line([x - cw/2, x + cw/2], [ev, ev], 'black', 2)
 
 
 _SHAPE_DRAWERS = {
@@ -1077,7 +1141,7 @@ _SHAPE_DRAWERS = {
 }
 
 
-def _draw_single_element(plot_item, x, values, sample_name, element, cfg, is_multi):
+def _draw_single_element(marks, x, values, sample_name, element, cfg, is_multi):
     """Dispatch one series to the configured Box Plot shape drawer.
     Preserved behavior:
         In combined multi-sample modes (``is_multi=True``), color identity
@@ -1099,7 +1163,7 @@ def _draw_single_element(plot_item, x, values, sample_name, element, cfg, is_mul
     dcfg = dict(cfg)
     dcfg['_box_identity'] = (
         (sample_name, 'sample') if is_multi else (element, 'element'))
-    drawer(plot_item, x, values, color, alpha, width, dcfg)
+    drawer(marks, x, values, color, alpha, width, dcfg)
 
 
 def _add_empty_panel_message(plot_item, message="No valid data"):
@@ -1864,6 +1928,7 @@ class BoxPlotDisplayDialog(QDialog):
         x = 0
         all_vals_flat = []
         stats_source = {}
+        marks = _BoxMarks(pi)
         for idx, record in enumerate(category_records):
             el = record['raw_key']
             fv = record['values']
@@ -1871,12 +1936,13 @@ class BoxPlotDisplayDialog(QDialog):
             element_cfg.setdefault('element_colors', {})
             element_cfg['element_colors'].setdefault(
                 el, _element_color(el, idx, cfg))
-            _draw_single_element(pi, x, fv, None, el, element_cfg, False)
+            _draw_single_element(marks, x, fv, None, el, element_cfg, False)
             all_vals_flat.extend(fv)
             xp.append(x)
             xl.append(record['display_label'])
             stats_source[el] = data.get(el, [])
             x += 1
+        marks.flush()
         if xp:
             pi.getAxis('bottom').setTicks([list(zip(xp, xl))])
         else:
@@ -1933,14 +1999,16 @@ class BoxPlotDisplayDialog(QDialog):
         xp, xl = [], []
         x = 0
         all_vals_flat = []
+        marks = _BoxMarks(pi)
         for record in category_records:
             _draw_single_element(
-                pi, x, record['values'], record['sample_name'],
+                marks, x, record['values'], record['sample_name'],
                 record['raw_key'], cfg, True)
             all_vals_flat.extend(record['values'])
             xp.append(x)
             xl.append(record['display_label'])
             x += 1
+        marks.flush()
         if xp:
             width = self.plot_widget.width() if hasattr(self, 'plot_widget') else 1200
             font_px = float(get_font_config(cfg).get('size', 12)) * 1.33
@@ -2090,14 +2158,16 @@ class BoxPlotDisplayDialog(QDialog):
                 drawn_any = False
                 panel_values = []
                 tick_pairs = []
+                marks = _BoxMarks(pi)
                 for x_pos, record in enumerate(sorted_records):
                     sn = record['raw_sample_name']
                     fv = record['values']
                     tick_pairs.append((x_pos, record['display_label']))
                     if fv:
-                        _draw_single_element(pi, x_pos, fv, sn, el, cfg, True)
+                        _draw_single_element(marks, x_pos, fv, sn, el, cfg, True)
                         panel_values.extend(fv)
                         drawn_any = True
+                marks.flush()
                 if tick_pairs:
                     pi.getAxis('bottom').setTicks([tick_pairs])
                 self._subplot_context_by_plotitem[pi] = {
@@ -2166,6 +2236,7 @@ class BoxPlotDisplayDialog(QDialog):
             color = _element_color(el, idx, cfg)
             xp, xl = [], []
             x = 0
+            marks = _BoxMarks(pi)
             for sn in samples:
                 sd = plot_data.get(sn, {})
                 vals = sd.get(el, [])
@@ -2173,10 +2244,11 @@ class BoxPlotDisplayDialog(QDialog):
                     continue
                 fv = _filter_values(vals, cfg.get('data_type_display'), cfg.get('log_y'), cfg)
                 if fv and len(fv) >= 2:
-                    _draw_single_element(pi, x, fv, sn, el, cfg, False)
+                    _draw_single_element(marks, x, fv, sn, el, cfg, False)
                     xp.append(x)
                     xl.append(get_display_name(sn, cfg))
                     x += 1
+            marks.flush()
             if xp:
                 pi.getAxis('bottom').setTicks([list(zip(xp, xl))])
             self._configure_plot_title(
