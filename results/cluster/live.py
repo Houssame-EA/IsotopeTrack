@@ -53,6 +53,7 @@ except Exception:
     from . import detail
 
 from utils.numba_guard import numba_serial
+from utils.optional_packages import is_installed
 from results.cluster.params import som_batch_sigma
 from results.cluster.particle_matrix import common_types, particle_matrix
 
@@ -103,15 +104,11 @@ def _projection_options():
         display order.
     """
     def _probe(module):
-        """Return an empty string if ``module`` imports, else why it did not."""
-        try:
-            __import__(module)
-            return ''
-        except Exception as exc:
-            return f"{module} not installed ({type(exc).__name__})"
+        """Return an empty string if ``module`` is installed, else say it is not."""
+        return '' if is_installed(module) else f"{module} not installed"
 
     reasons = {'PCA': '', 'None': '',
-               't-SNE': _probe('sklearn.manifold'),
+               't-SNE': _probe('sklearn'),
                'UMAP': _probe('umap')}
     return [{'name': n, 'available': not reasons[n], 'reason': reasons[n]}
             for n in PROJECTION_ORDER]

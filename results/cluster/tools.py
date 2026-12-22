@@ -56,17 +56,10 @@ from results.cluster import helper as fit_helper
 from results.cluster.particle_matrix import common_types, particle_matrix
 _itk_log = logging.getLogger("IsotopeTrack.results.cluster.tools")
 
-try:
-    import os as _os
-    _os.environ.setdefault('NUMBA_THREADING_LAYER', 'workqueue')
-    from umap import UMAP as _UMAP_CLS
-    _UMAP_OK = True
-except ImportError:
-    _itk_log.debug("Handled exception in <module>")
-    _UMAP_CLS = None
-    _UMAP_OK = False
-
 from utils.numba_guard import numba_serial
+from utils.optional_packages import is_installed
+
+_UMAP_OK = is_installed('umap')
 
 try:
     from results.cluster import prep as _prep

@@ -66,17 +66,10 @@ from sklearn.metrics import (
     silhouette_score, calinski_harabasz_score, davies_bouldin_score,
 )
 
-try:
-    import os as _os
-    _os.environ.setdefault('NUMBA_THREADING_LAYER', 'workqueue')
-    from umap import UMAP as _UMAP_CLS
-    _UMAP_OK = True
-except ImportError:
-    _itk_log.debug("Handled exception in <module>")
-    _UMAP_CLS = None
-    _UMAP_OK = False
-
 from utils.numba_guard import numba_serial
+from utils.optional_packages import is_installed
+
+_UMAP_OK = is_installed('umap')
 
 from scipy.cluster.hierarchy import (
     linkage as scipy_linkage,
