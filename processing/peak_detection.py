@@ -730,6 +730,156 @@ def events_to_split(signal, starts, ends, threshold):
     return _several_maxima(signal, starts, ends, least)
 
 
+@jit(nopython=True, nogil=True)
+def _pairwise_sum(values, first, count):
+    """Sum of part of an array, added in the same order as ``np.sum``.
+
+    The order decides the last digits of a sum, so this keeps the counts of
+    every particle exactly as ``np.sum`` gives them.
+
+    Args:
+        values (ndarray): Values to add.
+        first (int): Position of the first one.
+        count (int): How many to add.
+
+    Returns:
+        float: The sum, in the precision of ``values``.
+    """
+    if count < 8:
+        total = values[first]
+        for i in range(first + 1, first + count):
+            total += values[i]
+        return total
+    if count <= 128:
+        r0, r1, r2, r3 = values[first], values[first + 1], values[first + 2], values[first + 3]
+        r4, r5, r6, r7 = values[first + 4], values[first + 5], values[first + 6], values[first + 7]
+        whole = count - count % 8
+        for i in range(first + 8, first + whole, 8):
+            r0 += values[i]
+            r1 += values[i + 1]
+            r2 += values[i + 2]
+            r3 += values[i + 3]
+            r4 += values[i + 4]
+            r5 += values[i + 5]
+            r6 += values[i + 6]
+            r7 += values[i + 7]
+        total = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7))
+        for i in range(first + whole, first + count):
+            total += values[i]
+        return total
+    half = count // 2
+    half -= half % 8
+    return _pairwise_sum(values, first, half) + _pairwise_sum(values, first + half, count - half)
+
+
+@jit(nopython=True, nogil=True)
+def _measure_regions(signal, starts, ends, threshold, level, min_points):
+    """Counts and highest point of many regions at once.
+
+    Args:
+        signal (ndarray): Raw signal.
+        starts (ndarray): First index of each region.
+        ends (ndarray): Last index of each region, inclusive.
+        threshold (float): Detection threshold, in the precision to compare in.
+        level (float): Integration level, in the precision to integrate in.
+        min_points (int): Points in a row that must be above the threshold.
+
+    Returns:
+        tuple[ndarray, ndarray, ndarray]: Whether each region is a particle,
+        its total counts and the index of its highest point.
+    """
+    n = len(starts)
+    valid = np.zeros(n, dtype=np.bool_)
+    counts = np.zeros(n)
+    top = np.zeros(n, dtype=np.int64)
+    longest = 1
+    for k in range(n):
+        longest = max(longest, ends[k] - starts[k] + 1)
+    net = np.zeros(longest, dtype=(signal[:1] - level).dtype)
+    for k in range(n):
+        a, size = starts[k], ends[k] - starts[k] + 1
+        run = best = 0
+        peak = a
+        for i in range(size):
+            value = signal[a + i]
+            run = run + 1 if value > threshold else 0
+            best = max(best, run)
+            if value > signal[peak]:
+                peak = a + i
+            net[i] = (value - level) * (value > level)
+        if best < max(min_points, 1):
+            continue
+        total = np.float64(_pairwise_sum(net, 0, size))
+        if total <= 0:
+            continue
+        valid[k] = True
+        counts[k] = total
+        top[k] = peak
+    return valid, counts, top
+
+
+@jit(nopython=True, nogil=True)
+def _measure_widths(signal, time, starts, ends, top, background):
+    """Full width at half maximum of many regions at once, in seconds.
+
+    The half level is halfway between the background and the highest point.
+    Crossings are interpolated in the precision of the signal.
+
+    Args:
+        signal (ndarray): Raw signal.
+        time (ndarray): Time of each point, as float64.
+        starts (ndarray): First index of each region.
+        ends (ndarray): Last index of each region, inclusive.
+        top (ndarray): Index of the highest point of each region.
+        background (float): Background level.
+
+    Returns:
+        tuple[ndarray, ndarray]: Widths, and whether each one came from an
+        interpolated crossing.
+    """
+    n = len(starts)
+    widths = np.zeros(n)
+    interpolated = np.zeros(n, dtype=np.bool_)
+    one = signal[:1].copy()
+    for k in range(n):
+        height = np.float64(signal[top[k]]) - background
+        if height <= 0:
+            continue
+        one[0] = background + 0.5 * height
+        half = one[0]
+        i = top[k]
+        while i > starts[k] and signal[i - 1] > half:
+            i -= 1
+        j = top[k]
+        while j < ends[k] and signal[j + 1] > half:
+            j += 1
+        left_edge, right_edge = i == starts[k], j == ends[k]
+        if left_edge and right_edge:
+            width = time[j] - time[i]
+        else:
+            one[0] = time[i]
+            left = one[0]
+            if not left_edge:
+                one[0] = time[i] - time[i - 1]
+                step = one[0]
+                one[0] = time[i - 1]
+                left = one[0] + (half - signal[i - 1]) / (signal[i] - signal[i - 1]) * step
+            one[0] = time[j]
+            right = one[0]
+            if not right_edge:
+                one[0] = time[j + 1] - time[j]
+                step = one[0]
+                one[0] = time[j]
+                right = one[0] + (signal[j] - half) / (signal[j] - signal[j + 1]) * step
+            width = np.float64(right - left)
+            interpolated[k] = width > 0
+        width = max(0.0, width)
+        if width == 0.0 and len(time) > 1:
+            width = time[1] - time[0]
+        widths[k] = width
+    return widths, interpolated
+
+
 def auto_valley_z(peak_left, peak_right, valley, noise_factor=AUTO_NOISE_FACTOR,
                   flicker=AUTO_FLICKER):
     """Size of a valley dip in units of the noise expected there.
@@ -1770,6 +1920,70 @@ class PeakDetection:
             'fwhm_s': fwhm_s,
         }
 
+    def _particles_from_regions(self, time, signal, regions, lambda_bkgd, threshold,
+                                integration_level, min_continuous_points, integration_method):
+        """Particles of many regions, equal to :meth:`_particle_from_region` for each.
+
+        With one background and threshold for the whole signal all regions are
+        measured together in compiled code. Levels that change along the
+        signal are still measured region by region.
+
+        Args:
+            time (ndarray): Time array.
+            signal (ndarray): Raw signal.
+            regions (list[tuple[int, int]]): First and last index of each region.
+            lambda_bkgd (float | ndarray): Background level.
+            threshold (float | ndarray): Detection threshold.
+            integration_level (float | ndarray): Integration baseline.
+            min_continuous_points (int): Minimum consecutive points.
+            integration_method (str): Integration method label.
+
+        Returns:
+            list[dict | None]: One particle per region, None where the region
+            is not a particle.
+        """
+        levels = (lambda_bkgd, threshold, integration_level)
+        if (not all(np.isscalar(v) for v in levels) or not regions
+                or signal.dtype not in (np.float32, np.float64)):
+            return [self._particle_from_region(
+                time, signal, start, end, lambda_bkgd, threshold, integration_level,
+                min_continuous_points, integration_method) for start, end in regions]
+
+        def as_compared(value):
+            """The level in the precision numpy uses for it next to the signal."""
+            return np.result_type(signal, value).type(value)
+
+        bounds = np.array(regions, dtype=np.int64)
+        starts, ends = bounds[:, 0].copy(), bounds[:, 1].copy()
+        valid, counts, top = _measure_regions(
+            signal, starts, ends, as_compared(threshold), as_compared(integration_level),
+            int(min_continuous_points))
+        kept = np.flatnonzero(valid)
+        widths, interpolated = _measure_widths(
+            signal, np.asarray(time, dtype=np.float64), starts[kept], ends[kept], top[kept],
+            float(lambda_bkgd))
+
+        particles = [None] * len(regions)
+        height_needed = float(threshold)
+        precision = signal.dtype.type
+        for k, total, height, moment, width, exact in zip(
+                kept.tolist(), counts[kept].tolist(), signal[top[kept]].tolist(),
+                time[top[kept]], widths.tolist(), interpolated.tolist()):
+            snr = height / height_needed if height_needed > 0 else 0.0
+            start, end = regions[k]
+            particles[k] = {
+                'peak_time': moment,
+                'max_height': height,
+                'total_counts': total,
+                'SNR': snr,
+                'left_idx': start,
+                'right_idx': end,
+                'peak_valid': snr >= 3,
+                'integration_method': integration_method,
+                'fwhm_s': precision(width) if exact else width,
+            }
+        return particles
+
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------core detection-------------------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
@@ -1834,28 +2048,31 @@ class PeakDetection:
 
             may_split = events_to_split(signal_f64, starts, ends, threshold)
 
-            particles = []
-            for i in range(len(starts)):
-                s_idx, e_idx = starts[i], ends[i]
+            regions = []
+            split_events = []
+            for s_idx, e_idx, look in zip(starts, ends, may_split.tolist()):
+                if look:
+                    parts = self.split_peak_region(
+                        signal_f64, s_idx, e_idx,
+                        lambda_bkgd, threshold,
+                        split_method=split_method, sigma=sigma,
+                        min_valley_ratio=min_valley_ratio,
+                    )
+                    if len(parts) > 1:
+                        split_events.append((len(regions), parts))
+                    regions.extend(parts)
+                else:
+                    regions.append((s_idx, e_idx))
 
-                sub_regions = [(s_idx, e_idx)] if not may_split[i] else self.split_peak_region(
-                    signal_f64, s_idx, e_idx,
-                    lambda_bkgd, threshold,
-                    split_method=split_method, sigma=sigma,
-                    min_valley_ratio=min_valley_ratio,
-                )
-
-                parts = [self._particle_from_region(
-                    time, signal, ss, se,
-                    lambda_bkgd, threshold, integration_level,
-                    min_continuous_points, integration_method,
-                ) for (ss, se) in sub_regions]
-                if share_split_counts:
-                    self._apply_shared_counts(time, signal_f64, sub_regions, parts,
+            particles = self._particles_from_regions(
+                time, signal, regions, lambda_bkgd, threshold, integration_level,
+                min_continuous_points, integration_method)
+            if share_split_counts:
+                for first, parts in split_events:
+                    self._apply_shared_counts(time, signal_f64, parts,
+                                              particles[first:first + len(parts)],
                                               lambda_bkgd, integration_level)
-                particles.extend(p for p in parts if p is not None)
-
-            return particles
+            return [p for p in particles if p is not None]
 
         return self.find_particles_vectorized(
             time, signal,
