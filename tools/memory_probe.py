@@ -280,22 +280,28 @@ _FIELD_CATEGORY = {
 }
 
 SAMPLE_LIMIT = 200
-"""Items measured in a large list or dict; the rest are estimated from them."""
+"""Items measured in a large dict; the rest are estimated from them."""
+
+LIST_LIMIT = 25
+"""Items measured in a large list, spread over its length. The long lists are
+particles and peaks, whose items resemble each other."""
 
 
 def estimate_size(obj, seen=None, sample_limit=SAMPLE_LIMIT):
     """Approximate bytes held by *obj* and what it contains.
 
     Arrays count their data exactly: a view (an array loaded from a project
-    is one) counts its header plus, once, the buffer that holds its data. In a list, tuple, set or dict with more
-    than *sample_limit* items, only that many are measured and the result is
+    is one) counts its header plus, once, the buffer that holds its data. In a
+    dict with more than *sample_limit* items, or a list, tuple or set with more
+    than :data:`LIST_LIMIT`, only that many are measured and the result is
     scaled to the full length, so millions of particles are measured in a
     moment. Objects reached twice are counted once.
 
     Args:
         obj: Object to measure.
         seen (set | None): Ids already counted.
-        sample_limit (int): Items measured per container.
+        sample_limit (int): Items measured per dict. A limit above
+            :data:`SAMPLE_LIMIT` applies to lists too.
 
     Returns:
         int: Approximate size in bytes.
@@ -315,8 +321,9 @@ def estimate_size(obj, seen=None, sample_limit=SAMPLE_LIMIT):
                     for k, v in part)
         return size + (inner * len(items) // len(part) if part else 0)
     if isinstance(obj, (list, tuple, set, frozenset)):
-        items = list(obj)
-        part = items[:sample_limit]
+        items = obj if isinstance(obj, (list, tuple)) else list(obj)
+        limit = sample_limit if sample_limit > SAMPLE_LIMIT else min(LIST_LIMIT, sample_limit)
+        part = items[::-(-len(items) // limit) or 1]
         inner = sum(estimate_size(x, seen, sample_limit) for x in part)
         return size + (inner * len(items) // len(part) if part else 0)
     return size

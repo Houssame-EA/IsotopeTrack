@@ -92,6 +92,7 @@ from results.shared_plot_utils import (
     per_ml_active,
     per_ml_factor, conc_meta_available,
     format_per_ml, release_window)
+from results.isotope_values import IsotopeValues
 from results.utils_sort import (
     sort_elements_by_mass,
 )
@@ -883,6 +884,7 @@ except ImportError:
 from results.cluster.output import reduction_info, tree_info
 from results.cluster import safe_switch
 from results.cluster import eta
+from results.cluster.particle_matrix import common_types, particle_matrix
 from results.cluster import helper as fit_helper
 
 _StopRequested = fit_helper.StopRequested
@@ -990,10 +992,7 @@ def _filter_rare_particle_types(matrix, sample_labels, original_indices, min_cou
         tuple[np.ndarray, np.ndarray, np.ndarray]: Filtered
             (matrix, sample_labels, original_indices).
     """
-    from collections import Counter
-    type_signatures = [frozenset(np.where(row > 0)[0]) for row in matrix]
-    type_counts = Counter(type_signatures)
-    keep = np.array([type_counts[sig] >= min_count for sig in type_signatures])
+    keep = common_types(matrix, min_count)
     return matrix[keep], sample_labels[keep], original_indices[keep]
 
 
@@ -5555,30 +5554,9 @@ class ClusteringDisplayDialog(QDialog):
         is_multi = self.node.input_data.get('type') == 'multiple_sample_data'
         sample_names = self.node.input_data.get('sample_names', [])
 
-        matrix = []
-        sample_labels = []
-        for p in particles:
-            d = p.get(dk, {})
-            if dt in ('Element Mass %', 'Particle Mass %',
-                      'Element Mole %', 'Particle Mole %'):
-                if 'Mass %' in dt:
-                    total = (sum(d.get(e, 0) for e in elements)
-                             if dt == 'Element Mass %'
-                             else p.get('particle_mass_fg', 0))
-                else:
-                    total = (sum(d.get(e, 0) for e in elements)
-                             if dt == 'Element Mole %'
-                             else p.get('particle_moles_fmol', 0))
-                row = [(d.get(e, 0) / total * 100 if total > 0 else 0)
-                       for e in elements]
-            else:
-                row = [d.get(e, 0) for e in elements]
-            matrix.append(row)
-            sample_labels.append(p.get('source_sample', 'Sample') if is_multi
-                                  else 'Sample')
-
-        matrix = np.array(matrix)
-        sample_labels = np.array(sample_labels)
+        matrix = particle_matrix(particles, dt, dk, elements)
+        sample_labels = np.array([p.get('source_sample', 'Sample') if is_multi else 'Sample'
+                                  for p in particles])
 
         original_indices = np.arange(len(particles))
 
@@ -7620,12 +7598,12 @@ class ClusteringDisplayDialog(QDialog):
                 _itk_log.exception("Handled exception refreshing live tab")
 
     def _characterise(self, elements, data):
-        """Generate cluster characterisation with real element-% composition labels.
+        """Describe every cluster: its element statistics, composition and samples.
 
         Args:
-            elements (Any): The element list used to build the data matrix.
-                When the low-detection filter dropped columns this is the
-                filtered list (``self._elements_filtered``).
+            elements (list[str]): The element list used to build the data
+                matrix. When the low-detection filter dropped columns this is
+                the filtered list (``self._elements_filtered``).
             data (Any): The embedded data matrix (unused here — kept for
                 signature compatibility).
         """
@@ -7635,89 +7613,89 @@ class ClusteringDisplayDialog(QDialog):
         dt = self.node.config.get('data_type_display', 'Counts')
         data_key = DATA_KEY_MAP.get(dt, 'elements')
 
-        all_particles = self.node.input_data.get('particle_data', [])
+        particles = self.node.input_data.get('particle_data', [])
         if self._particle_indices is not None:
-            particles = [all_particles[i] for i in self._particle_indices
-                         if i < len(all_particles)]
-        else:
-            particles = list(all_particles)
+            particles = [particles[i] for i in np.asarray(self._particle_indices).tolist()
+                         if i < len(particles)]
+        values = IsotopeValues((p.get(data_key, {}) for p in particles), elements)
+        names = codes = None
+        if self._particle_samples is not None:
+            names, codes = np.unique(self._particle_samples, return_inverse=True)
 
         for algo, result in self.final_results.items():
-            labels = result['labels']
-            self.characterisation[algo] = {}
-
-            for cid in np.unique(labels):
-                if cid == -1:
-                    continue
-                mask = labels == cid
-                cp = [particles[i] for i in range(min(len(particles), len(mask)))
-                      if mask[i]]
-                if not cp:
-                    continue
-
-                estats = {}
-                for el in elements:
-                    vals = [p.get(data_key, {}).get(el, 0) for p in cp]
-                    nonzero = [v for v in vals if v > 0]
-                    if nonzero:
-                        estats[el] = {
-                            'mean': np.mean(nonzero),
-                            'median': np.median(nonzero),
-                            'std': np.std(nonzero),
-                            'count': len(nonzero),
-                            'total_particles': len(cp),
-                            'frequency': len(nonzero) / len(cp),
-                        }
-                    else:
-                        estats[el] = {
-                            'mean': 0, 'median': 0, 'std': 0, 'count': 0,
-                            'total_particles': len(cp), 'frequency': 0,
-                        }
-
-                means_all = {}
-                for el in elements:
-                    all_vals = [p.get(data_key, {}).get(el, 0) for p in cp]
-                    means_all[el] = np.mean(all_vals)
-
-                total_mean = sum(means_all.values())
-                if total_mean > 0:
-                    pcts = {e: (v / total_mean * 100)
-                            for e, v in means_all.items()}
-                else:
-                    pcts = {e: 0.0 for e in elements}
-
-                sig = sorted(
-                    [(e, p) for e, p in pcts.items() if p > 0],
-                    key=lambda t: t[1], reverse=True,
-                )
-
-                dom = [(e, p / 100) for e, p in sig[:3]]
-
-                sample_breakdown = {}
-                if self._particle_samples is not None:
-                    cluster_samples = self._particle_samples[mask]
-                    total = len(cluster_samples)
-                    if total > 0:
-                        for sname in np.unique(cluster_samples):
-                            count = int(np.sum(cluster_samples == sname))
-                            sample_breakdown[str(sname)] = {
-                                'count': count,
-                                'fraction': count / total,
-                            }
-
-                self.characterisation[algo][cid] = {
-                    'element_stats':      estats,
-                    'element_pcts':       pcts,
-                    'composition':        sig,
-                    'dominant_elements':  dom,
-                    'cluster_type':       '',
-                    'cluster_type_short': '',
-                    'particle_count':     len(cp),
-                    'sample_breakdown':   sample_breakdown,
-                }
+            labels = np.asarray(result['labels'])
+            self.characterisation[algo] = self._describe_clusters(
+                labels, values, elements, names, codes)
 
         self._rebuild_display_labels()
 
+    @staticmethod
+    def _describe_clusters(labels, values, elements, names, codes):
+        """Statistics of every cluster of one clustering.
+
+        Args:
+            labels (np.ndarray): Cluster of each particle; -1 is noise.
+            values (IsotopeValues): Values of the same particles.
+            elements (list[str]): Elements to describe, in order.
+            names (np.ndarray | None): Sample names, sorted.
+            codes (np.ndarray | None): Position in ``names`` of each
+                particle's sample.
+
+        Returns:
+            dict: ``{cluster id: description}`` without the noise.
+        """
+        held = labels[:values.count]
+        members = {}
+        for cid in np.unique(labels):
+            rows = np.flatnonzero(held == cid)
+            if cid != -1 and len(rows):
+                members[cid] = rows
+
+        stats = {cid: {} for cid in members}
+        means = {cid: {} for cid in members}
+        for el in elements:
+            column = values.column(el)
+            for cid, rows in members.items():
+                mine = column[rows]
+                means[cid][el] = np.mean(mine)
+                present = mine[mine > 0]
+                found = len(present)
+                stats[cid][el] = {
+                    'mean': np.mean(present) if found else 0,
+                    'median': np.median(present) if found else 0,
+                    'std': np.std(present) if found else 0,
+                    'count': found,
+                    'total_particles': len(rows),
+                    'frequency': found / len(rows) if found else 0,
+                }
+
+        described = {}
+        for cid, rows in members.items():
+            total_mean = sum(means[cid].values())
+            if total_mean > 0:
+                pcts = {e: (v / total_mean * 100) for e, v in means[cid].items()}
+            else:
+                pcts = {e: 0.0 for e in elements}
+            composition = sorted(((e, p) for e, p in pcts.items() if p > 0),
+                                 key=lambda t: t[1], reverse=True)
+            breakdown = {}
+            if codes is not None:
+                counts = np.bincount(codes[labels == cid], minlength=len(names))
+                total = int(counts.sum())
+                breakdown = {
+                    str(names[i]): {'count': int(counts[i]), 'fraction': int(counts[i]) / total}
+                    for i in np.flatnonzero(counts)}
+            described[cid] = {
+                'element_stats':      stats[cid],
+                'element_pcts':       pcts,
+                'composition':        composition,
+                'dominant_elements':  [(e, p / 100) for e, p in composition[:3]],
+                'cluster_type':       '',
+                'cluster_type_short': '',
+                'particle_count':     len(rows),
+                'sample_breakdown':   breakdown,
+            }
+        return described
 
     def _rebuild_display_labels(self):
         """Recompute cluster_type_short and cluster_type from stored composition.

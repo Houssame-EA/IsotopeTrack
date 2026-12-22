@@ -47,7 +47,7 @@ from loading.data_thread import DataProcessThread
 from loading import nu_blanking
 from processing.peak_detection import PeakDetection
 from tools.info_file import FileInfoMenu
-from core.model import install_legacy_attributes
+from core.model import install_legacy_attributes, note_particles_changed
 from app.saturation import SaturationFilter, install_window_attributes as install_saturation_attributes
 from ui.dialogs import saturation as saturation_ui
 from app.isobaric import IsobaricCorrector, install_window_attributes as install_isobaric_attributes
@@ -7797,7 +7797,18 @@ class MainWindow(QMainWindow):
                                        element_cache,
                                        sample_name: str,
                                        progress=None):
-        """Calculate comprehensive mass, mole, and diameter data for particles of a sample."""
+        """Calculate comprehensive mass, mole, and diameter data for particles of a sample.
+
+        The values are written into the particles, also when the user cancels
+        partway, so the change is recorded for the results canvas either way.
+        """
+        try:
+            self._write_mass_data(particles, element_cache, sample_name, progress)
+        finally:
+            note_particles_changed()
+
+    def _write_mass_data(self, particles, element_cache, sample_name, progress=None):
+        """Write mass, mole and diameter values into each particle."""
 
         for i, particle in enumerate(particles):
             if progress and i % 100 == 0:

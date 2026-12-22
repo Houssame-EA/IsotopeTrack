@@ -53,6 +53,7 @@ import logging
 from results.utils_sort import sort_isotopes_by_mass
 from results.cluster import eta
 from results.cluster import helper as fit_helper
+from results.cluster.particle_matrix import common_types, particle_matrix
 _itk_log = logging.getLogger("IsotopeTrack.results.cluster.tools")
 
 try:
@@ -896,34 +897,6 @@ def build_ground_truth(raw_matrix, elements, components, other_flags=None,
     }
 
 
-def _row_for_particle(p, data_type, elements):
-    """Build one matrix row for a particle in the requested representation.
-
-    Args:
-        p (dict): A particle record.
-        data_type (str): A key from :data:`DATA_TYPES`.
-        elements (list[str]): Element columns, in order.
-
-    Returns:
-        list[float]: The row values for the requested data type.
-    """
-    dk = DATA_KEY_MAP.get(data_type, 'elements')
-    raw = p.get(dk, {})
-    d = raw if isinstance(raw, dict) else {}
-    if data_type in ('Element Mass %', 'Particle Mass %',
-                     'Element Mole %', 'Particle Mole %'):
-        if 'Mass %' in data_type:
-            total = (sum(d.get(e, 0) for e in elements)
-                     if data_type == 'Element Mass %'
-                     else p.get('particle_mass_fg', 0))
-        else:
-            total = (sum(d.get(e, 0) for e in elements)
-                     if data_type == 'Element Mole %'
-                     else p.get('particle_moles_fmol', 0))
-        return [(d.get(e, 0) / total * 100 if total > 0 else 0) for e in elements]
-    return [d.get(e, 0) for e in elements]
-
-
 def _freeze_params(params):
     """Return a hashable, order-independent key for a parameter dict."""
     return tuple(sorted((str(k), str(v)) for k, v in (params or {}).items()))
@@ -960,8 +933,7 @@ class Preprocessor:
         self.min_type_count = max(1, int(min_type_count))
         self.runner = None
 
-        counts = np.array([_row_for_particle(p, 'Counts', self.elements)
-                           for p in particle_data], dtype=float)
+        counts = particle_matrix(particle_data, 'Counts', DATA_KEY_MAP['Counts'], self.elements)
         if counts.size == 0:
             self.keep_mask = np.zeros(len(particle_data), dtype=bool)
         elif filter_zeros:
@@ -970,13 +942,8 @@ class Preprocessor:
             self.keep_mask = np.ones(len(counts), dtype=bool)
 
         if self.min_type_count > 1 and counts.size and self.keep_mask.any():
-            from collections import Counter
             kept_idx = np.where(self.keep_mask)[0]
-            signatures = [frozenset(np.where(counts[i] > 0)[0]) for i in kept_idx]
-            type_counts = Counter(signatures)
-            for i, sig in zip(kept_idx, signatures):
-                if type_counts[sig] < self.min_type_count:
-                    self.keep_mask[i] = False
+            self.keep_mask[kept_idx] = common_types(counts[kept_idx], self.min_type_count)
 
         self._particles = [p for p, k in zip(particle_data, self.keep_mask) if k]
         self._raw_cache = {}
@@ -991,9 +958,9 @@ class Preprocessor:
     def raw_matrix(self, data_type):
         """Return the kept, unscaled matrix for ``data_type`` (cached)."""
         if data_type not in self._raw_cache:
-            self._raw_cache[data_type] = np.array(
-                [_row_for_particle(p, data_type, self.elements)
-                 for p in self._particles], dtype=float)
+            self._raw_cache[data_type] = particle_matrix(
+                self._particles, data_type, DATA_KEY_MAP.get(data_type, 'elements'),
+                self.elements)
         return self._raw_cache[data_type]
 
     def counts_matrix(self):

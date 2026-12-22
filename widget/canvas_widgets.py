@@ -18,10 +18,14 @@ from PySide6.QtGui import (
     QShortcut, QKeySequence, QIcon, QTransform, QCursor, QWheelEvent
 )
 import math
+import weakref
 import numpy as np
-from collections import deque
+from collections import Counter, deque
+from contextlib import contextmanager
 from pathlib import Path
 
+from core.model import particles_revision
+from utils.garbage import no_garbage_collection
 from results.results_pie_charts import (
     PieChartDisplayDialog, PieChartPlotNode,
     ElementCompositionDisplayDialog, ElementCompositionPlotNode,
@@ -1800,6 +1804,12 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
             return selected, isotopes, True
 
 
+def _restyle(widget, css):
+    """Give a widget a style sheet, unless it already has that one."""
+    if widget.styleSheet() != css:
+        widget.setStyleSheet(css)
+
+
 class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
     """Multi-sample configurator: sample list with group fields, plus isotope chips.
 
@@ -2044,7 +2054,25 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
         """Samples shown under the current search, in list order."""
         return [s for s in self.samples if s in self._row_widgets and not self._row_widgets[s][0].isHidden()]
 
+    _held_changes = 0
+    _change_waiting = False
+
+    @contextmanager
+    def _one_update(self):
+        """Refresh the dialog once after changing many samples, not after each."""
+        self._held_changes += 1
+        try:
+            yield
+        finally:
+            self._held_changes -= 1
+            if self._change_waiting and not self._held_changes:
+                self._change_waiting = False
+                self._update_preview()
+
     def _on_change(self, sample):
+        if self._held_changes:
+            self._change_waiting = True
+            return
         row_w, cb, group_edit = self._row_widgets[sample]
         self.current_sample_config[sample] = {
             'included': cb.isChecked(),
@@ -2059,8 +2087,9 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
             shown = self._visible_samples()
             if sample in shown and self._last_clicked in shown:
                 a, b = sorted((shown.index(self._last_clicked), shown.index(sample)))
-                for s in shown[a:b + 1]:
-                    self._row_widgets[s][1].setChecked(checked)
+                with self._one_update():
+                    for s in shown[a:b + 1]:
+                        self._row_widgets[s][1].setChecked(checked)
         self._last_clicked = sample
 
     def _filter_samples(self, text):
@@ -2069,18 +2098,21 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
             row_w.setVisible(q in s.lower())
 
     def _select_all(self):
-        for s, (row_w, cb, ge) in self._row_widgets.items():
-            if not row_w.isHidden():
-                cb.setChecked(True)
+        with self._one_update():
+            for row_w, cb, ge in self._row_widgets.values():
+                if not row_w.isHidden():
+                    cb.setChecked(True)
 
     def _clear_all(self):
-        for row_w, cb, ge in self._row_widgets.values():
-            if not row_w.isHidden():
-                cb.setChecked(False)
+        with self._one_update():
+            for row_w, cb, ge in self._row_widgets.values():
+                if not row_w.isHidden():
+                    cb.setChecked(False)
 
     def _clear_groups(self):
-        for row_w, cb, ge in self._row_widgets.values():
-            ge.clear()
+        with self._one_update():
+            for row_w, cb, ge in self._row_widgets.values():
+                ge.clear()
 
     def _group_targets(self):
         """The samples Group acts on: the highlighted ones, else the ticked shown ones."""
@@ -2103,10 +2135,11 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
         targets = self._group_targets()
         if not g or not targets:
             return
-        for s in targets:
-            row_w, cb, ge = self._row_widgets[s]
-            ge.setText(g)
-            cb.setChecked(True)
+        with self._one_update():
+            for s in targets:
+                row_w, cb, ge = self._row_widgets[s]
+                ge.setText(g)
+                cb.setChecked(True)
         self._group_input.clear()
 
     def _hl_actions(self):
@@ -2119,18 +2152,21 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
 
     def _include_highlighted(self):
         """Tick the highlighted samples."""
-        for s in self._hl_ordered():
-            self._row_widgets[s][1].setChecked(True)
+        with self._one_update():
+            for s in self._hl_ordered():
+                self._row_widgets[s][1].setChecked(True)
 
     def _exclude_highlighted(self):
         """Untick the highlighted samples."""
-        for s in self._hl_ordered():
-            self._row_widgets[s][1].setChecked(False)
+        with self._one_update():
+            for s in self._hl_ordered():
+                self._row_widgets[s][1].setChecked(False)
 
     def _ungroup_highlighted(self):
         """Clear the group of the highlighted samples."""
-        for s in self._hl_ordered():
-            self._row_widgets[s][2].clear()
+        with self._one_update():
+            for s in self._hl_ordered():
+                self._row_widgets[s][2].clear()
 
     def _hl_changed(self):
         """Keep the suggested group name in step with the highlight."""
@@ -2157,13 +2193,14 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
             root = replicate_root(s)
             groups[root].append(s)
 
-        for root, members in groups.items():
-            if len(members) > 1:
-                for s in members:
-                    if s in self._row_widgets:
-                        _, cb, ge = self._row_widgets[s]
-                        ge.setText(root)
-                        cb.setChecked(True)
+        with self._one_update():
+            for root, members in groups.items():
+                if len(members) > 1:
+                    for s in members:
+                        if s in self._row_widgets:
+                            _, cb, ge = self._row_widgets[s]
+                            ge.setText(root)
+                            cb.setChecked(True)
 
     def _group_colors(self):
         """A colour per group name, in the order the groups first appear."""
@@ -2188,13 +2225,13 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
         for s, (row_w, cb, ge) in self._row_widgets.items():
             g = ge.text().strip()
             c = colors.get(g)
-            self._tags[s].setStyleSheet(
-                f"background:{c}; border-radius:5px;" if c else "background:transparent;")
-            ge.setStyleSheet(
-                f"QLineEdit {{ background:{p.bg_tertiary}; color:{p.text_primary};"
-                f" border:1px solid {c or p.border}; border-radius:4px; padding:2px 6px;"
-                f" font-size:11px; }}"
-                f"QLineEdit:focus {{ border-color:{p.accent}; }}")
+            _restyle(self._tags[s],
+                     f"background:{c}; border-radius:5px;" if c else "background:transparent;")
+            _restyle(ge,
+                     f"QLineEdit {{ background:{p.bg_tertiary}; color:{p.text_primary};"
+                     f" border:1px solid {c or p.border}; border-radius:4px; padding:2px 6px;"
+                     f" font-size:11px; }}"
+                     f"QLineEdit:focus {{ border-color:{p.accent}; }}")
         sugg = self._suggestion()
         self._group_input.setPlaceholderText(f"e.g. {sugg}" if sugg else "Group name…")
         inc = [s for s in self.samples if self.current_sample_config.get(s, {}).get('included')]
@@ -2238,7 +2275,111 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
         return sel, isotopes, self.current_sample_config
 
 
-class SampleSelectorNode(WorkflowNode):
+class SharedParticles(list):
+    """The particles a sample node sends out, shared by all it feeds.
+
+    A plain list in every way, except that a node can remember it without
+    keeping it alive: once no figure uses it, its memory is freed. It is
+    saved and copied as a plain list.
+
+    Attributes:
+        key: The selection the particles were worked out from.
+        sources: The particle lists they were taken from.
+    """
+
+    __slots__ = ('key', 'sources', '__weakref__')
+
+    def __reduce__(self):
+        return list, (list(self),)
+
+
+class _SharesParticles:
+    """Lets a sample node send the same particles to every node it feeds.
+
+    Filtering makes a copy of every particle. Without sharing, each figure
+    connected to the node triggered the same work and kept its own copy.
+    """
+
+    _shared = None
+
+    def _share_particles(self, key, sources, collect):
+        """The node's particles, worked out only when something changed.
+
+        They are worked out again when the selection differs, when a source
+        list was replaced (new detection, new batch, project load), or when
+        values were written into existing particles (calibration, mass
+        fractions).
+
+        Args:
+            key (tuple): The node's selection.
+            sources (list[list]): The particle lists to read.
+            collect (callable): Works the particles out.
+
+        Returns:
+            list: The particles, not to be changed by whoever receives them.
+        """
+        key = (particles_revision(), tuple(map(len, sources)), key)
+        shared = self._shared() if self._shared is not None else None
+        if (shared is not None and shared.key == key
+                and all(a is b for a, b in zip(shared.sources, sources))):
+            return shared
+        with no_garbage_collection():
+            shared = SharedParticles(collect())
+        shared.key, shared.sources = key, sources
+        self._shared = weakref.ref(shared)
+        return shared
+
+    def _particle_sources(self, samples):
+        """The particle lists that hold *samples*: the batch, or one list each."""
+        if self.batch_particle_data is not None:
+            return [self.batch_particle_data]
+        held = getattr(self.parent_window, 'sample_particle_data', None) or {}
+        return [held.get(s) or _NO_PARTICLES for s in samples]
+
+    def _filter(self, particles):
+        """Copies of the particles holding a chosen isotope, with only those isotopes.
+
+        Values of 0 or less and NaN are left out. Without chosen isotopes the
+        particles are returned as they are.
+
+        Args:
+            particles (list[dict]): The particles to filter.
+
+        Returns:
+            list[dict]: The kept particles, in the same order.
+        """
+        if not self.selected_isotopes:
+            return particles
+        wanted = {i['label'] for i in self.selected_isotopes}
+        out = []
+        for p in particles:
+            counts = {k: v for k, v in (p.get('elements') or {}).items()
+                      if v > 0 and k in wanted}
+            if not counts:
+                continue
+            kept = p.copy()
+            kept['elements'] = counts
+            for name in _FILTERED_VALUES:
+                values = p.get(name)
+                if values:
+                    kept[name] = {k: v for k, v in values.items() if v > 0 and k in wanted}
+                elif values is not None:
+                    kept[name] = {}
+            out.append(kept)
+        return out
+
+
+_FILTERED_VALUES = ('element_mass_fg', 'particle_mass_fg',
+                    'element_moles_fmol', 'particle_moles_fmol',
+                    'element_diameter_nm', 'particle_diameter_nm')
+"""Per-isotope values that follow the isotope filter, besides the counts."""
+
+
+_NO_PARTICLES = []
+"""Stands for a sample without particles."""
+
+
+class SampleSelectorNode(_SharesParticles, WorkflowNode):
     def __init__(self, parent_window=None):
         super().__init__("Single Sample", "sample_selector")
         self.parent_window = parent_window
@@ -2288,10 +2429,20 @@ class SampleSelectorNode(WorkflowNode):
             return self.input_data
         if not self.selected_sample and not (self.sum_replicates and self.replicate_samples):
             return None
-        particle_data = self._get_particles()
-        if not particle_data:
+        members = (self.replicate_samples
+                   if self.sum_replicates and self.replicate_samples
+                   else [self.selected_sample])
+        total = self._count_particles(members)
+        if not total:
             return None
-        filtered = self._filter(particle_data)
+        if self.selected_isotopes:
+            filtered = self._share_particles(
+                (tuple(i['label'] for i in self.selected_isotopes), tuple(members),
+                 bool(self.sum_replicates)),
+                self._particle_sources(members),
+                lambda: self._filter(self._get_particles()))
+        else:
+            filtered = self._get_particles()
         name = (f"Summed: {', '.join(self.replicate_samples)}"
                 if self.sum_replicates and self.replicate_samples
                 else self.selected_sample)
@@ -2301,9 +2452,6 @@ class SampleSelectorNode(WorkflowNode):
             for k, v in sd.items():
                 if isinstance(v, dict):
                     all_dt[k] = v
-        members = (self.replicate_samples
-                   if self.sum_replicates and self.replicate_samples
-                   else [self.selected_sample])
         if self.batch_particle_data is not None:
             metas = [(self.batch_concentration_meta or {}).get(m) for m in members]
         else:
@@ -2314,7 +2462,7 @@ class SampleSelectorNode(WorkflowNode):
             'type': 'sample_data', 'sample_name': name,
             'data_types': all_dt, 'data': sd,
             'particle_data': filtered, 'selected_isotopes': self.selected_isotopes,
-            'total_particles': len(particle_data), 'filtered_particles': len(filtered),
+            'total_particles': total, 'filtered_particles': len(filtered),
             'sum_replicates': self.sum_replicates,
             'replicate_samples': self.replicate_samples,
             'concentration_meta': {name: conc_meta},
@@ -2322,10 +2470,19 @@ class SampleSelectorNode(WorkflowNode):
             'parent_window': self.parent_window,
         }
 
+    def _count_particles(self, members):
+        """Particles of the chosen samples before the isotope filter."""
+        sources = self._particle_sources(members)
+        if self.batch_particle_data is None:
+            return sum(map(len, sources))
+        wanted = set(members)
+        return sum(1 for p in sources[0] if p.get('source_sample') in wanted)
+
     def _get_particles(self):
         if self.batch_particle_data is not None:
             key = self.replicate_samples if (self.sum_replicates and self.replicate_samples) else [self.selected_sample]
-            return [p for p in self.batch_particle_data if p.get('source_sample') in key]
+            wanted = set(key)
+            return [p for p in self.batch_particle_data if p.get('source_sample') in wanted]
         if not hasattr(self.parent_window, 'sample_particle_data'):
             return None
         if not self.sum_replicates or not self.replicate_samples:
@@ -2338,25 +2495,6 @@ class SampleSelectorNode(WorkflowNode):
                 pc.setdefault('original_sample', s)
                 combined.append(pc)
         return combined
-
-    def _filter(self, particles):
-        if not self.selected_isotopes:
-            return particles
-        labels = [i['label'] for i in self.selected_isotopes]
-        out = []
-        for p in particles:
-            if any(p.get('elements', {}).get(l, 0) > 0 for l in labels):
-                fp = p.copy()
-                for fld in ('elements', 'element_mass_fg', 'particle_mass_fg',
-                            'element_moles_fmol', 'particle_moles_fmol',
-                            'element_diameter_nm', 'particle_diameter_nm'):
-                    if fld in p:
-                        fp[fld] = {k: v for k, v in p[fld].items()
-                                   if k in labels and (
-                                       (fld == 'elements' and v > 0)
-                                       or (fld != 'elements' and v > 0 and not np.isnan(v)))}
-                out.append(fp)
-        return out
 
     def _sample_data(self):
         if self.batch_sample_data:
@@ -2467,7 +2605,7 @@ class SampleSelectorNode(WorkflowNode):
         return True
 
 
-class MultipleSampleSelectorNode(WorkflowNode):
+class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
     def __init__(self, parent_window=None):
         super().__init__("Multi-Sample", "multiple_sample_selector")
         self.parent_window = parent_window
@@ -2534,27 +2672,41 @@ class MultipleSampleSelectorNode(WorkflowNode):
         if not included:
             return None
 
-        combined, total, names = [], 0, []
+        indiv, groups, names = [], {}, []
         if sample_config:
-            indiv, groups = {}, {}
             for s in included:
                 c = sample_config.get(s, {'sum_group': '', 'custom_name': s})
                 g = c.get('sum_group', '')
                 if not g:
-                    indiv[s] = c
+                    indiv.append(s)
                     names.append(s)
                 else:
                     groups.setdefault(g, []).append(s)
             for g in groups:
                 names.append(g)
-            for s in indiv:
-                total += self._add_individual(s, s, combined)
-            for g, ss in groups.items():
-                total += self._add_group(g, ss, combined)
         else:
             names = list(included)
-            for s in included:
-                total += self._add_individual(s, s, combined)
+            indiv = list(included)
+
+        def collect():
+            """Filter the samples and label each particle with its output name."""
+            held = self._raw_particles(order)
+            out = []
+            for s in indiv:
+                self._add_individual(s, held[s], out)
+            for g, ss in groups.items():
+                self._add_group(g, ss, held, out)
+            return out
+
+        order = indiv + [s for ss in groups.values() for s in ss]
+        total = self._count_particles(order)
+        if self.selected_isotopes:
+            combined = self._share_particles(
+                (tuple(i['label'] for i in self.selected_isotopes), tuple(indiv),
+                 tuple((g, tuple(ss)) for g, ss in groups.items())),
+                self._particle_sources(order), collect)
+        else:
+            combined = collect()
 
         if not combined:
             return None
@@ -2604,53 +2756,54 @@ class MultipleSampleSelectorNode(WorkflowNode):
             'parent_window': self.parent_window,
         }
 
-    def _add_individual(self, name, src, out):
-        particles = self._raw_particles(src)
-        n = len(particles)
-        for p in self._filter(particles):
-            p['source_sample'] = name
-            p.setdefault('original_sample', src)
-            out.append(p)
-        return n
+    def _count_particles(self, samples):
+        """Particles of the chosen samples before the isotope filter."""
+        sources = self._particle_sources(samples)
+        if self.batch_particle_data is None:
+            return sum(map(len, sources))
+        held = Counter(p.get('source_sample') for p in sources[0])
+        return sum(held[s] for s in samples)
 
-    def _add_group(self, gname, members, out):
-        total = 0
+    def _own_copies(self, particles):
+        """Filtered particles that can be labelled without changing the source."""
+        if self.selected_isotopes:
+            return self._filter(particles)
+        return [p.copy() for p in particles]
+
+    def _add_individual(self, name, particles, out):
+        """Add a sample's filtered particles under its own name."""
+        for p in self._own_copies(particles):
+            p['source_sample'] = name
+            p.setdefault('original_sample', name)
+            out.append(p)
+
+    def _add_group(self, gname, members, held, out):
+        """Add the filtered particles of summed samples under the group's name."""
         for s in members:
-            particles = self._raw_particles(s)
-            total += len(particles)
-            for p in self._filter(particles):
+            for p in self._own_copies(held[s]):
                 p['source_sample'] = gname
                 p.setdefault('original_sample', s)
                 p['sum_group'] = gname
                 p['is_summed'] = True
                 out.append(p)
-        return total
 
-    def _raw_particles(self, sample):
-        if self.batch_particle_data is not None:
-            return [p for p in self.batch_particle_data if p.get('source_sample') == sample]
-        if hasattr(self.parent_window, 'sample_particle_data'):
-            return list(self.parent_window.sample_particle_data.get(sample, []))
-        return []
+    def _raw_particles(self, samples):
+        """Unfiltered particles of each sample, reading a batch only once.
 
-    def _filter(self, particles):
-        if not self.selected_isotopes:
-            return particles
-        labels = [i['label'] for i in self.selected_isotopes]
-        out = []
-        for p in particles:
-            if any(p.get('elements', {}).get(l, 0) > 0 for l in labels):
-                fp = p.copy()
-                for fld in ('elements', 'element_mass_fg', 'particle_mass_fg',
-                            'element_moles_fmol', 'particle_moles_fmol',
-                            'element_diameter_nm', 'particle_diameter_nm'):
-                    if fld in p:
-                        fp[fld] = {k: v for k, v in p[fld].items()
-                                   if k in labels and (
-                                       (fld == 'elements' and v > 0) or
-                                       (fld != 'elements' and v > 0 and not np.isnan(v)))}
-                out.append(fp)
-        return out
+        Args:
+            samples (list[str]): Sample names.
+
+        Returns:
+            dict[str, list]: The particles of each sample.
+        """
+        if self.batch_particle_data is None:
+            return {s: list(src) for s, src in zip(samples, self._particle_sources(samples))}
+        held = {s: [] for s in samples}
+        for p in self.batch_particle_data:
+            mine = held.get(p.get('source_sample'))
+            if mine is not None:
+                mine.append(p)
+        return held
 
     def configure(self, parent_window):
         samples = (self.batch_samples if self.batch_samples
@@ -2700,7 +2853,7 @@ class MultipleSampleSelectorNode(WorkflowNode):
         return False
 
 
-class BatchSampleSelectorNode(WorkflowNode):
+class BatchSampleSelectorNode(_SharesParticles, WorkflowNode):
     """Combines the samples of several main windows into one batch.
 
     Each window contributes a *part* (its samples, particles and means,
@@ -2744,8 +2897,18 @@ class BatchSampleSelectorNode(WorkflowNode):
         return f"W{num} ({proj_name})"
 
     @staticmethod
-    def _window_part(w):
-        """Samples, particles and means one live window adds to the batch."""
+    def _window_part(w, before=None):
+        """Samples, particles and means one live window adds to the batch.
+
+        Args:
+            w: An open main window.
+            before (dict | None): The part this window gave last time. Its
+                particle copies are used again when nothing changed since.
+
+        Returns:
+            dict: The part. ``taken_from`` tells what its particles were
+            copied from.
+        """
         lbl = BatchSampleSelectorNode.window_label(w)
         part = {'label': lbl, 'names': [], 'particles': [], 'data': {},
                 'isos': {}, 'concentration_meta': {}, 'mean_signal': {}}
@@ -2760,13 +2923,24 @@ class BatchSampleSelectorNode(WorkflowNode):
                 part['concentration_meta'][dn] = _sample_concentration_meta(w, sn)
                 part['mean_signal'][dn] = dict(
                     (getattr(w, 'sample_mean_signal', None) or {}).get(sn) or {})
-                if hasattr(w, 'sample_particle_data'):
-                    for p in w.sample_particle_data.get(sn, []):
-                        pc = p.copy()
-                        pc['source_sample'] = dn
-                        pc['source_window'] = lbl
-                        pc['original_sample'] = sn
-                        part['particles'].append(pc)
+        held = getattr(w, 'sample_particle_data', None) or {}
+        names = list(getattr(w, 'data_by_sample', None) or {})
+        sources = [held.get(sn) or _NO_PARTICLES for sn in names]
+        key = (particles_revision(), lbl, tuple(names), tuple(map(len, sources)))
+        part['taken_from'] = (key, sources)
+        old_key, old_sources = (before or {}).get('taken_from') or (None, [])
+        if old_key == key and all(a is b for a, b in zip(old_sources, sources)):
+            part['particles'] = before['particles']
+            return part
+        with no_garbage_collection():
+            for sn, source in zip(names, sources):
+                dn = f"{sn} [{lbl}]"
+                for p in source:
+                    pc = p.copy()
+                    pc['source_sample'] = dn
+                    pc['source_window'] = lbl
+                    pc['original_sample'] = sn
+                    part['particles'].append(pc)
         return part
 
     @staticmethod
@@ -2816,6 +2990,7 @@ class BatchSampleSelectorNode(WorkflowNode):
                 continue
             part = self._window_parts.pop(id(w), None)
             if part:
+                part.pop('taken_from', None)
                 self._kept_parts[part['label']] = part
         self.selected_windows = still_open
 
@@ -2847,7 +3022,7 @@ class BatchSampleSelectorNode(WorkflowNode):
         live_labels = set()
         live_keys = set()
         for w in self.selected_windows:
-            part = self._window_part(w)
+            part = self._window_part(w, self._window_parts.get(id(w)))
             cached = dict(part)
             cached['data'] = {}
             self._window_parts[id(w)] = cached
@@ -2862,11 +3037,13 @@ class BatchSampleSelectorNode(WorkflowNode):
                  and (self.project_key(lbl) is None or self.project_key(lbl) not in live_keys)] + parts
         if not parts:
             return None
-        names, particles, data, isos = [], [], {}, {}
+        particles = self._share_particles(
+            tuple(part['label'] for part in parts), [part['particles'] for part in parts],
+            lambda: [p for part in parts for p in part['particles']])
+        names, data, isos = [], {}, {}
         concentration_meta, mean_signal = {}, {}
         for part in parts:
             names.extend(part['names'])
-            particles.extend(part['particles'])
             data.update(part.get('data') or {})
             for el, il in (part.get('isos') or {}).items():
                 isos.setdefault(el, set()).update(il)

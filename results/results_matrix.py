@@ -27,6 +27,7 @@ from results.shared_plot_utils import (
     MplDraggableCanvas, LABEL_MODES, format_element_label,
     Renderer, get_display_name, download_matplotlib_figure,
     pick_color_hex, release_window)
+from results.isotope_values import IsotopeValues
 from results.utils_sort import sort_elements_by_mass
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
@@ -209,6 +210,33 @@ def _clean_value(v, data_key):
     return v
 
 
+def _isotope_columns(compositions, labels, data_key):
+    """One value column per isotope, 0 for the particles without it.
+
+    Args:
+        compositions (Iterable[dict]): ``{label: value}`` of each particle.
+        labels (list): Isotopes to return; others are ignored.
+        data_key (str): Particle key the values come from. Negative and NaN
+            values become 0 for every key except ``elements``, as in
+            :func:`_clean_value`.
+
+    Returns:
+        dict[str, numpy.ndarray]: One value per particle for each label.
+    """
+    values = IsotopeValues(compositions, labels)
+    columns = {label: values.column(label) for label in values.labels}
+    if data_key != 'elements':
+        for column in columns.values():
+            column[~(column > 0)] = 0
+    return columns
+
+
+def _finite(values):
+    """*values* as floats with NaN as 0, copied only when needed."""
+    values = np.asarray(values, dtype=float)
+    return values if np.isfinite(values).all() else np.nan_to_num(values, nan=0.0)
+
+
 def correlate_columns(columns, labels, min_particles=5,
                       zero_mode=ZERO_MODE_BOTH):
     """Pearson-r matrix over pre-built per-label value columns.
@@ -216,6 +244,9 @@ def correlate_columns(columns, labels, min_particles=5,
     Split out of :func:`_compute_correlation_matrix` so the classifier path
     can supply columns for a MIXED vocabulary (real isotopes alongside
     classifier groups) without duplicating the statistics.
+
+    Each pair is computed once and written to both halves of the matrix. A
+    pair with no variation (every used particle has the same value) stays NaN.
 
     Args:
         columns (dict): ``{label: sequence of per-particle values}``. Every
@@ -247,24 +278,25 @@ def correlate_columns(columns, labels, min_particles=5,
     mat = np.full((n, n), np.nan)
     p_mat = np.full((n, n), np.nan)
     counts = np.zeros((n, n), dtype=np.int64)
-    cols = {lbl: np.nan_to_num(np.asarray(columns[lbl], dtype=float), nan=0.0)
-            for lbl in labels}
+    cols = [_finite(columns[lbl]) for lbl in labels]
+    both = zero_mode not in (ZERO_MODE_ALL, ZERO_MODE_EITHER)
+    holders = [np.flatnonzero(col > 0) for col in cols] if both else None
     for i in range(n):
-        for j in range(n):
-            vi = cols[labels[i]]
-            vj = cols[labels[j]]
-            mask = _pair_mask(vi, vj, zero_mode)
-            used = int(mask.sum())
-            counts[i, j] = used
+        for j in range(i, n):
+            vi, vj = cols[i], cols[j]
+            if both:
+                chosen = holders[j][vi[holders[j]] > 0]
+                used = len(chosen)
+            else:
+                chosen = _pair_mask(vi, vj, zero_mode)
+                used = int(chosen.sum())
+            counts[i, j] = counts[j, i] = used
             if used >= min_pairs:
                 try:
-                    r, p = pearsonr(vi[mask], vj[mask])
-                    mat[i, j] = r
-                    p_mat[i, j] = p
+                    r, p = pearsonr(vi[chosen], vj[chosen])
+                    mat[i, j] = mat[j, i] = r
+                    p_mat[i, j] = p_mat[j, i] = p
                 except Exception:
-                    # Constant input (zero variance) is the common case here:
-                    # e.g. every used particle carries the same value, which
-                    # pearsonr rejects rather than returning NaN.
                     _itk_log.debug(
                         "pearsonr failed for pair (%r, %r); leaving NaN",
                         labels[i], labels[j])
@@ -295,11 +327,8 @@ def _compute_correlation_matrix(particles, elements, data_key, min_particles=5,
     n = len(elements)
     if n < 2:
         return None, None, None
-    columns = {el: [] for el in elements}
-    for p in particles:
-        d = p.get(data_key, {})
-        for el in elements:
-            columns[el].append(_clean_value(d.get(el, 0), data_key))
+    columns = _isotope_columns(
+        (p.get(data_key, {}) for p in particles), elements, data_key)
     return correlate_columns(columns, elements, min_particles, zero_mode)
 
 
@@ -1546,11 +1575,9 @@ class CorrelationMatrixNode(QObject):
         # them in silently double-weights that particle's contribution to
         # every Pearson r on this matrix.
         rows = cv.dedupe_particles(particles) if is_clf else particles
-        columns = {el: [] for el in elements}
-        for p in rows:
-            raw = cv.composition(p, data_key, collapsed=False)
-            for el in elements:
-                columns[el].append(_clean_value(raw.get(el, 0), data_key))
+        columns = _isotope_columns(
+            (cv.composition(p, data_key, collapsed=False) for p in rows),
+            elements, data_key)
         mat, p_mat, counts = correlate_columns(
             columns, elements, min_particles, zero_mode)
         if mat is None:
@@ -1628,11 +1655,9 @@ class CorrelationMatrixNode(QObject):
             labels = sort_elements_by_mass(list(eligible))
             if len(labels) < 2:
                 return None
-            columns = {el: [] for el in labels}
-            for p in plist:
-                raw = cv.composition(p, data_key, collapsed=False)
-                for el in labels:
-                    columns[el].append(_clean_value(raw.get(el, 0), data_key))
+            columns = _isotope_columns(
+                (cv.composition(p, data_key, collapsed=False) for p in plist),
+                labels, data_key)
             mat, p_mat, counts = correlate_columns(
                 columns, labels, min_particles, zero_mode)
             if mat is None:
