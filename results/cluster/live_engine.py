@@ -1,4 +1,4 @@
-"""Preprocessing, metrics and the parameter schema behind the Cluster Lab tab.
+"""Scalings, metrics and the parameter schema behind the Cluster Lab tab.
 
 This module used to carry a second, hand-written NumPy implementation of every
 clustering algorithm, exposed as generators that yielded one frame per iteration
@@ -11,10 +11,6 @@ that same fit.
 
 What remains here is everything that was never about animation:
 
-``preprocess`` / ``build_matrix``
-    Turn the dialog's particle records into a matrix, apply the zero filter and
-    the configured scaling, and project to the 2-D display coordinates the
-    scatter draws in.
 ``silhouette`` / ``davies_bouldin`` / ``cheap_metrics`` / ``full_metrics``
     The validity scores shown beside the plot.
 ``ALGORITHMS`` / ``algorithm_schema``
@@ -85,71 +81,6 @@ def _standardize(X):
     sd = X.std(axis=0)
     sd[sd == 0] = 1.0
     return (X - mu) / sd
-
-
-def _pca_2d(X):
-    """Project to 2 components; returns (P, explained_variance_ratio[:2])."""
-    Xc = X - X.mean(axis=0)
-    U, S, Vt = np.linalg.svd(Xc, full_matrices=False)
-    comps = Vt[:2]
-    P = Xc @ comps.T
-    var = (S ** 2)
-    ratio = var / var.sum() if var.sum() > 0 else var
-    return P, ratio[:2]
-
-
-def build_matrix(input_data, elements, cfg):
-    """Turn ``input_data`` into (raw_matrix, sample_labels) for ``elements``."""
-    particles = input_data.get("particle_data", [])
-    is_multi = input_data.get("type") == "multiple_sample_data"
-    rows, samples = [], []
-    for p in particles:
-        d = p.get("elements", {})
-        rows.append([float(d.get(e, 0.0)) for e in elements])
-        samples.append(p.get("source_sample", "Sample") if is_multi else "Sample")
-    M = np.array(rows, dtype=np.float64) if rows else np.zeros((0, len(elements)))
-    return M, np.array(samples)
-
-
-def preprocess(input_data, elements, cfg):
-    """Full pipeline: matrix -> filter -> scale -> PCA-2D display projection.
-
-    Returns a dict with keys: xy (n,2), raw (n,e), samples (n,), elements,
-    var_ratio (2,), n, kept_index (into original particles).
-    """
-    M, samples = build_matrix(input_data, elements, cfg)
-    if M.shape[0] == 0:
-        return None
-    idx = np.arange(M.shape[0])
-
-    if cfg.get("filter_zeros", True):
-        mask = np.any(M > 0, axis=1)
-        M, samples, idx = M[mask], samples[mask], idx[mask]
-
-    scaling = cfg.get("scaling", "CLR")
-    if scaling == "CLR":
-        Xs = _clr(M)
-    elif scaling == "Robust Z-score":
-        Xs = _robust_z(M)
-    elif scaling == "Standardize":
-        Xs = _standardize(M)
-    else:
-        Xs = M.astype(np.float64)
-
-    P, var_ratio = _pca_2d(Xs)
-    span = np.percentile(np.abs(P), 99, axis=0)
-    span[span == 0] = 1.0
-    P = P / span
-
-    return {
-        "xy": P,
-        "raw": M,
-        "samples": samples,
-        "elements": list(elements),
-        "var_ratio": [float(v) for v in var_ratio],
-        "n": int(P.shape[0]),
-        "kept_index": idx.tolist(),
-    }
 
 
 def _inertia(P, labels, centroids):

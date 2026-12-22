@@ -107,6 +107,40 @@ def particle_values(particles, name, default=None):
     return [p.get(name, default) for p in particles]
 
 
+def take_particles(particles, rows):
+    """Some of the particles, stored as they came.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        rows (np.ndarray): Positions of the particles wanted, in order.
+
+    Returns:
+        list[dict] | ParticleTable: Those particles.
+    """
+    if isinstance(particles, ParticleTable):
+        return particles.take(rows)
+    return [particles[i] for i in rows.tolist()]
+
+
+def with_values(particles, columns):
+    """The same particles with some keys added or replaced; the originals do not change.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        columns (dict[str, list]): Particle key to one value per particle.
+
+    Returns:
+        list[dict] | ParticleTable: The new particles, stored as they came.
+    """
+    if isinstance(particles, ParticleTable):
+        return particles.with_values(columns)
+    out = [dict(p) for p in particles]
+    for name, values in columns.items():
+        for p, value in zip(out, values):
+            p[name] = value
+    return out
+
+
 def particle_totals(particles, name):
     """One of the sums kept with each particle, such as its total mass.
 

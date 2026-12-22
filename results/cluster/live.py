@@ -56,6 +56,7 @@ from utils.numba_guard import numba_serial
 from utils.optional_packages import is_installed
 from results.cluster.params import som_batch_sigma
 from results.cluster.particle_matrix import common_types, particle_matrix
+from results.particle_reader import particle_values
 
 try:
     from results.cluster.prep import reduction_kwargs, supported_kwargs
@@ -612,8 +613,8 @@ def build_view(input_data, cfg, elements, projection="PCA", n_dims=2,
     sample_names = input_data.get("sample_names", [])
 
     matrix = particle_matrix(particles, dt, dk, elements)
-    samples = np.array([p.get("source_sample", "Sample") if is_multi else "Sample"
-                        for p in particles])
+    samples = np.array(particle_values(particles, "source_sample", "Sample") if is_multi
+                       else ["Sample"] * len(particles))
     kept = np.arange(matrix.shape[0])
     if matrix.size == 0:
         return None

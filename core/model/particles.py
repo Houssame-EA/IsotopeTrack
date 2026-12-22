@@ -244,6 +244,11 @@ class ParticleTable:
         """
         return tuple(self._fields)
 
+    @property
+    def irregular(self):
+        """Particle keys kept as Python objects, because they are not plain numbers."""
+        return frozenset(self._other)
+
     def has(self, name):
         """Whether any particle has a key, whatever it holds.
 
@@ -441,6 +446,50 @@ class ParticleTable:
             {k: c.take(rows) for k, c in self._totals.items()},
             None if self._total_rows is None else self._total_rows[rows],
             {k: v[rows] for k, v in self._other.items()})
+
+    def with_values(self, columns):
+        """The same particles with some keys added or replaced.
+
+        Args:
+            columns (dict[str, Sequence]): Particle key, such as
+                ``"source_sample"``, to one value per particle. Isotope fields
+                and the sums cannot be replaced this way.
+
+        Returns:
+            ParticleTable: A new table; this one does not change.
+        """
+        other = {k: v for k, v in self._other.items() if k not in columns}
+        for name, values in columns.items():
+            if len(values) != self._count:
+                raise ValueError(f"{len(values)} values for {self._count} particles")
+            if name in self._fields or name == TOTALS:
+                raise ValueError(f"{name} is not a value kept once per particle")
+            other[name] = np.empty(self._count, dtype=object)
+            other[name][:] = values
+        return ParticleTable(
+            self._count, self.labels, self._start, self._isotope, self._fields,
+            self._field_rows,
+            {k: c for k, c in self._scalars.items() if k not in columns},
+            self._totals, self._total_rows, other)
+
+    def multiplied(self, fields, totals):
+        """The same particles with some quantities multiplied, to change their unit.
+
+        Args:
+            fields (dict[str, float]): Isotope field to its factor.
+            totals (dict[str, float]): Name of a sum to its factor.
+
+        Returns:
+            ParticleTable: A new table; this one does not change.
+        """
+        def times(columns, factors):
+            return {k: _Column(c.values * factors[k], c.present) if k in factors else c
+                    for k, c in columns.items()}
+
+        return ParticleTable(
+            self._count, self.labels, self._start, self._isotope,
+            times(self._fields, fields), self._field_rows, self._scalars,
+            times(self._totals, totals), self._total_rows, self._other)
 
     def to_dicts(self):
         """The particles as dictionaries, for code not yet using the table.

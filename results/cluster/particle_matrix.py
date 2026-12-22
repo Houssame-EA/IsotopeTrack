@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.isotope_values import IsotopeValues
+from results.particle_reader import isotope_values
 
 SHARES = ('Element Mass %', 'Particle Mass %', 'Element Mole %', 'Particle Mole %')
 """Data types given as a share of the sum over the particle's chosen elements.
@@ -17,7 +17,7 @@ def particle_matrix(particles, data_type, data_key, elements):
     """One row per particle and one column per element.
 
     Args:
-        particles (list[dict]): The particles.
+        particles (list[dict] | ParticleTable): The particles.
         data_type (str): Quantity as shown to the user, such as ``Counts`` or
             ``Element Mass %``.
         data_key (str): Particle key holding that quantity per isotope.
@@ -27,8 +27,7 @@ def particle_matrix(particles, data_type, data_key, elements):
         np.ndarray: The values, 0 where a particle does not hold the element.
         The shares of a particle add up to 100, or are all 0 when it has none.
     """
-    held = (p.get(data_key) for p in particles)
-    matrix = IsotopeValues((d if isinstance(d, dict) else {} for d in held), elements).matrix()
+    matrix = isotope_values(particles, data_key, elements).matrix()
     if data_type not in SHARES:
         return matrix
     totals = np.fromiter((sum(row.tolist()) for row in matrix), float, len(matrix))
