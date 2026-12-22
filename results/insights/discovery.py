@@ -24,6 +24,8 @@ from fractions import Fraction
 import numpy as np
 from scipy import stats as _stats
 
+from results.particle_reader import particle_values
+
 MIN_GROUP_PARTICLES = 20
 """Particles a sample needs before it counts as a replicate in a comparison."""
 
@@ -224,9 +226,9 @@ def _times(ctx) -> np.ndarray:
     cached = ctx.cache.get("start_time")
     if cached is None:
         cached = np.full(ctx.n, np.nan)
-        for i, p in enumerate(ctx.particles):
+        for i, start in enumerate(particle_values(ctx.particles, "start_time")):
             try:
-                cached[i] = float(p.get("start_time"))
+                cached[i] = float(start)
             except (TypeError, ValueError):
                 continue
         ctx.cache["start_time"] = cached
@@ -317,8 +319,8 @@ def _run_masses(ctx) -> dict[int, np.ndarray]:
     if cached is not None:
         return cached
     out: dict[int, np.ndarray] = {}
-    for i, p in enumerate(ctx.particles):
-        for key, v in (p.get("run_masses") or {}).items():
+    for i, masses in enumerate(particle_values(ctx.particles, "run_masses")):
+        for key, v in (masses or {}).items():
             m = key if isinstance(key, int) else (int(key) if str(key).isdigit() else mass_symbol(key)[0])
             if m:
                 out.setdefault(m, np.zeros(ctx.n))[i] = float(v or 0.0)

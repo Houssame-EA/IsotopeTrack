@@ -112,6 +112,16 @@ class _Column:
                           dtype=np.int64 if whole else np.float64)
         return cls(values, present)
 
+    @classmethod
+    def joined(cls, parts):
+        """One column from several, each given with its length and None where it is missing."""
+        present = np.concatenate([
+            np.zeros(n, dtype=bool) if c is None else
+            np.ones(n, dtype=bool) if c.present is None else c.present for c, n in parts])
+        values = np.concatenate([np.zeros(n, dtype=np.int64) if c is None else c.values
+                                 for c, n in parts])
+        return cls(values, present)
+
     def take(self, rows):
         """The column with only *rows*, in that order."""
         present = None if self.present is None else self.present[rows]
@@ -446,6 +456,89 @@ class ParticleTable:
             {k: c.take(rows) for k, c in self._totals.items()},
             None if self._total_rows is None else self._total_rows[rows],
             {k: v[rows] for k, v in self._other.items()})
+
+    @classmethod
+    def joined(cls, tables):
+        """One table with the particles of several, one table after the other.
+
+        Args:
+            tables (Sequence[ParticleTable]): The tables.
+
+        Returns:
+            ParticleTable: All their particles, in order.
+        """
+        tables = list(tables)
+        if len(tables) == 1:
+            return tables[0]
+        count = sum(map(len, tables))
+        labels = tuple(dict.fromkeys(label for t in tables for label in t.labels))
+        position = {label: i for i, label in enumerate(labels)}
+        irregular = frozenset().union(*(t.irregular for t in tables))
+
+        def names(attribute):
+            return [n for n in dict.fromkeys(n for t in tables for n in getattr(t, attribute))
+                    if n not in irregular]
+
+        def columns(attribute, length):
+            return {name: _Column.joined([(getattr(t, attribute).get(name), length(t))
+                                          for t in tables]) for name in names(attribute)}
+
+        def flags(rows):
+            return np.concatenate([np.zeros(len(t), dtype=bool) if r is None else r
+                                   for t, r in zip(tables, rows)] or [np.zeros(0, dtype=bool)])
+
+        def objects(table, name):
+            if name in table._other or not table.has(name):
+                return table._other.get(name, np.full(len(table), _MISSING, dtype=object))
+            column = np.empty(len(table), dtype=object)
+            column[:] = [p.get(name, _MISSING) for p in table.to_dicts()]
+            return column
+
+        other = {name: np.concatenate([objects(t, name) for t in tables]) for name in irregular}
+        entries = np.cumsum([0] + [len(t._isotope) for t in tables])
+        isotope = [np.array([position[label] for label in t.labels], dtype=np.int32)[t._isotope]
+                   for t in tables if len(t._isotope)]
+        return cls(
+            count, labels,
+            np.concatenate([[0]] + [t._start[1:] + at for t, at in zip(tables, entries)]
+                           ).astype(np.int64),
+            np.concatenate(isotope) if isotope else np.zeros(0, dtype=np.int32),
+            columns("_fields", lambda t: len(t._isotope)),
+            {name: flags([t._field_rows.get(name) for t in tables]) for name in names("_fields")},
+            columns("_scalars", len),
+            {} if TOTALS in irregular else columns("_totals", len),
+            flags([t._total_rows for t in tables])
+            if TOTALS not in irregular and any(t._total_rows is not None for t in tables)
+            else None,
+            other)
+
+    def only_isotopes(self, labels, fields):
+        """The particles holding some isotopes, without their other isotopes.
+
+        Args:
+            labels (Iterable[str]): Isotopes to keep.
+            fields (Iterable[str]): Isotope fields to reduce; others stay whole.
+
+        Returns:
+            ParticleTable: The particles with at least one of the isotopes
+            among their elements.
+        """
+        keep = np.isin(self._isotope,
+                       [self._position[label] for label in labels if label in self._position])
+
+        def reduced(column):
+            present = keep if column.present is None else keep & column.present
+            return _Column(np.where(present, column.values, 0), present)
+
+        fields = set(fields)
+        kept = {k: reduced(c) if k in fields else c for k, c in self._fields.items()}
+        rows = np.zeros(self._count, dtype=bool)
+        if "elements" in kept:
+            present = kept["elements"].present
+            rows[self._particle if present is None else self._particle[present]] = True
+        return ParticleTable(
+            self._count, self.labels, self._start, self._isotope, kept, self._field_rows,
+            self._scalars, self._totals, self._total_rows, self._other).take(rows)
 
     def with_values(self, columns):
         """The same particles with some keys added or replaced.

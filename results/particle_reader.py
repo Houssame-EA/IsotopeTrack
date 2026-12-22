@@ -91,6 +91,24 @@ def isotope_labels(particles, field='elements', raw=False):
     return set().union(*iter_compositions(particles, field, raw))
 
 
+def labels_in_order(particles, field='elements', raw=False):
+    """Every isotope that at least one particle has a value for, in the order first met.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        field (str): Quantity to look at.
+        raw (bool): Look at the real isotopes behind a classifier's groups.
+
+    Returns:
+        list[str]: Isotope labels.
+    """
+    if stored_by_column(particles, field, raw):
+        isotope, first = np.unique(particles.values_in_order(field)[1], return_index=True)
+        return [particles.labels[i] for i in isotope[np.argsort(first)].tolist()]
+    return list(dict.fromkeys(
+        label for d in iter_compositions(particles, field, raw) for label in d))
+
+
 def particle_values(particles, name, default=None):
     """One value of every particle, such as its sample name or start time.
 
@@ -120,6 +138,25 @@ def take_particles(particles, rows):
     if isinstance(particles, ParticleTable):
         return particles.take(rows)
     return [particles[i] for i in rows.tolist()]
+
+
+def join_particles(parts):
+    """The particles of several groups as one, in order.
+
+    Args:
+        parts (Iterable[list[dict] | ParticleTable]): The groups.
+
+    Returns:
+        list[dict] | ParticleTable: A table when every group with particles
+        is one, else a list.
+    """
+    parts = [p for p in parts if len(p)]
+    if parts and all(isinstance(p, ParticleTable) for p in parts):
+        return ParticleTable.joined(parts)
+    out = []
+    for p in parts:
+        out.extend(p.to_dicts() if isinstance(p, ParticleTable) else p)
+    return out
 
 
 def with_values(particles, columns):
@@ -199,11 +236,24 @@ def split_by_sample(particles):
     Returns:
         dict: Sample name -> its particles, in order and stored as they came.
     """
-    rows = {}
+    return split_particles(particles, particle_values(particles, 'source_sample'))
+
+
+def split_particles(particles, names):
+    """The particles of each group.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        names (list): Name of each particle's group.
+
+    Returns:
+        dict: Group name -> its particles, in order and stored as they came.
+    """
+    groups = {}
     if isinstance(particles, ParticleTable):
-        for row, name in enumerate(particles.values('source_sample')):
-            rows.setdefault(name, []).append(row)
-        return {name: particles.take(mine) for name, mine in rows.items()}
-    for p in particles:
-        rows.setdefault(p.get('source_sample'), []).append(p)
-    return rows
+        for row, name in enumerate(names):
+            groups.setdefault(name, []).append(row)
+        return {name: particles.take(mine) for name, mine in groups.items()}
+    for p, name in zip(particles, names):
+        groups.setdefault(name, []).append(p)
+    return groups

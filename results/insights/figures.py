@@ -31,7 +31,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from results.detected import detected
 from results.insights import evidence as ev
+from results.particle_reader import isotope_values, take_particles
 
 QUANTITY_NAMES = {"counts": "counts", "mass": "mass (fg)", "d": "size (nm)"}
 """Readable names for the quantities a panel can show."""
@@ -3004,7 +3006,7 @@ def only_group(table, name: str):
     import copy
     keep = np.asarray(table.column("sample")) == name
     out = copy.copy(table)
-    out.particles = [p for p, k in zip(table.particles, keep) if k]
+    out.particles = take_particles(table.particles, np.flatnonzero(keep))
     out._cache = {}
     out._busy = set()
     return out
@@ -3127,7 +3129,7 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
     return normalise_spec(spec)
 
 
-def context_from(particles: list[dict], labels, limits: dict | None = None,
+def context_from(particles, labels, limits: dict | None = None,
                  multi_sample: bool = False, groups: int | None = None, table=None,
                  mass_bias: dict | None = None) -> FigureContext:
     """Work out what a figure can show from the particles it will draw.
@@ -3155,28 +3157,16 @@ def context_from(particles: list[dict], labels, limits: dict | None = None,
     quantities = set()
     smallest: dict = {}
     wanted = set(labels or ())
-    for p in particles:
-        for key, prefix in keys.items():
-            values = p.get(key)
-            if not values:
-                continue
+    for key, prefix in keys.items():
+        values = isotope_values(particles, key, None)
+        if values.labels:
             quantities.add(prefix)
-            for label in wanted:
-                v = values.get(label)
-                try:
-                    v = float(v)
-                except (TypeError, ValueError):
-                    continue
-                if v > 0 and (smallest.get((prefix, label)) is None or v < smallest[(prefix, label)]):
-                    smallest[(prefix, label)] = v
-    seen_count: dict = {}
-    for p in particles:
-        for label, v in (p.get("elements") or {}).items():
-            try:
-                if float(v) > 0:
-                    seen_count[label] = seen_count.get(label, 0) + 1
-            except (TypeError, ValueError):
-                continue
+        for label in wanted.intersection(values.labels):
+            found = values.held(label)
+            found = found[found > 0]
+            if len(found):
+                smallest[(prefix, label)] = float(found.min())
+    seen_count = detected(particles, "elements").particles_per_isotope()
     main = max(seen_count, key=seen_count.get) if seen_count else ""
     present = {label for label, n in seen_count.items() if n >= 10}
     flat = {(prefix, label): dict(per_sample)

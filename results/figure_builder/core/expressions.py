@@ -30,6 +30,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from results.particle_reader import isotope_values, labels_in_order, particle_values
+from tools.particle_classifier_relabel import BUCKET_KEY
+
 QUANTITY_PREFIXES: dict[str, tuple[str, str, str]] = {
     'counts': ('elements', '', 'counts'),
     'mass': ('element_mass_fg', 'mass', 'fg'),
@@ -133,19 +136,6 @@ def split_symbol(label: str) -> tuple[str, str | None]:
     return text, None
 
 
-def _bucket_and_composition():
-    """Import the classifier helpers lazily so this module stays importable."""
-    try:
-        from results.classifier_view import (
-            bucket_of, composition, is_classifier_stream, bucket_registry)
-        return bucket_of, composition, is_classifier_stream, bucket_registry
-    except Exception:
-        return (lambda p: None,
-                lambda p, k: p.get(k) or {},
-                lambda d: False,
-                lambda d: {})
-
-
 @dataclass
 class ParticleTable:
     """Column view of a canvas particle stream.
@@ -154,7 +144,8 @@ class ParticleTable:
     reads two isotopes never pays for the other quantities.
 
     Attributes:
-        particles: The particle dicts from the upstream node.
+        particles: The particles from the upstream node, a list of
+            dictionaries or a :class:`core.model.ParticleTable`.
         default_prefix: Quantity read by bare isotope names.
         labels: Isotope labels present in the stream, in display order.
         sample_order: Sample names in the order the upstream node lists them.
@@ -167,7 +158,7 @@ class ParticleTable:
             map and tree, see :mod:`results.cluster.output`), or None.
     """
 
-    particles: list
+    particles: object
     default_prefix: str = 'counts'
     labels: list = field(default_factory=list)
     sample_order: list = field(default_factory=list)
@@ -191,11 +182,11 @@ class ParticleTable:
         Returns:
             ParticleTable: Possibly empty when there is no data.
         """
-        bucket_of, composition, is_clf, registry = _bucket_and_composition()
+        from results.classifier_view import bucket_registry, is_classifier_stream
         prefix = DATA_TYPES.get(data_type, data_type if data_type in QUANTITY_PREFIXES else 'counts')
         if not isinstance(input_data, dict):
             return cls([], prefix)
-        particles = list(input_data.get('particle_data') or [])
+        particles = input_data.get('particle_data') or []
         iso = (input_data.get('_raw_selected_isotopes')
                or input_data.get('selected_isotopes') or [])
         labels = []
@@ -205,17 +196,14 @@ class ParticleTable:
                 labels.append(str(lab))
         key = QUANTITY_PREFIXES[prefix][0]
         seen = set(labels)
-        for p in particles:
-            for lab in composition(p, key):
-                if lab not in seen:
-                    seen.add(lab)
-                    labels.append(str(lab))
+        labels += [str(lab) for lab in labels_in_order(particles, key, raw=True)
+                   if lab not in seen]
         sample_order = list(input_data.get('sample_names') or [])
         if not sample_order and input_data.get('sample_name'):
             sample_order = [input_data['sample_name']]
         class_order, class_colors = [], {}
-        if is_clf(input_data):
-            for lab, entry in registry(input_data).items():
+        if is_classifier_stream(input_data):
+            for lab, entry in bucket_registry(input_data).items():
                 class_order.append(lab)
                 if isinstance(entry, dict) and entry.get('color'):
                     class_colors[lab] = entry['color']
@@ -300,16 +288,14 @@ class ParticleTable:
         """Return one quantity column, building it on first use."""
         ck = (prefix, label)
         if ck not in self._cache:
-            _, composition, _, _ = _bucket_and_composition()
-            key = QUANTITY_PREFIXES[prefix][0]
-            out = np.zeros(len(self.particles), dtype=float)
-            for i, p in enumerate(self.particles):
-                v = composition(p, key).get(label, 0)
-                try:
-                    v = float(v)
-                except (TypeError, ValueError):
-                    v = 0.0
-                out[i] = v if (np.isfinite(v) and v > 0) else 0.0
+            values = self._cache.get(('values', prefix))
+            if values is None:
+                values = isotope_values(self.particles, QUANTITY_PREFIXES[prefix][0], None,
+                                        raw=True)
+                self._cache['values', prefix] = values
+            out = (values.column(label) if label in values.labels
+                   else np.zeros(len(self.particles)))
+            out[~(np.isfinite(out) & (out > 0))] = 0
             self._cache[ck] = out
         return self._cache[ck]
 
@@ -335,20 +321,23 @@ class ParticleTable:
         n = len(self.particles)
         if name == 'sample':
             single = getattr(self, '_single_sample', None)
-            col = np.array([p.get('source_sample') or single or 'Sample'
-                            for p in self.particles], dtype=object)
+            col = np.array([s or single or 'Sample'
+                            for s in particle_values(self.particles, 'source_sample')],
+                           dtype=object)
         elif name == 'replicate':
             single = getattr(self, '_single_sample', None)
-            col = np.array([p.get('original_sample') or p.get('source_sample') or single or 'Sample'
-                            for p in self.particles], dtype=object)
-        elif name == 'cluster':
-            col = np.array([str(p.get('cluster') or '') for p in self.particles], dtype=object)
-        elif name == 'class':
-            bucket_of = _bucket_and_composition()[0]
-            col = np.array([bucket_of(p) or UNCLASSIFIED for p in self.particles],
+            col = np.array([o or s or single or 'Sample'
+                            for o, s in zip(particle_values(self.particles, 'original_sample'),
+                                            particle_values(self.particles, 'source_sample'))],
                            dtype=object)
+        elif name == 'cluster':
+            col = np.array([str(c or '') for c in particle_values(self.particles, 'cluster')],
+                           dtype=object)
+        elif name == 'class':
+            col = np.array([b or UNCLASSIFIED
+                            for b in particle_values(self.particles, BUCKET_KEY)], dtype=object)
         elif name == 'time':
-            col = np.array([_as_float(p.get('start_time')) for p in self.particles])
+            col = np.array([_as_float(t) for t in particle_values(self.particles, 'start_time')])
         elif name == 'index':
             col = np.arange(n, dtype=float)
         elif name == 'per_ml':
