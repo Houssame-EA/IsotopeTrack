@@ -4,7 +4,6 @@ import math
 import traceback
 
 import numpy as np
-import pandas as pd
 import matplotlib.patches as mpatches
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
@@ -17,6 +16,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from results.detected import detected
+from results.particle_reader import isotope_labels, split_by_sample
+from results.shared_plot_utils import build_element_matrix
 from results.shared_plot_utils import copy_figure_to_clipboard
 from results.shared_plot_utils import (
     FontSettingsGroup, get_display_name, LABEL_MODES, declutter_pie_labels,
@@ -1361,38 +1363,37 @@ class PieChartPlotNode(QObject):
         particles = self.input_data.get('particle_data')
         if not particles:
             return None
-        all_elems = sort_isotopes_by_mass({e for p in particles for e in p.get(data_key, {})})
-        if not all_elems:
-            return None
-        mat = []
-        for p in particles:
-            row = []
-            for e in all_elems:
-                v = p.get(data_key, {}).get(e, 0)
-                row.append(v if (v > 0 and (data_key == 'elements' or not np.isnan(v))) else 0)
-            mat.append(row)
-        return {'element_data': pd.DataFrame(mat, columns=pd.Index(list(all_elems)))} if mat else None
+        df = build_element_matrix(particles, data_key)
+        return {'element_data': df} if df is not None else None
 
     def _extract_multi(self, data_key):
         particles = self.input_data.get('particle_data', [])
         names     = self.input_data.get('sample_names', [])
         if not particles:
             return None
-        all_elems = sort_isotopes_by_mass({e for p in particles for e in p.get(data_key, {})})
+        all_elems = list(sort_isotopes_by_mass(isotope_labels(particles, data_key)))
         if not all_elems:
             return None
-        sd = {n: [] for n in names}
-        for p in particles:
-            src = p.get('source_sample')
-            if src in sd:
-                row = []
-                for e in all_elems:
-                    v = p.get(data_key, {}).get(e, 0)
-                    row.append(
-                        v if (v > 0 and (data_key == 'elements' or not np.isnan(v))) else 0)
-                sd[src].append(row)
-        return ({n: {'element_data': pd.DataFrame(m, columns=pd.Index(list(all_elems)))}
-                 for n, m in sd.items() if m} or None)
+        by_sample = split_by_sample(particles)
+        return {n: {'element_data': build_element_matrix(by_sample[n], data_key, labels=all_elems)}
+                for n in names if n in by_sample} or None
+
+
+def _combination_totals(particles, data_key):
+    """Particle count and summed values of each isotope combination.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        data_key (str): Quantity to add up.
+
+    Returns:
+        dict[str, dict]: ``'56Fe, 60Ni'`` -> ``particle_count``, ``data_value``
+        and ``elements``, the sum of each isotope.
+    """
+    return {', '.join(sorted(c.labels)): {
+        'particle_count': c.count, 'data_value': c.total,
+        'elements': c.sums}
+        for c in detected(particles, data_key).combinations()}
 
 
 class ElementCompositionSettingsDialog(QDialog):
@@ -2159,20 +2160,7 @@ class ElementCompositionPlotNode(QObject):
         particles = self.input_data.get('particle_data')
         if not particles:
             return None
-        combos: dict = {}
-        for p in particles:
-            elems = {
-                e: v for e, v in p.get(data_key, {}).items()
-                if v > 0 and (data_key == 'elements' or not np.isnan(v))
-            }
-            if elems:
-                c_name = ', '.join(sorted(elems.keys()))
-                if c_name not in combos:
-                    combos[c_name] = {'particle_count': 0, 'data_value': 0, 'elements': {}}
-                combos[c_name]['particle_count'] += 1
-                combos[c_name]['data_value']     += sum(elems.values())
-                for e, v in elems.items():
-                    combos[c_name]['elements'][e] = combos[c_name]['elements'].get(e, 0) + v
+        combos = _combination_totals(particles, data_key)
         return combos or None
 
     def _extract_multi_enhanced(self, data_key):
@@ -2180,21 +2168,6 @@ class ElementCompositionPlotNode(QObject):
         names     = self.input_data.get('sample_names', [])
         if not particles:
             return None
-        sd = {n: {} for n in names}
-        for p in particles:
-            src = p.get('source_sample')
-            if src not in sd:
-                continue
-            elems = {
-                e: v for e, v in p.get(data_key, {}).items()
-                if v > 0 and (data_key == 'elements' or not np.isnan(v))
-            }
-            if elems:
-                c_name = ', '.join(sorted(elems.keys()))
-                if c_name not in sd[src]:
-                    sd[src][c_name] = {'particle_count': 0, 'data_value': 0, 'elements': {}}
-                sd[src][c_name]['particle_count'] += 1
-                sd[src][c_name]['data_value']     += sum(elems.values())
-                for e, v in elems.items():
-                    sd[src][c_name]['elements'][e] = sd[src][c_name]['elements'].get(e, 0) + v
+        by_sample = split_by_sample(particles)
+        sd = {n: _combination_totals(by_sample.get(n, []), data_key) for n in names}
         return {k: v for k, v in sd.items() if v} or None

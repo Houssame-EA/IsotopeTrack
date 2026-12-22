@@ -38,6 +38,8 @@ def _ensure_project_root_on_sys_path():
 
 _ensure_project_root_on_sys_path()
 
+from results.detected import detected, detected_for_role, labels_for_role
+from results.particle_reader import split_by_sample
 from results.shared_plot_utils import (
     equalize_panels,
     FONT_FAMILIES, DEFAULT_SAMPLE_COLORS,
@@ -1716,7 +1718,7 @@ def _apply_element_groups(particles, dk, groups):
     """Apply element groups to particle data by summing per particle.
 
     Args:
-        particles: list of particle dicts
+        particles: list of particle dicts, or a ParticleTable
         dk: data key (e.g. 'elements', 'element_mass_fg', ...)
         groups: list of group dicts
 
@@ -1732,33 +1734,7 @@ def _apply_element_groups(particles, dk, groups):
         for el in grp.get('elements', []):
             elem_to_group[el] = grp['name']
 
-    out = {}
-    for p in particles:
-        d = p.get(dk, {})
-        if not d:
-            continue
-
-        group_sums = {}
-        for el, val in d.items():
-            if val <= 0:
-                continue
-            # val == val is False only for NaN; np.isnan on a scalar has
-            # much higher per-call overhead than this comparison, and this
-            # runs once per particle per element for the full population.
-            if dk != 'elements' and val != val:
-                continue
-
-            grp_name = elem_to_group.get(el)
-            if grp_name:
-                group_sums[grp_name] = group_sums.get(grp_name, 0.0) + val
-            else:
-                out.setdefault(el, []).append(val)
-
-        for grp_name, total in group_sums.items():
-            if total > 0:
-                out.setdefault(grp_name, []).append(total)
-
-    return out
+    return detected(particles, dk).grouped(elem_to_group)
 
 
 def _apply_element_groups_multi(particles, sample_names, dk, groups):
@@ -1770,41 +1746,9 @@ def _apply_element_groups_multi(particles, sample_names, dk, groups):
     if not particles:
         return {}
 
-    elem_to_group = {}
-    for grp in groups:
-        for el in grp.get('elements', []):
-            elem_to_group[el] = grp['name']
-
-    result = {sn: {} for sn in sample_names}
-
-    for p in particles:
-        src = p.get('source_sample')
-        if src not in result:
-            continue
-        d = p.get(dk, {})
-        if not d:
-            continue
-
-        group_sums = {}
-        for el, val in d.items():
-            if val <= 0:
-                continue
-            # val == val is False only for NaN; np.isnan on a scalar has
-            # much higher per-call overhead than this comparison, and this
-            # runs once per particle per element for the full population.
-            if dk != 'elements' and val != val:
-                continue
-
-            grp_name = elem_to_group.get(el)
-            if grp_name:
-                group_sums[grp_name] = group_sums.get(grp_name, 0.0) + val
-            else:
-                result[src].setdefault(el, []).append(val)
-
-        for grp_name, total in group_sums.items():
-            if total > 0:
-                result[src].setdefault(grp_name, []).append(total)
-
+    by_sample = split_by_sample(particles)
+    result = {sn: _apply_element_groups(by_sample.get(sn, []), dk, groups)
+              for sn in sample_names}
     return {k: v for k, v in result.items() if v}
 
 
@@ -3343,14 +3287,9 @@ class HistogramDisplayDialog(QDialog):
                 return []
             dt = self.node.config.get('data_type_display', 'Counts')
             dk = HIST_DATA_KEY_MAP.get(dt, 'elements')
-            from results import classifier_view as cv
-            role = self.node.classifier_role()
-            scope = self.node.classifier_scope()
-            elems = set()
-            for p in data.get('particle_data', []):
-                elems.update(label for label, _val in
-                            cv.composition_items_for_role(p, dk, role, scope))
-            return sort_isotopes_by_mass(elems)
+            return sort_isotopes_by_mass(labels_for_role(
+                data.get('particle_data', []), dk,
+                self.node.classifier_role(), self.node.classifier_scope()))
         except Exception:
             _itk_log.exception("Handled exception in _get_available_elements")
             return []
@@ -4614,16 +4553,7 @@ class HistogramPlotNode(QObject):
         particles = self.input_data.get('particle_data')
         if not particles:
             return None
-        from results import classifier_view as cv
-        out = {}
-        for p in particles:
-            for el, val in cv.composition_items_for_role(p, dk, role, scope):
-                if dk == 'elements':
-                    if val > 0:
-                        out.setdefault(el, []).append(val)
-                else:
-                    if val > 0 and val == val:  # val==val false only for NaN, faster than np.isnan on a scalar
-                        out.setdefault(el, []).append(val)
+        out = detected_for_role(particles, dk, role, scope).by_isotope()
         return out or None
 
     def _extract_multi(self, dk, role, scope):
@@ -4631,19 +4561,9 @@ class HistogramPlotNode(QObject):
         names = self.input_data.get('sample_names', [])
         if not particles:
             return None
-        from results import classifier_view as cv
-        result = {sn: {} for sn in names}
-        for p in particles:
-            src = p.get('source_sample')
-            if src not in result:
-                continue
-            for el, val in cv.composition_items_for_role(p, dk, role, scope):
-                if dk == 'elements':
-                    if val > 0:
-                        result[src].setdefault(el, []).append(val)
-                else:
-                    if val > 0 and val == val:  # val==val false only for NaN, faster than np.isnan on a scalar
-                        result[src].setdefault(el, []).append(val)
+        by_sample = split_by_sample(particles)
+        result = {sn: detected_for_role(by_sample.get(sn, []), dk, role, scope).by_isotope()
+                  for sn in names}
         return {k: v for k, v in result.items() if v} or None
 
 class BarChartSettingsDialog(QDialog):
@@ -7348,11 +7268,7 @@ class ElementBarChartPlotNode(QObject):
             particles = self.input_data.get('particle_data')
             if not particles:
                 return None
-            counts = {}
-            for p in particles:
-                for el, val in cv.composition(p, 'elements', collapsed=collapsed).items():
-                    if val > 0:
-                        counts[el] = counts.get(el, 0) + 1
+            counts = detected(particles, 'elements', raw=not collapsed).particles_per_isotope()
             return counts or None
 
         elif itype == 'multiple_sample_data':
@@ -7360,14 +7276,10 @@ class ElementBarChartPlotNode(QObject):
             names = self.input_data.get('sample_names', [])
             if not particles:
                 return None
-            result = {sn: {} for sn in names}
-            for p in particles:
-                src = p.get('source_sample')
-                if src not in result:
-                    continue
-                for el, val in cv.composition(p, 'elements', collapsed=collapsed).items():
-                    if val > 0:
-                        result[src][el] = result[src].get(el, 0) + 1
+            by_sample = split_by_sample(particles)
+            result = {sn: detected(by_sample.get(sn, []), 'elements',
+                                   raw=not collapsed).particles_per_isotope()
+                      for sn in names}
             return {k: v for k, v in result.items() if v} or None
 
         return None

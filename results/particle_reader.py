@@ -14,8 +14,17 @@ from tools.particle_classifier_relabel import RAW_KEY
 _ABSENT = object()
 
 
-def _compositions(particles, field, raw):
-    """``{isotope: value}`` of each particle, one after the other."""
+def iter_compositions(particles, field, raw):
+    """``{isotope: value}`` of each particle, one after the other.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        field (str): Quantity.
+        raw (bool): Read the real isotopes behind a classifier's groups.
+
+    Returns:
+        Iterator[dict]: One dictionary per particle.
+    """
     if isinstance(particles, ParticleTable):
         particles = particles.to_dicts()
     if raw:
@@ -24,8 +33,17 @@ def _compositions(particles, field, raw):
     return (p.get(field) or {} for p in particles)
 
 
-def _stored_by_column(particles, field, raw):
-    """Whether *field* can be read straight from the columns of a table."""
+def stored_by_column(particles, field, raw):
+    """Whether *field* can be read straight from the columns of a table.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        field (str): Quantity.
+        raw (bool): Read the real isotopes behind a classifier's groups.
+
+    Returns:
+        bool: False when the particles have to be read one by one.
+    """
     return (isinstance(particles, ParticleTable) and field in particles.fields
             and not (raw and particles.has(RAW_KEY)))
 
@@ -43,11 +61,11 @@ def isotope_values(particles, field, labels, raw=False):
     Returns:
         IsotopeValues: The values.
     """
-    if _stored_by_column(particles, field, raw):
+    if stored_by_column(particles, field, raw):
         if labels is None:
             labels = particles.labels_with(field)
         return IsotopeValues.from_table(particles, field, labels)
-    held = _compositions(particles, field, raw)
+    held = iter_compositions(particles, field, raw)
     if labels is None:
         held = list(held)
         labels = set().union(*held)
@@ -65,9 +83,9 @@ def isotope_labels(particles, field='elements', raw=False):
     Returns:
         set[str]: Isotope labels.
     """
-    if _stored_by_column(particles, field, raw):
+    if stored_by_column(particles, field, raw):
         return particles.labels_with(field)
-    return set().union(*_compositions(particles, field, raw))
+    return set().union(*iter_compositions(particles, field, raw))
 
 
 def particle_values(particles, name, default=None):

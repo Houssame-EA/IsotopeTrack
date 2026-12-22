@@ -2809,7 +2809,8 @@ def per_ml_unit_label(per_ml: bool, base: str = "Particle Count") -> str:
 
 def build_element_matrix(particles: list, data_key: str,
                          raw: bool = False,
-                         dedupe: bool = False) -> pd.DataFrame | None:
+                         dedupe: bool = False,
+                         labels: list | None = None) -> pd.DataFrame | None:
     """Build a particles × elements DataFrame from a list of particle dicts.
 
     This is the shared choke point for every node that needs a
@@ -2833,6 +2834,7 @@ def build_element_matrix(particles: list, data_key: str,
             (Pearson r, clustering) would silently double-weight it. Pair
             this with ``raw=True`` for anything statistical; leave it off
             when per-bucket multiplicity is the point.
+        labels: the columns, in order; every isotope found when None.
 
     Returns:
         A DataFrame, or None when there is nothing to build.
@@ -2844,10 +2846,10 @@ def build_element_matrix(particles: list, data_key: str,
         from results.classifier_view import dedupe_particles
         particles = dedupe_particles(particles)
 
-    read = isotope_values(particles, data_key, None, raw=raw)
+    read = isotope_values(particles, data_key, labels, raw=raw)
     if not read.labels:
         return None
-    all_elements = sort_isotopes_by_mass(set(read.labels))
+    all_elements = labels or sort_isotopes_by_mass(set(read.labels))
     values = read.matrix(all_elements)
     values[~(values > 0)] = 0
     return pd.DataFrame(values, columns=pd.Index(list(all_elements)))

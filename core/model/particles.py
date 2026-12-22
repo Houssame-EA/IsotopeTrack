@@ -339,6 +339,21 @@ class ParticleTable:
                             column.values[mine].astype(float))
         return found
 
+    def values_in_order(self, field):
+        """Every value of one field, particle after particle.
+
+        Args:
+            field (str): One of :attr:`fields`.
+
+        Returns:
+            tuple: Position of the particle, position in :attr:`labels` and
+            value of each entry, as arrays.
+        """
+        column = self._fields[field]
+        held = slice(None) if column.present is None else column.present
+        return (self._particle[held].astype(np.int64), self._isotope[held].astype(np.int64),
+                column.values[held].astype(float))
+
     def labels_with(self, field):
         """Isotopes that at least one particle has a value for.
 

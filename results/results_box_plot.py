@@ -19,6 +19,8 @@ import numpy as np
 import math
 from scipy.stats import gaussian_kde
 
+from results.detected import detected_for_role
+from results.particle_reader import split_by_sample
 from results.shared_plot_utils import (
     equalize_panels,
     DEFAULT_SAMPLE_COLORS, apply_font_to_pyqtgraph,
@@ -2353,15 +2355,7 @@ class BoxPlotNode(QObject):
         from results import classifier_view as cv
         role = self.classifier_role()
         scope = self.classifier_scope()
-        result = {}
-        for p in particles:
-            for el, val in cv.composition_items_for_role(p, data_key, role, scope):
-                if data_key == 'elements':
-                    if val > 0:
-                        result.setdefault(el, []).append(val)
-                else:
-                    if val > 0 and not np.isnan(val):
-                        result.setdefault(el, []).append(val)
+        result = detected_for_role(particles, data_key, role, scope).by_isotope()
         return cv.sort_label_dict_by_mass(self.input_data, result) if result else None
 
     def _extract_multi(self, data_key):
@@ -2372,20 +2366,12 @@ class BoxPlotNode(QObject):
         from results import classifier_view as cv
         role = self.classifier_role()
         scope = self.classifier_scope()
-        sd = {n: {} for n in names}
-        for p in particles:
-            src = p.get('source_sample')
-            if src and src in sd:
-                for el, val in cv.composition_items_for_role(p, data_key, role, scope):
-                    if data_key == 'elements':
-                        if val > 0:
-                            sd[src].setdefault(el, []).append(val)
-                    else:
-                        if val > 0 and not np.isnan(val):
-                            sd[src].setdefault(el, []).append(val)
+        by_sample = split_by_sample(particles)
         result = {}
-        for sn, d in sd.items():
-            if d:
-                result[sn] = cv.sort_label_dict_by_mass(self.input_data, d)
+        for sn in names:
+            if sn and sn in by_sample:
+                d = detected_for_role(by_sample[sn], data_key, role, scope).by_isotope()
+                if d:
+                    result[sn] = cv.sort_label_dict_by_mass(self.input_data, d)
         return result if result else None
 
