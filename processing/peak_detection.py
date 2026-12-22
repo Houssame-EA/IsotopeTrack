@@ -1,6 +1,7 @@
 import numpy as np
 from PySide6.QtGui import QColor
 import concurrent.futures
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import multiprocessing
 from PySide6.QtWidgets import QWidget, QLabel, QApplication
@@ -596,6 +597,9 @@ class CompoundPoissonLognormaltable:
     def clear_cache(self) -> None:
         """No-op kept for interface compatibility with other classes."""
 
+
+MAX_SAMPLE_WORKERS = 8
+"""Samples searched for particles at the same time."""
 
 INTEGRATION_METHODS = ["Background", "Threshold", "Midpoint"]
 
@@ -2425,9 +2429,8 @@ class PeakDetection:
 
             processed_elements = 0
 
-            for sample_name, changed_elements in samples_to_process.items():
-                result = self.process_sample_incremental(main_window, sample_name, changed_elements)
-
+            for sample_name, result in self._detect_samples(main_window, samples_to_process):
+                changed_elements = samples_to_process[sample_name]
                 if result:
                     self.merge_detection_results(main_window, sample_name, result, changed_elements)
                     processed_elements += len(changed_elements)
@@ -2463,8 +2466,53 @@ class PeakDetection:
 
         main_window.unsaved_changes = True
 
+    def _detect_samples(self, main_window, samples_to_process):
+        """Detect several samples at the same time and return them in order.
+
+        Thresholds are calculated here, one sample after the other, because
+        some methods remember earlier thresholds. The particle search does not
+        depend on other samples, so it runs on several processor cores.
+
+        Args:
+            main_window (Any): The main window, only used from this thread.
+            samples_to_process (dict[str, list]): Changed elements per sample.
+
+        Yields:
+            tuple[str, dict | None]: Sample name and its results, None when
+            the sample failed.
+        """
+        workers = max(1, min(len(samples_to_process), (os.cpu_count() or 2) - 1, MAX_SAMPLE_WORKERS))
+        pool = ThreadPoolExecutor(max_workers=workers)
+        waiting = deque()
+        try:
+            for sample_name, changed_elements in samples_to_process.items():
+                plan = self._plan_sample(main_window, sample_name, changed_elements)
+                waiting.append((sample_name, pool.submit(self._find_in_sample, plan)))
+                while waiting and (len(waiting) > workers or waiting[0][1].done()):
+                    name, job = waiting.popleft()
+                    yield name, job.result()
+            while waiting:
+                name, job = waiting.popleft()
+                yield name, job.result()
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+
     def process_sample_incremental(self, main_window, sample_name, changed_elements):
         """Process only changed elements for a sample incrementally."""
+        return self._find_in_sample(self._plan_sample(main_window, sample_name, changed_elements))
+
+    def _plan_sample(self, main_window, sample_name, changed_elements):
+        """Collect the signals and thresholds needed to detect one sample.
+
+        Args:
+            main_window (Any): The main window.
+            sample_name (str): Sample to detect.
+            changed_elements (list[tuple]): ``(element, isotope, key, change)``.
+
+        Returns:
+            dict | None: Everything :meth:`_find_in_sample` needs, without the
+            main window, or None when it could not be prepared.
+        """
         try:
             local_data = main_window.data_by_sample[sample_name]
             local_time = main_window.time_array_by_sample[sample_name]
@@ -2506,63 +2554,94 @@ class PeakDetection:
                     "initialised for them: %s",
                     sample_name, len(no_parameters), no_parameters[:6])
 
-            detected_peaks_updates = {}
-            results_data_updates = []
-            threshold_updates = {}
-
+            searches = []
             if signals_for_batch:
                 batch_threshold_data = self.calculate_thresholds_batch_safe(
                     signals_for_batch, params_for_batch
                 )
 
-                for element, isotope, element_key, isotope_key, change_type in valid_elements:
-                    if element_key not in batch_threshold_data:
-                        continue
+                searches = [
+                    (element, isotope, element_key, local_data[isotope_key],
+                     dict(params_for_batch[element_key]), batch_threshold_data[element_key],
+                     main_window.get_formatted_label(element_key))
+                    for element, isotope, element_key, isotope_key, _ in valid_elements
+                    if element_key in batch_threshold_data]
 
-                    signal = local_data[isotope_key]
-                    params = params_for_batch[element_key]
-                    threshold_data = batch_threshold_data[element_key]
-                    integration_method = params.get('integration_method', 'Background')
-                    split_method = params.get('split_method', '1D Watershed')
-                    sigma = params.get('sigma', 0.55)
-                    min_valley_ratio = params.get('valley_ratio', 0.50)
-                    share_split_counts = params.get('share_split_counts', True)
+            return {
+                'sample_name': sample_name,
+                'time': local_time,
+                'searches': searches,
+                'excluded': excluded_elements,
+                'changed_elements': (
+                    [f"{e}-{i:.4f}" for e, i, _, _, _ in valid_elements] +
+                    [f"{e}-{i:.4f}" for e, i, _ in excluded_elements]
+                ),
+            }
 
-                    try:
-                        detected_particles = self.find_particles_safe(
-                            local_time, signal,
-                            threshold_data['background'], threshold_data['threshold'],
-                            min_continuous_points=int(params['min_continuous']),
-                            integration_method=integration_method,
-                            split_method=split_method,
-                            sigma=sigma,
-                            min_valley_ratio=min_valley_ratio,
-                            share_split_counts=share_split_counts,
-                        )
+        except Exception as e:
+            _itk_log.exception("Handled exception in _plan_sample")
+            _itk_log.error(f"Error in incremental processing for {sample_name}: {e!s}")
+            return None
 
-                        detected_peaks_updates[(element, isotope)] = detected_particles
-                        threshold_updates[element_key] = threshold_data
+    def _find_in_sample(self, plan):
+        """Find the particles of one planned sample; safe to run in a thread.
 
-                        display_label = main_window.get_formatted_label(element_key)
-                        if detected_particles:
-                            for particle in detected_particles:
-                                if particle is None:
-                                    continue
-                                results_data_updates.append([
-                                    display_label,
-                                    f"{local_time[particle['left_idx']]:.4f}",
-                                    f"{local_time[particle['right_idx']]:.4f}",
-                                    f"{particle['total_counts']:.0f}",
-                                    f"{particle['max_height']:.0f}",
-                                    f"{particle['SNR']:.2f}",
-                                ])
+        Args:
+            plan (dict | None): Result of :meth:`_plan_sample`.
 
-                    except (ValueError, KeyError, IndexError, ArithmeticError) as e:
-                        _itk_log.exception("Handled exception in process_sample_incremental")
-                        _itk_log.error(f"Error processing {element}-{isotope}: {e!s}")
-                        continue
+        Returns:
+            dict | None: Peaks, table rows and thresholds of the sample, or
+            None when it failed.
+        """
+        if plan is None:
+            return None
+        sample_name = plan['sample_name']
+        local_time = plan['time']
+        detected_peaks_updates = {}
+        results_data_updates = []
+        threshold_updates = {}
+        try:
+            for element, isotope, element_key, signal, params, threshold_data, display_label in plan['searches']:
+                integration_method = params.get('integration_method', 'Background')
+                split_method = params.get('split_method', '1D Watershed')
+                sigma = params.get('sigma', 0.55)
+                min_valley_ratio = params.get('valley_ratio', 0.50)
+                share_split_counts = params.get('share_split_counts', True)
 
-            for element, isotope, element_key in excluded_elements:
+                try:
+                    detected_particles = self.find_particles_safe(
+                        local_time, signal,
+                        threshold_data['background'], threshold_data['threshold'],
+                        min_continuous_points=int(params['min_continuous']),
+                        integration_method=integration_method,
+                        split_method=split_method,
+                        sigma=sigma,
+                        min_valley_ratio=min_valley_ratio,
+                        share_split_counts=share_split_counts,
+                    )
+
+                    detected_peaks_updates[(element, isotope)] = detected_particles
+                    threshold_updates[element_key] = threshold_data
+
+                    if detected_particles:
+                        for particle in detected_particles:
+                            if particle is None:
+                                continue
+                            results_data_updates.append([
+                                display_label,
+                                f"{local_time[particle['left_idx']]:.4f}",
+                                f"{local_time[particle['right_idx']]:.4f}",
+                                f"{particle['total_counts']:.0f}",
+                                f"{particle['max_height']:.0f}",
+                                f"{particle['SNR']:.2f}",
+                            ])
+
+                except (ValueError, KeyError, IndexError, ArithmeticError) as e:
+                    _itk_log.exception("Handled exception in _find_in_sample")
+                    _itk_log.error(f"Error processing {element}-{isotope}: {e!s}")
+                    continue
+
+            for element, isotope, element_key in plan['excluded']:
                 detected_peaks_updates[(element, isotope)] = []
                 threshold_updates[element_key] = {
                     'threshold': 0, 'background': 0, 'LOD_counts': 0, 'LOD_MDL': 0,
@@ -2576,14 +2655,11 @@ class PeakDetection:
                 'detected_peaks_updates': detected_peaks_updates,
                 'results_data_updates': results_data_updates,
                 'threshold_updates': threshold_updates,
-                'changed_elements': (
-                    [f"{e}-{i:.4f}" for e, i, _, _, _ in valid_elements] +
-                    [f"{e}-{i:.4f}" for e, i, _ in excluded_elements]
-                ),
+                'changed_elements': plan['changed_elements'],
             }
 
         except Exception as e:
-            _itk_log.exception("Handled exception in process_sample_incremental")
+            _itk_log.exception("Handled exception in _find_in_sample")
             _itk_log.error(f"Error in incremental processing for {sample_name}: {e!s}")
             return None
 
