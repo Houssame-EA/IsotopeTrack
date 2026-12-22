@@ -53,6 +53,17 @@ class IsotopeValues:
         out[rows] = values
         return out
 
+    def held(self, label):
+        """Values of one isotope, only from the particles that have it.
+
+        Args:
+            label (str): One of :attr:`labels`.
+
+        Returns:
+            np.ndarray: The values, in particle order.
+        """
+        return self._entries[label][1]
+
     def matrix(self):
         """Values of every isotope, 0 where a particle does not have it.
 

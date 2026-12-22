@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QObject, QEvent, QTimer
 import pyqtgraph as pg
 from utils.unit import units as app_units
+from results.isotope_values import IsotopeValues
 from results.utils_sort import sort_isotopes_by_mass
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.results.shared_plot_utils")
@@ -2847,26 +2848,15 @@ def build_element_matrix(particles: list, data_key: str,
     def _comp(p):
         return composition(p, data_key) if raw else (p.get(data_key) or {})
 
-    all_elements = set()
-    for p in particles:
-        all_elements.update(_comp(p).keys())
+    compositions = [_comp(p) for p in particles]
+    all_elements = set().union(*compositions)
     if not all_elements:
         return None
     all_elements = sort_isotopes_by_mass(all_elements)
 
-    rows = []
-    for p in particles:
-        d = _comp(p)
-        row = []
-        for elem in all_elements:
-            v = d.get(elem, 0)
-            if data_key == 'elements':
-                row.append(max(0, v))
-            else:
-                row.append(v if (v > 0 and not np.isnan(v)) else 0)
-        rows.append(row)
-
-    return pd.DataFrame(rows, columns=pd.Index(list(all_elements)))
+    values = IsotopeValues(compositions, all_elements).matrix()
+    values[~(values > 0)] = 0
+    return pd.DataFrame(values, columns=pd.Index(list(all_elements)))
 
 
 # ─────────────────────────────────────────────
