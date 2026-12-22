@@ -321,7 +321,8 @@ Main clustering dialog with toolbar, tabs, and right-click menus.
 | `_hier_recut` | `(self, data, k, cfg)` | Cut a cached hierarchical linkage tree at K clusters. |
 | `_build_live_tab` | `(self)` | Add the interactive '② Cluster' tab (animated clustering). |
 | `_on_live_tab_shown` | `(self, idx)` | Refresh the live view's data when its tab is opened. |
-| `_characterise` | `(self, elements, data)` | Generate cluster characterisation with real element-% composition labels. |
+| `_characterise` | `(self, elements, data)` | Describe every cluster: its element statistics, composition and samples. |
+| `_describe_clusters` | `(labels, values, elements, names, codes)` | Statistics of every cluster of one clustering. |
 | `_rebuild_display_labels` | `(self)` | Recompute cluster_type_short and cluster_type from stored composition. |
 | `_apply_display_settings` | `(self)` | Rebuild display labels and redraw all figures without re-clustering. |
 | `_run_stability` | `(self)` | Launch the assignment-stability bootstrap on a worker thread. |

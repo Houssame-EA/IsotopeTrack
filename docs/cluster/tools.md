@@ -111,7 +111,6 @@ Args:
 | `_element_symbol` | `(label)` | Bare element symbol from a column or component token. |
 | `resolve_components` | `(components, elements)` | Match parsed components to data columns and report what was dropped. |
 | `build_ground_truth` | `(raw_matrix, elements, components, other_flags=None, presence_threshol` | Assign each particle to a named component or to ``"other"``. |
-| `_row_for_particle` | `(p, data_type, elements)` | Build one matrix row for a particle in the requested representation. |
 | `_freeze_params` | `(params)` | Return a hashable, order-independent key for a parameter dict. |
 | `zero_row_count` | `(data)` | Count rows that are zero in every column. |
 | `constant_row_count` | `(data)` | Count rows whose values are identical across every column. |

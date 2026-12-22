@@ -29,6 +29,11 @@ Cross-session folder memory for every file dialog in the application.
 
 **0** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **0** methods
 
+### [`garbage.py`](garbage.md)
+Pause Python's search for unused objects while very many are being made.
+
+**0** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **0** methods
+
 ### [`interference_detection.py`](interference-detection.md)
 Blind interference detection for spICP-ToF-MS spectra.
 

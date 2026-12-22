@@ -12,7 +12,7 @@ Detail views and worked examples, built from a finished clustering fit.
 ### [`dialog.py`](dialog.md)
 Clustering analysis dialog — algorithms, validity indices and result figures.
 
-**9** classes &nbsp;·&nbsp; **54** functions &nbsp;·&nbsp; **157** methods
+**9** classes &nbsp;·&nbsp; **54** functions &nbsp;·&nbsp; **158** methods
 
 ### [`eta.py`](eta.md)
 Time estimates for clustering work, shown in the one clustering progress bar.
@@ -54,6 +54,11 @@ The one list of clustering parameters every part of the app offers.
 
 **0** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **0** methods
 
+### [`particle_matrix.py`](particle-matrix.md)
+The particle matrix that ② Cluster, ③ Clusters and the sweep all start from.
+
+**0** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **0** methods
+
 ### [`prep.py`](prep.md)
 Shared preprocessing rules for every clustering entry point.
 
@@ -67,4 +72,4 @@ Memory guard for clustering: switch an algorithm to a sampled run when it cannot
 ### [`tools.py`](tools.md)
 Custom Cluster Test — exhaustive pipeline search against known components.
 
-**2** classes &nbsp;·&nbsp; **29** functions &nbsp;·&nbsp; **11** methods
+**2** classes &nbsp;·&nbsp; **28** functions &nbsp;·&nbsp; **11** methods

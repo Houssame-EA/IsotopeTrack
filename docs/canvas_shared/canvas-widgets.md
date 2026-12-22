@@ -7,6 +7,8 @@
 | Name | Value |
 |------|-------|
 | `GROUP_TAG_COLORS` | `['#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', '…` |
+| `_FILTERED_VALUES` | `('element_mass_fg', 'particle_mass_fg', 'element_moles_fm…` |
+| `_NO_PARTICLES` | `[]` |
 | `_PENDING_DRAG_NODE_TYPE` | `None` |
 | `_NODE_IO_FAMILIES` | `{'batch_sample_selector': (None, 'batch'), 'sample_select…` |
 | `_NODE_FACTORIES` | `{'sample_selector': SampleSelectorNode, 'multiple_sample_…` |
@@ -190,6 +192,7 @@ the field is empty.
 | `_build_sample_list` | `(self, samples)` |  |
 | `_load_isotopes` | `(self)` |  |
 | `_visible_samples` | `(self)` | Samples shown under the current search, in list order. |
+| `_one_update` | `(self)` | Refresh the dialog once after changing many samples, not after each. |
 | `_on_change` | `(self, sample)` |  |
 | `_on_clicked` | `(self, sample, checked)` | Tick or untick a range when Shift is held. |
 | `_filter_samples` | `(self, text)` |  |
@@ -209,7 +212,36 @@ the field is empty.
 | `_update_preview` | `(self)` |  |
 | `get_selection` | `(self)` |  |
 
-### `SampleSelectorNode` *(extends `WorkflowNode`)*
+### `SharedParticles` *(extends `list`)*
+
+The particles a sample node sends out, shared by all it feeds.
+
+A plain list in every way, except that a node can remember it without
+keeping it alive: once no figure uses it, its memory is freed. It is
+saved and copied as a plain list.
+
+Attributes:
+    key: The selection the particles were worked out from.
+    sources: The particle lists they were taken from.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `__reduce__` | `(self)` |  |
+
+### `_SharesParticles`
+
+Lets a sample node send the same particles to every node it feeds.
+
+Filtering makes a copy of every particle. Without sharing, each figure
+connected to the node triggered the same work and kept its own copy.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `_share_particles` | `(self, key, sources, collect)` | The node's particles, worked out only when something changed. |
+| `_particle_sources` | `(self, samples)` | The particle lists that hold *samples*: the batch, or one list each. |
+| `_filter` | `(self, particles)` | Copies of the particles holding a chosen isotope, with only those isotopes. |
+
+### `SampleSelectorNode` *(extends `_SharesParticles, WorkflowNode`)*
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -217,14 +249,14 @@ the field is empty.
 | `process_data` | `(self, input_data)` |  |
 | `_member_means` | `(self, sample)` | Mean signal of each isotope of one source sample, from the batch or the main window. |
 | `get_output_data` | `(self)` |  |
+| `_count_particles` | `(self, members)` | Particles of the chosen samples before the isotope filter. |
 | `_get_particles` | `(self)` |  |
-| `_filter` | `(self, particles)` |  |
 | `_sample_data` | `(self)` |  |
 | `configure` | `(self, parent_window)` | Open the dialog; arrow steps apply at once and Cancel restores the starting selection. |
 | `_restore` | `(self, before, applied)` | Put back the selection the dialog started from, after live steps were applied. |
 | `_apply_selection` | `(self, selection, parent_window)` | Store a dialog selection on the node and tell the connected nodes. |
 
-### `MultipleSampleSelectorNode` *(extends `WorkflowNode`)*
+### `MultipleSampleSelectorNode` *(extends `_SharesParticles, WorkflowNode`)*
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -232,13 +264,14 @@ the field is empty.
 | `process_data` | `(self, input_data)` |  |
 | `_member_means` | `(self, sample)` | Mean signal of each isotope of one source sample, from the batch or the main window. |
 | `get_output_data` | `(self)` |  |
-| `_add_individual` | `(self, name, src, out)` |  |
-| `_add_group` | `(self, gname, members, out)` |  |
-| `_raw_particles` | `(self, sample)` |  |
-| `_filter` | `(self, particles)` |  |
+| `_count_particles` | `(self, samples)` | Particles of the chosen samples before the isotope filter. |
+| `_own_copies` | `(self, particles)` | Filtered particles that can be labelled without changing the source. |
+| `_add_individual` | `(self, name, particles, out)` | Add a sample's filtered particles under its own name. |
+| `_add_group` | `(self, gname, members, held, out)` | Add the filtered particles of summed samples under the group's name. |
+| `_raw_particles` | `(self, samples)` | Unfiltered particles of each sample, reading a batch only once. |
 | `configure` | `(self, parent_window)` |  |
 
-### `BatchSampleSelectorNode` *(extends `WorkflowNode`)*
+### `BatchSampleSelectorNode` *(extends `_SharesParticles, WorkflowNode`)*
 
 Combines the samples of several main windows into one batch.
 
@@ -254,7 +287,7 @@ split back into one kept part per window in the same way.
 | `__init__` | `(self, parent_window=None)` |  |
 | `project_key` | `(label)` | Project name inside a window label (``W2 (B7-8)`` → ``b7-8``), or None. |
 | `window_label` | `(w)` | Label of a window inside batch sample names, e.g. ``W2 (B7-8)``. |
-| `_window_part` | `(w)` | Samples, particles and means one live window adds to the batch. |
+| `_window_part` | `(w, before=None)` | Samples, particles and means one live window adds to the batch. |
 | `split_snapshot` | `(snap)` | Split a saved batch output into one kept part per source window. |
 | `_is_open` | `(w)` | Whether a window is still an open main window. |
 | `_sync_closed` | `(self)` | Keep the data of selected windows that have been closed since. |
@@ -687,6 +720,7 @@ Thin handle on the right edge of the canvas node list; drag it to resize.
 | `_checkbox_style` | `(p)` | Checkbox look shared by both sample lists. |
 | `_step_button` | `(text, tip)` | A small arrow button for stepping through samples. |
 | `_style_sample_scroll` | `(scroll, container)` | Let the sample list paint the themed background set in the dialog style. |
+| `_restyle` | `(widget, css)` | Give a widget a style sheet, unless it already has that one. |
 | `_make_viz_icon_node` | `(grad_colors, icon_name, label, dialog_class, multi_figure=False)` | Factory: creates a circular icon node for each visualization type. |
 | `_palette_groups` | `()` | Node list shown in the palette and in the canvas right-click menu. |
 | `_io_families` | `(node)` | Return (input_family, output_family) for a node. |

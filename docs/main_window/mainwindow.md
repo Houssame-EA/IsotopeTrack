@@ -259,6 +259,7 @@ scrolling page the frame grew a little every time the view was switched.
 | `maybe_prompt_dilution` | `(self)` | Show the one time dilution correction prompt when appropriate. |
 | `update_calculations` | `(self)` | Update calculations after transport rate changes. |
 | `_calculate_mass_data_optimized` | `(self, particles, element_cache, sample_name: str, progress=None)` | Calculate comprehensive mass, mole, and diameter data for particles of a sample. |
+| `_write_mass_data` | `(self, particles, element_cache, sample_name, progress=None)` | Write mass, mole and diameter values into each particle. |
 | `update_progress` | `(self, value)` | Update progress bar value. |
 | `update_sample_progress` | `(self, thread_progress, sample_name, current_sample, total_samples)` | Update progress bar for sample processing. |
 | `update_element_progress` | `(self, thread_progress, sample_name, current_sample, total_samples)` | Update progress bar during element processing. |

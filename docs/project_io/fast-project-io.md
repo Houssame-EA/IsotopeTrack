@@ -6,6 +6,7 @@
 
 | Name | Value |
 |------|-------|
+| `MAX_LOAD_WORKERS` | `8` |
 | `FORMAT_V2_MAGIC` | `b'ITPROJ_V2\n'` |
 | `FORMAT_V1_GZIP_MAGIC` | `b'\x1f\x8b'` |
 | `_ELEMENT_DICT_KEYS` | `['elements', 'element_mass_fg', 'element_moles_fmol', 'pa…` |
@@ -38,6 +39,8 @@ mark. Stages with the same name add up.
 | `_array_digest` | `(arr)` | Checksum of one array's dtype, shape and bytes. |
 | `fingerprint_sample_arrays` | `(sample_names, data_by_sample, time_array_by_sample)` | Checksum of everything each sample stores in ``arrays/<sample>.npz``. |
 | `_write_sample_arrays` | `(zf, entry, sample_data, time_arr)` | Compress one sample's time array and signals into ``arrays/<sample>.npz``. |
+| `_read_sample_arrays` | `(stored)` | Decompress one sample's entry written by :func:`_write_sample_arrays`. |
+| `_read_all_arrays` | `(zf, entries)` | Read the raw signals of many samples, several at a time. |
 | `_archive_part_sizes` | `(zf)` | Stored size and entry count of each top-level part of an archive. |
 | `_report_sample_memory` | `(mw, reason)` | Log the samples' memory; never lets a measuring error reach the save or load. |
 | `save_project_v2` | `(filepath, mw: MainWindow, progress_callback=None, include_reserve=Tru` | Save project in optimized v2 format. |

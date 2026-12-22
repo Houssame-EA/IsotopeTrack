@@ -19,6 +19,7 @@ split into the main window's own particles and copies made for the nodes.
 | `SAMPLE_CATEGORIES` | `('signals', 'unselected isotopes', 'spectrum', 'peaks', '…` |
 | `_FIELD_CATEGORY` | `{('signals', 'time'): 'signals', ('signals', 'channels'):…` |
 | `SAMPLE_LIMIT` | `200` |
+| `LIST_LIMIT` | `25` |
 
 ## Classes
 
