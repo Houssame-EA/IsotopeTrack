@@ -377,9 +377,8 @@ def rule_notes(rule, labels=None):
 def remove_isotopes(rule, isotopes):
     """Take isotopes out of a rule (used for isotopes a sample did not measure).
 
-    In text mode each isotope token is removed from the text, as the
-    classic editor does; a dangling operator left behind shows up as a
-    normal syntax error to fix.
+    In text mode each isotope token is removed from the text; a dangling
+    operator left behind shows up as a normal syntax error to fix.
 
     Args:
         rule (dict): A rule, changed in place.
@@ -429,9 +428,8 @@ def has_unresolved_issues(definitions, labels_by_sample):
 def confound_pair_key(d_a, d_b):
     """Order-independent identity of an overlapping pair of definitions.
 
-    Same key as the classic editor's, so a pair dismissed in either editor
-    stays dismissed in the other. Editing either expression or match mode
-    makes it a new pair.
+    Editing either expression or match mode makes it a new pair, which is
+    warned about again.
 
     Returns:
         tuple: ``(id_a, id_b, expr_a, expr_b, mode_a, mode_b)``.
@@ -457,8 +455,6 @@ def confound_record(key):
 
 def overlapping_pairs(definitions, connected_samples, dismissed_keys):
     """Pairs of definitions on the same sample that can match the same particle.
-
-    Same check as the classic editor's overlap warning.
 
     Args:
         definitions (list): Node definition dicts.

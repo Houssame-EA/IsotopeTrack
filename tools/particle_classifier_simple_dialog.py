@@ -1,6 +1,6 @@
-"""Simple Particle Classifier dialog, in the shared application look.
+"""Particle Classifier dialog, in the shared application look.
 
-Everything the classic editor does, laid out to read like a sentence:
+Laid out to read like a sentence:
 
 - **Sample** (left, top): which sample is shown, whether it is included in
   the output, whether every sample uses the same groups, and copying one
@@ -16,12 +16,8 @@ Everything the classic editor does, laid out to read like a sentence:
 - **Advanced** (bottom): what happens to a particle that matches several
   groups, and to particles that match none.
 
-On OK it shows the same overlap warning as the classic editor. It reads
-and writes exactly the same data as
-:class:`tools.particle_classifier_dialog.ParticleClassifierDialog` (same
-constructor arguments and ``get_*`` read-back methods), so the node, saved
-projects and the relabelling pass are unchanged, and the classic editor
-stays one click away.
+On OK it warns about rules that can match the same particle. The node reads the
+result back through the ``get_*`` methods.
 """
 
 from __future__ import annotations
@@ -30,11 +26,11 @@ import copy as _copy
 import html as _html
 from functools import partial
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMenu, QMessageBox, QPushButton, QRadioButton, QScrollArea, QToolButton,
     QVBoxLayout, QWidget,
 )
@@ -42,7 +38,6 @@ from PySide6.QtWidgets import (
 from tools.theme import theme as _app_theme, app_qss
 from tools.particle_filter import normalize_sources, source_labels
 from tools.particle_classifier_node import DEFAULT_UNCLASSIFIED_COLOR
-from tools.particle_classifier_dialog import _ColorBtn, _next_palette_color
 from tools.particle_classifier_rules import (
     isotope_sort_key, new_group, new_rule, expression_to_recipe,
     rule_expression, group_signature, groups_from_definitions,
@@ -52,7 +47,7 @@ from tools.particle_classifier_rules import (
 )
 from tools.particle_classifier_expr import ExpressionSyntaxError
 
-from results.shared_plot_utils import release_window
+from results.shared_plot_utils import DEFAULT_SAMPLE_COLORS, pick_color_hex, release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.particle_classifier_simple_dialog")
 
@@ -90,6 +85,88 @@ SIMPLE_HELP_HTML = (
 
 _UNMATCHED_MODES = ('unclassified', 'discard', 'passthrough')
 _MINUS = '−'
+
+
+class _ColorBtn(QPushButton):
+    """Small color-square button that opens the shared color picker.
+
+    Reports a picked colour through ``colorChanged``. ``clicked`` cannot be used
+    for that: the colour window opens on the press, so the release never reaches
+    this button and Qt does not count it as a click.
+    """
+
+    colorChanged = Signal(str)
+
+    def __init__(self, color='#FFFFFF', parent=None):
+        super().__init__(parent)
+        self.setFixedSize(30, 20)
+        self._color = color
+        self._apply()
+
+    def _apply(self):
+        self.setStyleSheet(
+            "QPushButton {"
+            f"background-color:{self._color};"
+            "border:1px solid #666;border-radius:2px;"
+            "}"
+        )
+
+    def color(self):
+        return self._color
+
+    def set_color(self, c):
+        self._color = c
+        self._apply()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            picked = pick_color_hex(self._color, owner=self,
+                                    title="Select Color")
+            if picked:
+                self.set_color(picked)
+                self.colorChanged.emit(picked)
+        super().mousePressEvent(event)
+
+
+def _next_palette_color(used_colors):
+    """Pick the next unused color from the app's default sample palette.
+
+    Args:
+        used_colors (set): Colors already assigned to existing groups.
+
+    Returns:
+        str: A hex color, falling back to the first palette entry if every
+            palette color is already in use.
+    """
+    for c in DEFAULT_SAMPLE_COLORS:
+        if c not in used_colors:
+            return c
+    return DEFAULT_SAMPLE_COLORS[0]
+
+
+def _colour_square(color):
+    """A small filled square, shown before a group or a combination."""
+    pix = QPixmap(12, 12)
+    pix.fill(QColor(color))
+    return QIcon(pix)
+
+
+def _fill_list(widget, rows):
+    """Replace the rows of a list.
+
+    Qt makes the rows itself, from text. Rows made in Python
+    (``QListWidgetItem``) could crash PySide6 on macOS when the list was cleared.
+
+    Args:
+        widget (QListWidget): The list.
+        rows (list[tuple]): Text of each row and its other values by role.
+    """
+    widget.clear()
+    widget.addItems([text for text, _ in rows])
+    model = widget.model()
+    for i, (_, values) in enumerate(rows):
+        for role, value in values.items():
+            model.setData(model.index(i, 0), value, role)
 
 
 class SimpleClassifierDialog(QDialog):
@@ -155,6 +232,7 @@ class SimpleClassifierDialog(QDialog):
         self._issues = False
 
         self._combo_cache = {}
+        self._labels = {}
         self._count_timer = QTimer(self)
         self._count_timer.setSingleShot(True)
         self._count_timer.setInterval(self._COUNT_DEBOUNCE_MS)
@@ -353,9 +431,6 @@ class SimpleClassifierDialog(QDialog):
         title.setObjectName('appTitle')
         bar.addWidget(title)
         bar.addStretch(1)
-        btn_classic = QPushButton("Classic editor")
-        btn_classic.clicked.connect(self._open_classic)
-        bar.addWidget(btn_classic)
         btn_help = QPushButton("Help")
         btn_help.clicked.connect(self._show_help)
         bar.addWidget(btn_help)
@@ -624,7 +699,7 @@ class SimpleClassifierDialog(QDialog):
         self._combo_filter.textChanged.connect(self._refresh_combos)
         v.addWidget(self._combo_filter)
         self._combo_list = QListWidget()
-        self._combo_list.itemClicked.connect(self._on_combo_clicked)
+        self._combo_list.clicked.connect(self._on_combo_clicked)
         v.addWidget(self._combo_list, 1)
         self._combo_more = QLabel()
         self._combo_more.setObjectName('fbHint')
@@ -644,7 +719,6 @@ class SimpleClassifierDialog(QDialog):
 
     def _refresh_combos(self, *_a):
         """List the selected sample's isotope combinations with their groups."""
-        self._combo_list.clear()
         combos = self._sample_combinations()
         terms = [t.lower() for t in self._combo_filter.text().split() if t]
         if terms:
@@ -653,16 +727,15 @@ class SimpleClassifierDialog(QDialog):
         defs = self._current_sample_definitions()
         colors = {(g.get('name') or '').strip(): g.get('color') for g in self._groups()}
         shown = combos[:self._MAX_COMBOS]
+        rows = []
         for isos, n in shown:
             names = combination_groups(isos, defs, self._overlap_mode)
-            item = QListWidgetItem(f"{' + '.join(isos)}   \u00b7   {n:,}")
-            pix = QPixmap(12, 12)
-            pix.fill(QColor(colors.get(names[0]) or '#BDBDBD') if names
-                     else QColor(_app_theme.palette.border))
-            item.setIcon(QIcon(pix))
-            item.setToolTip(("In: " + ", ".join(names)) if names else "Not in any group")
-            item.setData(Qt.UserRole, list(isos))
-            self._combo_list.addItem(item)
+            color = (colors.get(names[0]) or '#BDBDBD') if names else _app_theme.palette.border
+            rows.append((f"{' + '.join(isos)}   \u00b7   {n:,}", {
+                Qt.DecorationRole: _colour_square(color),
+                Qt.ToolTipRole: ("In: " + ", ".join(names)) if names else "Not in any group",
+                Qt.UserRole: list(isos)}))
+        _fill_list(self._combo_list, rows)
         total = len(self._sample_combinations())
         if self._sample is None:
             self._combo_more.setText("")
@@ -673,9 +746,13 @@ class SimpleClassifierDialog(QDialog):
         else:
             self._combo_more.setText(f"{total:,} combinations")
 
-    def _on_combo_clicked(self, item):
-        """Add the clicked combination's isotopes to the selected rule's Must have row."""
-        isos = item.data(Qt.UserRole) or []
+    def _on_combo_clicked(self, index):
+        """Add the clicked combination's isotopes to the selected rule's Must have row.
+
+        Args:
+            index (QModelIndex): The clicked row.
+        """
+        isos = index.data(Qt.UserRole) or []
         if self._current_group() is None:
             self._add_group()
         rule = self._current_rule()
@@ -774,14 +851,18 @@ class SimpleClassifierDialog(QDialog):
             return {name: _copy.deepcopy(self._shared_groups) for name in self._names}
         return {name: self._groups_by_sample.get(name, []) for name in self._names}
 
+    def _labels_of(self, name):
+        """Isotopes of one sample, looked up in its particles only once."""
+        if name not in self._labels:
+            self._labels[name] = source_labels(self._src_by_name[name])
+        return self._labels[name]
+
     def _available_isotopes(self):
         """Isotopes offered in the pickers, in mass order."""
         if self._shared or self._sample is None:
-            labels = set()
-            for s in self._sources:
-                labels |= source_labels(s)
+            labels = set().union(*(self._labels_of(name) for name in self._names))
         else:
-            labels = source_labels(self._src_by_name[self._sample])
+            labels = self._labels_of(self._sample)
         return sorted(labels, key=isotope_sort_key)
 
     def _refresh_all(self, select_row=None):
@@ -809,13 +890,10 @@ class SimpleClassifierDialog(QDialog):
 
     def _refresh_group_list(self):
         self._group_list.blockSignals(True)
-        self._group_list.clear()
-        for group in self._groups():
-            item = QListWidgetItem(self._group_item_text(group))
-            pix = QPixmap(12, 12)
-            pix.fill(QColor(group.get('color') or '#BDBDBD'))
-            item.setIcon(QIcon(pix))
-            self._group_list.addItem(item)
+        _fill_list(self._group_list, [
+            (self._group_item_text(group),
+             {Qt.DecorationRole: _colour_square(group.get('color') or '#BDBDBD')})
+            for group in self._groups()])
         if self._row is not None:
             self._group_list.setCurrentRow(self._row)
         self._group_list.blockSignals(False)
@@ -837,7 +915,6 @@ class SimpleClassifierDialog(QDialog):
             w = item.widget()
             if w is not None:
                 w.hide()
-                w.setParent(None)
                 w.deleteLater()
 
     def _load_group(self):
@@ -911,6 +988,7 @@ class SimpleClassifierDialog(QDialog):
 
     def _refresh_chips(self):
         rule = self._current_rule()
+        available = self._available_isotopes()
         for kind, row, obj in (('must', self._have_row, 'chipHave'),
                                ('any', self._any_row, 'chipAny'),
                                ('one', self._one_row, 'chipOne'),
@@ -933,10 +1011,10 @@ class SimpleClassifierDialog(QDialog):
             menu = QMenu(add)
             used = (set(rule.get('must') or []) | set(rule.get('any') or [])
                     | set(rule.get('one') or []) | set(rule.get('must_not') or []))
-            choices = [iso for iso in self._available_isotopes() if iso not in used]
+            choices = [iso for iso in available if iso not in used]
             for iso in choices:
                 act = menu.addAction(iso)
-                act.triggered.connect(partial(self._add_isotope, kind, iso))
+                act.triggered.connect(partial(self._isotope_chosen, kind, iso))
             if not choices:
                 none = menu.addAction("No more isotopes in this data")
                 none.setEnabled(False)
@@ -945,6 +1023,14 @@ class SimpleClassifierDialog(QDialog):
             row.addStretch(1)
             row.invalidate()
             row.parentWidget().updateGeometry()
+
+    def _isotope_chosen(self, kind, iso, *_a):
+        """Add an isotope picked in a ``+`` menu, once that menu has closed.
+
+        Adding it rebuilds the rows, and with them the button and the menu that
+        were just used.
+        """
+        QTimer.singleShot(0, self, lambda: self._add_isotope(kind, iso))
 
     def _add_isotope(self, kind, iso, *_a):
         rule = self._current_rule()
@@ -1034,8 +1120,7 @@ class SimpleClassifierDialog(QDialog):
             return
         self._expr_lbl.setText(rule_expression(rule))
         self._reads_lbl.setText(self._reads_as(group))
-        labels = (source_labels(self._src_by_name[self._sample])
-                  if self._sample is not None else None)
+        labels = self._labels_of(self._sample) if self._sample is not None else None
         notes = rule_notes(rule, labels)
         problems = []
         error = rule.get('_text_error') if rule.get('text_mode') else None
@@ -1194,7 +1279,7 @@ class SimpleClassifierDialog(QDialog):
         self._count_timer.start()
 
     def _add_rule(self):
-        """Add an alternative rule to the selected group (classic pooling)."""
+        """Add an alternative rule to the selected group."""
         group = self._current_group()
         if group is None:
             return
@@ -1218,9 +1303,8 @@ class SimpleClassifierDialog(QDialog):
     def _ask_pooling(self, group):
         """Ask once per group how particle-mass statistics are pooled.
 
-        Same question and choices as the classic editor: particles from
-        different rules may rest on different Mass Fraction Calculator
-        assumptions.
+        Particles from different rules may rest on different Mass Fraction
+        Calculator assumptions.
 
         Returns:
             bool: False when the user chose to go back.
@@ -1365,10 +1449,9 @@ class SimpleClassifierDialog(QDialog):
             self._counts, self._unmatched, self._total = sample_summary(
                 source.get('particles') or [], self._current_sample_definitions(),
                 self._overlap_mode)
+        rows = self._group_list.model()
         for i, group in enumerate(self._groups()):
-            item = self._group_list.item(i)
-            if item is not None:
-                item.setText(self._group_item_text(group))
+            rows.setData(rows.index(i, 0), self._group_item_text(group), Qt.DisplayRole)
         self._update_count_labels()
         self._refresh_combos()
 
@@ -1432,40 +1515,15 @@ class SimpleClassifierDialog(QDialog):
             return None
         return [n for n in self._names if n in self._included]
 
-    def _open_classic(self):
-        """Open the classic editor on the current edits and load its result back."""
-        from tools.particle_classifier_dialog import ParticleClassifierDialog
-        self._on_name_committed()
-        defs, groups = self._build_output()
-        dlg = ParticleClassifierDialog(
-            self, self._upstreams, defs, groups, self._overlap_mode,
-            self._unmatched_mode, self._unclassified_color,
-            self._selected_sources_out(), self._pooling,
-            [confound_record(k) for k in self._dismissed])
-        result = dlg.exec()
-        release_window(dlg)
-        if result != QDialog.Accepted:
-            return
-        self._overlap_mode = dlg.get_overlap_mode()
-        self._unmatched_mode = dlg.get_unmatched_mode()
-        self._unclassified_color = dlg.get_unclassified_color()
-        self._set_included(dlg.get_selected_sources())
-        self._pooling = dlg.get_group_pooling_policies()
-        self._dismissed = {confound_key_from_record(r) for r in dlg.get_confound_dismissals()}
-        self._load_state(dlg.get_definitions(), dlg.get_groups())
-        self._set_shared_checkbox(self._shared)
-        self._sync_advanced()
-        self._refresh_all(select_row=0)
-
     def _show_help(self):
         QMessageBox.information(self, "Particle Classifier Help", SIMPLE_HELP_HTML)
 
     def _show_overlap_warning(self, pairs):
         """One warning listing every pair of rules that can match the same particle.
 
-        Same choices as the classic editor: go back and edit, or continue;
-        a per-pair "don't warn me again"; and the node-wide choice of how a
-        particle matching several groups is counted.
+        The choices are to go back and edit, or to continue; a per-pair "don't
+        warn me again"; and the node-wide choice of how a particle matching
+        several groups is counted.
 
         Returns:
             bool: True to continue and save.
@@ -1545,7 +1603,7 @@ class SimpleClassifierDialog(QDialog):
         self._out_groups = groups
         live = {d.get('group_name') for d in defs if d.get('group_name')}
         self._pooling = {k: v for k, v in self._pooling.items() if k in live}
-        labels = {s['name']: source_labels(s) for s in self._sources}
+        labels = {name: self._labels_of(name) for name in self._names}
         self._issues = has_unresolved_issues(defs, labels)
         _itk_log.info("Simple classifier dialog accepted: %d definition(s), %d group(s)",
                       len(defs), len(groups))
