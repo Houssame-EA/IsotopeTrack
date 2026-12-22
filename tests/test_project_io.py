@@ -9,10 +9,15 @@ session/summary files.
 These functions are pure (no GUI, no disk), so the whole save/load contract can
 be verified in memory.
 """
+import io
 import json
+import threading
+import zipfile
 
 import numpy as np
+import pytest
 
+from save_export import fast_project_io as fio
 from save_export.fast_project_io import (
     _particles_to_columnar,
     _columnar_to_particles,
@@ -71,6 +76,67 @@ class TestParticleRoundTrip:
         # Keys starting with '_' are intentionally not persisted.
         p = {"elements": {"56Fe": 1.0}, "_cache": [1, 2, 3]}
         assert "_cache" not in roundtrip([p])[0]
+
+
+    def test_values_types_and_key_order(self):
+        """NaN and negative values stay, 0 is left out, keys keep their order."""
+        particles = [
+            {"start_time": 0.0, "left_idx": 3, "elements": {"a": -1.0, "c": 2.0},
+             "element_mass_fg": {"c": 0.5}, "totals": {"x": 1.0, "y": 0.0}, "source": "S"},
+            {"start_time": 2.0, "left_idx": 0, "elements": {}, "element_mass_fg": {},
+             "totals": {"x": 0.0, "y": 4.0}, "source": "T"},
+            {"start_time": 3.0, "left_idx": 7, "elements": {"b": float("nan"), "a": 0.0},
+             "element_mass_fg": {"a": 1.0, "b": 2.0}, "totals": {"x": 5.0, "y": 6.0}, "source": "T"},
+        ]
+        out = roundtrip(particles)
+        assert out[:2] == particles[:2]
+        assert list(out[2]["elements"]) == ["b"] and np.isnan(out[2]["elements"]["b"])
+        assert list(out[0]) == ["start_time", "left_idx", "elements", "element_mass_fg",
+                                "totals", "source"]
+        assert type(out[1]["left_idx"]) is int and type(out[1]["start_time"]) is float
+
+
+class TestReadAllArrays:
+    """Raw signals are decompressed several samples at a time."""
+
+    def _archive(self, count):
+        buf = io.BytesIO()
+        data = {f"S{i}": ({50.0 + i: np.arange(10 * i + 1, dtype=np.float32), 60.0: np.ones(3)},
+                          np.arange(4.0) if i % 3 else None) for i in range(count)}
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name, (signals, times) in data.items():
+                fio._write_sample_arrays(zf, f"arrays/{name}.npz", signals, times)
+        return zipfile.ZipFile(buf), data
+
+    def test_same_samples_in_order(self):
+        zf, data = self._archive(25)
+        out = list(fio._read_all_arrays(zf, [(n, f"arrays/{n}.npz") for n in data]))
+        assert [name for name, _, _ in out] == list(data)
+        for name, times, signals in out:
+            assert list(signals) == list(data[name][0])
+            for mass, signal in signals.items():
+                assert signal.dtype == data[name][0][mass].dtype and signal.flags.writeable
+                assert np.array_equal(signal, data[name][0][mass])
+            assert (times is None) == (data[name][1] is None)
+
+    def test_no_samples(self):
+        zf, _ = self._archive(0)
+        assert list(fio._read_all_arrays(zf, [])) == []
+
+    def test_a_damaged_sample_raises(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("arrays/S.npz", b"not an array file")
+        with pytest.raises(ValueError):
+            list(fio._read_all_arrays(zipfile.ZipFile(buf), [("S", "arrays/S.npz")]))
+
+    def test_stopping_early_leaves_no_thread_behind(self):
+        zf, data = self._archive(25)
+        before = threading.active_count()
+        reader = fio._read_all_arrays(zf, [(n, f"arrays/{n}.npz") for n in data])
+        next(reader)
+        reader.close()
+        assert threading.active_count() == before
 
 
 # --------------------------------------------------------------------------- #

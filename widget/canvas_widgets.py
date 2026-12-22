@@ -17,7 +17,6 @@ from PySide6.QtGui import (
     QLinearGradient, QFont, QPainterPathStroker, QFontMetrics,
     QShortcut, QKeySequence, QIcon, QTransform, QCursor, QWheelEvent
 )
-import gc
 import math
 import weakref
 import numpy as np
@@ -26,6 +25,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from core.model import particles_revision
+from utils.garbage import no_garbage_collection
 from results.results_pie_charts import (
     PieChartDisplayDialog, PieChartPlotNode,
     ElementCompositionDisplayDialog, ElementCompositionPlotNode,
@@ -2323,7 +2323,7 @@ class _SharesParticles:
         if (shared is not None and shared.key == key
                 and all(a is b for a, b in zip(shared.sources, sources))):
             return shared
-        with _no_garbage_collection():
+        with no_garbage_collection():
             shared = SharedParticles(collect())
         shared.key, shared.sources = key, sources
         self._shared = weakref.ref(shared)
@@ -2373,23 +2373,6 @@ _FILTERED_VALUES = ('element_mass_fg', 'particle_mass_fg',
                     'element_moles_fmol', 'particle_moles_fmol',
                     'element_diameter_nm', 'particle_diameter_nm')
 """Per-isotope values that follow the isotope filter, besides the counts."""
-
-
-@contextmanager
-def _no_garbage_collection():
-    """Pause Python's search for unused objects while many are being made.
-
-    Making millions of dictionaries starts that search again and again, and
-    each time it goes through every particle in memory without finding
-    anything to free.
-    """
-    was_on = gc.isenabled()
-    gc.disable()
-    try:
-        yield
-    finally:
-        if was_on:
-            gc.enable()
 
 
 _NO_PARTICLES = []
@@ -2949,7 +2932,7 @@ class BatchSampleSelectorNode(_SharesParticles, WorkflowNode):
         if old_key == key and all(a is b for a, b in zip(old_sources, sources)):
             part['particles'] = before['particles']
             return part
-        with _no_garbage_collection():
+        with no_garbage_collection():
             for sn, source in zip(names, sources):
                 dn = f"{sn} [{lbl}]"
                 for p in source:
