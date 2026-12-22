@@ -355,6 +355,7 @@ class CompoundPoissonLognormal:
         Returns:
             float: Threshold value
         """
+        lambda_bkgd = float(lambda_bkgd)
         if lambda_bkgd <= 0:
             return 0.0
         try:
@@ -391,6 +392,7 @@ class CompoundPoissonLognormalOptimized:
         Returns:
             float: Threshold value
         """
+        lambda_bkgd = float(lambda_bkgd)
         if lambda_bkgd <= 0:
             return 0.0
         cache_key = (round(float(lambda_bkgd), 2), alpha, sigma)
@@ -530,6 +532,11 @@ class CompoundPoissonLognormaltable:
           σ outside table    → analytical CPLN (lognormal) fallback, logged once
           table not loaded   → analytical CPLN (lognormal) fallback
 
+        The background is used in double precision. The mean of a float32
+        signal is a float32, too coarse for 1 - alpha: thresholds then jumped
+        by up to about 1 % between nearly equal backgrounds, and differently
+        on each processor.
+
         Args:
             lambda_bkgd (float): Background Poisson mean (counts / dwell)
             alpha       (float): False-positive rate (significance level)
@@ -538,6 +545,7 @@ class CompoundPoissonLognormaltable:
         Returns:
             float: Detection threshold (counts, units of single-ion mean)
         """
+        lambda_bkgd = float(lambda_bkgd)
         if lambda_bkgd <= 0.0:
             return 0.0
 
