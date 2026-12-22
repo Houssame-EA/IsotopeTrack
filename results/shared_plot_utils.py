@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QObject, QEvent, QTimer
 import pyqtgraph as pg
 from utils.unit import units as app_units
-from results.isotope_values import IsotopeValues
+from results.particle_reader import isotope_values
 from results.utils_sort import sort_isotopes_by_mass
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.results.shared_plot_utils")
@@ -2818,7 +2818,7 @@ def build_element_matrix(particles: list, data_key: str,
     than being re-implemented per node.
 
     Args:
-        particles: list of particle dicts
+        particles: list of particle dicts, or a ParticleTable
         data_key: key inside each particle dict ('elements', 'element_mass_fg', etc.)
         raw: read each particle's REAL isotope composition instead of the
             Particle Classifier's collapsed ``{bucket_label: value}`` entry.
@@ -2840,21 +2840,15 @@ def build_element_matrix(particles: list, data_key: str,
     if not particles:
         return None
 
-    from results.classifier_view import composition, dedupe_particles
-
     if dedupe:
+        from results.classifier_view import dedupe_particles
         particles = dedupe_particles(particles)
 
-    def _comp(p):
-        return composition(p, data_key) if raw else (p.get(data_key) or {})
-
-    compositions = [_comp(p) for p in particles]
-    all_elements = set().union(*compositions)
-    if not all_elements:
+    read = isotope_values(particles, data_key, None, raw=raw)
+    if not read.labels:
         return None
-    all_elements = sort_isotopes_by_mass(all_elements)
-
-    values = IsotopeValues(compositions, all_elements).matrix()
+    all_elements = sort_isotopes_by_mass(set(read.labels))
+    values = read.matrix(all_elements)
     values[~(values > 0)] = 0
     return pd.DataFrame(values, columns=pd.Index(list(all_elements)))
 

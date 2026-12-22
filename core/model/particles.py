@@ -244,6 +244,36 @@ class ParticleTable:
         """
         return tuple(self._fields)
 
+    def has(self, name):
+        """Whether any particle has a key, whatever it holds.
+
+        Args:
+            name (str): Particle key.
+
+        Returns:
+            bool: True when at least one particle has it.
+        """
+        return (name in self._fields or name in self._scalars or name in self._other
+                or (name == TOTALS and self._total_rows is not None))
+
+    def values(self, name, default=None):
+        """What each particle holds under a key that is not an isotope field.
+
+        Args:
+            name (str): Particle key, such as ``"source_sample"``.
+            default: Value of the particles that do not have it.
+
+        Returns:
+            list: One value per particle.
+        """
+        if name in self._scalars:
+            items = self._scalars[name].items()
+        elif name in self._other:
+            items = self._other[name].tolist()
+        else:
+            return [default] * self._count
+        return [default if v is _MISSING else v for v in items]
+
     def scalar(self, name, default=0.0):
         """One value per particle, such as its start time.
 
@@ -283,6 +313,44 @@ class ParticleTable:
                 mine = self._isotope == position
                 out[self._particle[mine], j] = column.values[mine]
         return out
+
+    def entries(self, field, labels):
+        """Values of one field, only from the particles that have them.
+
+        Args:
+            field (str): One of :attr:`fields`.
+            labels (Iterable[str]): Isotope labels.
+
+        Returns:
+            dict[str, tuple]: Label -> positions of the particles, in order,
+            and their values.
+        """
+        column = self._fields[field]
+        held = np.arange(len(self._isotope)) if column.present is None \
+            else np.flatnonzero(column.present)
+        held = held[np.argsort(self._isotope[held], kind="stable")]
+        bounds = np.searchsorted(self._isotope[held], np.arange(len(self.labels) + 1))
+        found = {}
+        for label in labels:
+            position = self._position.get(label)
+            mine = held[:0] if position is None else \
+                held[bounds[position]:bounds[position + 1]]
+            found[label] = (self._particle[mine].astype(np.int64),
+                            column.values[mine].astype(float))
+        return found
+
+    def labels_with(self, field):
+        """Isotopes that at least one particle has a value for.
+
+        Args:
+            field (str): One of :attr:`fields`.
+
+        Returns:
+            set[str]: Isotope labels.
+        """
+        column = self._fields[field]
+        isotope = self._isotope if column.present is None else self._isotope[column.present]
+        return {self.labels[i] for i in np.unique(isotope).tolist()}
 
     def column(self, field, label):
         """Values of one field for one isotope.

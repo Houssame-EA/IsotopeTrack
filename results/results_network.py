@@ -27,7 +27,7 @@ from results.shared_plot_utils import (
     FontSettingsGroup, ExportSettingsGroup, MplDraggableCanvas,
     LABEL_MODES, format_element_label, Renderer,
     get_display_name, download_matplotlib_figure, release_window)
-from results.isotope_values import IsotopeValues
+from results.particle_reader import isotope_labels, isotope_values, split_by_sample
 from results.utils_sort import sort_elements_by_mass
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
@@ -107,7 +107,7 @@ def _compute_edges(particles, elements, data_key, r_threshold, min_n):
         min_n (int): Fewest particles that must hold both elements.
     """
     n = len(elements)
-    values = IsotopeValues((p.get(data_key, {}) for p in particles), elements)
+    values = isotope_values(particles, data_key, elements)
     columns = [values.column(el) for el in elements]
     holders = [np.flatnonzero(column > 0) for column in columns]
     edges = []
@@ -144,7 +144,7 @@ def _compute_node_amounts(particles, elements, data_key, aggregation="Sum"):
     if mode not in {"Sum", "Mean"}:
         mode = "Sum"
 
-    read = IsotopeValues((p.get(data_key, {}) for p in particles), elements)
+    read = isotope_values(particles, data_key, elements)
     node_amounts = {}
     for element in elements:
         values = read.held(element)
@@ -1515,10 +1515,7 @@ class NetworkDiagramNode(QObject):
         if sel:
             return sort_elements_by_mass([i['label'] for i in sel])
         particles = self.input_data.get('particle_data', [])
-        all_elems = set()
-        for p in particles:
-            all_elems.update(p.get('elements', {}).keys())
-        return sort_elements_by_mass(list(all_elems))
+        return sort_elements_by_mass(list(isotope_labels(particles)))
 
     def extract_network_data(self):
         if not self.input_data:
@@ -1587,9 +1584,7 @@ class NetworkDiagramNode(QObject):
         names     = self.input_data.get('sample_names', [])
         if not particles or not names:
             return None
-        by_sample = {}
-        for p in particles:
-            by_sample.setdefault(p.get('source_sample'), []).append(p)
+        by_sample = split_by_sample(particles)
         result = {}
         for sn in names:
             sp = by_sample.get(sn, [])

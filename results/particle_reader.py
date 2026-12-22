@@ -1,0 +1,122 @@
+"""The one place where figures read particles, however these are stored.
+
+Particles come as a list of dictionaries or as a
+:class:`~core.model.ParticleTable`. A figure that asks the functions here gets
+the same answer for both, so the way particles are stored can change without
+touching the figure.
+"""
+from __future__ import annotations
+
+from core.model import ParticleTable
+from results.isotope_values import IsotopeValues
+from tools.particle_classifier_relabel import RAW_KEY
+
+_ABSENT = object()
+
+
+def _compositions(particles, field, raw):
+    """``{isotope: value}`` of each particle, one after the other."""
+    if isinstance(particles, ParticleTable):
+        particles = particles.to_dicts()
+    if raw:
+        from results.classifier_view import composition
+        return (composition(p, field) for p in particles)
+    return (p.get(field) or {} for p in particles)
+
+
+def _stored_by_column(particles, field, raw):
+    """Whether *field* can be read straight from the columns of a table."""
+    return (isinstance(particles, ParticleTable) and field in particles.fields
+            and not (raw and particles.has(RAW_KEY)))
+
+
+def isotope_values(particles, field, labels, raw=False):
+    """Values of one quantity for some isotopes.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        field (str): Quantity, such as ``'elements'`` or ``'element_mass_fg'``.
+        labels (Iterable[str] | None): Isotopes to read, in the order wanted;
+            every isotope found, in no particular order, when None.
+        raw (bool): Read the real isotopes behind a Particle Classifier's groups.
+
+    Returns:
+        IsotopeValues: The values.
+    """
+    if _stored_by_column(particles, field, raw):
+        if labels is None:
+            labels = particles.labels_with(field)
+        return IsotopeValues.from_table(particles, field, labels)
+    held = _compositions(particles, field, raw)
+    if labels is None:
+        held = list(held)
+        labels = set().union(*held)
+    return IsotopeValues(held, labels)
+
+
+def isotope_labels(particles, field='elements', raw=False):
+    """Every isotope that at least one particle has a value for.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        field (str): Quantity to look at.
+        raw (bool): Look at the real isotopes behind a classifier's groups.
+
+    Returns:
+        set[str]: Isotope labels.
+    """
+    if _stored_by_column(particles, field, raw):
+        return particles.labels_with(field)
+    return set().union(*_compositions(particles, field, raw))
+
+
+def particle_values(particles, name, default=None):
+    """One value of every particle, such as its sample name or start time.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        name (str): Particle key.
+        default: Value for the particles without it.
+
+    Returns:
+        list: One value per particle.
+    """
+    if isinstance(particles, ParticleTable):
+        return particles.values(name, default)
+    return [p.get(name, default) for p in particles]
+
+
+def sample_names(particles, default=''):
+    """The sample each particle is plotted under, and the one it was measured in.
+
+    The two differ when replicates are summed or samples were renamed.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        default (str): Name for the particles that do not say.
+
+    Returns:
+        tuple[list, list]: Plotted names and measured names, one per particle.
+    """
+    plotted = particle_values(particles, 'source_sample', default)
+    measured = particle_values(particles, 'original_sample', _ABSENT)
+    return plotted, [p if m is _ABSENT else m for p, m in zip(plotted, measured)]
+
+
+def split_by_sample(particles):
+    """The particles of each plotted sample.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+
+    Returns:
+        dict: Sample name -> its particles, in order and stored as they came.
+    """
+    rows = {}
+    if isinstance(particles, ParticleTable):
+        for row, name in enumerate(particles.values('source_sample')):
+            rows.setdefault(name, []).append(row)
+        return {name: particles.take(mine) for name, mine in rows.items()}
+    for p in particles:
+        rows.setdefault(p.get('source_sample'), []).append(p)
+    return rows
