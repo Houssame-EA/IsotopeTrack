@@ -21,6 +21,8 @@ import numpy as np
 import pandas as pd
 from collections import defaultdict
 
+from results.detected import detected
+from results.particle_reader import split_by_sample
 from results.shared_plot_utils import copy_figure_to_clipboard
 from results.utils_sort import sort_isotopes_by_mass
 from results.shared_plot_utils import (
@@ -105,31 +107,17 @@ def format_quantity(value, basis):
     return f'{value:.3g}'
 
 
-def particle_quantity(particle, basis):
-    """Return one particle's contribution on the requested basis.
+def quantity_per_particle(particles, basis):
+    """Each particle's mass or moles.
 
     Args:
-        particle (dict): Particle record holding ``elements``,
-            ``element_mass_fg`` and ``element_moles_fmol`` maps.
-        basis (str): Quantity basis name.
+        particles (list[dict] | ParticleTable): The particles.
+        basis (str): ``'Mass (fg)'`` or ``'Moles (fmol)'``.
 
     Returns:
-        float: ``1.0`` for the particle-count basis, otherwise the sum of the
-        particle's positive, finite per-element mass or mole values. Particles
-        without the requested map contribute ``0.0``.
+        np.ndarray: Sum of the particle's values above 0, or 0 without any.
     """
-    key = QUANTITY_BASIS_KEYS[normalize_quantity_basis(basis)]
-    if key is None:
-        return 1.0
-    total = 0.0
-    for value in (particle.get(key) or {}).values():
-        try:
-            v = float(value)
-        except (TypeError, ValueError):
-            continue
-        if v > 0 and v == v:
-            total += v
-    return total
+    return detected(particles, QUANTITY_BASIS_KEYS[basis]).per_particle()
 
 
 def detail_quantity(detail, basis):
@@ -216,7 +204,7 @@ class SingleMultipleElementHelper:
         """Classify particles into single- and multiple-element combinations.
 
         Args:
-            particle_data (list): Particle records for one sample.
+            particle_data (list[dict] | ParticleTable): Particles of one sample.
             pct_single (float): Minimum share (%) a single-element combination
                 must reach to be kept.
             pct_multiple (float): Minimum share (%) a multiple-element
@@ -243,28 +231,21 @@ class SingleMultipleElementHelper:
         """
         if not particle_data:
             return None
-        combo_data = defaultdict(list)
-        for i, p in enumerate(particle_data):
-            elems = [e for e, c in p.get('elements', {}).items() if c > 0]
-            if elems:
-                combo_data[', '.join(sorted(elems))].append(i)
-
         basis = normalize_quantity_basis(quantity_basis)
+        mass = quantity_per_particle(particle_data, 'Mass (fg)')
+        moles = quantity_per_particle(particle_data, 'Moles (fmol)')
         combos = {}
-        for key, idx in combo_data.items():
-            combos[key] = {
-                'count': len(idx),
-                'mass_fg': sum(particle_quantity(particle_data[i], 'Mass (fg)')
-                               for i in idx),
-                'moles_fmol': sum(particle_quantity(particle_data[i], 'Moles (fmol)')
-                                  for i in idx),
-                'indices': idx,
-                'is_single': len(key.split(', ')) == 1,
+        for c in detected(particle_data, 'elements').combinations():
+            combos[', '.join(sorted(c.labels))] = {
+                'count': c.count,
+                'mass_fg': sum(mass[c.particles].tolist()),
+                'moles_fmol': sum(moles[c.particles].tolist()),
+                'is_single': len(c.labels) == 1,
             }
 
         total = len(particle_data)
-        total_mass = sum(particle_quantity(p, 'Mass (fg)') for p in particle_data)
-        total_moles = sum(particle_quantity(p, 'Moles (fmol)') for p in particle_data)
+        total_mass = sum(mass.tolist())
+        total_moles = sum(moles.tolist())
         totals = {'Particle Count': float(total), 'Mass (fg)': total_mass,
                   'Moles (fmol)': total_moles}
         if totals[basis] <= 0:
@@ -1346,7 +1327,6 @@ class SingleMultipleElementDisplayDialog(QDialog):
         all_combos = []
         for combo, agg in combo_totals.items():
             det = dict(agg)
-            det['indices'] = []
             det['is_single'] = len(combo.split(', ')) == 1
             det['value'] = detail_quantity(det, basis)
             all_combos.append((combo, det))
@@ -1703,21 +1683,12 @@ class SingleMultipleElementPlotNode(QObject):
         names = self.input_data.get('sample_names', [])
         if not particles:
             return None
-        buckets = {n: [] for n in names}
-        for p in particles:
-            src = p.get('source_sample')
-            if src and src in buckets:
-                buckets[src].append(p)
+        by_sample = split_by_sample(particles)
         result = {}
-        for sn, plist in buckets.items():
-            if plist:
+        for sn in names:
+            if sn and sn in by_sample:
                 r = SingleMultipleElementHelper.analyze_particles(
-                    plist, st, mt, quantity_basis)
+                    by_sample[sn], st, mt, quantity_basis)
                 if r:
                     result[sn] = r
         return result if result else None
-
-
-
-
-

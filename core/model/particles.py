@@ -291,6 +291,21 @@ class ParticleTable:
             return column.values
         return np.where(column.present, column.values, default)
 
+    def total(self, name):
+        """One of the sums kept with each particle.
+
+        Args:
+            name (str): Name of the sum, such as ``"total_element_mass_fg"``.
+
+        Returns:
+            np.ndarray: One number per particle, 0 where it is not known.
+        """
+        if TOTALS in self._other:
+            return np.array([t.get(name) or 0 if isinstance(t, dict) else 0
+                             for t in self._other[TOTALS]], dtype=float)
+        column = self._totals.get(name)
+        return np.zeros(self._count) if column is None else column.values.astype(float)
+
     def matrix(self, field, labels=None):
         """Values of one field as a particles × isotopes array.
 

@@ -11,6 +11,7 @@ import numpy as np
 import math
 from scipy.stats import gaussian_kde
 
+from results.particle_reader import isotope_values, split_by_sample
 from results.shared_plot_utils import (
     mirror_axis, tidy_log_ticks, frame_axis_color,
     equalize_panels,
@@ -1714,27 +1715,19 @@ class MolarRatioPlotNode(QObject):
         """
         # Obsolete zero-handling config keys are intentionally ignored.
         # Fixed behavior: skip zero/nonpositive/missing/invalid components.
-        ratios = []
-        for p in particles:
-            pd = p.get(dk, {})
-            nv = pd.get(num)
-            dv = pd.get(den)
-            if nv is None or dv is None:
-                continue
-            if not np.isfinite(nv) or not np.isfinite(dv):
-                continue
-            if nv <= 0 or dv <= 0:
-                continue
-            r = nv / dv
-            if r > 0 and np.isfinite(r):
-                ratios.append(r)
-        if not ratios:
+        values = isotope_values(particles, dk, (num, den))
+        nv, dv = values.column(num), values.column(den)
+        both = np.isfinite(nv) & np.isfinite(dv) & (nv > 0) & (dv > 0)
+        with np.errstate(over='ignore'):
+            ratios = nv[both] / dv[both]
+        ratios = ratios[(ratios > 0) & np.isfinite(ratios)]
+        if not len(ratios):
             return None
         if self.config.get('filter_outliers', True):
             pct = self.config.get('outlier_percentile', 99.0)
             lo, hi = np.percentile(ratios, [100 - pct, pct])
-            ratios = [r for r in ratios if lo <= r <= hi]
-        return np.array(ratios) if ratios else None
+            ratios = ratios[(ratios >= lo) & (ratios <= hi)]
+        return ratios if len(ratios) else None
 
     def _extract_single(self, dk, num, den):
         particles = self.input_data.get('particle_data')
@@ -1751,14 +1744,12 @@ class MolarRatioPlotNode(QObject):
         names = self.input_data.get('sample_names', [])
         if not particles:
             return None
-        buckets = {n: [] for n in names}
-        for p in particles:
-            src = p.get('source_sample')
-            if src and src in buckets:
-                buckets[src].append(p)
+        by_sample = split_by_sample(particles)
         result = {}
-        for sn, plist in buckets.items():
-            r = self._compute_ratios(plist, dk, num, den)
+        for sn in names:
+            if not sn or sn not in by_sample:
+                continue
+            r = self._compute_ratios(by_sample[sn], dk, num, den)
             if r is not None and len(r) > 0:
                 result[sn] = r
         if not result:

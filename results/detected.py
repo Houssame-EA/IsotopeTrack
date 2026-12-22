@@ -23,6 +23,7 @@ class Combination:
         sums (dict[str, float]): Isotope -> sum of its values.
         total (float): Sum of all values.
         count (int): Number of particles.
+        particles (np.ndarray): Their positions, in order.
     """
 
     labels: tuple
@@ -30,6 +31,7 @@ class Combination:
     sums: dict
     total: float
     count: int
+    particles: np.ndarray
 
 
 class Detected:
@@ -84,6 +86,14 @@ class Detected:
         return dict(zip(self.labels, np.bincount(
             self.isotope, minlength=len(self.labels)).tolist()))
 
+    def per_particle(self):
+        """The sum of each particle's values.
+
+        Returns:
+            np.ndarray: One sum per particle, 0 for those without values.
+        """
+        return np.bincount(self.particle, weights=self.value, minlength=self.count)
+
     def grouped(self, group_of):
         """The values of each isotope, with some isotopes added up per particle.
 
@@ -131,6 +141,7 @@ class Detected:
         sums = np.bincount(at, weights=self.value)
         totals = np.bincount(which, weights=sums).tolist()
         counts = np.bincount(which).tolist()
+        members = np.split(held[np.argsort(which, kind='stable')], np.cumsum(counts)[:-1])
         width = len(self.labels)
         cell = which[at] * width + self.isotope
         order = np.argsort(cell, kind='stable')
@@ -150,7 +161,7 @@ class Detected:
                 tuple(slots),
                 {label: in_order[begin[k]:begin[k + 1]] for label, k in slots.items()},
                 {label: sums_of[k] for label, k in slots.items()},
-                totals[c], counts[c]))
+                totals[c], counts[c], members[c]))
         return out
 
 

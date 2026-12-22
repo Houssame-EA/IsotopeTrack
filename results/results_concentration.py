@@ -22,6 +22,8 @@ from matplotlib.figure import Figure
 import matplotlib.ticker as mticker
 import numpy as np
 
+from results.detected import detected
+from results.particle_reader import isotope_labels, split_by_sample
 from results.shared_plot_utils import copy_figure_to_clipboard
 from results.shared_plot_utils import (
     get_font_config, apply_font_to_matplotlib,
@@ -803,10 +805,7 @@ class ConcentrationComparisonNode(QObject):
         if sel:
             return sort_elements_by_mass([i['label'] for i in sel])
         particles = self.input_data.get('particle_data', [])
-        all_elems = set()
-        for p in particles:
-            all_elems.update(p.get('elements', {}).keys())
-        return sort_elements_by_mass(list(all_elems))
+        return sort_elements_by_mass(list(isotope_labels(particles)))
 
     def extract_concentration_data(self):
         if not self.input_data:
@@ -836,13 +835,9 @@ class ConcentrationComparisonNode(QObject):
         color = self.config.get('sample_colors', {}).get(sname, DEFAULT_GROUP_COLORS[0])
         mean_color = self.config.get('mean_marker_colors', {}).get(sname, color)
 
-        vals_by_el = {}
-        agg_by_el  = {}
-        for el in elements:
-            vs = [p.get(data_key, {}).get(el, 0) for p in particles]
-            vs = [v for v in vs if v > 0 and not (isinstance(v, float) and np.isnan(v))]
-            vals_by_el[el] = vs
-            agg_by_el[el]  = _agg(vs, agg_method)
+        found = detected(particles, data_key).by_isotope()
+        vals_by_el = {el: found.get(el, []) for el in elements}
+        agg_by_el = {el: _agg(vs, agg_method) for el, vs in vals_by_el.items()}
 
         return {
             'elements': elements,
@@ -868,19 +863,16 @@ class ConcentrationComparisonNode(QObject):
         sc     = self.config.get('sample_colors', {})
         mc     = self.config.get('mean_marker_colors', {})
         groups = {}
+        by_sample = split_by_sample(particles)
         for gi, sn in enumerate(names):
-            sp = [p for p in particles if p.get('source_sample') == sn]
-            if not sp:
+            if sn not in by_sample:
                 continue
+            sp = by_sample[sn]
             color      = sc.get(sn, DEFAULT_GROUP_COLORS[gi % len(DEFAULT_GROUP_COLORS)])
             mean_color = mc.get(sn, color)
-            vals_by_el = {}
-            agg_by_el  = {}
-            for el in elements:
-                vs = [p.get(data_key, {}).get(el, 0) for p in sp]
-                vs = [v for v in vs if v > 0 and not (isinstance(v, float) and np.isnan(v))]
-                vals_by_el[el] = vs
-                agg_by_el[el]  = _agg(vs, agg_method)
+            found = detected(sp, data_key).by_isotope()
+            vals_by_el = {el: found.get(el, []) for el in elements}
+            agg_by_el = {el: _agg(vs, agg_method) for el, vs in vals_by_el.items()}
             groups[sn] = {
                 'color': color,
                 'mean_color': mean_color,

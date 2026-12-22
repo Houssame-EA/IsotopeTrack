@@ -7,7 +7,10 @@ touching the figure.
 """
 from __future__ import annotations
 
+import numpy as np
+
 from core.model import ParticleTable
+from core.model.particles import TOTALS
 from results.isotope_values import IsotopeValues
 from tools.particle_classifier_relabel import RAW_KEY
 
@@ -102,6 +105,38 @@ def particle_values(particles, name, default=None):
     if isinstance(particles, ParticleTable):
         return particles.values(name, default)
     return [p.get(name, default) for p in particles]
+
+
+def particle_totals(particles, name):
+    """One of the sums kept with each particle, such as its total mass.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        name (str): Name of the sum, such as ``'total_element_mass_fg'``.
+
+    Returns:
+        np.ndarray: One number per particle, 0 where it is not known.
+    """
+    if isinstance(particles, ParticleTable):
+        return particles.total(name)
+    return np.array([(p.get(TOTALS) or {}).get(name) or 0 for p in particles], dtype=float)
+
+
+def sum_per_particle(particles, field):
+    """The sum of all isotopes of each particle, whatever their sign.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        field (str): Quantity, such as ``'elements'``.
+
+    Returns:
+        np.ndarray: One sum per particle.
+    """
+    if stored_by_column(particles, field, False):
+        particle, _, value = particles.values_in_order(field)
+        return np.bincount(particle, weights=value, minlength=len(particles))
+    return np.array([sum(d.values()) for d in iter_compositions(particles, field, False)],
+                    dtype=float)
 
 
 def sample_names(particles, default=''):

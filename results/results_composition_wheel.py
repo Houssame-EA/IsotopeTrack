@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
 )
 
+from results.particle_reader import split_by_sample
 from results.shared_plot_utils import copy_figure_to_clipboard
 from results.shared_plot_utils import (
     FontSettingsGroup, Renderer, LABEL_MODES, build_element_matrix,
@@ -734,11 +735,8 @@ class CompositionWheelPlotNode(QObject):
         if t == 'multiple_sample_data':
             particles = self.input_data.get('particle_data', [])
             names = self.input_data.get('sample_names', [])
-            out = {}
-            for n in names:
-                subset = [p for p in particles if p.get('source_sample') == n]
-                out[n] = build_element_matrix(subset, dk)
-            return out
+            by_sample = split_by_sample(particles)
+            return {n: build_element_matrix(by_sample.get(n, []), dk) for n in names}
         return {}
 
     def extract_plot_data(self):

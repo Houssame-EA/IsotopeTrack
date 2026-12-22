@@ -30,6 +30,10 @@ import numpy as np
 import math
 import mpltern  # noqa: F401  (side effect: registers ternary projection)
 
+from results.detected import detected
+from results.particle_reader import (
+    isotope_labels, isotope_values, particle_totals, split_by_sample, sum_per_particle,
+)
 from results.shared_plot_utils import copy_figure_to_clipboard
 from results.utils_sort import sort_isotopes_by_mass
 from results.shared_plot_utils import (
@@ -168,45 +172,6 @@ def _viewport_tick_labels(viewport: dict, component_key: str,
     remaining = _viewport_remaining(vp)
     base = vp.get(component_key, 0.0)
     return [f'{int(round((base + tick * remaining) * 100))}%' for tick in ticks]
-
-
-def _particle_coverage_fraction(d: dict, selected_total: float) -> float | None:
-    """Return the selected three elements' share of this particle's full total.
-
-    ``d`` is the particle's per-element value dict for the currently selected
-    ternary data key (e.g. ``elements``, ``element_mass_fg``), covering every
-    element actually measured for this particle — not just the three chosen
-    ternary axes. Values are summed the same way the three selected axes
-    already are: NaN and negative entries are treated as zero contribution
-    (measurement noise/absence, not real negative amounts) rather than
-    aborting the whole-particle total, and a missing/zero entry for any
-    non-selected element simply contributes nothing, which is the correct
-    behavior with no special-casing needed.
-
-    Args:
-        d (dict): Per-element values for one particle at the active data key.
-        selected_total (float): Already-validated sum of the three selected
-            ternary axis values for this particle (always a subset of the
-            full sum below, since those three entries are also members of
-            ``d``).
-
-    Returns:
-        float | None: ``selected_total / full_total``, guaranteed in
-            ``(0.0, 1.0]`` when defined, or ``None`` if no valid total could
-            be computed (only possible if ``d`` is empty/degenerate).
-    """
-    full_total = 0.0
-    for value in d.values():
-        try:
-            numeric = float(value)
-        except (TypeError, ValueError):
-            continue
-        if np.isnan(numeric) or numeric <= 0:
-            continue
-        full_total += numeric
-    if full_total <= 0:
-        return None
-    return selected_total / full_total
 
 
 def _short_ternary_data_type_label(data_type_display: str) -> str:
@@ -1775,10 +1740,8 @@ class TriangleDisplayDialog(QDialog):
     def _available_elements(self) -> list:
         if not self.node.input_data:
             return []
-        elems = set()
-        for p in self.node.input_data.get('particle_data', []):
-            elems.update(p.get('elements', {}).keys())
-        return sort_isotopes_by_mass(elems)
+        return sort_isotopes_by_mass(
+            isotope_labels(self.node.input_data.get('particle_data', [])))
 
     # ── UI ──────────────────────────────────
 
@@ -1919,9 +1882,8 @@ class TriangleDisplayDialog(QDialog):
 
     def _examine_sample(self, sample_key):
         """Open a full single-sample ternary window for one subplot."""
-        all_particles = self.node.input_data.get('particle_data', [])
-        sample_particles = [p for p in all_particles
-                            if p.get('source_sample') == sample_key]
+        sample_particles = split_by_sample(
+            self.node.input_data.get('particle_data', [])).get(sample_key)
         if not sample_particles:
             return
 
@@ -3237,10 +3199,8 @@ class TrianglePlotNode(QObject):
         """Pick first 3 elements from input data."""
         if not self.input_data:
             return
-        elems = set()
-        for p in self.input_data.get('particle_data', []):
-            elems.update(p.get('elements', {}).keys())
-        elems = sort_isotopes_by_mass(elems)
+        elems = sort_isotopes_by_mass(
+            isotope_labels(self.input_data.get('particle_data', [])))
         if len(elems) >= 3:
             self.config['element_a'] = elems[0]
             self.config['element_b'] = elems[1]
@@ -3280,16 +3240,21 @@ class TrianglePlotNode(QObject):
         return None
 
     def _extract_particles(self, particles, dk, ea, eb, ec):
-        """Extract ternary points from a list of particle dicts.
+        """Extract the ternary points of some particles.
 
         For each particle, reads the three element values from the chosen data key,
         normalises them to fractions summing to 1.0, and populates 'color_val'
         based on the current color encoding config.
 
         Args:
-            particles:  list of particle dicts
+            particles:  list of particle dicts, or a ParticleTable
             dk:         composition data key ('elements', 'element_mass_fg', etc.)
             ea, eb, ec: element label strings for the three ternary axes
+
+        Returns:
+            list[dict] | None: One dict per plotted particle with its three
+            fractions, their 'total', the share 'coverage_fraction' of the
+            particle that the three elements make up, and 'color_val'.
         """
         min_total = self.config.get('min_total', 0.0)
         max_pts = self.config.get('max_particles', 100_000_000)
@@ -3301,7 +3266,7 @@ class TrianglePlotNode(QObject):
 
         plot_type = self.config.get('plot_type', 'Scatter Plot')
 
-        # Scatter color config (read once per call for efficiency)
+        # Scatter color config
         color_source = self.config.get('color_source', 'particle_quantity')
         color_particle_qty = self.config.get('color_particle_quantity', 'total_counts')
         color_isotope = self.config.get('color_isotope', '')
@@ -3314,74 +3279,54 @@ class TrianglePlotNode(QObject):
         tribin_color_dk = _COLOR_ISOTOPE_DK_MAP.get(
             self.config.get('tribin_color_data_type', 'counts'), 'elements')
 
-        result = []
+        values = isotope_values(particles, dk, (ea, eb, ec))
+        va, vb, vc = (values.column(el) for el in (ea, eb, ec))
+        total = va + vb + vc
+        keep = (va >= 0) & (vb >= 0) & (vc >= 0) & (total > 0) & (total >= min_total)
 
-        for p in particles:
-            if len(result) >= max_pts:
-                break
-            d = p.get(dk, {})
-            va = d.get(ea, 0)
-            vb = d.get(eb, 0)
-            vc = d.get(ec, 0)
+        # 'exact' mode: particle must have ONLY the three selected elements
+        # and no others with a non-zero value in this data key.
+        # 'partial' mode: all three selected elements must be present.
+        # 'any_one' mode: no extraction-time filter beyond total > 0 —
+        # the render-time mask handles which points feed the avg marker.
+        if filter_mode in ('exact', 'partial'):
+            keep &= (va > 0) & (vb > 0) & (vc > 0)
+        everything = detected(particles, dk)
+        if filter_mode == 'exact':
+            chosen = np.array([label in (ea, eb, ec) for label in everything.labels], dtype=bool)
+            keep[everything.particle[~chosen[everything.isotope]]] = False
 
-            try:
-                if (np.isnan(va) or np.isnan(vb) or np.isnan(vc)
-                        or va < 0 or vb < 0 or vc < 0):
-                    continue
-            except TypeError:
-                continue
-
-            total = va + vb + vc
-            if total < min_total or total <= 0:
-                continue
-
-            # 'exact' mode: particle must have ONLY the three selected elements
-            # and no others with a non-zero value in this data key.
-            if filter_mode == 'exact':
-                other_vals = [v for k, v in d.items()
-                              if k not in (ea, eb, ec) and v > 0]
-                if other_vals or va <= 0 or vb <= 0 or vc <= 0:
-                    continue
-            # 'partial' mode: all three selected elements must be present.
-            # 'any_one' mode: no extraction-time filter beyond total > 0 —
-            # the render-time mask handles which points feed the avg marker.
-            elif filter_mode == 'partial':
-                if va <= 0 or vb <= 0 or vc <= 0:
-                    continue
-
-            point = {
-                'a': va / total,
-                'b': vb / total,
-                'c': vc / total,
+        rows = np.flatnonzero(keep)[:max_pts]
+        if not len(rows):
+            return None
+        total = total[rows]
+        with np.errstate(invalid='ignore'):
+            columns = {
+                'a': va[rows] / total,
+                'b': vb[rows] / total,
+                'c': vc[rows] / total,
                 'total': total,
-                'coverage_fraction': _particle_coverage_fraction(d, total),
+                'coverage_fraction': total / everything.per_particle()[rows],
             }
 
-            # ── Color value ─────────────────────────────────────────────────
-            if plot_type == 'Scatter Plot':
-                # New two-mode system: always populate color_val for scatter
-                if color_source == 'particle_quantity':
-                    if color_particle_qty == 'total_counts':
-                        cv = float(sum(p.get('elements', {}).values()))
-                    else:
-                        cv = float(p.get('totals', {}).get(color_particle_qty) or 0)
-                else:  # 'isotope_measurement'
-                    if color_isotope:
-                        cv = float(
-                            p.get(color_isotope_dk, {}).get(color_isotope) or 0)
-                    else:
-                        cv = 0.0
-                point['color_val'] = cv
+        color_val = None
+        if plot_type == 'Scatter Plot':
+            if color_source != 'particle_quantity':
+                color_val = (isotope_values(particles, color_isotope_dk, (color_isotope,))
+                             .column(color_isotope) if color_isotope
+                             else np.zeros(len(particles)))
+            elif color_particle_qty == 'total_counts':
+                color_val = sum_per_particle(particles, 'elements')
             else:
-                # Tribin: new two-mode system
-                if (tribin_color_mode == 'isotope_measurement'
-                        and tribin_color_isotope):
-                    point['color_val'] = float(
-                        p.get(tribin_color_dk, {}).get(tribin_color_isotope) or 0)
+                color_val = particle_totals(particles, color_particle_qty)
+        elif tribin_color_mode == 'isotope_measurement' and tribin_color_isotope:
+            color_val = isotope_values(
+                particles, tribin_color_dk, (tribin_color_isotope,)).column(tribin_color_isotope)
+        if color_val is not None:
+            columns['color_val'] = color_val[rows]
 
-            result.append(point)
-
-        return result or None
+        return [dict(zip(columns, point))
+                for point in zip(*(c.tolist() for c in columns.values()))]
 
     def _extract_single(self, dk, ea, eb, ec):
         particles = self.input_data.get('particle_data')
@@ -3395,15 +3340,10 @@ class TrianglePlotNode(QObject):
         if not particles:
             return None
 
-        grouped = {n: [] for n in names}
-        for p in particles:
-            src = p.get('source_sample')
-            if src in grouped:
-                grouped[src].append(p)
-
+        grouped = split_by_sample(particles)
         result = {}
-        for sn, plist in grouped.items():
-            pts = self._extract_particles(plist, dk, ea, eb, ec)
+        for sn in names:
+            pts = self._extract_particles(grouped.get(sn, []), dk, ea, eb, ec)
             if pts:
                 result[sn] = pts
         return result or None
