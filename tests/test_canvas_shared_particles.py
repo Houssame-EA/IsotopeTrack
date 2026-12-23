@@ -155,11 +155,11 @@ def test_new_batch_is_seen(node):
 
 def test_the_node_does_not_keep_unused_particles_alive(node):
     held = sent(node)
-    remembered = node._shared
+    remembered = node._shared[0]
     assert remembered() is held
     del held
     gc.collect()
-    assert remembered() is None
+    assert remembered() is None and node._shared is None
 
 
 def test_saved_and_copied_as_a_plain_list(node):

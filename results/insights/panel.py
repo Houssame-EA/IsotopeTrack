@@ -30,10 +30,12 @@ from results.insights.engine import (
     _ANALYSERS, _FONT, FOCUSED_CARD_LIMIT, MAX_SELECTOR_NODES, NODE_TYPE_META, AnalysisScope,
     Suggestion, checked_samples, find_selector, numbered_selectors,
     _AnalysisWorker, _dedupe_suggestions, _find_batch_node, _itk_log, analysers_for,
-    category_keys, gather_scope_data, invalidate_context_cache, keep_elements, node_type_keys,
+    category_keys, gather_scope_data, invalidate_context_cache, node_type_keys,
     resolve_scope, shows_in, FILTER_CATEGORIES, CLUSTER_TYPES, CLUSTER_SEP, cluster_count, cluster_pool,
 )
-from results.particle_reader import isotope_labels, join_particles, particle_values
+from results.particle_reader import (
+    isotope_labels, join_particles, keep_isotopes, particle_values,
+)
 from tools.theme import theme as _theme
 from utils.unit import units as app_units
 
@@ -1942,7 +1944,7 @@ class SmartInsightsPanel(QWidget):
         samples = [m for _label, members in units for m in members]
         pool = _raw_pool_for(self._scene, self._pw, self._scope)
         if direct is not None and self._scope.labels:
-            pool = {name: keep_elements(pool.get(name) or [], self._scope.labels) for name in samples}
+            pool = {name: keep_isotopes(pool.get(name) or [], self._scope.labels) for name in samples}
         particles = join_particles([pool.get(name) or [] for name in samples])
         labels = list(s.elements)
         for panel in (s.config or {}).get("panels") or []:

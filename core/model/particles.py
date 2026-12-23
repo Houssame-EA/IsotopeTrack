@@ -512,12 +512,13 @@ class ParticleTable:
             else None,
             other)
 
-    def only_isotopes(self, labels, fields):
+    def only_isotopes(self, labels, fields, above_zero=False):
         """The particles holding some isotopes, without their other isotopes.
 
         Args:
             labels (Iterable[str]): Isotopes to keep.
             fields (Iterable[str]): Isotope fields to reduce; others stay whole.
+            above_zero (bool): Also leave out values of 0 or less and NaN.
 
         Returns:
             ParticleTable: The particles with at least one of the isotopes
@@ -528,6 +529,8 @@ class ParticleTable:
 
         def reduced(column):
             present = keep if column.present is None else keep & column.present
+            if above_zero:
+                present = present & (column.values > 0)
             return _Column(np.where(present, column.values, 0), present)
 
         fields = set(fields)

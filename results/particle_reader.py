@@ -16,6 +16,11 @@ from tools.particle_classifier_relabel import RAW_KEY
 
 _ABSENT = object()
 
+QUANTITIES = ('elements', 'element_mass_fg', 'particle_mass_fg',
+              'element_moles_fmol', 'particle_moles_fmol',
+              'element_diameter_nm', 'particle_diameter_nm')
+"""Particle keys with a value per isotope that follow a choice of isotopes."""
+
 
 def iter_compositions(particles, field, raw):
     """``{isotope: value}`` of each particle, one after the other.
@@ -138,6 +143,44 @@ def take_particles(particles, rows):
     if isinstance(particles, ParticleTable):
         return particles.take(rows)
     return [particles[i] for i in rows.tolist()]
+
+
+def _chosen(values, labels, above_zero):
+    """One particle's values of some isotopes, optionally only those above 0."""
+    if above_zero:
+        return {k: v for k, v in values.items() if v > 0 and k in labels}
+    return {k: v for k, v in values.items() if k in labels}
+
+
+def keep_isotopes(particles, labels, above_zero=False):
+    """The particles holding some isotopes, without the values of their other isotopes.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        labels (Iterable[str]): Isotopes to keep.
+        above_zero (bool): Also leave out values of 0 or less and NaN.
+
+    Returns:
+        list[dict] | ParticleTable: New particles, stored as they came. Those
+        left without elements are dropped; the originals do not change.
+    """
+    table = isinstance(particles, ParticleTable)
+    if table and not particles.irregular.intersection(QUANTITIES):
+        return particles.only_isotopes(labels, QUANTITIES, above_zero)
+    labels = set(labels)
+    out = []
+    for p in particles.to_dicts() if table else particles:
+        elements = _chosen(p.get('elements') or {}, labels, above_zero)
+        if not elements:
+            continue
+        kept = dict(p)
+        kept['elements'] = elements
+        for name in QUANTITIES[1:]:
+            values = p.get(name)
+            if isinstance(values, dict):
+                kept[name] = _chosen(values, labels, above_zero)
+        out.append(kept)
+    return ParticleTable.from_dicts(out) if table else out
 
 
 def join_particles(parts):

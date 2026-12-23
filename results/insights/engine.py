@@ -38,7 +38,6 @@ import numpy as np
 from scipy import stats as _stats
 from PySide6.QtCore import QThread, Signal
 
-from core.model import ParticleTable
 from results.detected import detected
 from results.insights import discovery as _disc
 from results.insights import robustness as _robustness
@@ -47,7 +46,7 @@ from results.insights.replicates import (
     ReplicateGroup, describe_grouping, resolve_groups, user_group_map,
 )
 from results.particle_reader import (
-    isotope_labels, iter_compositions, join_particles, particle_values, split_by_sample,
+    isotope_labels, iter_compositions, join_particles, keep_isotopes, particle_values, split_by_sample,
     split_particles, stored_by_column, take_particles,
 )
 from utils.unit import units
@@ -1462,42 +1461,6 @@ _CTX_CACHE_MAX = 3
 _CTX_LOCK = threading.Lock()
 
 
-ELEMENT_KEYS = ("elements", "element_mass_fg", "particle_mass_fg", "element_moles_fmol",
-                "particle_moles_fmol", "element_diameter_nm", "particle_diameter_nm")
-"""Particle keys holding a value per element."""
-
-
-def keep_elements(particles, labels):
-    """Particles reduced to the given isotopes, as a selector node sends them on.
-
-    Each particle is copied with its per-element values limited to *labels*;
-    a particle left with none of them is dropped.
-
-    Args:
-        particles: Particle dicts or a table.
-        labels: Isotope labels to keep.
-
-    Returns:
-        New particles, stored as they came; the originals are not changed.
-    """
-    if isinstance(particles, ParticleTable) and not particles.irregular.intersection(ELEMENT_KEYS):
-        return particles.only_isotopes(labels, ELEMENT_KEYS)
-    keep = set(labels)
-    out = []
-    for p in particles.to_dicts() if isinstance(particles, ParticleTable) else particles:
-        elements = {k: v for k, v in (p.get("elements") or {}).items() if k in keep}
-        if not elements:
-            continue
-        q = dict(p)
-        q["elements"] = elements
-        for key in ELEMENT_KEYS[1:]:
-            values = p.get(key)
-            if isinstance(values, dict):
-                q[key] = {k: v for k, v in values.items() if k in keep}
-        out.append(q)
-    return out
-
-
 def gather_scope_data(
     scene, parent_window, scope: AnalysisScope
 ) -> tuple[object, np.ndarray]:
@@ -1522,7 +1485,7 @@ def gather_scope_data(
     for i, name in enumerate(scope.sample_names):
         chunk = pool.get(name) or []
         if scope.labels:
-            chunk = keep_elements(chunk, scope.labels)
+            chunk = keep_isotopes(chunk, scope.labels)
         parts.append(chunk)
         idx_parts.append(np.full(len(chunk), i, dtype=np.int32))
 

@@ -24,7 +24,7 @@ from collections import Counter, deque
 from contextlib import contextmanager
 from pathlib import Path
 
-from core.model import particles_revision
+from core.model import ParticleTable, particles_revision
 from utils.garbage import no_garbage_collection
 from results.results_pie_charts import (
     PieChartDisplayDialog, PieChartPlotNode,
@@ -73,6 +73,10 @@ from tools.theme import theme as _app_theme
 from tools import window_glass
 from widget import canvas_layout as _layout
 from utils.unit import units
+from results.particle_reader import (
+    join_particles, keep_isotopes, particle_values, split_by_sample, split_particles,
+    take_particles, with_values,
+)
 from results.shared_plot_utils import release_window
 import logging
 from collections.abc import Mapping
@@ -1256,7 +1260,7 @@ def sample_particle_counts(parent_window, samples, batch_particle_data=None):
     Args:
         parent_window: Main window holding ``sample_particle_data``.
         samples (list): Sample names.
-        batch_particle_data (list): Particles from a batch node, each with
+        batch_particle_data (list | ParticleTable): Particles from a batch node, each with
             ``source_sample``; used instead of the main window when given.
 
     Returns:
@@ -1264,11 +1268,8 @@ def sample_particle_counts(parent_window, samples, batch_particle_data=None):
         available yet.
     """
     if batch_particle_data is not None:
-        counts = {}
-        for p in batch_particle_data:
-            s = p.get('source_sample')
-            counts[s] = counts.get(s, 0) + 1
-        return {s: counts.get(s, 0) for s in samples}
+        counts = Counter(particle_values(batch_particle_data, 'source_sample'))
+        return {s: counts[s] for s in samples}
     spd = getattr(parent_window, 'sample_particle_data', None)
     if not isinstance(spd, Mapping) or not spd:
         return {}
@@ -2281,13 +2282,9 @@ class SharedParticles(list):
     A plain list in every way, except that a node can remember it without
     keeping it alive: once no figure uses it, its memory is freed. It is
     saved and copied as a plain list.
-
-    Attributes:
-        key: The selection the particles were worked out from.
-        sources: The particle lists they were taken from.
     """
 
-    __slots__ = ('key', 'sources', '__weakref__')
+    __slots__ = ('__weakref__',)
 
     def __reduce__(self):
         return list, (list(self),)
@@ -2301,6 +2298,7 @@ class _SharesParticles:
     """
 
     _shared = None
+    """What was sent last: a weak reference to it, its key and its sources."""
 
     def _share_particles(self, key, sources, collect):
         """The node's particles, worked out only when something changed.
@@ -2312,21 +2310,33 @@ class _SharesParticles:
 
         Args:
             key (tuple): The node's selection.
-            sources (list[list]): The particle lists to read.
+            sources (list): The particles to read, a list or table per sample.
             collect (callable): Works the particles out.
 
         Returns:
-            list: The particles, not to be changed by whoever receives them.
+            SharedParticles | ParticleTable: The particles, not to be changed
+            by whoever receives them.
         """
         key = (particles_revision(), tuple(map(len, sources)), key)
-        shared = self._shared() if self._shared is not None else None
-        if (shared is not None and shared.key == key
-                and all(a is b for a, b in zip(shared.sources, sources))):
-            return shared
+        if self._shared is not None:
+            remembered, old_key, old_sources = self._shared
+            shared = remembered()
+            if (shared is not None and old_key == key
+                    and all(a is b for a, b in zip(old_sources, sources))):
+                return shared
         with no_garbage_collection():
-            shared = SharedParticles(collect())
-        shared.key, shared.sources = key, sources
-        self._shared = weakref.ref(shared)
+            shared = collect()
+            if not isinstance(shared, ParticleTable):
+                shared = SharedParticles(shared)
+        node = weakref.ref(self)
+
+        def forget(freed):
+            """Let go of the sources once no figure uses the particles."""
+            me = node()
+            if me is not None and me._shared is not None and me._shared[0] is freed:
+                me._shared = None
+
+        self._shared = weakref.ref(shared, forget), key, sources
         return shared
 
     def _particle_sources(self, samples):
@@ -2337,42 +2347,21 @@ class _SharesParticles:
         return [held.get(s) or _NO_PARTICLES for s in samples]
 
     def _filter(self, particles):
-        """Copies of the particles holding a chosen isotope, with only those isotopes.
+        """The particles holding a chosen isotope, with only those isotopes.
 
         Values of 0 or less and NaN are left out. Without chosen isotopes the
         particles are returned as they are.
 
         Args:
-            particles (list[dict]): The particles to filter.
+            particles (list[dict] | ParticleTable): The particles to filter.
 
         Returns:
-            list[dict]: The kept particles, in the same order.
+            list[dict] | ParticleTable: The kept particles, in the same order.
         """
         if not self.selected_isotopes:
             return particles
-        wanted = {i['label'] for i in self.selected_isotopes}
-        out = []
-        for p in particles:
-            counts = {k: v for k, v in (p.get('elements') or {}).items()
-                      if v > 0 and k in wanted}
-            if not counts:
-                continue
-            kept = p.copy()
-            kept['elements'] = counts
-            for name in _FILTERED_VALUES:
-                values = p.get(name)
-                if values:
-                    kept[name] = {k: v for k, v in values.items() if v > 0 and k in wanted}
-                elif values is not None:
-                    kept[name] = {}
-            out.append(kept)
-        return out
-
-
-_FILTERED_VALUES = ('element_mass_fg', 'particle_mass_fg',
-                    'element_moles_fmol', 'particle_moles_fmol',
-                    'element_diameter_nm', 'particle_diameter_nm')
-"""Per-isotope values that follow the isotope filter, besides the counts."""
+        return keep_isotopes(particles, [i['label'] for i in self.selected_isotopes],
+                             above_zero=True)
 
 
 _NO_PARTICLES = []
@@ -2476,25 +2465,23 @@ class SampleSelectorNode(_SharesParticles, WorkflowNode):
         if self.batch_particle_data is None:
             return sum(map(len, sources))
         wanted = set(members)
-        return sum(1 for p in sources[0] if p.get('source_sample') in wanted)
+        return sum(s in wanted for s in particle_values(sources[0], 'source_sample'))
 
     def _get_particles(self):
         if self.batch_particle_data is not None:
             key = self.replicate_samples if (self.sum_replicates and self.replicate_samples) else [self.selected_sample]
             wanted = set(key)
-            return [p for p in self.batch_particle_data if p.get('source_sample') in wanted]
+            return take_particles(self.batch_particle_data, np.flatnonzero(
+                [s in wanted for s in particle_values(self.batch_particle_data, 'source_sample')]))
         if not hasattr(self.parent_window, 'sample_particle_data'):
             return None
         if not self.sum_replicates or not self.replicate_samples:
             return self.parent_window.sample_particle_data.get(self.selected_sample, [])
-        combined = []
-        for s in self.replicate_samples:
-            for p in self.parent_window.sample_particle_data.get(s, []):
-                pc = p.copy()
-                pc.setdefault('source_sample', s)
-                pc.setdefault('original_sample', s)
-                combined.append(pc)
-        return combined
+        held = self._particle_sources(self.replicate_samples)
+        return join_particles([
+            with_values(mine, {name: particle_values(mine, name, s)
+                               for name in ('source_sample', 'original_sample')})
+            for s, mine in zip(self.replicate_samples, held)])
 
     def _sample_data(self):
         if self.batch_sample_data:
@@ -2691,12 +2678,10 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
         def collect():
             """Filter the samples and label each particle with its output name."""
             held = self._raw_particles(order)
-            out = []
-            for s in indiv:
-                self._add_individual(s, held[s], out)
-            for g, ss in groups.items():
-                self._add_group(g, ss, held, out)
-            return out
+            return join_particles(
+                [self._labelled(held[s], s, s) for s in indiv]
+                + [self._labelled(held[s], g, s, sum_group=g, is_summed=True)
+                   for g, ss in groups.items() for s in ss])
 
         order = indiv + [s for ss in groups.values() for s in ss]
         total = self._count_particles(order)
@@ -2761,31 +2746,26 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
         sources = self._particle_sources(samples)
         if self.batch_particle_data is None:
             return sum(map(len, sources))
-        held = Counter(p.get('source_sample') for p in sources[0])
+        held = Counter(particle_values(sources[0], 'source_sample'))
         return sum(held[s] for s in samples)
 
-    def _own_copies(self, particles):
-        """Filtered particles that can be labelled without changing the source."""
-        if self.selected_isotopes:
-            return self._filter(particles)
-        return [p.copy() for p in particles]
+    def _labelled(self, particles, name, measured, **extra):
+        """One sample's filtered particles under the name they are plotted as.
 
-    def _add_individual(self, name, particles, out):
-        """Add a sample's filtered particles under its own name."""
-        for p in self._own_copies(particles):
-            p['source_sample'] = name
-            p.setdefault('original_sample', name)
-            out.append(p)
+        Args:
+            particles (list[dict] | ParticleTable): The sample's particles.
+            name (str): The sample's or its group's name.
+            measured (str): Sample they came from, for those that do not say.
+            **extra: More values, the same for every particle.
 
-    def _add_group(self, gname, members, held, out):
-        """Add the filtered particles of summed samples under the group's name."""
-        for s in members:
-            for p in self._own_copies(held[s]):
-                p['source_sample'] = gname
-                p.setdefault('original_sample', s)
-                p['sum_group'] = gname
-                p['is_summed'] = True
-                out.append(p)
+        Returns:
+            list[dict] | ParticleTable: New particles; the source does not change.
+        """
+        kept = self._filter(particles)
+        return with_values(kept, {
+            'source_sample': [name] * len(kept),
+            'original_sample': particle_values(kept, 'original_sample', measured),
+            **{key: [value] * len(kept) for key, value in extra.items()}})
 
     def _raw_particles(self, samples):
         """Unfiltered particles of each sample, reading a batch only once.
@@ -2794,16 +2774,12 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
             samples (list[str]): Sample names.
 
         Returns:
-            dict[str, list]: The particles of each sample.
+            dict: Sample name to its particles, not to be changed.
         """
         if self.batch_particle_data is None:
-            return {s: list(src) for s, src in zip(samples, self._particle_sources(samples))}
-        held = {s: [] for s in samples}
-        for p in self.batch_particle_data:
-            mine = held.get(p.get('source_sample'))
-            if mine is not None:
-                mine.append(p)
-        return held
+            return dict(zip(samples, self._particle_sources(samples)))
+        held = split_by_sample(self.batch_particle_data)
+        return {s: held.get(s, _NO_PARTICLES) for s in samples}
 
     def configure(self, parent_window):
         samples = (self.batch_samples if self.batch_samples
@@ -2933,14 +2909,14 @@ class BatchSampleSelectorNode(_SharesParticles, WorkflowNode):
             part['particles'] = before['particles']
             return part
         with no_garbage_collection():
+            copies = []
             for sn, source in zip(names, sources):
                 dn = f"{sn} [{lbl}]"
-                for p in source:
-                    pc = p.copy()
-                    pc['source_sample'] = dn
-                    pc['source_window'] = lbl
-                    pc['original_sample'] = sn
-                    part['particles'].append(pc)
+                n = len(source)
+                copies.append(with_values(source, {
+                    'source_sample': [dn] * n, 'source_window': [lbl] * n,
+                    'original_sample': [sn] * n}))
+            part['particles'] = join_particles(copies)
         return part
 
     @staticmethod
@@ -2965,9 +2941,12 @@ class BatchSampleSelectorNode(_SharesParticles, WorkflowNode):
             part['names'].append(name)
             part['concentration_meta'][name] = (snap.get('concentration_meta') or {}).get(name)
             part['mean_signal'][name] = (snap.get('mean_signal') or {}).get(name) or {}
-        for p in snap.get('particle_data') or []:
-            label = p.get('source_window') or label_of.get(p.get('source_sample'), "Saved batch")
-            part_for(label)['particles'].append(p)
+        particles = snap.get('particle_data') or []
+        labels = [window or label_of.get(sample, "Saved batch") for window, sample in zip(
+            particle_values(particles, 'source_window'),
+            particle_values(particles, 'source_sample'))]
+        for label, mine in split_particles(particles, labels).items():
+            part_for(label)['particles'] = mine
         return parts
 
     @staticmethod
@@ -3039,7 +3018,7 @@ class BatchSampleSelectorNode(_SharesParticles, WorkflowNode):
             return None
         particles = self._share_particles(
             tuple(part['label'] for part in parts), [part['particles'] for part in parts],
-            lambda: [p for part in parts for p in part['particles']])
+            lambda: join_particles([part['particles'] for part in parts]))
         names, data, isos = [], {}, {}
         concentration_meta, mean_signal = {}, {}
         for part in parts:
