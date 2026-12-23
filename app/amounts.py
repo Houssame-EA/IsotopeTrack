@@ -73,7 +73,8 @@ def update_amounts(window, sample_name, progress=None):
     """Work out mass, moles and diameter again for the particles of one sample.
 
     The change is recorded for the results canvas, also when the user cancels
-    partway.
+    partway. A table stays the same object when no value changes, so what was
+    made from it stays valid.
 
     Args:
         window (MainWindow): Window holding the project.
@@ -86,9 +87,10 @@ def update_amounts(window, sample_name, progress=None):
     try:
         if isinstance(particles, ParticleTable):
             updated = with_amounts(particles, factors)
-            window.sample_particle_data[sample_name] = updated
-            if window.multi_element_particles is particles:
-                window.multi_element_particles = updated
+            if not updated.same_as(particles):
+                window.sample_particle_data[sample_name] = updated
+                if window.multi_element_particles is particles:
+                    window.multi_element_particles = updated
         else:
             for start in range(0, len(particles), STEP):
                 if progress is not None:

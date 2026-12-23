@@ -1,7 +1,7 @@
 """Round-trip tests for the project I/O core in save_export/.
 
 Saving a project converts the per-particle data into a compact columnar form
-(`_particles_to_columnar`) and loading reconstructs it (`_columnar_to_particles`).
+(`to_project`) and loading reconstructs it (`from_project`).
 If that pair is not a faithful round-trip, users silently lose or corrupt data
 on save/load. We also test the numpy->JSON conversion used when writing
 session/summary files.
@@ -17,16 +17,14 @@ import zipfile
 import numpy as np
 import pytest
 
+from core.io.particles import from_project, to_project
 from save_export import fast_project_io as fio
-from save_export.fast_project_io import (
-    _particles_to_columnar,
-    _columnar_to_particles,
-)
 from save_export.ionic_session import convert_numpy_types, NumpyEncoder
 
 
 def roundtrip(particles):
-    return _columnar_to_particles(_particles_to_columnar(particles))
+    """The particles after a save and a load, as dictionaries."""
+    return from_project(to_project(particles)).to_dicts()
 
 
 # --------------------------------------------------------------------------- #

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from core import model
 from results.figure_builder.core import references as R
 from results.figure_builder.core.expressions import ParticleTable, evaluate
 from results.figure_builder.core.limits import attach_limits, group_limit
@@ -258,7 +259,8 @@ def test_detectability_explains_why_nothing_is_drawn(app, panel, message):
     assert any(message in s for s in rep.stats)
 
 
-def test_pooled_groups_use_their_members_limits():
+@pytest.mark.parametrize("store", [list, model.ParticleTable.from_dicts])
+def test_pooled_groups_use_their_members_limits(store):
     """A summed replicate group takes the highest limit among its replicates."""
     parts = [{"elements": {"48Ti": 5}, "source_sample": "Liver", "original_sample": f"Liver_{i}"}
              for i in (1, 2)]
@@ -275,7 +277,7 @@ def test_pooled_groups_use_their_members_limits():
             symbol, mass = key.split("-")
             return f"{round(float(mass))}{symbol}"
 
-    t = _table(parts, ("Liver",))
+    t = _table(store(parts), ("Liver",))
     attach_limits(t, Window())
     assert t.sample_members == {"Liver": ["Liver_1", "Liver_2"]}
     assert group_limit(t, "counts", "48Ti") == pytest.approx(6.0)

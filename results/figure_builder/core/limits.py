@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 
+from results.particle_reader import particle_values
+
 _log = logging.getLogger(__name__)
 
 
@@ -163,9 +165,11 @@ def attach_limits(table, parent_window) -> None:
     """
     members: dict[str, set] = {}
     single = getattr(table, "_single_sample", None)
-    for p in getattr(table, "particles", None) or ():
-        shown = p.get("source_sample") or single or "Sample"
-        members.setdefault(shown, set()).add(p.get("original_sample") or shown)
+    particles = getattr(table, "particles", None) or []
+    for shown, original in set(zip(particle_values(particles, "source_sample"),
+                                   particle_values(particles, "original_sample"))):
+        shown = shown or single or "Sample"
+        members.setdefault(shown, set()).add(original or shown)
     table.sample_members = {k: sorted(v) for k, v in members.items()}
     originals = sorted({s for v in members.values() for s in v})
     try:

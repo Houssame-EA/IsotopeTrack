@@ -154,6 +154,8 @@ def snapshot(w):
     def plain(v):
         if isinstance(v, np.ndarray):
             return np.array(v, copy=True)
+        if hasattr(v, "to_dicts"):
+            return v.to_dicts()
         if isinstance(v, dict) or (hasattr(v, "items") and hasattr(v, "keys")):
             return {k: plain(x) for k, x in v.items()}
         if isinstance(v, tuple):

@@ -13,13 +13,14 @@ import gzip
 import zipfile
 import time
 import logging
-import numbers
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 from calibration_methods import calibration_registry
+from core.io.particles import from_project, pickled, to_project
+from core.model import ParticleTable
 from save_export.isotope_reserve import ReserveSource, write_sample_reserve, SOURCE_NONE
 from save_export.calibration_store import snapshot_state, te_snapshot_state, write_ionic_data
 from save_export.te_store import write_te_data
@@ -34,184 +35,6 @@ MAX_LOAD_WORKERS = 8
 
 FORMAT_V2_MAGIC = b"ITPROJ_V2\n"
 FORMAT_V1_GZIP_MAGIC = b"\x1f\x8b"
-
-
-_ELEMENT_DICT_KEYS = [
-    'elements', 'element_mass_fg', 'element_moles_fmol',
-    'particle_mass_fg', 'particle_moles_fmol',
-    'element_diameter_nm', 'particle_diameter_nm',
-    'mass_fractions_used', 'densities_used', 'molar_masses',
-    'mass_fg', 'mass_percentages', 'mole_percentages',
-]
-
-_SCALAR_KEYS = [
-    'start_time', 'end_time', 'left_idx', 'right_idx',
-    'max_height', 'total_counts', 'SNR', 'threshold',
-    'background', 'element_count',
-]
-
-
-def _particles_to_columnar(particles):
-    """
-    Convert a list of particle dicts to a columnar dict of numpy arrays.
-    
-    This is 10-100x smaller and faster to serialize than a list of dicts
-    because repeated key strings are eliminated and numpy arrays compress
-    much better than pickled Python objects.
-    
-    Args:
-        particles (list): List of particle dictionaries from sample_particle_data
-        
-    Returns:
-        dict: Columnar representation with:
-            - 'n': int, number of particles
-            - 'element_labels': list of str, ordered element display labels
-            - 'scalars': dict of key -> numpy array (float64) for scalar fields
-            - 'element_arrays': dict of dict_key -> 2D numpy array (n_particles x n_elements)
-            - 'totals': dict of key -> numpy array
-            - 'extra_keys': pickled dict for any non-standard keys
-    """
-    if not particles:
-        return {'n': 0, 'element_labels': [], 'scalars': {}, 'element_arrays': {}}
-
-    n = len(particles)
-
-    all_element_labels = set()
-    for p in particles:
-        if 'elements' in p:
-            all_element_labels.update(p['elements'].keys())
-    element_labels = sorted(all_element_labels)
-    label_to_idx = {lbl: i for i, lbl in enumerate(element_labels)}
-    n_elements = len(element_labels)
-
-    scalars = {}
-    for key in _SCALAR_KEYS:
-        arr = np.zeros(n, dtype=np.float64)
-        for i, p in enumerate(particles):
-            arr[i] = p.get(key, 0.0)
-        if np.any(arr != 0):
-            scalars[key] = arr
-
-    nested_element_keys = set()
-    for dict_key in _ELEMENT_DICT_KEYS:
-        for p in particles:
-            d = p.get(dict_key)
-            if isinstance(d, dict) and any(
-                not isinstance(v, numbers.Number) or isinstance(v, bool)
-                for v in d.values()
-            ):
-                nested_element_keys.add(dict_key)
-                break
-
-    element_arrays = {}
-    for dict_key in _ELEMENT_DICT_KEYS:
-        if dict_key in nested_element_keys:
-            continue
-        mat = np.zeros((n, n_elements), dtype=np.float64)
-        has_data = False
-        for i, p in enumerate(particles):
-            d = p.get(dict_key, {})
-            if isinstance(d, dict):
-                for lbl, val in d.items():
-                    if (lbl in label_to_idx
-                            and isinstance(val, numbers.Number)
-                            and not isinstance(val, bool)):
-                        mat[i, label_to_idx[lbl]] = float(val)
-                        has_data = True
-        if has_data:
-            element_arrays[dict_key] = mat
-
-    totals = {}
-    totals_keys = set()
-    for p in particles:
-        t = p.get('totals', {})
-        if isinstance(t, dict):
-            totals_keys.update(t.keys())
-    for key in totals_keys:
-        arr = np.zeros(n, dtype=np.float64)
-        for i, p in enumerate(particles):
-            t = p.get('totals', {})
-            arr[i] = t.get(key, 0.0)
-        totals[key] = arr
-
-    extra_particles = []
-    complex_keys = set()
-    for p in particles:
-        extra = {}
-        for k, v in p.items():
-            if k in _SCALAR_KEYS or k == 'totals':
-                continue
-            if k in _ELEMENT_DICT_KEYS and k not in nested_element_keys:
-                continue
-            if k.startswith('_'):
-                continue
-            extra[k] = v
-            complex_keys.add(k)
-        extra_particles.append(extra)
-
-    has_extras = any(bool(e) for e in extra_particles)
-
-    result = {
-        'n': n,
-        'element_labels': element_labels,
-        'scalars': scalars,
-        'element_arrays': element_arrays,
-        'totals': totals,
-    }
-    if has_extras:
-        result['extras'] = extra_particles
-
-    return result
-
-
-def _columnar_to_particles(col_data):
-    """
-    Reconstruct list of particle dicts from columnar representation.
-    
-    Args:
-        col_data (dict): Columnar data from _particles_to_columnar
-        
-    Returns:
-        list: List of particle dictionaries matching the original format
-    """
-    n = col_data.get('n', 0)
-    if n == 0:
-        return []
-
-    element_labels = col_data.get('element_labels', [])
-
-    particles = [{} for _ in range(n)]
-    for key, arr in col_data.get('scalars', {}).items():
-        whole = key in ('left_idx', 'right_idx', 'element_count')
-        values = np.asarray(arr, dtype=float).tolist()
-        for p, value in zip(particles, values):
-            p[key] = int(value) if whole else value
-
-    for dict_key, mat in col_data.get('element_arrays', {}).items():
-        mat = np.asarray(mat, dtype=float)
-        rows, cols = np.nonzero(mat)
-        labels = [element_labels[j] for j in cols.tolist()]
-        values = mat[rows, cols].tolist()
-        ends = np.cumsum(np.bincount(rows, minlength=n)).tolist()
-        start = 0
-        for p, end in zip(particles, ends):
-            p[dict_key] = dict(zip(labels[start:end], values[start:end]))
-            start = end
-
-    for p in particles:
-        p.setdefault('elements', {})
-
-    totals = {key: np.asarray(arr, dtype=float).tolist()
-              for key, arr in col_data.get('totals', {}).items()}
-    if totals:
-        for p, values in zip(particles, zip(*totals.values())):
-            p['totals'] = dict(zip(totals, values))
-
-    for p, extra in zip(particles, col_data.get('extras', [])):
-        if extra:
-            p.update(extra)
-
-    return particles
 
 
 # ---------------------------------------------------------------------------
@@ -574,12 +397,12 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
 
     try:
         import lz4.frame as lz4f
-        meta_pkl = pickle.dumps(metadata, protocol=pickle.HIGHEST_PROTOCOL)
+        meta_pkl = pickled(metadata)
         meta_compressed = lz4f.compress(meta_pkl)
         compression_lib = 'lz4'
     except ImportError:
         logger.warning("lz4 not installed, falling back to gzip for metadata. Possiblity to experience lag during autosave")
-        meta_pkl = pickle.dumps(metadata, protocol=pickle.HIGHEST_PROTOCOL)
+        meta_pkl = pickled(metadata)
         buf = io.BytesIO()
         with gzip.GzipFile(fileobj=buf, mode='wb', compresslevel=1) as gz:
             gz.write(meta_pkl)
@@ -633,13 +456,8 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
 
                 particles = mw.sample_particle_data.get(sample_name, [])
                 if particles:
-                    col_data = _particles_to_columnar(particles)
-                    
-                    buf = io.BytesIO()
-                    pickle.dump(col_data, buf, protocol=pickle.HIGHEST_PROTOCOL)
-                    
                     safe_name = sample_name.replace('/', '_').replace('\\', '_')
-                    zf.writestr(f'particles/{safe_name}.pkl', buf.getvalue())
+                    zf.writestr(f'particles/{safe_name}.pkl', pickled(to_project(particles)))
             timer.mark("particles")
 
             raw_spectra = {}
@@ -847,8 +665,8 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
             
             if particles_path in stored:
                 with no_garbage_collection():
-                    col_data = pickle.loads(zf.read(particles_path))
-                    mw.sample_particle_data[sample_name] = _columnar_to_particles(col_data)
+                    mw.sample_particle_data[sample_name] = from_project(
+                        pickle.loads(zf.read(particles_path)))
             else:
                 mw.sample_particle_data[sample_name] = []
 
@@ -880,6 +698,21 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
     logger.info(f"Project loaded (v2) in {elapsed:.1f}s: {filepath}")
     _report_sample_memory(mw, "project loaded")
     return True
+
+
+def particles_as_tables(mw: MainWindow):
+    """Turn particles kept as lists of dictionaries into tables.
+
+    Projects written before the tables, and the few particle lists kept with
+    the settings of every project, come back as lists.
+
+    Args:
+        mw: MainWindow instance that was just given its data.
+    """
+    mw.multi_element_particles = ParticleTable.of(mw.multi_element_particles)
+    for held in (mw.sample_particle_data, mw.saturation_filtered_multi):
+        for name, particles in list(held.items()):
+            held[name] = ParticleTable.of(particles)
 
 
 def _restore_metadata(mw: MainWindow, metadata):
@@ -919,6 +752,7 @@ def _restore_metadata(mw: MainWindow, metadata):
     for attr in simple_attrs:
         if attr in metadata:
             setattr(mw, attr, metadata[attr])
+    particles_as_tables(mw)
 
     mw._ionic_saved_state = metadata.get('ionic_session')
     mw._te_saved_state = metadata.get('te_session')

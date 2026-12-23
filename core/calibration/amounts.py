@@ -12,7 +12,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from core.model import ParticleTable
-from core.model.particles import TOTALS, Choices
+from core.model.columns import Choices
+from core.model.particles import TOTALS
 
 AMOUNT_FIELDS = (
     "element_mass_fg", "element_moles_fmol", "particle_mass_fg", "particle_moles_fmol",

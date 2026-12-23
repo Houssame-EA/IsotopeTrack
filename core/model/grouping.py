@@ -10,7 +10,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from core.model.particles import _MISSING, GROUPED_FIELDS
+from core.model.columns import MISSING
+from core.model.particles import GROUPED_FIELDS
 
 REPRESENTATIVE_FIELDS = ("mass_fractions_used", "densities_used", "molar_masses")
 """Fields that cannot be added up: the value of the first isotope is kept."""
@@ -38,10 +39,10 @@ class Group:
 
 def _group_value(name, value, group):
     """One particle's values of a field kept as Python objects, for its group."""
-    if value is _MISSING or group.label is None:
+    if value is MISSING or group.label is None:
         return value
     if name in CALCULATED_FIELDS and not group.keep_calculated:
-        return _MISSING
+        return MISSING
     if not isinstance(value, dict):
         return value
     mine = [v for label, v in value.items() if label in group.isotopes]

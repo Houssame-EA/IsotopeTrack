@@ -34,7 +34,8 @@ def window(request, tmp_path):
 
 
 def _labels(particles):
-    return {e for p in particles for e, v in p.get("elements", {}).items() if v > 0}
+    particle, isotope, value, _ = particles.signals("elements")
+    return {particles.labels[i] for i in isotope[value > 0].tolist()}
 
 
 def test_removed_isotopes_leave_every_sample_s_particles(window):
@@ -46,4 +47,4 @@ def test_removed_isotopes_leave_every_sample_s_particles(window):
         peaks = window.sample_detected_peaks[sname][("Au", 196.966569)]
         assert _labels(particles) == {"197Au"}, sname
         assert len(particles) == len(peaks), sname
-    assert window.multi_element_particles == window.sample_particle_data[window.current_sample]
+    assert window.multi_element_particles is window.sample_particle_data[window.current_sample]

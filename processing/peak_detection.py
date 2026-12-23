@@ -11,6 +11,7 @@ from scipy.stats import poisson
 from scipy.signal import find_peaks
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.processing.peak_detection")
+from core.detection.particles import particles_from_peaks
 from tools.logging_utils import log_context
 from processing import detection_registry
 
@@ -2794,9 +2795,11 @@ class PeakDetection:
                                         selected_isotopes, get_formatted_label_func,
                                         current_sample, element_thresholds, parameters_table,
                                         min_overlap_percentage=75.0):
-        """Process and identify multi-element particles."""
-        multi_element_particles = []
+        """Put the peaks of the included isotopes together into particles.
 
+        Returns:
+            ParticleTable: The particles, see :func:`particles_from_peaks`.
+        """
         included_elements = {}
         for row in range(parameters_table.rowCount()):
             include_checkbox = parameters_table.cellWidget(row, 1)
@@ -2811,7 +2814,7 @@ class PeakDetection:
                             break
 
         detected_peaks = sample_detected_peaks.get(current_sample, {})
-        all_ranges = []
+        starts, ends, labels, all_counts = [], [], [], []
 
         for particle_data in all_particles:
             element = particle_data['element']
@@ -2860,63 +2863,12 @@ class PeakDetection:
                     counts = np.sum(signal[cluster[0]:cluster[1] + 1] - background)
                     counts = max(counts, 0)
 
-                all_ranges.append({
-                    'start_time': start_time,
-                    'end_time': end_time,
-                    'display_label': display_label,
-                    'counts': counts,
-                })
+                starts.append(start_time)
+                ends.append(end_time)
+                labels.append(display_label)
+                all_counts.append(counts)
 
-        all_ranges.sort(key=lambda x: x['start_time'])
-
-        for range_data in all_ranges:
-            if not multi_element_particles or not self.is_overlapping(
-                    range_data, multi_element_particles[-1], min_overlap_percentage):
-                multi_element_particles.append({
-                    'start_time': range_data['start_time'],
-                    'end_time': range_data['end_time'],
-                    'elements': {range_data['display_label']: range_data['counts']},
-                })
-            else:
-                current_particle = multi_element_particles[-1]
-                current_particle['end_time'] = max(current_particle['end_time'], range_data['end_time'])
-                current_particle['start_time'] = min(current_particle['start_time'], range_data['start_time'])
-                if range_data['display_label'] in current_particle['elements']:
-                    current_particle['elements'][range_data['display_label']] += range_data['counts']
-                else:
-                    current_particle['elements'][range_data['display_label']] = range_data['counts']
-
-        return multi_element_particles
-
-    def is_overlapping(self, particle, multi_particle, min_overlap_percentage=75.0):
-        """Check if particles overlap by at least `min_overlap_percentage` percent.
-        Args:
-            particle (Any): The particle.
-            multi_particle (Any): The multi particle.
-            min_overlap_percentage (float): Minimum overlap (as a percentage of
-                either particle's duration) required to merge the two.
-        Returns:
-            bool: True if the time ranges overlap sufficiently.
-        """
-        start1, end1 = particle['start_time'], particle['end_time']
-        start2, end2 = multi_particle['start_time'], multi_particle['end_time']
-
-        overlap_start = max(start1, start2)
-        overlap_end = min(end1, end2)
-
-        if overlap_start >= overlap_end:
-            return False
-
-        overlap_duration = overlap_end - overlap_start
-        duration1 = end1 - start1
-        duration2 = end2 - start2
-
-        if duration1 <= 0 or duration2 <= 0:
-            return False
-
-        overlap_percent1 = (overlap_duration / duration1) * 100
-        overlap_percent2 = (overlap_duration / duration2) * 100
-        return max(overlap_percent1, overlap_percent2) >= min_overlap_percentage
+        return particles_from_peaks(starts, ends, labels, all_counts, min_overlap_percentage)
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------main detection-------------------------------------------------------
@@ -2983,7 +2935,7 @@ class PeakDetection:
 
                             main_window.sample_detected_peaks[sample_name] = result['detected_peaks']
                             main_window.sample_results_data[sample_name] = result['results_data']
-                            main_window.sample_particle_data[sample_name] = temp_multi_element_particles.copy()
+                            main_window.sample_particle_data[sample_name] = temp_multi_element_particles
                             main_window.element_thresholds[sample_name] = result['thresholds']
 
                             if sample_name == main_window.current_sample:

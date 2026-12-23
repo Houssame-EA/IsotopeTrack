@@ -13,12 +13,12 @@ from core.detection.saturation import (
     isotope_pairs,
     linear_limit,
     merge_time_windows,
+    overlaps_windows,
     pair_limit,
     particle_apex_time,
     run_accumulations,
     run_period_ns,
     split_by_windows,
-    split_multi_by_windows,
 )
 
 RUN_INFO = {
@@ -140,9 +140,14 @@ def test_split_by_windows_uses_the_apex_and_drops_none():
     assert particle_apex_time({**inside, "peak_time": 0.123}, t) == 0.123
     kept, removed = split_by_windows([inside, None, outside], [(12.0, 18.0)], t)
     assert removed == [inside] and kept == [outside]
-    kept, removed = split_multi_by_windows(
-        [{"start_time": 5, "end_time": 11}, {"start_time": 30, "end_time": 31}], [(10.0, 12.0)])
-    assert len(removed) == 1 and removed[0]["start_time"] == 5 and len(kept) == 1
+
+
+def test_particles_touching_a_window_are_found():
+    starts, ends = np.array([5.0, 30.0, 12.0, 8.0]), np.array([11.0, 31.0, 13.0, 9.0])
+    assert overlaps_windows(starts, ends, [(10.0, 12.0)]).tolist() == [True, False, True, False]
+    assert overlaps_windows(starts, ends, [(10.0, 12.0), (0.0, 8.5)]).tolist() == [
+        True, False, True, True]
+    assert not overlaps_windows(starts, ends, []).any()
 
 
 @pytest.fixture

@@ -22,12 +22,13 @@ from core.detection.saturation import (
     day_factor,
     isotope_pairs,
     linear_limit,
+    overlaps_windows,
     pair_limit,
     run_accumulations,
     run_period_ns,
     split_by_windows,
-    split_multi_by_windows,
 )
+from core.model import ParticleTable
 
 _itk_log = logging.getLogger("IsotopeTrack.app.saturation")
 
@@ -95,9 +96,10 @@ def _sort_by_left(particles):
     return particles
 
 
-def _sort_by_start(particles):
-    particles.sort(key=lambda mp: mp.get('start_time', 0.0))
-    return particles
+def _in_time_order(*parts):
+    """Several groups of particles as one table, by their start time."""
+    table = ParticleTable.joined([ParticleTable.of(part) for part in parts])
+    return table.take(np.argsort(table.scalar('start_time'), kind='stable'))
 
 
 class SaturationFilter:
@@ -335,8 +337,8 @@ class SaturationFilter:
                 detected[key] = _sort_by_left(list(detected[key]) + list(removed))
         old_multi = w.saturation_filtered_multi.pop(sample_name, None)
         if old_multi and sample_name == w.current_sample:
-            w.multi_element_particles = _sort_by_start(
-                list(getattr(w, 'multi_element_particles', [])) + list(old_multi))
+            w.multi_element_particles = _in_time_order(
+                getattr(w, 'multi_element_particles', []), old_multi)
         w.saturation_windows.pop(sample_name, None)
         w.saturation_excluded_time_s.pop(sample_name, None)
 
@@ -393,11 +395,13 @@ class SaturationFilter:
                     store.setdefault(key, []).extend(removed)
                     n_out += len(removed)
             if sname == w.current_sample and getattr(w, 'multi_element_particles', None):
-                kept, removed = split_multi_by_windows(w.multi_element_particles, windows)
-                if removed:
-                    w.multi_element_particles = kept
-                    w.saturation_filtered_multi.setdefault(sname, []).extend(removed)
-                    n_out += len(removed)
+                particles = ParticleTable.of(w.multi_element_particles)
+                out = overlaps_windows(
+                    particles.scalar('start_time'), particles.scalar('end_time'), windows)
+                if out.any():
+                    w.multi_element_particles = particles.take(~out)
+                    w.saturation_filtered_multi[sname] = particles.take(out)
+                    n_out += int(out.sum())
         self._sync_current_sample()
         return n_out
 
@@ -438,8 +442,8 @@ class SaturationFilter:
                 continue
             n_restored += len(removed)
             if sname == w.current_sample:
-                w.multi_element_particles = _sort_by_start(
-                    list(getattr(w, 'multi_element_particles', [])) + list(removed))
+                w.multi_element_particles = _in_time_order(
+                    getattr(w, 'multi_element_particles', []), removed)
         self._sync_current_sample()
         return n_restored
 

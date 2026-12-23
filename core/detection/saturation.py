@@ -419,27 +419,18 @@ def split_by_windows(particles, windows, time_arr):
     return kept, removed
 
 
-def split_multi_by_windows(multi_particles, windows):
-    """Split multi-element particles into those outside or overlapping the windows.
+def overlaps_windows(starts, ends, windows):
+    """Which time ranges overlap one of the windows.
 
     Args:
-        multi_particles (list): Multi-element particle dictionaries with
-            ``start_time`` and ``end_time``.
-        windows (list): ``(t0, t1)`` windows, in seconds.
+        starts (np.ndarray): Start of each range, in s.
+        ends (np.ndarray): End of each range, in s.
+        windows (list): ``(t0, t1)`` windows, in s.
 
     Returns:
-        tuple[list, list]: ``(kept, removed)``.
+        np.ndarray: One True or False per range.
     """
-    kept, removed = [], []
-    for mp in multi_particles:
-        try:
-            s = float(mp.get('start_time', 0.0))
-            e = float(mp.get('end_time', s))
-        except (TypeError, ValueError):
-            _itk_log.exception("Handled exception in split_multi_by_windows")
-            s = e = 0.0
-        if any(s <= t1 and e >= t0 for t0, t1 in windows):
-            removed.append(mp)
-        else:
-            kept.append(mp)
-    return kept, removed
+    hit = np.zeros(len(starts), dtype=bool)
+    for t0, t1 in windows:
+        hit |= (starts <= t1) & (ends >= t0)
+    return hit

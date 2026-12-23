@@ -109,6 +109,19 @@ def test_particle_estimate_is_close_to_a_full_count():
     assert abs(estimate - full) / full < 0.05
 
 
+def test_tables_are_counted_like_lists(canvas):
+    from core.model import ParticleTable, SampleStore
+    _, dlg, owner, _ = canvas
+    before = memory_probe.canvas_snapshot(owner, dlg)
+    owner.sample_particle_data = {k: ParticleTable.from_dicts(v)
+                                  for k, v in owner.sample_particle_data.items()}
+    assert memory_probe.canvas_snapshot(owner, dlg) == before
+    store = SampleStore()
+    table = owner.sample_particle_data["A"]
+    store.view("sample_particle_data")["A"] = table
+    assert memory_probe.sample_memory(store)["A"]["particles"] >= table.nbytes() > 0
+
+
 def test_shared_objects_are_counted_once():
     import numpy as np
     a = np.zeros(100_000)

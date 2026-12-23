@@ -48,7 +48,7 @@ import numpy as np
 
 from core.model import GROUPED_FIELDS, RAW_KEY, Group, ParticleTable, grouped
 from core.model.grouping import CALCULATED_FIELDS, REPRESENTATIVE_FIELDS
-from core.model.particles import MISSING
+from core.model.columns import MISSING
 from results.particle_reader import isotope_sets, take_particles
 from tools.particle_classifier_expr import (
     parse, ExpressionSyntaxError, evaluate, referenced_isotopes,

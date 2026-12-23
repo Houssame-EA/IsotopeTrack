@@ -345,12 +345,13 @@ class AutosaveManager(QObject):
             _itk_log.exception("Could not read light recovery overlay")
             return
         try:
-            from save_export.fast_project_io import _restore_metadata
+            from save_export.fast_project_io import _restore_metadata, particles_as_tables
             meta = payload.get('metadata')
             if meta:
                 _restore_metadata(mw, meta)
             if 'sample_particle_data' in payload:
                 mw.sample_particle_data = payload['sample_particle_data']
+                particles_as_tables(mw)
             pm = getattr(mw, 'project_manager', None)
             if pm is not None and hasattr(pm, '_update_ui_after_load'):
                 pm._update_ui_after_load()

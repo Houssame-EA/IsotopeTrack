@@ -16,8 +16,9 @@ from pathlib import Path
 from PySide6.QtWidgets import QMessageBox, QFileDialog, QApplication
 from PySide6.QtCore import QPointF, QThread, Signal
 from save_export.fast_project_io import (
-    save_project_v2, load_project_auto
+    particles_as_tables, save_project_v2, load_project_auto
 )
+from core.model import ParticleTable
 from calibration_methods import calibration_registry
 from save_export.calibration_store import refresh_calibration_snapshot
 import logging
@@ -804,6 +805,7 @@ Terminal=false
         self.main_window.saturation_limit_overrides = project_data.get('saturation_limit_overrides', {})
         self.main_window.saturation_filtered_peaks = project_data.get('saturation_filtered_peaks', {})
         self.main_window.saturation_filtered_multi = project_data.get('saturation_filtered_multi', {})
+        particles_as_tables(self.main_window)
         self.main_window.saturation_windows = project_data.get('saturation_windows', {})
         self.main_window.saturation_excluded_time_s = project_data.get('saturation_excluded_time_s', {})
         self.main_window.sample_flow_rate_ul_s = project_data.get('sample_flow_rate_ul_s')
@@ -1246,8 +1248,10 @@ Terminal=false
             ]
 
         if 'batch_output_snapshot' in node_data:
-            workflow_node._saved_output_snapshot = self._batch_snapshot(
-                node_data['batch_output_snapshot'])
+            snapshot = self._batch_snapshot(node_data['batch_output_snapshot'])
+            if 'particle_data' in snapshot:
+                snapshot['particle_data'] = ParticleTable.of(snapshot['particle_data'] or [])
+            workflow_node._saved_output_snapshot = snapshot
 
     def _reset_data_structures(self):
         """Reset all data structures before loading a saved project.

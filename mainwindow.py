@@ -47,7 +47,7 @@ from loading.data_thread import DataProcessThread
 from loading import nu_blanking
 from processing.peak_detection import PeakDetection
 from tools.info_file import FileInfoMenu
-from core.model import install_legacy_attributes
+from core.model import ParticleTable, install_legacy_attributes
 from app.amounts import update_amounts
 from app.saturation import SaturationFilter, install_window_attributes as install_saturation_attributes
 from ui.dialogs import saturation as saturation_ui
@@ -5523,11 +5523,10 @@ class MainWindow(QMainWindow):
 
         headers = ['Particle #', 'Start Time (s)', 'End Time (s)'] + included_elements
         formats = ['d', '.6f', '.6f'] + ['.0f'] * len(included_elements)
-        rows = []
-        for i, particle in enumerate(self.multi_element_particles):
-            elements = particle['elements']
-            rows.append([i + 1, float(particle['start_time']), float(particle['end_time'])]
-                        + [float(elements.get(k, 0)) for k in included_elements])
+        particles = ParticleTable.of(self.multi_element_particles)
+        values = np.column_stack([particles.scalar('start_time'), particles.scalar('end_time'),
+                                  particles.matrix('elements', included_elements)])
+        rows = [[number, *row] for number, row in enumerate(values.tolist(), 1)]
 
         self.multi_element_table.set_table(headers, rows, formats)
         self.multi_element_table.resizeColumnsToContents()

@@ -122,7 +122,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 | 0 | Safety net: test baseline, ruff baseline, memory and save-time logs | ✅ Done |
 | 1 | `Sample` object grouping today's per-sample dictionaries (first pointing at the existing data, nothing moves) | ⏳ Next |
 | 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | — |
-| 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ⏳ Table added in `core/model/particles.py`; not used by the app yet |
+| 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; the readers still accept lists of dictionaries (removed in step 6) |
 | 4 | One isotope key everywhere | — |
 | 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | — |
 | 6 | Remove the old dictionaries and the compatibility layer | — |
