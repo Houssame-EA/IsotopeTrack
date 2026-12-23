@@ -12,6 +12,7 @@ The scientific stack itself is loaded before PySide6, see
 
 import sys
 import os
+import time
 import multiprocessing
 
 multiprocessing.freeze_support()
@@ -40,6 +41,7 @@ from utils.pyqtgraph_patches import apply_pyqtgraph_patches
 from utils.dialog_chrome import install_dialog_chrome
 from utils.file_dialog_memory import install_file_dialog_memory
 from utils.native_menu import install_native_menus
+from utils.worker_pool import stop_worker_pool
 from mainwindow import MainWindow
 
 apply_pyqtgraph_patches()
@@ -131,6 +133,7 @@ if __name__ == "__main__":
     coordinator.start()
 
     exit_code = app.exec()
+    closing_since = time.perf_counter()
 
     ai_servers = sys.modules.get('results.ai.servers')
     if ai_servers is not None:
@@ -147,12 +150,12 @@ if __name__ == "__main__":
     app.main_windows.clear()
 
     try:
-        from joblib.externals.loky import get_reusable_executor
-        get_reusable_executor().shutdown(wait=True)
+        stop_worker_pool()
     except Exception:
-        _itk_log.debug("No loky executor to shut down")
+        _itk_log.exception("Could not stop the worker pool")
 
     shutdown_crash_reporting()
+    _itk_log.info("App closed %.2f s after its last window", time.perf_counter() - closing_since)
     logging.shutdown()
     if sys.stdout is not None:
         sys.stdout.flush()

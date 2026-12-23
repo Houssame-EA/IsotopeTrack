@@ -8280,6 +8280,7 @@ class MainWindow(QMainWindow):
             elif reply == QMessageBox.Cancel:
                 event.ignore()
                 return
+        self.logger.info("Window closing")
         export_thread = getattr(self, '_export_thread', None)
         if export_thread is not None and export_thread.isRunning():
             # Half-written CSVs are worse than a moment's wait, so let the
