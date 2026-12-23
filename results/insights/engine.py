@@ -47,7 +47,7 @@ from results.insights.replicates import (
 )
 from results.particle_reader import (
     isotope_labels, iter_compositions, join_particles, keep_isotopes, particle_values, split_by_sample,
-    split_particles, stored_by_column, take_particles,
+    split_particles, table_with, take_particles,
 )
 from utils.unit import units
 import logging
@@ -362,7 +362,7 @@ def _build_matrix(
     n = len(particles)
     if not n:
         return {}, {}
-    if stored_by_column(particles, data_key, False):
+    if table_with(particles, data_key) is not None:
         found = detected(particles, data_key)
         matrix, det_mask = {}, {}
         isotope, first = np.unique(found.isotope, return_index=True)

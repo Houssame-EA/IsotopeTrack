@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from core.model import ParticleTable
+from core.model import RAW_KEY, ParticleTable
 from core.model.particles import TOTALS
 from results.isotope_values import IsotopeValues
-from tools.particle_classifier_relabel import RAW_KEY
 
 _ABSENT = object()
 
@@ -33,16 +32,15 @@ def iter_compositions(particles, field, raw):
     Returns:
         Iterator[dict]: One dictionary per particle.
     """
-    if isinstance(particles, ParticleTable):
-        particles = particles.to_dicts()
+    particles = as_dicts(particles, *((field, RAW_KEY) if raw else (field,)))
     if raw:
         from results.classifier_view import composition
         return (composition(p, field) for p in particles)
     return (p.get(field) or {} for p in particles)
 
 
-def stored_by_column(particles, field, raw):
-    """Whether *field* can be read straight from the columns of a table.
+def table_with(particles, field, raw=False):
+    """The table that holds *field* in a column, when there is one.
 
     Args:
         particles (list[dict] | ParticleTable): The particles.
@@ -50,10 +48,30 @@ def stored_by_column(particles, field, raw):
         raw (bool): Read the real isotopes behind a classifier's groups.
 
     Returns:
-        bool: False when the particles have to be read one by one.
+        ParticleTable | None: A table with the same particles in the same
+        order, or None when they have to be read one by one.
     """
-    return (isinstance(particles, ParticleTable) and field in particles.fields
-            and not (raw and particles.has(RAW_KEY)))
+    if not isinstance(particles, ParticleTable):
+        return None
+    if raw and particles.has(RAW_KEY):
+        particles = particles.raw
+    return particles if particles is not None and field in particles.fields else None
+
+
+def as_dicts(particles, *keys):
+    """The particles as dictionaries, for code that looks at them one by one.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        *keys (str): The only particle keys needed, so a table does not have
+            to give the others; all of them when left out.
+
+    Returns:
+        list[dict]: The particles; a list comes back as it is.
+    """
+    if isinstance(particles, ParticleTable):
+        return particles.to_dicts(keys or None)
+    return particles
 
 
 def isotope_values(particles, field, labels, raw=False):
@@ -69,10 +87,10 @@ def isotope_values(particles, field, labels, raw=False):
     Returns:
         IsotopeValues: The values.
     """
-    if stored_by_column(particles, field, raw):
-        if labels is None:
-            labels = particles.labels_with(field)
-        return IsotopeValues.from_table(particles, field, labels)
+    table = table_with(particles, field, raw)
+    if table is not None:
+        return IsotopeValues.from_table(
+            table, field, table.labels_with(field) if labels is None else labels)
     held = iter_compositions(particles, field, raw)
     if labels is None:
         held = list(held)
@@ -91,8 +109,9 @@ def isotope_labels(particles, field='elements', raw=False):
     Returns:
         set[str]: Isotope labels.
     """
-    if stored_by_column(particles, field, raw):
-        return particles.labels_with(field)
+    table = table_with(particles, field, raw)
+    if table is not None:
+        return table.labels_with(field)
     return set().union(*iter_compositions(particles, field, raw))
 
 
@@ -107,11 +126,52 @@ def labels_in_order(particles, field='elements', raw=False):
     Returns:
         list[str]: Isotope labels.
     """
-    if stored_by_column(particles, field, raw):
-        isotope, first = np.unique(particles.values_in_order(field)[1], return_index=True)
-        return [particles.labels[i] for i in isotope[np.argsort(first)].tolist()]
+    table = table_with(particles, field, raw)
+    if table is not None:
+        isotope, first = np.unique(table.values_in_order(field)[1], return_index=True)
+        return [table.labels[i] for i in isotope[np.argsort(first)].tolist()]
     return list(dict.fromkeys(
         label for d in iter_compositions(particles, field, raw) for label in d))
+
+
+def isotope_sets(particles, field='elements'):
+    """Every different set of isotopes, and which one each particle has.
+
+    An isotope counts as soon as the particle has a value for it, whatever
+    that value is.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        field (str): Quantity to look at.
+
+    Returns:
+        tuple[list[tuple[str]], np.ndarray]: The sets, each in the order of
+        its first particle, and the position in that list for each particle.
+    """
+    table = table_with(particles, field)
+    if table is None:
+        position = {}
+        first = []
+        which = np.empty(len(particles), dtype=np.int64)
+        for i, values in enumerate(iter_compositions(particles, field, False)):
+            key = frozenset(values)
+            if key not in position:
+                position[key] = len(first)
+                first.append(tuple(values))
+            which[i] = position[key]
+        return first, which
+    if not len(table):
+        return [], np.zeros(0, dtype=np.int64)
+    particle, isotope, _ = table.values_in_order(field)
+    present = np.zeros((len(table), max(len(table.labels), 1)), dtype=bool)
+    present[particle, isotope] = True
+    packed = np.ascontiguousarray(np.packbits(present, axis=1))
+    _, first, which = np.unique(packed.view(f'V{packed.shape[1]}').ravel(),
+                                return_index=True, return_inverse=True)
+    begin = np.searchsorted(particle, first)
+    end = np.searchsorted(particle, first, side='right')
+    return ([tuple(table.labels[i] for i in isotope[a:b].tolist())
+             for a, b in zip(begin.tolist(), end.tolist())], which)
 
 
 def particle_values(particles, name, default=None):
@@ -276,8 +336,9 @@ def sum_per_particle(particles, field):
     Returns:
         np.ndarray: One sum per particle.
     """
-    if stored_by_column(particles, field, False):
-        particle, _, value = particles.values_in_order(field)
+    table = table_with(particles, field)
+    if table is not None:
+        particle, _, value = table.values_in_order(field)
         return np.bincount(particle, weights=value, minlength=len(particles))
     return np.array([sum(d.values()) for d in iter_compositions(particles, field, False)],
                     dtype=float)

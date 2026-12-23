@@ -27,7 +27,7 @@ from results.shared_plot_utils import (
     MplDraggableCanvas, LABEL_MODES, format_element_label,
     Renderer, get_display_name, download_matplotlib_figure,
     pick_color_hex, release_window)
-from results.particle_reader import isotope_labels, isotope_values, split_by_sample
+from results.particle_reader import as_dicts, isotope_labels, isotope_values, split_by_sample
 from results.utils_sort import sort_elements_by_mass
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
@@ -340,7 +340,7 @@ def _compute_correlation_matrix(particles, elements, data_key, min_particles=5,
 _UNSUMMABLE_KEYS = ('element_diameter_nm', 'particle_diameter_nm')
 
 
-def _merge_copies_by_identity(particles):
+def _merge_copies_by_identity(particles, data_key='elements'):
     """Group a particle list into one entry per REAL particle.
 
     Under ``double_count`` the classifier emits a particle matching several
@@ -358,6 +358,7 @@ def _merge_copies_by_identity(particles):
     Args:
         particles (list): Particle dicts, possibly containing several copies
             of the same source particle.
+        data_key (str): Quantity that will be read from them.
 
     Returns:
         list[list]: One inner list of copies per real particle, in first-
@@ -366,7 +367,7 @@ def _merge_copies_by_identity(particles):
     """
     from results import classifier_view as cv
     order, groups_by_key = [], {}
-    for p in particles:
+    for p in as_dicts(particles, data_key, *cv.CLASSIFIER_KEYS):
         ident = cv.particle_identity(p)
         key = ident if ident is not None else id(p)
         if key not in groups_by_key:
@@ -427,7 +428,7 @@ def build_mixed_columns(particles, isotopes, groups, data_key, scope):
     # 2026-08-26.) Merging also stops a doubly-matched particle contributing
     # its isotope values twice and double-weighting every isotope x isotope
     # correlation.
-    for copies in _merge_copies_by_identity(particles):
+    for copies in _merge_copies_by_identity(particles, data_key):
         raw = cv.composition(copies[0], data_key, collapsed=False)
         for iso in isotopes:
             columns[iso].append(_clean_value(raw.get(iso, 0), data_key))
@@ -1642,7 +1643,7 @@ class CorrelationMatrixNode(QObject):
             """
             plist = cv.dedupe_particles(plist)
             eligible = set()
-            for p in plist:
+            for p in as_dicts(plist, *cv.CLASSIFIER_KEYS):
                 eligible |= (cv.scope_isotopes(p, scope)
                              & set(cv.composition(p, 'elements', collapsed=False)))
             labels = sort_elements_by_mass(list(eligible))

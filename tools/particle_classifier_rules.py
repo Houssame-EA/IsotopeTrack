@@ -37,14 +37,15 @@ from __future__ import annotations
 import copy as _copy
 import re
 
+import numpy as np
+
+from results.particle_reader import isotope_sets
 from tools.particle_classifier_expr import (
     parse, ExpressionSyntaxError, Isotope, And, Or, Xor, Not,
     referenced_isotopes, classify_formula, find_confound,
 )
 from tools.particle_classifier_node import new_definition_id
-from tools.particle_classifier_relabel import (
-    classify_particle, _parse_definitions,
-)
+from tools.particle_classifier_relabel import classify_particle, matches_per_set
 
 _MASS_RE = re.compile(r'^(\d+)')
 
@@ -328,22 +329,18 @@ def sample_summary(particles, definitions, overlap_mode):
     Returns:
         tuple: ``({group_name: count}, n_unmatched, n_total)``.
     """
-    parsed = _parse_definitions(definitions)
+    particles = particles or []
+    _sets, matches, which = matches_per_set(particles, definitions, overlap_mode)
     per_group = {}
     unmatched = 0
-    for p in particles or []:
-        matched = classify_particle(p, definitions, overlap_mode, parsed=parsed)
+    for matched, n in zip(matches, np.bincount(which, minlength=len(matches)).tolist()):
         if not matched:
-            unmatched += 1
-            continue
-        seen = set()
-        for d in matched:
-            name = d.get('group_name') or (d.get('expression_text') or '').strip()
-            if name in seen:
-                continue
-            seen.add(name)
-            per_group[name] = per_group.get(name, 0) + 1
-    return per_group, unmatched, len(particles or [])
+            unmatched += n
+        for name in dict.fromkeys(
+                d.get('group_name') or (d.get('expression_text') or '').strip()
+                for d in matched):
+            per_group[name] = per_group.get(name, 0) + n
+    return per_group, unmatched, len(particles)
 
 
 def rule_notes(rule, labels=None):
@@ -738,11 +735,11 @@ def combinations(particles):
     Returns:
         list: ``[(isotopes_tuple, count), ...]``; isotopes in mass order.
     """
+    sets, which = isotope_sets(particles or [])
     counts = {}
-    for p in particles or []:
-        key = tuple(sorted((p.get('elements') or {}).keys(), key=isotope_sort_key))
-        if key:
-            counts[key] = counts.get(key, 0) + 1
+    for held, n in zip(sets, np.bincount(which, minlength=len(sets)).tolist()):
+        if held:
+            counts[tuple(sorted(held, key=isotope_sort_key))] = n
     return sorted(counts.items(), key=lambda kv: (-kv[1], len(kv[0]), kv[0]))
 
 

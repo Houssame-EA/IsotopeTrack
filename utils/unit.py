@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, QSettings, Signal
 
-from core.model import ParticleTable
+from core.model import RAW_KEY, ParticleTable
 from utils.numeric_format import as_scalar
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.utils.unit")
@@ -103,7 +103,11 @@ def _is_number(v):
 
 
 def convert_particle(particle, u):
-    """A copy of one particle dict with its unit fields in the units *u*."""
+    """A copy of one particle dict with its unit fields in the units *u*.
+
+    The isotopes that a Particle Classifier keeps behind a group are converted
+    too, because figures can show them instead of the group.
+    """
     if not isinstance(particle, dict):
         return particle
     out = dict(particle)
@@ -112,6 +116,8 @@ def convert_particle(particle, u):
         if isinstance(values, dict):
             f = u.factor(kind)
             out[field] = {k: (v * f if _is_number(v) else v) for k, v in values.items()}
+    if isinstance(particle.get(RAW_KEY), dict):
+        out[RAW_KEY] = convert_particle(particle[RAW_KEY], u)
     totals = particle.get("totals")
     if isinstance(totals, dict):
         t = dict(totals)

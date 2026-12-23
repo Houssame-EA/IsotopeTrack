@@ -10,7 +10,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from results.particle_reader import isotope_labels, iter_compositions, stored_by_column
+from core.model import GROUPED_FIELDS
+from results.particle_reader import (
+    as_dicts, isotope_labels, iter_compositions, table_with,
+)
 
 
 @dataclass
@@ -176,8 +179,9 @@ def detected(particles, field, raw=False):
     Returns:
         Detected: The values.
     """
-    if stored_by_column(particles, field, raw):
-        return Detected(len(particles), particles.labels, *particles.values_in_order(field))
+    table = table_with(particles, field, raw)
+    if table is not None:
+        return Detected(len(table), table.labels, *table.values_in_order(field))
     return _from_pairs(d.items() for d in iter_compositions(particles, field, raw))
 
 
@@ -197,7 +201,10 @@ def detected_for_role(particles, field, role, scope):
     from results import classifier_view as cv
     if role == cv.ROLE_OFF:
         return detected(particles, field, raw=True)
-    return _from_pairs(cv.composition_items_for_role(p, field, role, scope) for p in particles)
+    if scope == cv.SCOPE_DEFINITION and field in GROUPED_FIELDS:
+        return detected(particles, field)
+    return _from_pairs(cv.composition_items_for_role(p, field, role, scope)
+                       for p in as_dicts(particles, field, *cv.CLASSIFIER_KEYS))
 
 
 def labels_for_role(particles, field, role, scope):
@@ -215,7 +222,9 @@ def labels_for_role(particles, field, role, scope):
     from results import classifier_view as cv
     if role == cv.ROLE_OFF:
         return isotope_labels(particles, field, raw=True)
-    return {label for p in particles
+    if scope == cv.SCOPE_DEFINITION and field in GROUPED_FIELDS:
+        return isotope_labels(particles, field)
+    return {label for p in as_dicts(particles, field, *cv.CLASSIFIER_KEYS)
             for label, _ in cv.composition_items_for_role(p, field, role, scope)}
 
 
