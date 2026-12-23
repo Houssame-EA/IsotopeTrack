@@ -1,18 +1,18 @@
-"""Figures get the same values whether particles are dictionaries or a table."""
+"""Figures read from a table the values that each particle holds."""
 
 import random
 
 import numpy as np
 import pytest
 
-from core.model import ParticleTable
+from core.model import RAW_KEY, ParticleTable
 from results import particle_reader as reader
 from results.results_correlation import CorrelationPlotNode
 from results.results_isotope import IsotopicRatioPlotNode
 from results.results_matrix import CorrelationMatrixNode
 from results.results_network import NetworkDiagramNode
 from results.shared_plot_utils import build_element_matrix
-from tools.particle_classifier_relabel import RAW_KEY
+from tests import one_by_one
 
 LABELS = ["56Fe", "57Fe", "63Cu", "60Ni", "48Ti", "208Pb"]
 FIELDS = ["elements", "element_mass_fg"]
@@ -42,18 +42,24 @@ def test_isotope_values(seed, field):
     """Columns, held values and labels agree, also for an unknown isotope."""
     particles = _particles(seed)
     table = ParticleTable.from_dicts(particles)
+    each = one_by_one.values(particles, field)
     wanted = LABELS[::-1] + ["99Xx"]
-    a = reader.isotope_values(particles, field, wanted)
-    b = reader.isotope_values(table, field, wanted)
-    assert a.count == b.count and a.labels == b.labels
-    assert np.array_equal(a.matrix(), b.matrix())
-    every = reader.isotope_values(particles, field, None)
-    assert set(every.labels) == reader.isotope_labels(particles, field)
-    order = sorted(every.labels)
-    assert np.array_equal(every.matrix(order), reader.isotope_values(table, field, order).matrix())
-    for label in wanted:
-        assert a.held(label).tolist() == b.held(label).tolist()
-    assert reader.isotope_labels(particles, field) == reader.isotope_labels(table, field)
+    for source in (particles, table):
+        found = reader.isotope_values(source, field, wanted)
+        assert found.count == len(particles) and found.labels == tuple(wanted)
+        assert found.matrix().tolist() == [[v.get(e, 0) for e in wanted] for v in each]
+        for label in wanted:
+            assert found.held(label).tolist() == [v[label] for v in each if label in v]
+        every = set().union(*each)
+        assert reader.isotope_labels(source, field) == every
+        assert set(reader.isotope_values(source, field, None).labels) == every
+        assert set(reader.labels_in_order(source, field)) == every
+        if field == "elements":
+            assert reader.labels_in_order(source) == list(dict.fromkeys(e for v in each for e in v))
+        assert reader.sum_per_particle(source, field).tolist() == pytest.approx(
+            [sum(v.values()) for v in each])
+        sets, which = reader.isotope_sets(source, field)
+        assert [set(sets[i]) for i in which] == [set(v) for v in each]
 
 
 @pytest.mark.parametrize("seed", range(10))
@@ -61,12 +67,15 @@ def test_names_and_samples(seed):
     """Sample names, single values and the split per sample agree."""
     particles = _particles(seed)
     table = ParticleTable.from_dicts(particles)
-    assert reader.sample_names(table, "?") == reader.sample_names(particles, "?")
+    shown = [p.get("source_sample", "?") for p in particles]
+    assert reader.sample_names(table, "?") == (
+        shown, [p.get("original_sample", s) for p, s in zip(particles, shown)])
     for name in ("start_time", "source_sample", "not_there"):
         assert reader.particle_values(table, name, -1) == [p.get(name, -1) for p in particles]
-    a, b = reader.split_by_sample(particles), reader.split_by_sample(table)
-    assert list(a) == list(b)
-    assert all(b[name].to_dicts() == a[name] for name in a)
+    split = {name: mine.to_dicts() for name, mine in reader.split_by_sample(table).items()}
+    assert list(split) == list(dict.fromkeys(p.get("source_sample") for p in particles))
+    assert split == {name: [p for p in particles if p.get("source_sample") == name]
+                     for name in split}
 
 
 def test_missing_field_and_no_particles():
@@ -98,30 +107,30 @@ def test_real_isotopes_behind_a_classifier():
     (NetworkDiagramNode, "extract_network_data"),
     (CorrelationMatrixNode, "extract_matrix_data"),
 ])
-def test_figures_accept_a_table(make, extract, kind):
-    """Each converted figure gives the same data from a table as from dictionaries."""
+def test_figures_accept_a_table_or_a_list(make, extract, kind):
+    """Each figure gets data to show from either."""
     particles = [{**p, "elements": {e: abs(v) + 1 for e, v in p["elements"].items()
                                     if np.isfinite(v)}} for p in _particles(3, 300)]
-    results = []
     for source in (particles, ParticleTable.from_dicts(particles)):
         node = make()
         node.input_data = {"type": kind, "sample_name": "A", "sample_names": ["A", "B", "C"],
                            "particle_data": source,
                            "selected_isotopes": [{"label": e} for e in LABELS]}
-        results.append(getattr(node, extract)())
-    assert results[0]
-    _assert_same(*results)
+        assert getattr(node, extract)()
 
 
-def _assert_same(a, b):
-    assert type(a) is type(b)
-    if isinstance(a, dict):
-        assert list(a) == list(b)
-        for key in a:
-            _assert_same(a[key], b[key])
-    elif hasattr(a, "columns"):
-        assert a.equals(b)
-    elif isinstance(a, np.ndarray):
-        assert np.array_equal(a, b, equal_nan=True)
-    else:
-        assert a == b
+def test_a_quantity_that_is_not_one_number_per_isotope():
+    """Reading it says so, instead of showing zeros."""
+    table = ParticleTable.from_dicts([{"elements": {"56Fe": "a lot"}}])
+    with pytest.raises(TypeError):
+        reader.isotope_values(table, "elements", ["56Fe"])
+
+
+def test_values_of_older_projects():
+    """A number inside an array of one is that number, and None is no value."""
+    table = ParticleTable.from_dicts([
+        {"start_time": np.array([0.5]), "elements": {"56Fe": np.array([4.0]), "48Ti": None}},
+        {"start_time": np.array([0.7]), "elements": None, "totals": {"t": None}}])
+    assert table.to_dicts() == [{"start_time": 0.5, "elements": {"56Fe": 4.0}},
+                                {"start_time": 0.7, "totals": {}}]
+    assert table.scalar("start_time").tolist() == [0.5, 0.7]

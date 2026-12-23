@@ -28,6 +28,7 @@ import numpy as np
 import pytest
 
 from results import classifier_view as cv
+from results.particle_reader import join_particles
 from results.results_matrix import (
     CorrelationMatrixNode, CorrelationMatrixDisplayDialog, TRIVIALITY_MARKER,
     ZERO_MODE_BOTH, ZERO_MODE_EITHER, ZERO_MODE_ALL,
@@ -525,7 +526,7 @@ class TestMatrixPanelsRole:
         b = _classified_stream('B')
         multi = dict(a)
         multi.update({'type': 'multiple_sample_data', 'sample_names': ['A', 'B'],
-                      'particle_data': a['particle_data'] + b['particle_data']})
+                      'particle_data': join_particles([a['particle_data'], b['particle_data']])})
         node = CorrelationMatrixNode()
         node.process_data(multi)
         view = _FigureView(node, CorrelationMatrixDisplayDialog, None)

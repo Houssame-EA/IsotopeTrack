@@ -100,7 +100,7 @@ class ParticleDicts(Sequence):
         """Remember the particles.
 
         Args:
-            particles (list[dict] | ParticleTable): The particles.
+            particles (ParticleTable): The particles.
         """
         self._particles = particles
         self._made = None
@@ -136,7 +136,7 @@ def particle_frame(particles, default_sample='Sample'):
         main window does for a pure element.
 
     Args:
-        particles (list[dict] | ParticleTable): Particles from the canvas.
+        particles (ParticleTable): Particles from the canvas.
         default_sample (str): Sample name for particles that carry none.
 
     Returns:

@@ -5880,43 +5880,9 @@ class MainWindow(QMainWindow):
             for sample_name in list(self.sample_particle_data.keys()):
                 self.rebuild_particle_data(sample_name)
 
-        all_samples_with_data = [sample for sample in self.sample_particle_data.keys()
-                                 if self.sample_particle_data[sample]]
-
-        if len(all_samples_with_data) > 1:
-            from PySide6.QtWidgets import QProgressDialog
-            progress = QProgressDialog("Calculating mass data for all samples...", "Cancel",
-                                       0, len(all_samples_with_data), self)
-            progress.setAttribute(Qt.WA_DeleteOnClose)
-            progress.setWindowModality(Qt.WindowModality.WindowModal)
-            progress.show()
-
-            for i, sample_name in enumerate(all_samples_with_data):
-                progress.setValue(i)
-                progress.setLabelText(f"Processing {sample_name}...")
-                QApplication.processEvents()
-
-                if progress.wasCanceled():
-                    break
-
+        for sample_name in list(self.sample_particle_data.keys()):
+            if self.sample_particle_data[sample_name]:
                 update_amounts(self, sample_name)
-
-            progress.close()
-        else:
-            particles = self.sample_particle_data[self.current_sample]
-            if len(particles) > 1000:
-                from PySide6.QtWidgets import QProgressDialog
-                progress = QProgressDialog("Calculating mass data...", "Cancel", 0, len(particles), self)
-                progress.setAttribute(Qt.WA_DeleteOnClose)
-                progress.setWindowModality(Qt.WindowModality.WindowModal)
-                progress.show()
-            else:
-                progress = None
-
-            update_amounts(self, self.current_sample, progress)
-
-            if progress:
-                progress.close()
 
         self.update_sample_mean_signal()
 

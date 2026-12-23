@@ -1,7 +1,7 @@
 """What was detected in many particles: every isotope value above 0.
 
 Figures that count, group or sum isotopes all need the same list of values.
-:func:`detected` makes it in one pass, from dictionaries or from a table, and
+:func:`detected` makes it in one pass, and
 :class:`Detected` answers the questions the figures ask.
 """
 from __future__ import annotations
@@ -11,9 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from core.model import GROUPED_FIELDS
-from results.particle_reader import (
-    as_dicts, isotope_labels, iter_compositions, table_with,
-)
+from results.particle_reader import as_dicts, isotope_labels, table_of
 
 
 @dataclass
@@ -203,24 +201,22 @@ def detected(particles, field, raw=False):
     """Every value above 0 of one quantity.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         field (str): Quantity, such as ``'elements'`` or ``'element_mass_fg'``.
         raw (bool): Read the real isotopes behind a Particle Classifier's groups.
 
     Returns:
         Detected: The values.
     """
-    table = table_with(particles, field, raw)
-    if table is not None:
-        return Detected(len(table), table.labels, *table.values_in_order(field))
-    return _from_pairs(d.items() for d in iter_compositions(particles, field, raw))
+    table = table_of(particles, raw)
+    return Detected(len(table), table.labels, *table.values_in_order(field))
 
 
 def detected_for_role(particles, field, role, scope):
     """Every value above 0, under the names a classifier role gives them.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         field (str): Quantity.
         role (str): Role of the classifier in the figure, see
             :mod:`results.classifier_view`.
@@ -242,7 +238,7 @@ def labels_for_role(particles, field, role, scope):
     """Every name that occurs under a classifier role, whatever its value.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         field (str): Quantity.
         role (str): Role of the classifier in the figure.
         scope (str): What a classifier group adds up.

@@ -6,6 +6,7 @@ import pytest
 from results.cluster.output import (
     UNCLASSIFIED, cluster_output, cluster_views, matches, reduction_info, tree_info,
 )
+from results.particle_reader import as_dicts
 
 
 def particle(sample, elements, original=None):
@@ -39,17 +40,17 @@ def state(labels=(0, 1, 0, 1), indices=(0, 1, 2, 4)):
 def test_clusters_become_the_samples_and_left_out_particles_are_unclassified():
     source = data()
     out = cluster_output(source, state(), {})
-    clusters = [p["cluster"] for p in out["particle_data"]]
+    clusters = [p["cluster"] for p in as_dicts(out["particle_data"])]
     assert clusters == ["Cluster 1 (Al, Fe)", "Cluster 2 (Fe, Cu)", "Cluster 1 (Al, Fe)",
                         UNCLASSIFIED, "Cluster 2 (Fe, Cu)"]
-    assert [p["source_sample"] for p in out["particle_data"]] == [
+    assert [p["source_sample"] for p in as_dicts(out["particle_data"])] == [
         "Cluster 1 (Al, Fe) · A", "Cluster 2 (Fe, Cu) · A", "Cluster 1 (Al, Fe) · B",
         "Unclassified · B", "Cluster 2 (Fe, Cu) · B"]
     assert out["sample_names"] == ["Cluster 1 (Al, Fe) · A", "Cluster 1 (Al, Fe) · B",
                                    "Cluster 2 (Fe, Cu) · A", "Cluster 2 (Fe, Cu) · B",
                                    "Unclassified · B"]
-    assert [p["original_sample"] for p in out["particle_data"]] == ["A_1", "A_2", "B", "B", "B"]
-    assert [p["cluster_sample"] for p in out["particle_data"]] == ["A", "A", "B", "B", "B"]
+    assert [p["original_sample"] for p in as_dicts(out["particle_data"])] == ["A_1", "A_2", "B", "B", "B"]
+    assert [p["cluster_sample"] for p in as_dicts(out["particle_data"])] == ["A", "A", "B", "B", "B"]
     assert out["concentration_meta"] == {"Cluster 1 (Al, Fe) · A": {"volume_ml": 1.0},
                                          "Cluster 2 (Fe, Cu) · A": {"volume_ml": 1.0}}
     src = out["cluster_source"]
@@ -65,7 +66,7 @@ def test_clusters_become_the_samples_and_left_out_particles_are_unclassified():
 def test_names_by_number_and_another_algorithm_with_noise():
     out = cluster_output(data(), state(), {"output_algorithm": "Hierarchical",
                                            "output_names": "number"})
-    names = [p["cluster"] for p in out["particle_data"]]
+    names = [p["cluster"] for p in as_dicts(out["particle_data"])]
     assert names == ["Cluster 1", "Cluster 1", "Cluster 1", UNCLASSIFIED, UNCLASSIFIED]
     assert out["sample_names"] == ["Cluster 1 · A", "Cluster 1 · B", "Unclassified · B"]
 
@@ -110,8 +111,8 @@ def one_sample_state():
 def test_one_sample_keeps_the_cluster_names_and_its_concentration():
     out = cluster_output(one_sample(), one_sample_state(), {})
     assert out["sample_names"] == ["Cluster 1 (Al, Fe)", "Cluster 2 (Fe, Cu)", UNCLASSIFIED]
-    assert [p["source_sample"] for p in out["particle_data"]] == [
-        p["cluster"] for p in out["particle_data"]]
+    assert [p["source_sample"] for p in as_dicts(out["particle_data"])] == [
+        p["cluster"] for p in as_dicts(out["particle_data"])]
     assert not out["cluster_source"]["by_sample"]
     assert out["concentration_meta"] == {n: {"volume_ml": 2.0, "dilution_factor": 10.0}
                                          for n in out["sample_names"]}
@@ -301,7 +302,7 @@ def test_the_unclassified_particles_can_be_left_out_and_the_map_follows():
     cfg = {"output_algorithm": "Hierarchical", "output_unclassified": False}
     out = cluster_output(data(), st, cfg)
     assert not any(n.startswith(UNCLASSIFIED) for n in out["sample_names"])
-    assert [p["cluster"] for p in out["particle_data"]] == [out["cluster_source"]["names"][0]] * 3
+    assert [p["cluster"] for p in as_dicts(out["particle_data"])] == [out["cluster_source"]["names"][0]] * 3
     shown = out["cluster_source"]["map"]
     assert list(shown["rows"]) == [0, 1, 2]
     assert np.array_equal(shown["coords"], coords[:3])

@@ -1067,7 +1067,7 @@ def _signals_by_isotope(main_window, sample_name, particles, all_elements, data_
     Args:
         main_window (MainWindow): Main window object.
         sample_name (str): Sample name.
-        particles (list[dict] | ParticleTable): The sample's particles.
+        particles (ParticleTable): The sample's particles.
         all_elements (list): Tuples describing the exported isotopes.
         data_type (str): Data type ('element' or 'particle').
         ionic_data (dict): Ionic calibration data.
@@ -1097,7 +1097,7 @@ def _particle_rows(particles, signals, units):
     """The lines of the per-particle results, one particle at a time.
 
     Args:
-        particles (list[dict] | ParticleTable): The sample's particles.
+        particles (ParticleTable): The sample's particles.
         signals (dict): See :func:`_signals_by_isotope`.
         units (ExportUnits): Unit preferences.
 

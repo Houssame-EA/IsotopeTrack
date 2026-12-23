@@ -13,7 +13,6 @@ import numpy as np
 
 from core.model import ParticleTable
 from core.model.columns import Choices
-from core.model.particles import TOTALS
 
 AMOUNT_FIELDS = (
     "element_mass_fg", "element_moles_fmol", "particle_mass_fg", "particle_moles_fmol",
@@ -116,25 +115,13 @@ def with_amounts(particles, factors):
     had and do not count in the sums.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles of one sample.
+        particles (ParticleTable): The particles of one sample.
         factors (dict[str, IsotopeFactors]): Factors by isotope label.
 
     Returns:
-        list[dict] | ParticleTable: The same list with its particles changed,
-        or a new table.
+        ParticleTable: The particles, in a new table.
     """
-    if not isinstance(particles, ParticleTable):
-        _write(particles, factors)
-        return particles
-    if "elements" in particles.irregular or TOTALS in particles.irregular:
-        held = particles.to_dicts()
-        _write(held, factors)
-        return ParticleTable.from_dicts(held)
-    return _table_with_amounts(particles, factors)
-
-
-def _table_with_amounts(table, factors):
-    """:func:`with_amounts` for a table."""
+    table = ParticleTable.of(particles)
     count = len(table)
     labels = [label for label in table.labels if label in factors]
     used = [factors[label] for label in labels]
@@ -166,62 +153,3 @@ def _table_with_amounts(table, factors):
                           where=total > 0) * 100
         columns[name] = table.updated(name, shown, share, weighed, replaced=weighed)
     return table.with_fields(columns, totals)
-
-
-def _put(particle, name, new):
-    """Add values to one isotope field of a particle dictionary."""
-    held = particle.get(name)
-    if held:
-        held.update(new)
-    else:
-        particle[name] = dict(new)
-
-
-def _write(particles, factors):
-    """:func:`with_amounts` for particle dictionaries, changed in place."""
-    used = list(factors.values())
-    position = {label: i for i, label in enumerate(factors)}
-    names, which, counts, ends = [], [], [], []
-    for particle in particles:
-        for label, value in particle["elements"].items():
-            if value > 0 and label in position:
-                names.append(label)
-                which.append(position[label])
-                counts.append(value)
-        ends.append(len(names))
-    at = np.array(which, dtype=np.int64)
-    found = _amounts(np.array(counts, dtype=float), at, used)
-    count = len(particles)
-    of = np.repeat(np.arange(count), np.diff([0, *ends]))
-    totals = {name: np.bincount(of, weights=found[field], minlength=count)
-              for name, field in _SUMS.items()}
-    shares = {}
-    for name, field in SHARE_FIELDS.items():
-        total = totals["total_" + field][of]
-        shares[name] = np.divide(found[field], total, out=np.zeros(len(of)),
-                                 where=total > 0) * 100
-    columns = [(name, values.tolist()) for name, values in found.items()]
-    for name, values in (("mass_fractions_used", [f.mass_fraction for f in used]),
-                         ("densities_used", [f.densities for f in used]),
-                         ("molar_masses", [f.atomic_mass for f in used])):
-        columns.append((name, [values[i] for i in which]))
-    shares = [(name, values.tolist()) for name, values in shares.items()]
-    sums = [values.tolist() for values in totals.values()]
-    start = 0
-    for particle, end, *mine in zip(particles, ends, *sums):
-        labels = names[start:end]
-        for name, values in columns:
-            _put(particle, name, zip(labels, values[start:end]))
-        particle[TOTALS] = dict(zip(_SUMS, mine))
-        if mine[0] > 0:
-            earlier = [label for label in particle["elements"]
-                       if label in particle["element_mass_fg"]] \
-                if len(particle["element_mass_fg"]) != end - start else ()
-            for name, values in shares:
-                field = SHARE_FIELDS[name]
-                total = particle[TOTALS]["total_" + field]
-                new = {label: particle[field][label] / total * 100 if total > 0 else 0
-                       for label in earlier}
-                new.update(zip(labels, values[start:end]))
-                particle[name] = new
-        start = end

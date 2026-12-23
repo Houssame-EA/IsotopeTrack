@@ -540,7 +540,7 @@ class ParticleClassifierNode(QObject):
         ``{'label', 'color'}`` entry is synthesized.
 
         Args:
-            particles (list[dict] | ParticleTable): The relabeled particles.
+            particles (ParticleTable): The relabeled particles.
             upstream_selected (list | None): The upstream's own
                 ``selected_isotopes`` list, if any.
             label_colors (dict): ``{label: hex}`` for synthetic labels.

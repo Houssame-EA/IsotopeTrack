@@ -1,7 +1,7 @@
 """Particle relabeling logic for the Particle Classifier node (Stage 4).
 
 Pure Python, no Qt: given a node's definitions/groups/overlap-mode/
-unmatched-mode configuration and a list of particle dicts for one sample,
+unmatched-mode configuration and the particles of one sample,
 decide which definition (if any) each particle matches, resolve overlaps,
 and relabel matched particles' composition dicts under their assigned
 group label, as described in the particle classifier design notes §5, §6, §7.
@@ -46,8 +46,7 @@ from typing import Literal
 
 import numpy as np
 
-from core.model import GROUPED_FIELDS, RAW_KEY, Group, ParticleTable, grouped
-from core.model.grouping import CALCULATED_FIELDS, REPRESENTATIVE_FIELDS
+from core.model import Group, grouped
 from core.model.columns import MISSING
 from results.particle_reader import isotope_sets, take_particles
 from tools.particle_classifier_expr import (
@@ -63,12 +62,10 @@ GroupPoolingPolicy = Literal["keep", "drop_mfc"]
 #: untouched, real-isotope-keyed composition dicts as they arrived from
 #: upstream.
 #:
-#: **Dual-carry**: the destructive collapse in :func:`_relabel_composition`
-#: is preserved exactly as-is (so every downstream node that reads one
-#: composition key at a time keeps behaving identically), and the originals
-#: ride along beside it. This costs essentially nothing:
-#: :func:`_relabel_composition` *builds new dicts* and never mutates the
-#: source, so these are shared references, not copies.
+#: **Dual-carry**: the destructive collapse in :func:`core.model.grouped`
+#: gives every downstream node that reads one composition key at a time the
+#: groups, and the originals ride along beside it. This costs essentially
+#: nothing: a table never changes, so the originals are shared, not copied.
 #:
 #: The leading underscore is deliberate and load-bearing:
 #: ``save_export/fast_project_io.py`` silently drops ``_``-prefixed particle
@@ -97,7 +94,7 @@ SRC_INDEX_KEY = '_classifier_src_index'
 
 #: Per-particle key holding the SET of isotopes that this particle's own
 #: matched definition(s) actually reference -- i.e. exactly the isotope set
-#: :func:`_relabel_composition` used to build the bucket-collapsed entry
+#: :func:`core.model.grouped` used to build the bucket-collapsed entry
 #: above (the ``elements``/``element_mass_fg``/etc. keys). This is how a
 #: downstream reader recovers "which isotopes were summed into this bucket
 #: value" once that value is just a single collapsed number with no memory
@@ -128,27 +125,6 @@ SRC_INDEX_KEY = '_classifier_src_index'
 #: therefore always the SAME set for Unclassified, by construction, not by
 #: special-casing.
 MATCH_ISOTOPES_KEY = '_classifier_match_isotopes'
-
-
-def _raw_composition_snapshot(particle):
-    """Capture references to a particle's pre-relabel composition dicts.
-
-    Args:
-        particle (dict): The source particle, read-only here.
-
-    Returns:
-        dict: ``{composition_key: original_dict}`` for every relabeled key
-            actually present on the particle. Values are the *same* dict
-            objects, not copies -- safe because nothing in this module
-            mutates a source particle's composition dicts (they are rebuilt,
-            see :func:`_relabel_composition`).
-    """
-    snap = {}
-    for key in GROUPED_FIELDS:
-        src = particle.get(key)
-        if isinstance(src, dict):
-            snap[key] = src
-    return snap
 
 
 def group_pooling_status(definitions):
@@ -406,7 +382,7 @@ def matches_per_set(particles, definitions, overlap_mode):
     per set is much faster than once per particle.
 
     Args:
-        particles (list[dict] | ParticleTable): One sample's particles.
+        particles (ParticleTable): One sample's particles.
         definitions (list): This sample's definitions, in priority order.
         overlap_mode ("double_count" | "priority"): §5.
 
@@ -436,7 +412,7 @@ def count_matches_per_definition(particles, definitions, overlap_mode):
     particles satisfy this expression in a vacuum."
 
     Args:
-        particles (list[dict] | ParticleTable): One sample's particles.
+        particles (ParticleTable): One sample's particles.
         definitions (list): This sample's definitions, in priority order.
         overlap_mode ("double_count" | "priority"): §5.
 
@@ -451,38 +427,6 @@ def count_matches_per_definition(particles, definitions, overlap_mode):
         for d in matched:
             counts[d['id']] += n
     return counts
-
-
-def _relabel_composition(particle, group):
-    """Build the relabeled composition dicts for one matched particle.
-
-    Per-element calculator metadata (:data:`REPRESENTATIVE_FIELDS`) cannot be
-    added up, so the entry of the first matched isotope, in the order of the
-    particle's elements, stands for the group.
-
-    Args:
-        particle (dict): Source particle (read-only here).
-        group (Group): Its label, and the isotopes to aggregate: any other
-            isotope present on the particle is outside the matched
-            definition's own vocabulary and does not count, same as the
-            evaluator's partial/exact semantics already do.
-
-    Returns:
-        dict: ``{key: {label: value}}`` for every relabeled key that had
-            at least one matched isotope present, ready to assign onto a
-            copy of ``particle``.
-    """
-    out = {}
-    for key in GROUPED_FIELDS:
-        src = particle.get(key)
-        if not isinstance(src, dict) or (
-                key in CALCULATED_FIELDS and not group.keep_calculated):
-            continue
-        order = particle.get('elements', src) if key in REPRESENTATIVE_FIELDS else src
-        mine = [src[iso] for iso in order if iso in src and iso in group.isotopes]
-        if mine:
-            out[key] = {group.label: mine[0] if key in REPRESENTATIVE_FIELDS else sum(mine)}
-    return out
 
 
 def _groups_per_set(sets, matches, definitions, groups, unmatched_mode, policies):
@@ -518,28 +462,13 @@ def _groups_per_set(sets, matches, definitions, groups, unmatched_mode, policies
     return out
 
 
-def _relabel_dict(particle, group, src_index):
-    """A relabeled copy of one particle dictionary."""
-    copy = particle.copy()
-    copy[RAW_KEY] = _raw_composition_snapshot(particle)
-    copy[BUCKET_KEY] = group.label
-    copy[SRC_INDEX_KEY] = src_index
-    if group.label is not None:
-        copy.update(_relabel_composition(particle, group))
-        if not group.keep_calculated:
-            for key in CALCULATED_FIELDS:
-                copy.pop(key, None)
-        copy[MATCH_ISOTOPES_KEY] = group.isotopes
-    return copy
-
-
 def relabel_particles(particles, definitions, groups, overlap_mode,
                       unmatched_mode, unclassified_color,
                       group_pooling_policies=None):
     """Relabel one sample's particles per the node's classifier config.
 
     Args:
-        particles (list[dict] | ParticleTable): One sample's particles
+        particles (ParticleTable): One sample's particles
             (already filtered to that sample by the caller).
         definitions (list): This sample's definitions
             (``target_sample``-filtered and in global priority order —
@@ -563,7 +492,7 @@ def relabel_particles(particles, definitions, groups, overlap_mode,
             explicit user opt-in).
 
     Returns:
-        list[dict] | ParticleTable: New particles, stored as they came
+        ParticleTable: New particles
             (upstream data is never mutated). Double-counted particles (design §5, "double_count"
             mode with 2+ simultaneous matches) appear once per matching
             definition, each copy relabeled for that one definition/group.
@@ -571,11 +500,6 @@ def relabel_particles(particles, definitions, groups, overlap_mode,
     sets, matches, which = matches_per_set(particles, definitions, overlap_mode)
     per_set = _groups_per_set(sets, matches, definitions, groups, unmatched_mode,
                               group_pooling_policies or {})
-    if not isinstance(particles, ParticleTable):
-        return [_relabel_dict(p, group, i)
-                for i, (p, at) in enumerate(zip(particles, which.tolist()))
-                for group in per_set[at]]
-
     position = {}
     listed = [position.setdefault(group, len(position)) for of_set in per_set for group in of_set]
     copies = np.array([len(of_set) for of_set in per_set], dtype=np.int64)

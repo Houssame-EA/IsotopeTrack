@@ -29,7 +29,7 @@ def to_project(particles):
     """The particles of one sample, as a project keeps them.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
 
     Returns:
         dict: ``n``, ``element_labels``, ``scalars``, ``element_arrays`` and

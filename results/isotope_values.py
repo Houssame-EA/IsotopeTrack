@@ -1,8 +1,7 @@
 """Read the isotope values of many particles at once, as arrays.
 
-A particle holds a few of the many isotopes measured. Asking every particle
-for every isotope spends nearly all the time collecting zeros, so the readers
-here go through only what each particle holds.
+A particle holds a few of the many isotopes measured, so only the values that
+exist are read and kept.
 """
 from __future__ import annotations
 
@@ -17,44 +16,17 @@ class IsotopeValues:
         labels (tuple[str]): Isotopes that were read, in the order asked.
     """
 
-    def __init__(self, compositions, labels):
+    def __init__(self, table, field, labels):
         """Read the values.
 
         Args:
-            compositions (Iterable[dict]): ``{isotope: value}`` of each particle.
+            table (ParticleTable): The particles.
+            field (str): Quantity, such as ``'elements'``.
             labels (Iterable[str]): Isotopes to keep; others are ignored.
         """
         self.labels = tuple(labels)
-        found = {label: ([], []) for label in self.labels}
-        count = 0
-        for composition in compositions:
-            for label, value in composition.items():
-                entry = found.get(label)
-                if entry is not None:
-                    entry[0].append(count)
-                    entry[1].append(value)
-            count += 1
-        self.count = count
-        self._entries = {
-            label: (np.array(rows, dtype=np.int64), np.array(values, dtype=float))
-            for label, (rows, values) in found.items()}
-
-    @classmethod
-    def from_table(cls, table, field, labels):
-        """Read the values from a table instead of from dictionaries.
-
-        Args:
-            table (ParticleTable): The particles.
-            field (str): One of the table's isotope fields.
-            labels (Iterable[str]): Isotopes to keep; others are ignored.
-
-        Returns:
-            IsotopeValues: The same values the dictionaries would give.
-        """
-        values = cls((), labels)
-        values.count = len(table)
-        values._entries = table.entries(field, values.labels)
-        return values
+        self.count = len(table)
+        self._entries = table.entries(field, self.labels)
 
     def column(self, label):
         """Values of one isotope, 0 for the particles without it.

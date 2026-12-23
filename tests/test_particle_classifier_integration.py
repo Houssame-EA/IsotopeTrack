@@ -199,7 +199,7 @@ class TestMultiInput:
         out = clf.get_output_data()
         assert out['sample_names'] == ['Alpha', 'Beta']
         by_sample = {}
-        for p in out['particle_data']:
+        for p in out['particle_data'].to_dicts():
             by_sample.setdefault(p.get('source_sample'), set()).update(
                 (p.get('elements') or {}).keys())
         assert by_sample['Alpha'] == {'Ni'}
@@ -220,7 +220,7 @@ class TestMultiInput:
         out = clf.get_output_data()
         assert out['sample_names'] == ['S1', 'S1 (2)']
         # Both instances' particles survive, tagged under distinct names.
-        tags = {p.get('source_sample') for p in out['particle_data']}
+        tags = {p.get('source_sample') for p in out['particle_data'].to_dicts()}
         assert tags == {'S1', 'S1 (2)'}
 
     def test_single_input_keeps_its_own_sample_name(self, cw):

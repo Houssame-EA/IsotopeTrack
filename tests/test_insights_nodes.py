@@ -99,7 +99,7 @@ def test_scope_follows_one_node_with_its_groups_and_elements(canvas):
     assert sorted(g.name for g in scope.groups) == ["A", "B"]
     assert scope.labels == ("56Fe", "48Ti")
     parts, _idx = rr.gather_scope_data(sc, owner, scope)
-    assert parts and all(set(p["elements"]) <= {"56Fe", "48Ti"} for p in parts)
+    assert parts and parts.labels_with("elements") <= {"56Fe", "48Ti"}
     assert "208Pb" in owner.sample_particle_data["A_1"][0]["elements"]
     other = rr.resolve_scope(sc, owner, single.insights_number)
     assert other.sample_names == ("C",) and other.labels == ()

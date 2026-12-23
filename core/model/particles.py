@@ -33,6 +33,7 @@ from core.model.columns import (
     all_numbers,
     is_number,
     read_only,
+    unwrapped,
 )
 
 ISOTOPE_FIELDS = (
@@ -57,29 +58,6 @@ GROUPED_FIELDS = (
     "mass_fractions_used", "densities_used", "molar_masses",
 )
 """Isotope fields a Particle Classifier replaces by one value for the group."""
-
-
-_revision = 0
-
-
-def particles_revision():
-    """How many times particle values were changed in place, in any window.
-
-    Detection replaces a sample's particle list, which is easy to notice.
-    Mass, mole and diameter values are written into the existing particles
-    instead, so whoever keeps something worked out from particles compares
-    this number to know whether it is still up to date.
-
-    Returns:
-        int: A number that grows with every change.
-    """
-    return _revision
-
-
-def note_particles_changed():
-    """Record that values of existing particles were changed in place."""
-    global _revision
-    _revision += 1
 
 
 def _alike(a, b):
@@ -227,27 +205,20 @@ class ParticleTable:
         """The table of the isotopes behind the groups of classified particles.
 
         Returns:
-            tuple: The table and which particles are classified, or None twice
-            when no particle is, or when what they keep is not complete.
+            tuple: The table and which particles are classified.
         """
         rows = np.fromiter((RAW_KEY in p for p in particles), bool, len(particles))
-        if not rows.any():
-            return None, None
         held = []
         for p in particles:
-            kept = p.get(RAW_KEY, {})
-            if not isinstance(kept, dict) or not kept.keys() <= set(GROUPED_FIELDS):
-                return None, None
-            if RAW_KEY in p and any(k in p and k not in kept for k in GROUPED_FIELDS):
-                return None, None
-            held.append({**{k: p[k] for k in ISOTOPE_FIELDS if k in p}, **kept})
+            held.append({**{k: p[k] for k in ISOTOPE_FIELDS if k in p}, **p.get(RAW_KEY, {})})
         return ParticleTable.from_dicts(held), rows
 
     @classmethod
     def from_dicts(cls, particles):
         """Build a table from particle dictionaries.
 
-        The isotopes of a particle stay in the order of its ``elements``.
+        The isotopes of a particle stay in the order of its ``elements``. None
+        in an isotope field or in the sums counts as missing.
 
         Args:
             particles (Iterable[dict]): The particles, one dictionary each.
@@ -258,14 +229,17 @@ class ParticleTable:
         particles = list(particles)
         count = len(particles)
         keys = dict.fromkeys(chain.from_iterable(particles))
-        raw, raw_rows = cls._isotopes_behind(particles) if RAW_KEY in keys else (None, None)
-        if raw is not None:
+        raw, raw_rows = None, None
+        if RAW_KEY in keys:
             del keys[RAW_KEY]
+            raw, raw_rows = cls._isotopes_behind(particles)
 
         fields, field_rows, scalars, totals, other = {}, {}, {}, {}, {}
         total_rows = None
         for key in sorted(keys, key=lambda k: k != "elements"):
-            held = [p.get(key, MISSING) for p in particles]
+            held = [unwrapped(p.get(key, MISSING)) for p in particles]
+            if key == TOTALS or key in ISOTOPE_FIELDS:
+                held = [MISSING if v is None else v for v in held]
             kinds = set(map(type, held))
             if all_numbers(kinds - {Missing}):
                 scalars[key] = Column.from_list(held)
@@ -275,7 +249,12 @@ class ParticleTable:
                 rows = np.fromiter((d is not MISSING for d in held), bool, count)
                 dicts = held if rows.all() else [{} if d is MISSING else d for d in held]
                 values = list(chain.from_iterable(map(dict.values, dicts)))
-                numeric = all_numbers(set(map(type, values)))
+                numeric = not values or all_numbers(set(map(type, values)))
+                if not numeric:
+                    dicts = [{k: unwrapped(v) for k, v in d.items() if v is not None}
+                             for d in dicts]
+                    values = list(chain.from_iterable(map(dict.values, dicts)))
+                    numeric = not values or all_numbers(set(map(type, values)))
                 if key == TOTALS and numeric:
                     total_rows = rows
                     totals = {n: Column.from_list([d.get(n, MISSING) for d in dicts])
@@ -419,6 +398,18 @@ class ParticleTable:
         """Particle keys kept as Python objects, because they are not plain numbers."""
         return frozenset(self._other) | (frozenset() if self.raw is None else self.raw.irregular)
 
+    def _check(self, names):
+        """Raise a TypeError when some keys are not plain numbers, instead of ignoring them."""
+        for name in names:
+            if name in self._other:
+                raise TypeError(f"{name} does not hold plain numbers")
+
+    def _field(self, field):
+        """The column of an isotope field, empty when no particle has it."""
+        self._check([field])
+        size = len(self._isotope)
+        return self._fields.get(field) or Column(np.zeros(size), np.zeros(size, dtype=bool))
+
     def has(self, name):
         """Whether any particle has a key, whatever it holds.
 
@@ -501,9 +492,7 @@ class ParticleTable:
         """
         labels = self.labels if labels is None else list(labels)
         out = np.zeros((self._count, len(labels)))
-        column = self._fields.get(field)
-        if column is None:
-            return out
+        column = self._field(field)
         for j, label in enumerate(labels):
             position = self._position.get(label)
             if position is not None:
@@ -515,14 +504,14 @@ class ParticleTable:
         """Values of one field, only from the particles that have them.
 
         Args:
-            field (str): One of :attr:`fields`.
+            field (str): One of :data:`ISOTOPE_FIELDS`.
             labels (Iterable[str]): Isotope labels.
 
         Returns:
             dict[str, tuple]: Label -> positions of the particles, in order,
             and their values.
         """
-        column = self._fields[field]
+        column = self._field(field)
         held = np.arange(len(self._isotope)) if column.present is None \
             else np.flatnonzero(column.present)
         held = held[np.argsort(self._isotope[held], kind="stable")]
@@ -540,13 +529,13 @@ class ParticleTable:
         """Every value of one field, particle after particle.
 
         Args:
-            field (str): One of :attr:`fields`.
+            field (str): One of :data:`ISOTOPE_FIELDS`.
 
         Returns:
             tuple: Position of the particle, position in :attr:`labels` and
             value of each entry, as arrays.
         """
-        column = self._fields[field]
+        column = self._field(field)
         held = slice(None) if column.present is None else column.present
         return (self._particle[held].astype(np.int64), self._isotope[held].astype(np.int64),
                 column.numbers()[held].astype(float))
@@ -555,16 +544,13 @@ class ParticleTable:
         """Every entry of the table, with its value of one field.
 
         Args:
-            field (str): One of :attr:`fields`.
+            field (str): One of :data:`ISOTOPE_FIELDS`.
 
         Returns:
             tuple: Position of the particle, position in :attr:`labels`, the
             value (0 where there is none) and whether there is one, as arrays.
         """
-        column = self._fields.get(field)
-        if column is None:
-            size = len(self._isotope)
-            return self._particle, self._isotope, np.zeros(size), np.zeros(size, dtype=bool)
+        column = self._field(field)
         return self._particle, self._isotope, column.numbers(), column.held()
 
     def updated(self, field, entries, values, rows, replaced=None):
@@ -680,23 +666,24 @@ class ParticleTable:
         """Which particles have a field, even an empty one.
 
         Args:
-            field (str): One of :attr:`fields`.
+            field (str): One of :data:`ISOTOPE_FIELDS`.
 
         Returns:
             np.ndarray: One True or False per particle.
         """
-        return self._field_rows[field]
+        rows = self._field_rows.get(field)
+        return np.zeros(self._count, dtype=bool) if rows is None else rows
 
     def labels_with(self, field):
         """Isotopes that at least one particle has a value for.
 
         Args:
-            field (str): One of :attr:`fields`.
+            field (str): One of :data:`ISOTOPE_FIELDS`.
 
         Returns:
             set[str]: Isotope labels.
         """
-        column = self._fields[field]
+        column = self._field(field)
         isotope = self._isotope if column.present is None else self._isotope[column.present]
         return {self.labels[i] for i in np.unique(isotope).tolist()}
 
@@ -723,9 +710,7 @@ class ParticleTable:
             np.ndarray: Positions of the particles, in order.
         """
         wanted = [self._position[label] for label in labels if label in self._position]
-        column = self._fields.get(field)
-        if column is None or not wanted:
-            return np.empty(0, dtype=np.int64)
+        column = self._field(field)
         hit = np.isin(self._isotope, wanted) & (column.numbers() > 0)
         mask = np.zeros(self._count, dtype=bool)
         mask[self._particle[hit]] = True
@@ -835,6 +820,7 @@ class ParticleTable:
             ParticleTable: The particles with at least one of the isotopes
             among their elements.
         """
+        self._check(fields)
         labels = list(labels)
         keep = np.isin(self._isotope,
                        [self._position[label] for label in labels if label in self._position])
@@ -842,7 +828,7 @@ class ParticleTable:
         def reduced(column, keep, whole=False):
             present = keep if column.present is None else keep & column.present
             if above_zero:
-                present = present & ((column.values > 0) | whole)
+                present = present & ((column.numbers() > 0) | whole)
             return column.like(np.where(present, column.values, 0), present)
 
         fields = set(fields)
@@ -929,6 +915,8 @@ class ParticleTable:
         Returns:
             ParticleTable: A new table; this one does not change.
         """
+        self._check([*fields, *([TOTALS] if totals else [])])
+
         def times(columns, factors):
             return {k: Column(c.numbers() * factors[k], c.present) if k in factors else c
                     for k, c in columns.items()}

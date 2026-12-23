@@ -2379,7 +2379,7 @@ def _build_combinations(particles, data_key, pml_factor=0.0):
     """Build combination dict from particles.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         data_key (str): Quantity, such as ``'elements'``.
         pml_factor (float): Multiplier converting a particle count to
             particles per mL for the sample these particles belong to.

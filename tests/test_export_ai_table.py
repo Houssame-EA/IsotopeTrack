@@ -1,9 +1,6 @@
-"""Exported files and the assistant's data are the same from dictionaries and from a table."""
-
-import copy
+"""Exported files and the assistant's data hold what the particles hold."""
 
 import numpy as np
-import pandas as pd
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -15,10 +12,11 @@ from save_export.element_values import ElementValues, method_data
 from save_export.export_utils import (
     export_sample_file_with_mass_fractions, export_summary_file_with_mass_fractions,
 )
-from tests.test_classifier_table import classifier, particles
+from tests.test_classifier_table import LABELS, classifier, expected, particles
 from tests.test_export_integration import (
     ALL_ELEMENTS, DISPLAY_LABEL, ELEMENT_KEY, SAMPLE, _FakeMainWindow,
 )
+from tools.particle_classifier_relabel import BUCKET_KEY
 from utils.unit import ExportUnits
 
 STORES = [list, ParticleTable.from_dicts]
@@ -52,8 +50,7 @@ def exported(w, path, data_type, units):
 @pytest.mark.parametrize("data_type", ["element", "particle"])
 @pytest.mark.parametrize("units", [ExportUnits(), ExportUnits(mass_unit="ag")])
 def test_sample_file(tmp_path, data_type, units):
-    a, b = (exported(window(s), tmp_path / "a.csv", data_type, units) for s in STORES)
-    assert a == b
+    a = exported(window(ParticleTable.from_dicts), tmp_path / "a.csv", data_type, units)
     totals = a[a.index("Totals:") + 2].split(",")
     assert totals[1] == f"{420.0 + 610.5 + 0.0 - 2.0:.4f}"
     rows = a[a.index("Results:") + 2:]
@@ -110,24 +107,31 @@ def test_assistant_table():
     held[3]["original_sample"] = "first"
     held[4]["totals"] = {"total_element_mass_fg": 2.5}
     del held[5]["source_sample"]
-    a, b = (Dataset({"type": "sample_data", "sample_name": "S",
-                     "particle_data": store(copy.deepcopy(held))}) for store in STORES)
-    pd.testing.assert_frame_equal(a.df, b.df)
-    assert a.elements == b.elements and a.samples == b.samples
+    a = Dataset({"type": "sample_data", "sample_name": "S",
+                 "particle_data": ParticleTable.from_dicts(held)})
+    assert set(a.elements) == set(LABELS) and set(a.samples) == {"A", "B", "S"}
+    for column, field in (("counts", "elements"), ("mass_fg", "element_mass_fg"),
+                          ("diameter_nm", "element_diameter_nm")):
+        for e in LABELS:
+            found = a.df[f"{column}_{e}"]
+            values = [p[field].get(e, 0) for p in held]
+            assert found.fillna(0).tolist() == values
+            assert found.notna().tolist() == [v > 0 for v in values]
     for i, p in enumerate(held):
         found = sorted(k for k, v in p["elements"].items() if v > 0)
         assert a.df["combo"][i] == " + ".join(found)
         assert a.df["n_elements"][i] == len(found)
     assert a.df["run"][3] == "first" and a.df["sample"][5] == "S"
     assert a.df["total_mass_fg"].notna().sum() == 1
-    assert len(b.particles) == len(held) and b.particles[0] == held[0]
-    assert [p["start_time"] for p in b.particles] == [p["start_time"] for p in held]
+    assert len(a.particles) == len(held) and a.particles[0] == held[0]
+    assert [p["start_time"] for p in a.particles] == [p["start_time"] for p in held]
 
 
 def test_assistant_sees_the_groups_of_a_classifier():
-    a, b = (Dataset(classifier(store, unmatched="passthrough")[1]) for store in STORES)
-    pd.testing.assert_frame_equal(a.df, b.df)
-    assert {"G", "!(56Fe)"} <= set(a.df["class"])
+    node, sent = classifier(ParticleTable.from_dicts, unmatched="passthrough")
+    shown = Dataset(sent).df["class"].tolist()
+    assert shown == [p[BUCKET_KEY] or "Unclassified" for p in expected(node)]
+    assert {"G", "!(56Fe)"} <= set(shown)
 
 
 def test_names_per_particle_without_values():

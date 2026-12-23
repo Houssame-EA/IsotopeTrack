@@ -24,7 +24,7 @@ from collections import Counter, deque
 from contextlib import contextmanager
 from pathlib import Path
 
-from core.model import ParticleTable, particles_revision
+from core.model import ParticleTable
 from utils.garbage import no_garbage_collection
 from results.results_pie_charts import (
     PieChartDisplayDialog, PieChartPlotNode,
@@ -2119,20 +2119,6 @@ class MultipleSampleSelectorDialog(ShowsDilutions, RowHighlight, QDialog):
         return sel, isotopes, self.current_sample_config
 
 
-class SharedParticles(list):
-    """The particles a sample node sends out, shared by all it feeds.
-
-    A plain list in every way, except that a node can remember it without
-    keeping it alive: once no figure uses it, its memory is freed. It is
-    saved and copied as a plain list.
-    """
-
-    __slots__ = ('__weakref__',)
-
-    def __reduce__(self):
-        return list, (list(self),)
-
-
 class _SharesParticles:
     """Lets a sample node send the same particles to every node it feeds.
 
@@ -2146,21 +2132,18 @@ class _SharesParticles:
     def _share_particles(self, key, sources, collect):
         """The node's particles, worked out only when something changed.
 
-        They are worked out again when the selection differs, when a source
-        list was replaced (new detection, new batch, project load), or when
-        values were written into existing particles (calibration, mass
-        fractions).
+        They are worked out again when the selection differs, or when the
+        particles of a source were replaced (new detection, new batch, project
+        load, calibration, mass fractions).
 
         Args:
             key (tuple): The node's selection.
-            sources (list): The particles to read, a list or table per sample.
+            sources (list): The particles to read, a table per sample.
             collect (callable): Works the particles out.
 
         Returns:
-            SharedParticles | ParticleTable: The particles, not to be changed
-            by whoever receives them.
+            ParticleTable: The particles.
         """
-        key = (particles_revision(), tuple(map(len, sources)), key)
         if self._shared is not None:
             remembered, old_key, old_sources = self._shared
             shared = remembered()
@@ -2169,8 +2152,6 @@ class _SharesParticles:
                 return shared
         with no_garbage_collection():
             shared = collect()
-            if not isinstance(shared, ParticleTable):
-                shared = SharedParticles(shared)
         node = weakref.ref(self)
 
         def forget(freed):
@@ -2196,10 +2177,10 @@ class _SharesParticles:
         particles are returned as they are.
 
         Args:
-            particles (list[dict] | ParticleTable): The particles to filter.
+            particles (ParticleTable): The particles to filter.
 
         Returns:
-            list[dict] | ParticleTable: The kept particles, in the same order.
+            ParticleTable: The kept particles, in the same order.
         """
         if not self.selected_isotopes:
             return particles
@@ -2236,7 +2217,7 @@ class _OwnDilutions:
         return meta
 
 
-_NO_PARTICLES = []
+_NO_PARTICLES = ParticleTable.from_dicts([])
 """Stands for a sample without particles."""
 
 
@@ -2587,13 +2568,13 @@ class MultipleSampleSelectorNode(_SharesParticles, _OwnDilutions, WorkflowNode):
         """One sample's filtered particles under the name they are plotted as.
 
         Args:
-            particles (list[dict] | ParticleTable): The sample's particles.
+            particles (ParticleTable): The sample's particles.
             name (str): The sample's or its group's name.
             measured (str): Sample they came from, for those that do not say.
             **extra: More values, the same for every particle.
 
         Returns:
-            list[dict] | ParticleTable: New particles; the source does not change.
+            ParticleTable: New particles; the source does not change.
         """
         kept = self._filter(particles)
         return with_values(kept, {
@@ -2712,7 +2693,7 @@ class BatchSampleSelectorNode(_SharesParticles, WorkflowNode):
         held = getattr(w, 'sample_particle_data', None) or {}
         names = list(getattr(w, 'data_by_sample', None) or {})
         sources = [held.get(sn) or _NO_PARTICLES for sn in names]
-        key = (particles_revision(), lbl, tuple(names), tuple(map(len, sources)))
+        key = (lbl, tuple(names))
         part['taken_from'] = (key, sources)
         old_key, old_sources = (before or {}).get('taken_from') or (None, [])
         if old_key == key and all(a is b for a, b in zip(old_sources, sources)):

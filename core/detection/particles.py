@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from itertools import chain
 
+from core.model.columns import unwrapped
 from core.model.particles import ParticleTable
 
 
@@ -33,6 +34,7 @@ def particles_from_peaks(starts, ends, labels, counts, min_overlap_percentage=75
         ParticleTable: The particles, with their ``start_time``, ``end_time``
         and ``elements``.
     """
+    counts = [unwrapped(value) for value in counts]
     begins, finishes, held = [], [], []
     for i in sorted(range(len(starts)), key=starts.__getitem__):
         start, end, label = starts[i], ends[i], labels[i]

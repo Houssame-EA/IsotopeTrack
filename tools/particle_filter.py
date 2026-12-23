@@ -31,7 +31,6 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QObject, Signal, QTimer, QPointF, QRectF
 from PySide6.QtGui import QPen, QColor
 
-from core.model import ParticleTable
 from results.filter_rules import passing
 from results.particle_reader import (
     isotope_labels, join_particles, particle_values, regrouped, split_by_sample,
@@ -627,8 +626,7 @@ def passing_particles(source, config):
         config (dict): That sample's filter configuration (or None).
 
     Returns:
-        tuple: (particles, stale). A list still holds the upstream particles,
-            so the caller must not change them.
+        tuple: (particles, stale).
     """
     particles = source.get('particles') or []
     rows, stale = passing_rows(source, config)
@@ -656,34 +654,24 @@ def apply_sample_filter(source, config):
             criteria labels ignored because they are missing in this sample.
     """
     kept, stale = passing_particles(source, config)
-    if not isinstance(kept, ParticleTable):
-        kept = [p.copy() for p in kept]
     return retag_particles(kept, source['name']), stale
 
 
 def retag_particles(particles, name):
-    """Regroup particles owned by the caller under a new sample name.
+    """The particles under a new sample name.
 
     The previous ``source_sample`` is preserved in ``original_sample`` so
     traceability is never lost. Used when several Single Sample inputs are
     merged into one output sample at the filter's exit.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles. Those in a list
-            are changed, so they must be copies.
+        particles (ParticleTable): The particles.
         name (str): The new sample name.
 
     Returns:
-        list[dict] | ParticleTable: The particles, regrouped under ``name``.
+        ParticleTable: The particles, regrouped under ``name``.
     """
-    if isinstance(particles, ParticleTable):
-        return particles.regrouped([name] * len(particles))
-    for p in particles:
-        if p.get('source_sample') != name:
-            if p.get('source_sample'):
-                p.setdefault('original_sample', p['source_sample'])
-            p['source_sample'] = name
-    return particles
+    return regrouped(particles, [name] * len(particles))
 
 
 def merge_single_sources(sources, name):
@@ -805,8 +793,8 @@ def _apply_filt_provenance(out):
             cm[new] = cm.pop(old)
             out['concentration_meta'] = cm
         pd = out.get('particle_data')
-        if isinstance(pd, (list, ParticleTable)):
-            out['particle_data'] = regrouped(pd, [new] * len(pd))
+        if pd is not None:
+            out['particle_data'] = retag_particles(pd, new)
         return out
     if t == 'multiple_sample_data':
         names = list(out.get('sample_names') or [])
@@ -821,7 +809,7 @@ def _apply_filt_provenance(out):
             out['concentration_meta'] = {
                 rename.get(k, k): v for k, v in cm.items()}
         pd = out.get('particle_data')
-        if isinstance(pd, (list, ParticleTable)):
+        if pd is not None:
             out['particle_data'] = regrouped(
                 pd, [rename.get(n, n) for n in particle_values(pd, 'source_sample')])
         return out

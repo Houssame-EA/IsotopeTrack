@@ -1,4 +1,4 @@
-"""The Particle Filter gives the same particles from dictionaries and from a table."""
+"""The Particle Filter keeps the particles a check of each one would keep."""
 
 import copy
 
@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 from core.model import ParticleTable
 from results import filter_rules as rules
 from results import particle_reader as reader
+from tests import one_by_one
 from tools import particle_filter as pf
 
 LABELS = ["56Fe", "48Ti", "208Pb"]
@@ -76,8 +77,7 @@ def plain(held):
             return {k: readable(v) for k, v in value.items()}
         return "nan" if value != value else value
 
-    return [readable(p) for p in
-            (held.to_dicts() if isinstance(held, ParticleTable) else held)]
+    return [readable(p) for p in reader.as_dicts(held)]
 
 
 def send(upstreams, filters, **settings):
@@ -88,9 +88,7 @@ def send(upstreams, filters, **settings):
     for name, value in settings.items():
         setattr(node, name, value)
     out = node._get_output_data_impl()
-    held = out["particle_data"]
-    kind = type(held)
-    return kind, {**out, "particle_data": plain(held)}
+    return {**out, "particle_data": plain(out["particle_data"])}
 
 
 @pytest.mark.parametrize("mode", ["AND", "OR", "EXACT", "NOT(AND)", "NOT(OR)", "NOT(EXACT)"])
@@ -135,25 +133,36 @@ def test_a_known_mass_of_zero_is_not_a_missing_one():
         assert rows.tolist() == [True, False]
 
 
-@pytest.mark.parametrize("make, settings", [
-    (lambda s: [single("A", s)], {}),
-    (lambda s: [multi("AB", s)], {}),
-    (lambda s: [multi("AB", s)], {"selected_sources": ["B"]}),
-    (lambda s: [single("A", s), single("B", s, 1)], {}),
-    (lambda s: [single("A", s), single("A", s)], {"merge_singles": False}),
-    (lambda s: [single("A", s), single("B", s, 1), single("C", s, 2)],
-     {"merge_singles": False, "sample_groups": {"A": "G", "C": "G"}})])
+def passing(name, active, filtered=True):
+    """The particles of a sample that hold iron at 20 counts or more, or titanium."""
+    return [p for p in particles(name, seed="ABC".index(name)) if not (active and filtered)
+            or p["elements"].get("56Fe", 0) >= 20 or p["elements"].get("48Ti", 0) > 0]
+
+
+@pytest.mark.parametrize("make, settings, expected", [
+    ([single, "A"], {}, [("A", "A")]),
+    ([multi, "AB"], {}, [("A", "A"), ("B", "B")]),
+    ([multi, "AB"], {"selected_sources": ["B"]}, [("B", "B")]),
+    ([single, "A", "B"], {}, [("A", "Combined"), ("B", "Combined")]),
+    ([single, "A", "A"], {"merge_singles": False}, [("A", "A"), ("A", "A (2)")]),
+    ([single, "A", "B", "C"], {"merge_singles": False, "sample_groups": {"A": "G", "C": "G"}},
+     [("A", "G"), ("C", "G"), ("B", "B")])])
 @pytest.mark.parametrize("active", [False, True])
-def test_node_sends_the_same_particles(make, settings, active):
+def test_node_sends_the_particles_that_pass(make, settings, expected, active):
+    """In order, under the names shown; only a multi-sample input has particles of no sample."""
+    kind, *names = make
     filters = {n: config("OR", values={"56Fe": 20}) for n in "ABC"} if active else {}
-    kind, from_dicts = send(make(list), copy.deepcopy(filters), **settings)
-    assert kind is list
-    kind, from_table = send(make(ParticleTable.from_dicts), copy.deepcopy(filters), **settings)
-    assert kind is ParticleTable
-    assert from_dicts["particle_data"]
-    assert from_table == from_dicts
-    assert all("(filt x1)" in p["source_sample"] for p in from_dicts["particle_data"]
-               if p.get("source_sample"))
+    sent = send([kind(n, ParticleTable.from_dicts, *(["ABC".index(n)] if kind is single else []))
+                 for n in names], filters, **settings)
+    wanted = []
+    for name, shown in expected:
+        for p in passing(name, active, filtered=shown != "A (2)"):
+            unnamed = kind is multi and "source_sample" not in p
+            if not unnamed or not (active or settings):
+                wanted.append((p["start_time"], p["elements"],
+                               None if unnamed else f"{shown} (filt x1)"))
+    assert [(p["start_time"], p["elements"], p.get("source_sample"))
+            for p in sent["particle_data"]] == wanted
 
 
 def test_upstream_particles_do_not_change():
@@ -168,29 +177,28 @@ def test_regrouped_keeps_the_first_name():
     held = particles("A")
     table = ParticleTable.from_dicts(held)
     names = ["New" if i % 2 else p.get("source_sample") for i, p in enumerate(held)]
-    from_dicts = reader.regrouped(held, names)
-    assert plain(reader.regrouped(table, names)) == plain(from_dicts)
-    assert from_dicts[3]["original_sample"] == "first"
-    assert from_dicts[1]["original_sample"] == "A"
-    assert "source_sample" not in from_dicts[4]
+    new = plain(reader.regrouped(table, names))
+    assert new == plain(one_by_one.regrouped(held, names))
+    assert new[3]["original_sample"] == "first" and new[1]["original_sample"] == "A"
+    assert "source_sample" not in new[4]
     assert table.regrouped(table.values("source_sample")) is table
 
 
 def test_build_multi_sample_dict_from_tables():
-    made = [pf.build_multi_sample_dict(pf.normalize_sources(
-        [single("A", store), single("A", store)])) for store in STORES]
-    assert isinstance(made[1]["particle_data"], ParticleTable)
-    assert plain(made[1]["particle_data"]) == plain(made[0]["particle_data"])
-    assert made[0]["sample_names"] == ["A", "A (2)"]
+    made = pf.build_multi_sample_dict(pf.normalize_sources(
+        [single("A", ParticleTable.from_dicts), single("A", ParticleTable.from_dicts)]))
+    assert made["sample_names"] == ["A", "A (2)"]
+    held = particles("A") * 2
+    assert plain(made["particle_data"]) == plain(one_by_one.regrouped(
+        held, ["A"] * 60 + ["A (2)"] * 60))
 
 
-def test_dialog_preview_counts_the_same():
-    texts = []
-    for store in STORES:
-        dialog = pf.ParticleFilterDialog(
-            None, [single("A", store), single("B", store, 1)],
-            {"A": config("OR", values={"56Fe": 20})}, merge_singles=False)
-        texts.append(dialog._preview.text())
-        dialog.deleteLater()
-    assert texts[0] == texts[1]
-    assert "particles pass" in texts[0]
+def test_dialog_preview_counts_the_particles_that_pass():
+    store = ParticleTable.from_dicts
+    dialog = pf.ParticleFilterDialog(
+        None, [single("A", store), single("B", store, 1)],
+        {"A": config("OR", values={"56Fe": 20})}, merge_singles=False)
+    text = dialog._preview.text()
+    dialog.deleteLater()
+    assert "particles pass" in text
+    assert str(len(passing("A", True))) in text

@@ -31,6 +31,14 @@ def all_numbers(kinds):
                                for kind in kinds)
 
 
+def unwrapped(value):
+    """The number inside an array of one element; other values as they are.
+
+    Some values of older projects were kept that way.
+    """
+    return value.item() if isinstance(value, np.ndarray) and value.size == 1 else value
+
+
 def read_only(array):
     """Lock an array against changes and return it."""
     array.setflags(write=False)

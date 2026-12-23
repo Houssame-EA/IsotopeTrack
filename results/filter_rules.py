@@ -1,7 +1,6 @@
 """Which particles pass a Particle Filter, worked out for all of them at once.
 
-The rules are written once, on columns, so dictionaries and a
-:class:`~core.model.ParticleTable` give the same answer.
+The rules are written on the columns of a :class:`~core.model.ParticleTable`.
 """
 from __future__ import annotations
 
@@ -21,7 +20,7 @@ def detected_above(particles, unit, limits):
     its value in the chosen unit reaches that limit.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         unit (str): Quantity the limits are in, ``'elements'`` or
             ``'element_mass_fg'``.
         limits (dict[str, float]): Isotope to its lowest accepted value.
@@ -78,7 +77,7 @@ def passing(particles, labels, mode, count=None, unit='elements', limits=None,
     """Which particles pass every active rule.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         labels (set[str]): Isotopes of the composition rule, empty when it is off.
         mode (str): ``'AND'``, ``'OR'``, ``'EXACT'``, or one of :data:`NOT_MODES`.
         count (dict | None): ``{'op': 'exact' | 'min' | 'max', 'value': int}``,

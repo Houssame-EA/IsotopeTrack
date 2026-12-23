@@ -112,7 +112,7 @@ def quantity_per_particle(particles, basis):
     """Each particle's mass or moles.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         basis (str): ``'Mass (fg)'`` or ``'Moles (fmol)'``.
 
     Returns:
@@ -204,7 +204,7 @@ class SingleMultipleElementHelper:
         """Classify particles into single- and multiple-element combinations.
 
         Args:
-            particle_data (list[dict] | ParticleTable): Particles of one sample.
+            particle_data (ParticleTable): Particles of one sample.
             pct_single (float): Minimum share (%) a single-element combination
                 must reach to be kept.
             pct_multiple (float): Minimum share (%) a multiple-element

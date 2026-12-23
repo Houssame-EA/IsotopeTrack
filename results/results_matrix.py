@@ -214,7 +214,7 @@ def _isotope_columns(particles, labels, data_key, raw=False):
     """One value column per isotope, 0 for the particles without it.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         labels (list): Isotopes to return; others are ignored.
         data_key (str): Particle key the values come from. Negative and NaN
             values become 0 for every key except ``elements``, as in

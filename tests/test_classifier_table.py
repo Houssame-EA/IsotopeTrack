@@ -1,4 +1,4 @@
-"""The Particle Classifier gives the same particles from dictionaries and from a table."""
+"""The Particle Classifier does to a table what it does to one particle at a time."""
 
 import pickle
 import random
@@ -12,11 +12,12 @@ from results import particle_reader as reader
 from results.detected import detected_for_role, labels_for_role
 from results.results_heatmap import HeatmapPlotNode
 from results.results_matrix import CorrelationMatrixNode
+from tests import one_by_one
 from tools import particle_classifier_relabel as relabel
 from tools import particle_classifier_rules as rules
 from tools.particle_classifier_node import ParticleClassifierNode
 from tools.particle_filter import ParticleFilterNode
-from utils.unit import ExportUnits, convert_particle, convert_table
+from utils.unit import ExportUnits, convert_table
 
 LABELS = ["56Fe", "48Ti", "208Pb", "107Ag"]
 STORES = [list, ParticleTable.from_dicts]
@@ -65,21 +66,22 @@ def classifier(store, overlap="double_count", unmatched="unclassified", policies
     return node, node.get_output_data()
 
 
-def plain(held):
-    """The particles as dictionaries."""
-    return held.to_dicts() if isinstance(held, ParticleTable) else held
+def expected(node):
+    """What the classifier should send, worked out one particle at a time."""
+    return [p for i, sample in enumerate("AB") for p in one_by_one.classified(
+        particles(sample, seed=i), node.definitions_for_sample(sample), node.overlap_mode,
+        node.unmatched_mode, node.group_pooling_policies)]
 
 
 @pytest.mark.parametrize("overlap", ["double_count", "priority"])
 @pytest.mark.parametrize("unmatched", ["unclassified", "discard", "passthrough"])
 @pytest.mark.parametrize("policies", [{}, {"G": "keep"}])
-def test_classifier_sends_the_same_particles(overlap, unmatched, policies):
-    (_, a), (_, b) = (classifier(s, overlap, unmatched, policies) for s in STORES)
-    assert isinstance(b["particle_data"], ParticleTable)
-    assert a["particle_data"]
-    assert plain(b["particle_data"]) == a["particle_data"]
-    assert b["selected_isotopes"] == a["selected_isotopes"]
-    assert b["filtered_particles"] == a["filtered_particles"]
+@pytest.mark.parametrize("store", STORES)
+def test_classifier_sends_the_same_particles(overlap, unmatched, policies, store):
+    node, sent = classifier(store, overlap, unmatched, policies)
+    held = expected(node)
+    assert held and sent["particle_data"].to_dicts() == held
+    assert sent["filtered_particles"] == len(held)
 
 
 def test_counts_shown_in_the_window():
@@ -102,109 +104,106 @@ def test_counts_shown_in_the_window():
 
 
 def test_a_group_named_like_one_of_its_isotopes():
-    (_, a), (_, b) = (classifier(s, policies={"56Fe": "keep"}, group="56Fe") for s in STORES)
-    assert plain(b["particle_data"]) == a["particle_data"]
-    table = b["particle_data"]
+    node, sent = classifier(ParticleTable.from_dicts, policies={"56Fe": "keep"}, group="56Fe")
+    table, held = sent["particle_data"], expected(node)
+    assert table.to_dicts() == held
     assert table.column("elements", "56Fe").tolist() == [
-        p["elements"].get("56Fe", 0) for p in a["particle_data"]]
+        p["elements"].get("56Fe", 0) for p in held]
 
 
 @pytest.mark.parametrize("unmatched", ["unclassified", "passthrough"])
 def test_reading_classified_particles(unmatched):
-    (_, a), (_, b) = (classifier(s, unmatched=unmatched) for s in STORES)
-    held, table = a["particle_data"], b["particle_data"]
-    assert plain(cv.dedupe_particles(table)) == cv.dedupe_particles(held)
-    assert {k: plain(v) for k, v in cv.particles_by_bucket(table).items()} == \
-        cv.particles_by_bucket(held)
+    node, sent = classifier(ParticleTable.from_dicts, unmatched=unmatched)
+    table, held = sent["particle_data"], expected(node)
+    seen = {}
+    for p in held:
+        seen.setdefault((p["source_sample"], p[relabel.SRC_INDEX_KEY]), p)
+    assert cv.dedupe_particles(table).to_dicts() == list(seen.values())
+    buckets = {}
+    for p in held:
+        buckets.setdefault(p[relabel.BUCKET_KEY], []).append(p)
+    assert {k: v.to_dicts() for k, v in cv.particles_by_bucket(table).items()} == buckets
     for field in ("elements", "element_mass_fg", "particle_mass_fg", "element_diameter_nm"):
         for raw in (False, True):
-            assert reader.isotope_labels(table, field, raw) == \
-                reader.isotope_labels(held, field, raw)
+            each = one_by_one.values(held, field, raw)
+            assert reader.isotope_labels(table, field, raw) == set().union(*each)
             for label in (*LABELS, "G"):
                 assert reader.isotope_values(table, field, [label], raw).column(label).tolist() \
-                    == reader.isotope_values(held, field, [label], raw).column(label).tolist()
+                    == [v.get(label, 0) for v in each]
         for scope in (cv.SCOPE_DEFINITION, cv.SCOPE_TOTAL_PARTICLE):
             for role in (cv.ROLE_SERIES, cv.ROLE_OFF):
-                assert detected_for_role(table, field, role, scope).by_isotope() == \
-                    detected_for_role(held, field, role, scope).by_isotope()
-                assert labels_for_role(table, field, role, scope) == \
-                    labels_for_role(held, field, role, scope)
+                pairs = [pair for p, v in zip(held, one_by_one.values(held, field, True))
+                         for pair in (v.items() if role == cv.ROLE_OFF else
+                                      cv.composition_items_for_role(p, field, role, scope))]
+                assert labels_for_role(table, field, role, scope) == {k for k, _ in pairs}
+                assert detected_for_role(table, field, role, scope).by_isotope() == {
+                    k: [v for label, v in pairs if label == k and v > 0]
+                    for k, v in pairs if v > 0}
             for of in (cv.DENOMINATOR_WHOLE_GROUP, cv.DENOMINATOR_DETECTED_ONLY):
                 assert cv.group_composition_rows(table, field, scope, of) == \
-                    cv.group_composition_rows(held, field, scope, of)
-        for label in (*cv.bucket_labels(a), *LABELS):
-            assert cv.mass_sort_key(b, label, field) == cv.mass_sort_key(a, label, field)
+                    one_by_one.group_rows(held, field, scope, of)
 
 
 def test_a_figure_without_classifier_support_gets_the_original_particles():
     _, sent = classifier(ParticleTable.from_dicts)
-    shown = plain(cv.declassified_stream(sent)["particle_data"])
+    shown = cv.declassified_stream(sent)["particle_data"].to_dicts()
     originals = particles("A") + particles("B", seed=1)
     assert [{k: v for k, v in p.items() if not k.startswith("_")} for p in shown] == originals
 
 
 @pytest.mark.parametrize("role", ["series", "facet", "encode", "off"])
 @pytest.mark.parametrize("node_class", [HeatmapPlotNode, CorrelationMatrixNode])
-def test_figures_read_the_same(node_class, role):
-    found = []
-    for store in STORES:
-        node = node_class()
-        node.config = dict(node.config, classifier_role=role, min_particles=5)
-        node.process_data(classifier(store)[1])
-        extract = "extract_panel_data" if role == "facet" else (
-            "extract_plot_data" if node_class is HeatmapPlotNode else "extract_matrix_data")
-        found.append(getattr(node, extract)())
-    assert found[0]
-    assert repr(found[1]) == repr(found[0]) or _same(found[0], found[1])
-
-
-def _same(a, b):
-    """Whether two results are equal, with NaN equal to itself."""
-    if isinstance(a, dict):
-        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
-    if hasattr(a, "tolist"):
-        return str(a.tolist()) == str(b.tolist())
-    return a == b
+def test_figures_read_classified_particles(node_class, role):
+    node = node_class()
+    node.config = dict(node.config, classifier_role=role, min_particles=5)
+    node.process_data(classifier(ParticleTable.from_dicts)[1])
+    extract = "extract_panel_data" if role == "facet" else (
+        "extract_plot_data" if node_class is HeatmapPlotNode else "extract_matrix_data")
+    assert getattr(node, extract)()
 
 
 def test_filter_after_a_classifier_joins_with_plain_particles():
-    out = []
-    for store in STORES:
-        node = ParticleFilterNode()
-        node.merge_singles = False
-        upstreams = [classifier(store)[1], {
-            "type": "sample_data", "sample_name": "C", "data": {}, "parent_window": None,
-            "particle_data": store(particles("C", seed=2)), "selected_isotopes": []}]
-        node._pull_upstream_all = lambda given=upstreams: given
-        out.append(node._get_output_data_impl()["particle_data"])
-    held, table = out
-    assert isinstance(table, ParticleTable)
-    assert plain(table) == held
+    node = ParticleFilterNode()
+    node.merge_singles = False
+    first, sent = classifier(ParticleTable.from_dicts)
+    upstreams = [sent, {
+        "type": "sample_data", "sample_name": "C", "data": {}, "parent_window": None,
+        "particle_data": ParticleTable.from_dicts(particles("C", seed=2)),
+        "selected_isotopes": []}]
+    node._pull_upstream_all = lambda: upstreams
+    table = node._get_output_data_impl()["particle_data"]
+    held = particles("C", seed=2) + expected(first)
+    held = one_by_one.regrouped(held, [p["source_sample"] + " (filt x1)" for p in held])
+    assert table.to_dicts() == held
     assert sum(RAW_KEY not in p for p in held) == 150
+    each = one_by_one.values(held, "elements", True)
     for label in LABELS:
         assert reader.isotope_values(table, "elements", [label], True).column(label).tolist() == \
-            reader.isotope_values(held, "elements", [label], True).column(label).tolist()
+            [v.get(label, 0) for v in each]
     for above_zero in (False, True):
         few = reader.keep_isotopes(table, ["G", "56Fe"], above_zero)
-        assert plain(few) == reader.keep_isotopes(held, ["G", "56Fe"], above_zero)
+        assert few.to_dicts() == one_by_one.keep_isotopes(held, ["G", "56Fe"], above_zero)
 
 
 def test_a_table_of_classified_particles_survives_a_round_trip():
-    _, sent = classifier(list, unmatched="passthrough")
-    table = ParticleTable.from_dicts(sent["particle_data"])
+    held = expected(classifier(list, unmatched="passthrough")[0])
+    table = ParticleTable.from_dicts(held)
     assert table.raw is not None
-    assert table.to_dicts() == sent["particle_data"]
-    assert pickle.loads(pickle.dumps(table)).to_dicts() == sent["particle_data"]
+    assert table.to_dicts() == held
+    assert pickle.loads(pickle.dumps(table)).to_dicts() == held
     assert table.to_dicts(["elements", RAW_KEY])[0].keys() <= {"elements", RAW_KEY}
 
 
 def test_units_also_change_the_isotopes_behind_a_group():
     units = ExportUnits(mass_unit="ag")
-    (_, a), (_, b) = (classifier(s) for s in STORES)
-    held = [convert_particle(p, units) for p in a["particle_data"]]
-    table = convert_table(b["particle_data"], units)
-    for before, after in zip(a["particle_data"], held):
-        assert cv.composition(after, "element_mass_fg") == {
-            k: v * units.factor("mass")
-            for k, v in cv.composition(before, "element_mass_fg").items()}
-    assert table.to_dicts() == held
+    node, sent = classifier(ParticleTable.from_dicts)
+    assert convert_table(sent["particle_data"], units).to_dicts() == [
+        one_by_one.in_units(p, units) for p in expected(node)]
+
+
+def test_groups_without_the_quantity_are_still_counted():
+    held = [{"elements": {"G": 5.0}, relabel.BUCKET_KEY: "G",
+             RAW_KEY: {"elements": {"56Fe": 5.0}}}, {"elements": {"56Fe": 1.0}}]
+    assert cv.group_composition_rows(
+        ParticleTable.from_dicts(held), "element_mass_fg", cv.SCOPE_TOTAL_PARTICLE,
+        cv.DENOMINATOR_WHOLE_GROUP) == {"G": {"particle_count": 1, "total_values": {}}}

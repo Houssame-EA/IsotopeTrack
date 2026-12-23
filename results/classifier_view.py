@@ -57,13 +57,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from core.model import GROUPED_FIELDS, ParticleTable
+from core.model import GROUPED_FIELDS, RAW_KEY
 from results.particle_reader import (
-    as_dicts, isotope_values, particle_values, split_particles, table_with,
+    isotope_values, particle_values, split_particles, table_of,
     take_particles,
 )
 from tools.particle_classifier_relabel import (
-    RAW_KEY, BUCKET_KEY, SRC_INDEX_KEY, MATCH_ISOTOPES_KEY,
+    BUCKET_KEY, SRC_INDEX_KEY, MATCH_ISOTOPES_KEY,
 )
 
 import logging
@@ -639,10 +639,10 @@ def dedupe_particles(particles):
     identity (non-classifier stream) pass through untouched.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
 
     Returns:
-        list[dict] | ParticleTable: One particle per source identity.
+        ParticleTable: One particle per source identity.
     """
     seen = set()
     rows = []
@@ -660,7 +660,7 @@ def particles_by_bucket(particles, include_unclassified=True):
     """Partition particles by assigned bucket -- the FACET primitive.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         include_unclassified (bool): Keep the ``'Unclassified'`` bucket.
 
     Returns:
@@ -719,82 +719,19 @@ def group_composition_rows(particles, data_key, scope, denominator):
         Passthrough particles (no bucket) are excluded -- GROUPS has nothing
         to group them by.
     """
-    raw = table_with(particles, data_key, raw=True)
-    if raw is not None and raw is not particles and 'elements' in raw.fields:
-        return _group_rows_from_table(particles, raw, data_key, scope, denominator)
-    rows = {}
-    for p in as_dicts(particles, data_key, *CLASSIFIER_KEYS):
-        label = bucket_of(p)
-        if label is None:
-            continue
-        entry = rows.setdefault(label, {'particle_count': 0, '_members': []})
-        entry['particle_count'] += 1
-
-        # An MFC-dependent key (particle_mass_fg etc.) that the classifier's
-        # OWN collapse refused to write for this particle's bucket (a
-        # multi-definition "drop_mfc" pooled group) must not have this
-        # aggregation silently re-derive a mixed-MFC-basis number from raw
-        # data the classifier itself declined to vouch for -- same principle
-        # as composition_items_for_role's TOTAL_PARTICLE gate, applied here
-        # to BOTH scopes: a per-isotope breakdown across the group's members
-        # is itself the kind of cross-particle aggregation that gate exists
-        # to block, so DEFINITION needs the same protection TOTAL_PARTICLE
-        # does (unlike composition_items_for_role, where DEFINITION was safe
-        # because it only ever echoed the classifier's own pre-vetted
-        # collapsed number back, never re-read raw values itself).
-        raw_snapshot = p.get(RAW_KEY)
-        is_relabeled_key = isinstance(raw_snapshot, dict) and data_key in raw_snapshot
-        if is_relabeled_key:
-            definition_view = composition(p, data_key, collapsed=True)
-            if label not in definition_view:
-                continue
-
-        isotopes = scope_isotopes(p, scope)
-        raw_values = composition(p, data_key, collapsed=False)
-        contributing = {iso: v for iso, v in raw_values.items() if iso in isotopes}
-        entry['_members'].append(contributing)
-
-    out = {}
-    for label, entry in rows.items():
-        total_values = {}
-        members = entry['_members']
-        if denominator == DENOMINATOR_DETECTED_ONLY:
-            for contributing in members:
-                for iso, v in contributing.items():
-                    total_values.setdefault(iso, []).append(v)
-        else:
-            all_isotopes = set()
-            for contributing in members:
-                all_isotopes.update(contributing.keys())
-            for contributing in members:
-                for iso in all_isotopes:
-                    total_values.setdefault(iso, []).append(contributing.get(iso, 0.0))
-        out[label] = {'particle_count': entry['particle_count'],
-                      'total_values': total_values}
-    return out
-
-
-def _group_rows_from_table(particles, raw, data_key, scope, denominator):
-    """:func:`group_composition_rows` for a table, one isotope at a time.
-
-    Args:
-        particles (ParticleTable): The classified particles.
-        raw (ParticleTable): Their real isotopes.
-        data_key (str): Quantity; a column of *raw*.
-        scope (str): See :func:`group_composition_rows`.
-        denominator (str): See :func:`group_composition_rows`.
-
-    Returns:
-        dict: See :func:`group_composition_rows`.
-    """
+    particles = table_of(particles)
+    raw = table_of(particles, raw=True)
     buckets = np.array(particle_values(particles, BUCKET_KEY), dtype=object)
     accepted = np.ones(len(buckets), dtype=bool)
-    if data_key in GROUPED_FIELDS:
+    if data_key in GROUPED_FIELDS and raw is not particles:
+        # An MFC-dependent key (particle_mass_fg etc.) that the classifier
+        # refused to write for this particle's bucket (a multi-definition
+        # "drop_mfc" pooled group) must not be worked out again here from
+        # raw data the classifier itself declined to vouch for.
         accepted = ~raw.rows_having(data_key)
-        if data_key in particles.fields:
-            particle, isotope, _ = particles.values_in_order(data_key)
-            named = np.array(particles.labels, dtype=object)[isotope] == buckets[particle]
-            accepted[particle[named]] = True
+        particle, isotope, _ = particles.values_in_order(data_key)
+        named = np.array(particles.labels, dtype=object)[isotope] == buckets[particle]
+        accepted[particle[named]] = True
 
     particle, isotope, value = raw.values_in_order(data_key)
     width = len(raw.labels)
@@ -1090,30 +1027,15 @@ def declassified_particles(particles):
     would cost a second full copy for no benefit.
 
     Args:
-        particles (list[dict] | ParticleTable): Particles from a classifier
+        particles (ParticleTable): Particles from a classifier
             stream.
 
     Returns:
-        list[dict] | ParticleTable: New particles with raw composition
+        ParticleTable: New particles with raw composition
         restored, one per real particle. Non-classifier particles pass
         through untouched.
     """
-    kept = dedupe_particles(particles or [])
-    if isinstance(kept, ParticleTable):
-        return kept.before_grouping()
-    out = []
-    for p in kept:
-        raw = p.get(RAW_KEY)
-        if not isinstance(raw, dict):
-            out.append(p)
-            continue
-        restored = dict(p)
-        # Only the keys the classifier actually rewrote are in the snapshot;
-        # everything else on the particle is already original.
-        for data_key, original in raw.items():
-            restored[data_key] = original
-        out.append(restored)
-    return out
+    return dedupe_particles(particles or []).before_grouping()
 
 
 def declassified_stream(input_data):

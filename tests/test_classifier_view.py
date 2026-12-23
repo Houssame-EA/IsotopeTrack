@@ -16,11 +16,19 @@ isotopes just also survive alongside it for the nodes that need them.
 
 See the classifier review notes, "Classifier -> viz plotting correctness".
 """
+import numpy as np
 import pytest
 
+from core.model import ParticleTable
 from results import classifier_view as cv
+from results.particle_reader import join_particles
 from tools import particle_classifier_relabel as pcr
 from tools.particle_classifier_node import ParticleClassifierNode, new_definition_id
+
+
+def _relabeled(*args, **kwargs):
+    """What the classifier gives, as one dictionary per particle."""
+    return pcr.relabel_particles(*args, **kwargs).to_dicts()
 
 
 def _particle(elements, sample='SampleA'):
@@ -43,7 +51,7 @@ def _def(expr, target='SampleA', group=None, match_mode='partial'):
 
 def _relabel(particles, defs, overlap='double_count', unmatched='unclassified',
              groups=None):
-    return pcr.relabel_particles(
+    return _relabeled(
         particles, defs, groups or {}, overlap, unmatched, '#9CA3AF')
 
 
@@ -83,10 +91,10 @@ class TestDualCarry:
     def test_raw_carried_by_reference_not_copied(self):
         """Near-zero memory cost is the reason dual-carry is affordable at
         all — assert it really is reference-sharing, not a deep copy."""
-        p = _particle({'60Ni': 10})
-        original = p['elements']
-        out = _relabel([p], [_def('60Ni')])
-        assert out[0][pcr.RAW_KEY]['elements'] is original
+        table = ParticleTable.from_dicts([_particle({'60Ni': 10})])
+        out = pcr.relabel_particles(
+            table, [_def('60Ni')], {}, 'double_count', 'unclassified', '#9CA3AF')
+        assert np.shares_memory(out.raw.signals('elements')[2], table.signals('elements')[2])
 
     def test_upstream_particle_never_mutated(self):
         p = _particle({'60Ni': 10, '107Ag': 4})
@@ -171,11 +179,11 @@ class TestParticleIdentity:
 
     def test_dedupe_passes_through_non_classifier_particles(self):
         particles = [_particle({'60Ni': 10}), _particle({'107Ag': 4})]
-        assert cv.dedupe_particles(particles) == particles
+        assert cv.dedupe_particles(particles).to_dicts() == particles
 
     def test_dedupe_is_order_stable(self):
         particles = [_particle({'60Ni': i}) for i in range(1, 6)]
-        out = cv.dedupe_particles(_relabel(particles, [_def('60Ni')]))
+        out = cv.dedupe_particles(_relabel(particles, [_def('60Ni')])).to_dicts()
         assert [p[pcr.SRC_INDEX_KEY] for p in out] == [0, 1, 2, 3, 4]
 
 
@@ -1842,7 +1850,7 @@ class TestCompositionItemsForRoleScope:
             'particle_mass_fg': {'60Ni': 55.0, '107Ag': 88.0},
             'source_sample': 'SampleA',
         }
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [particle],
             [_def('60Ni', group='Mixed'), _def('107Ag', group='Mixed')],
             {'Mixed': '#123456'}, 'double_count', 'unclassified', '#888888',
@@ -1851,7 +1859,7 @@ class TestCompositionItemsForRoleScope:
             assert 'particle_mass_fg' not in copy
             # The raw data genuinely exists (proving this isn't a vacuous
             # pass because there was nothing to fabricate from).
-            assert copy[pcr.RAW_KEY]['particle_mass_fg'] == \
+            assert copy[cv.RAW_KEY]['particle_mass_fg'] == \
                 {'60Ni': 55.0, '107Ag': 88.0}
             total = cv.composition_items_for_role(
                 copy, 'particle_mass_fg', cv.ROLE_SERIES, cv.SCOPE_TOTAL_PARTICLE)
@@ -1866,7 +1874,7 @@ class TestCompositionItemsForRoleScope:
             'element_mass_fg': {'60Ni': 5.0, '107Ag': 8.0},
             'source_sample': 'SampleA',
         }
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [particle],
             [_def('60Ni', group='Mixed'), _def('107Ag', group='Mixed')],
             {'Mixed': '#123456'}, 'double_count', 'unclassified', '#888888',
@@ -1886,7 +1894,7 @@ class TestCompositionItemsForRoleScope:
             'particle_mass_fg': {'60Ni': 55.0, '107Ag': 88.0},
             'source_sample': 'SampleA',
         }
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [particle], [_def('60Ni', group='Smelter')],
             {'Smelter': '#123456'}, 'priority', 'unclassified', '#888888')
         copy = out[0]
@@ -2251,7 +2259,7 @@ class TestDefaultRowBucketColors:
 
     def test_uniform_single_bucket_row(self):
         out = _heatmap_test_stream().get_output_data()
-        smelter = [p for p in out['particle_data'] if cv.bucket_of(p) == 'Smelter']
+        smelter = [p for p in out['particle_data'].to_dicts() if cv.bucket_of(p) == 'Smelter']
         assert cv.default_row_bucket_colors(out, smelter) == ['#FF6600']
 
     def test_unclassified_is_not_colored_by_default(self):
@@ -2261,7 +2269,7 @@ class TestDefaultRowBucketColors:
         rather than differing purely by an upstream mode switch that says
         nothing about the science. Was previously colored gray."""
         out = _heatmap_test_stream().get_output_data()
-        unclassified = [p for p in out['particle_data'] if cv.bucket_of(p) == 'Unclassified']
+        unclassified = [p for p in out['particle_data'].to_dicts() if cv.bucket_of(p) == 'Unclassified']
         assert unclassified, "fixture must actually contain unclassified particles"
         assert cv.default_row_bucket_colors(out, unclassified) == []
         # Still reachable for any future caller that genuinely wants it.
@@ -2278,7 +2286,7 @@ class TestDefaultRowBucketColors:
         clf.unmatched_mode = 'unclassified'
         clf.overlap_mode = 'double_count'
         out = clf.get_output_data()
-        out_particles = out['particle_data']
+        out_particles = out['particle_data'].to_dicts()
         assert len(out_particles) == 2  # one copy per matched definition
         colors = cv.default_row_bucket_colors(out, out_particles)
         assert colors == ['#FF0000', '#00FF00']
@@ -2512,7 +2520,7 @@ class TestHeatmapDialogRoleWiring:
         assert not any(
             cv.bucket_of(p) == cv.UNCLASSIFIED_LABEL
             for key in defaults
-            for p in out['particle_data']
+            for p in out['particle_data'].to_dicts()
             if key == '107Ag')
 
     def test_colors_legend_excludes_unclassified(self, qapp):
@@ -2528,7 +2536,7 @@ class TestHeatmapDialogRoleWiring:
         out_b = _heatmap_test_stream('B').get_output_data()
         multi = dict(out_a)
         multi.update({'type': 'multiple_sample_data', 'sample_names': ['A', 'B'],
-                      'particle_data': out_a['particle_data'] + out_b['particle_data']})
+                      'particle_data': join_particles([out_a['particle_data'], out_b['particle_data']])})
         node = HeatmapPlotNode()
         node.process_data(multi)
         node.config['data_type_display'] = 'Element Mass (fg)'
@@ -2560,7 +2568,7 @@ class TestHeatmapDialogRoleWiring:
         out_b = clf_b.get_output_data()
         multi = dict(out_a)
         multi.update({'type': 'multiple_sample_data', 'sample_names': ['A', 'B'],
-                      'particle_data': out_a['particle_data'] + out_b['particle_data']})
+                      'particle_data': join_particles([out_a['particle_data'], out_b['particle_data']])})
         node = HeatmapPlotNode()
         node.process_data(multi)
         node.config['data_type_display'] = 'Element Mass (fg)'
@@ -2639,7 +2647,7 @@ class TestHeatmapDialogRoleWiring:
         out_b = _heatmap_test_stream('B').get_output_data()
         multi = dict(out_a)
         multi.update({'type': 'multiple_sample_data', 'sample_names': ['A', 'B'],
-                      'particle_data': out_a['particle_data'] + out_b['particle_data']})
+                      'particle_data': join_particles([out_a['particle_data'], out_b['particle_data']])})
         node = HeatmapPlotNode()
         node.process_data(multi)
         node.config['data_type_display'] = 'Element Mass (fg)'
@@ -2770,7 +2778,7 @@ class TestFigureViewConfigRouting:
         out_b = _heatmap_test_stream('B').get_output_data()
         multi = dict(out_a)
         multi.update({'type': 'multiple_sample_data', 'sample_names': ['A', 'B'],
-                      'particle_data': out_a['particle_data'] + out_b['particle_data']})
+                      'particle_data': join_particles([out_a['particle_data'], out_b['particle_data']])})
         node = HeatmapPlotNode()
         node.process_data(multi)
         view = _FigureView(node, HeatmapDisplayDialog, None)
@@ -2981,12 +2989,12 @@ class TestClassifierWipNodes:
     def test_declassify_restores_raw_composition_and_dedupes(self):
         out = _wip_classified_stream()
         # Precondition: the collapse really happened.
-        assert list(out['particle_data'][0]['elements']) == ['tirewear']
+        assert list(out['particle_data'].to_dicts()[0]['elements']) == ['tirewear']
         assert len(out['particle_data']) == 40
 
         plain = cv.declassified_stream(out)
         assert len(plain['particle_data']) == 20, "double_count copies must go"
-        assert sorted(plain['particle_data'][0]['elements']) == sorted(_WIP_ISO)
+        assert sorted(plain['particle_data'].to_dicts()[0]['elements']) == sorted(_WIP_ISO)
         assert not cv.is_classifier_stream(plain)
 
     def test_declassify_restores_selected_isotopes(self):
@@ -3009,7 +3017,7 @@ class TestClassifierWipNodes:
         node.process_data(_wip_classified_stream())
         d = node.input_data
         assert len(d['particle_data']) == 20
-        assert sorted(d['particle_data'][0]['elements']) == sorted(_WIP_ISO)
+        assert sorted(d['particle_data'].to_dicts()[0]['elements']) == sorted(_WIP_ISO)
         assert not cv.is_classifier_stream(d)
         assert node._classifier_was_stripped is True
 

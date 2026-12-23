@@ -1,6 +1,5 @@
-"""Mass, moles and diameter are the same for dictionaries and for a table."""
+"""Mass, moles and diameter follow the calibration."""
 
-import copy
 import math
 import pickle
 
@@ -9,7 +8,8 @@ import pytest
 
 from app.amounts import counts_per_fg, isotope_factors, update_amounts
 from core.calibration.amounts import AMOUNT_FIELDS, IsotopeFactors, with_amounts
-from core.model import ParticleTable, particles_revision
+from core.model import ParticleTable
+from tests import one_by_one
 
 STORES = [list, ParticleTable.from_dicts]
 IRON = IsotopeFactors(4.0, 55.845, 0.7, 159.69, 7.874, 5.24)
@@ -29,11 +29,6 @@ def particles():
     ]
 
 
-def plain(held):
-    """The particles as dictionaries."""
-    return held.to_dicts() if isinstance(held, ParticleTable) else held
-
-
 def close(a, b):
     """Whether two particles hold the same keys and, but for rounding, values."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -43,7 +38,7 @@ def close(a, b):
 
 @pytest.mark.parametrize("store", STORES)
 def test_amounts_follow_the_formulas(store):
-    p, silver, none, empty, both = plain(with_amounts(store(particles()), FACTORS))
+    p, silver, none, empty, both = with_amounts(store(particles()), FACTORS).to_dicts()
     mass = 80.0 / 4.0
     assert p["element_mass_fg"] == {"56Fe": mass, "48Ti": 5.0}
     assert p["particle_mass_fg"]["56Fe"] == pytest.approx(mass / 0.7)
@@ -72,25 +67,23 @@ def test_amounts_follow_the_formulas(store):
     {"56Fe": TITANIUM, "48Ti": IRON, "107Ag": UNCALIBRATED},
     {"56Fe": IsotopeFactors(None, 55.845), "48Ti": TITANIUM},
     {"48Ti": IRON}, {}])
-def test_a_second_calibration_gives_the_same_from_a_table(again):
-    held = with_amounts(with_amounts(particles(), FACTORS), again)
-    table = with_amounts(with_amounts(ParticleTable.from_dicts(particles()), FACTORS), again)
+def test_a_second_calibration(again):
+    """Isotopes without new factors keep what they had."""
+    held = one_by_one.with_amounts(one_by_one.with_amounts(particles(), FACTORS), again)
+    table = with_amounts(with_amounts(particles(), FACTORS), again)
     assert all(map(close, table.to_dicts(), held))
     if len(again) == 3:
-        fresh = with_amounts(particles(), again)
-        assert all(map(close, held, fresh))
+        assert table.to_dicts() == with_amounts(particles(), again).to_dicts()
 
 
-def test_a_table_does_not_change_and_a_list_does():
-    held, table = particles(), ParticleTable.from_dicts(particles())
-    assert with_amounts(held, FACTORS) is held
+def test_a_table_does_not_change():
+    table = ParticleTable.from_dicts(particles())
     assert with_amounts(table, FACTORS) is not table
     assert table.to_dicts() == particles()
-    assert "element_mass_fg" in held[0]
 
 
 def test_densities_are_kept_once():
-    held = with_amounts(particles() * 500, FACTORS)
+    held = with_amounts(particles() * 500, FACTORS).to_dicts()
     table = ParticleTable.from_dicts(held)
     assert not table.irregular
     assert table.to_dicts() == held
@@ -145,7 +138,7 @@ class Window:
             """Density."""
             return 7.874
 
-    def __init__(self, store):
+    def __init__(self):
         self.mass_fraction_service, self.periodic_table_info = self.Service(), self.Periodic()
         self.selected_isotopes = {"Fe": [55.9349], "Ti": [47.9479]}
         self.average_transport_rate = np.array([0.01])
@@ -153,7 +146,7 @@ class Window:
         self.calibration_results = {"Ionic Calibration": {
             "Fe-55.9349": {"zero": {"slope": 10.0}, "weighted": {"slope": np.array([20.0])}},
             "Ti-47.9479": {"zero": {}, "simple": {"slope": 5.0}}}}
-        self.sample_particle_data = {s: store(particles()) for s in "AB"}
+        self.sample_particle_data = {s: ParticleTable.from_dicts(particles()) for s in "AB"}
         self.multi_element_particles = self.sample_particle_data["A"]
 
     def get_formatted_label(self, key):
@@ -162,7 +155,7 @@ class Window:
 
 
 def test_factors_of_a_sample():
-    window = Window(list)
+    window = Window()
     assert counts_per_fg(window, "Fe-55.9349") == pytest.approx(20.0 / 10)
     assert counts_per_fg(window, "Ti-47.9479") == pytest.approx(5.0 / 10)
     assert counts_per_fg(window, "Pb-207.9766") is None
@@ -173,40 +166,22 @@ def test_factors_of_a_sample():
     assert counts_per_fg(window, "Fe-55.9349") is None
 
 
-@pytest.mark.parametrize("store", STORES)
-def test_updating_a_sample(store):
-    window = Window(store)
-    other = copy.deepcopy(plain(window.sample_particle_data["B"]))
-    before = particles_revision()
+def test_updating_a_sample():
+    window = Window()
+    other = window.sample_particle_data["B"]
     update_amounts(window, "A")
-    assert particles_revision() == before + 1
     held = window.sample_particle_data["A"]
     assert window.multi_element_particles is held
-    assert type(held) is type(store([]))
-    assert plain(held)[0]["element_mass_fg"] == {"56Fe": 40.0, "48Ti": 20.0}
-    assert plain(window.sample_particle_data["B"]) == other
+    assert held.to_dicts()[0]["element_mass_fg"] == {"56Fe": 40.0, "48Ti": 20.0}
+    assert window.sample_particle_data["B"] is other
 
 
-def test_cancelling_leaves_the_rest_as_it_was(monkeypatch):
-    from app import amounts
-    monkeypatch.setattr(amounts, "STEP", 2)
-
-    class Progress:
-        """Cancelled after the first step."""
-
-        value = 0
-
-        def setValue(self, value):
-            """Remember the position."""
-            self.value = value
-
-        def wasCanceled(self):
-            """True once something was done."""
-            return self.value > 0
-
-    window = Window(list)
-    before = particles_revision()
-    update_amounts(window, "A", Progress())
+def test_the_table_stays_the_same_when_no_value_changes():
+    window = Window()
+    update_amounts(window, "A")
     held = window.sample_particle_data["A"]
-    assert ["element_mass_fg" in p for p in held] == [True, True, False, False, False]
-    assert particles_revision() == before + 1
+    update_amounts(window, "A")
+    assert window.sample_particle_data["A"] is held
+    window.average_transport_rate = 0.02
+    update_amounts(window, "A")
+    assert window.sample_particle_data["A"] is not held

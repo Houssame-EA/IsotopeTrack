@@ -5,8 +5,6 @@ from core.model.particles import (
     ISOTOPE_FIELDS,
     RAW_KEY,
     ParticleTable,
-    note_particles_changed,
-    particles_revision,
 )
 from core.model.sample import (
     LEGACY_FIELDS,
@@ -40,6 +38,4 @@ __all__ = [
     "SampleView",
     "grouped",
     "install_legacy_attributes",
-    "note_particles_changed",
-    "particles_revision",
 ]

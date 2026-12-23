@@ -8,8 +8,6 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-import numpy as np
-
 from core.model import ParticleTable
 from utils.numeric_format import as_scalar
 
@@ -145,21 +143,11 @@ def counts_by_isotope(particles):
     """Counts of each isotope, only from the particles that have it.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
 
     Returns:
         dict[str, tuple[np.ndarray, np.ndarray]]: Isotope to the positions of
         its particles and their counts.
     """
-    if isinstance(particles, ParticleTable) and 'elements' in particles.fields:
-        return particles.entries('elements', particles.labels)
-    if isinstance(particles, ParticleTable):
-        particles = particles.to_dicts(['elements'])
-    found = {}
-    for row, particle in enumerate(particles):
-        for label, value in (particle.get('elements') or {}).items():
-            rows, values = found.setdefault(label, ([], []))
-            rows.append(row)
-            values.append(as_scalar(value))
-    return {label: (np.array(rows, dtype=np.int64), np.array(values, dtype=float))
-            for label, (rows, values) in found.items()}
+    table = ParticleTable.of(particles)
+    return table.entries('elements', table.labels)

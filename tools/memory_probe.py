@@ -134,7 +134,7 @@ def _node_particles(node):
     data = getattr(node, "input_data", None)
     held = [data.get("particle_data") if isinstance(data, dict) else None,
             getattr(node, "batch_particle_data", None)]
-    return [particles for particles in held if isinstance(particles, (list, ParticleTable))]
+    return [particles for particles in held if isinstance(particles, ParticleTable)]
 
 
 def _node_figures(node):
@@ -157,18 +157,10 @@ def canvas_snapshot(main_window, canvas_dialog=None):
         copies (not the main window's own objects), and live figure windows.
     """
     spd = getattr(main_window, "sample_particle_data", None) or {}
-    own = set()
-    main = derived = 0
-    for particles in spd.values():
-        main += len(particles or ())
-        if isinstance(particles, ParticleTable):
-            own.add(id(particles))
-            if "element_mass_fg" in particles.fields:
-                derived += int(particles.rows_having("element_mass_fg").sum())
-            continue
-        for p in particles or ():
-            own.add(id(p))
-            derived += "element_mass_fg" in p
+    tables = [ParticleTable.of(particles) for particles in spd.values()]
+    own = set(map(id, tables))
+    main = sum(map(len, tables))
+    derived = sum(int(t.rows_having("element_mass_fg").sum()) for t in tables)
     snap = {"main": main, "derived": derived, "nodes": 0, "held": 0, "copies": 0, "figures": 0}
     scene = getattr(getattr(canvas_dialog, "canvas", None), "scene", None)
     seen_lists = set()
@@ -180,10 +172,7 @@ def canvas_snapshot(main_window, canvas_dialog=None):
                 continue
             seen_lists.add(id(plist))
             snap["held"] += len(plist)
-            if isinstance(plist, ParticleTable):
-                snap["copies"] += 0 if id(plist) in own else len(plist)
-            else:
-                snap["copies"] += sum(1 for p in plist if id(p) not in own)
+            snap["copies"] += 0 if id(plist) in own else len(plist)
     return snap
 
 

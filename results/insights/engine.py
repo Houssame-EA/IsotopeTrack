@@ -46,8 +46,8 @@ from results.insights.replicates import (
     ReplicateGroup, describe_grouping, resolve_groups, user_group_map,
 )
 from results.particle_reader import (
-    isotope_labels, iter_compositions, join_particles, keep_isotopes, particle_values, split_by_sample,
-    split_particles, table_with, take_particles,
+    isotope_labels, join_particles, keep_isotopes, particle_values, split_by_sample,
+    split_particles, take_particles,
 )
 from utils.unit import units
 import logging
@@ -311,27 +311,6 @@ class Suggestion:
 # Statistical helpers
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _safe_float(v) -> float | None:
-    """Coerce *v* to a positive float, or ``None`` if it is not usable.
-
-    Zero, negatives and NaN all return ``None``: in this dataset they mean the
-    element was not detected rather than measured at that value.
-
-    Args:
-        v: Any value read from a particle's ``elements`` mapping.
-
-    Returns:
-        The value as a float when it is finite and greater than zero,
-        otherwise ``None``.
-    """
-    try:
-        f = float(v)
-        return f if (f > 0 and not math.isnan(f)) else None
-    except Exception:
-        _itk_log.exception("Handled exception in _safe_float")
-        return None
-
-
 def _build_matrix(
     particles, data_key: str = "elements",
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
@@ -339,13 +318,10 @@ def _build_matrix(
 
     Only the elements each particle actually carries are visited, rather than
     every element for every particle, which matters because most particles
-    carry a small fraction of the elements present across a sample. Numeric
-    values are converted on a fast path, with anything exotic (strings,
-    ``Decimal``, ``None``) falling back to :func:`_safe_float`.
+    carry a small fraction of the elements present across a sample.
 
     Args:
-        particles: Particle dicts, each optionally holding a mapping of element
-            label to measured value under *data_key*, or a table.
+        particles: The particles, a :class:`core.model.ParticleTable`.
         data_key: Which measurement to read, such as ``"elements"`` for raw
             counts or ``"element_diameter_nm"`` for size.
 
@@ -362,53 +338,15 @@ def _build_matrix(
     n = len(particles)
     if not n:
         return {}, {}
-    if table_with(particles, data_key) is not None:
-        found = detected(particles, data_key)
-        matrix, det_mask = {}, {}
-        isotope, first = np.unique(found.isotope, return_index=True)
-        for i in isotope[np.argsort(first)].tolist():
-            mine = found.isotope == i
-            arr, msk = np.zeros(n), np.zeros(n, dtype=bool)
-            arr[found.particle[mine]] = found.value[mine]
-            msk[found.particle[mine]] = True
-            matrix[found.labels[i]], det_mask[found.labels[i]] = arr, msk
-        return matrix, det_mask
-
-    rows: dict[str, list[int]] = {}
-    vals: dict[str, list[float]] = {}
-    isnan = math.isnan
-    for i, held in enumerate(iter_compositions(particles, data_key, False)):
-        for el, raw in held.items():
-            if type(raw) is float:
-                if not (raw > 0.0) or isnan(raw):
-                    continue
-                v = raw
-            elif type(raw) is int:
-                if raw <= 0:
-                    continue
-                v = float(raw)
-            else:
-                v = _safe_float(raw)
-                if v is None:
-                    continue
-            r = rows.get(el)
-            if r is None:
-                rows[el] = [i]
-                vals[el] = [v]
-            else:
-                r.append(i)
-                vals[el].append(v)
-
-    matrix: dict[str, np.ndarray] = {}
-    det_mask: dict[str, np.ndarray] = {}
-    for el, idx_list in rows.items():
-        arr = np.zeros(n, dtype=np.float64)
-        msk = np.zeros(n, dtype=bool)
-        idx = np.asarray(idx_list, dtype=np.int64)
-        arr[idx] = np.asarray(vals[el], dtype=np.float64)
-        msk[idx] = True
-        matrix[el] = arr
-        det_mask[el] = msk
+    found = detected(particles, data_key)
+    matrix, det_mask = {}, {}
+    isotope, first = np.unique(found.isotope, return_index=True)
+    for i in isotope[np.argsort(first)].tolist():
+        mine = found.isotope == i
+        arr, msk = np.zeros(n), np.zeros(n, dtype=bool)
+        arr[found.particle[mine]] = found.value[mine]
+        msk[found.particle[mine]] = True
+        matrix[found.labels[i]], det_mask[found.labels[i]] = arr, msk
     return matrix, det_mask
 
 

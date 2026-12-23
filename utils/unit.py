@@ -7,13 +7,12 @@ emits ``unitsChanged`` when it changes, so every window can redraw.
 
 The Units *dialog* lives in ``tools/unit.py``.
 """
-import numbers
 import re
 from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, QSettings, Signal
 
-from core.model import RAW_KEY, ParticleTable
+from core.model import ParticleTable
 from utils.numeric_format import as_scalar
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.utils.unit")
@@ -97,41 +96,12 @@ TOTAL_FIELDS = {
 """Fields of a particle's ``totals`` that carry a unit, by kind."""
 
 
-def _is_number(v):
-    """True for a real number, numpy ones included, but not a bool."""
-    return isinstance(v, numbers.Real) and not isinstance(v, bool)
-
-
-def convert_particle(particle, u):
-    """A copy of one particle dict with its unit fields in the units *u*.
+def convert_table(table, u):
+    """The particles with their unit fields in the units *u*.
 
     The isotopes that a Particle Classifier keeps behind a group are converted
     too, because figures can show them instead of the group.
     """
-    if not isinstance(particle, dict):
-        return particle
-    out = dict(particle)
-    for field, kind in PARTICLE_FIELDS.items():
-        values = particle.get(field)
-        if isinstance(values, dict):
-            f = u.factor(kind)
-            out[field] = {k: (v * f if _is_number(v) else v) for k, v in values.items()}
-    if isinstance(particle.get(RAW_KEY), dict):
-        out[RAW_KEY] = convert_particle(particle[RAW_KEY], u)
-    totals = particle.get("totals")
-    if isinstance(totals, dict):
-        t = dict(totals)
-        for field, kind in TOTAL_FIELDS.items():
-            if _is_number(t.get(field)):
-                t[field] = t[field] * u.factor(kind)
-        out["totals"] = t
-    return out
-
-
-def convert_table(table, u):
-    """The particles of a table with their unit fields in the units *u*."""
-    if table.irregular & {*PARTICLE_FIELDS, "totals"}:
-        return ParticleTable.from_dicts([convert_particle(p, u) for p in table.to_dicts()])
     return table.multiplied({f: u.factor(kind) for f, kind in PARTICLE_FIELDS.items()},
                             {f: u.factor(kind) for f, kind in TOTAL_FIELDS.items()})
 
@@ -451,10 +421,7 @@ class AppUnits(QObject):
         if not particles:
             return input_data
         out = dict(input_data)
-        if isinstance(particles, ParticleTable):
-            out['particle_data'] = convert_table(particles, self.current)
-        else:
-            out['particle_data'] = [convert_particle(p, self.current) for p in particles]
+        out['particle_data'] = convert_table(ParticleTable.of(particles), self.current)
         return out
 
 
