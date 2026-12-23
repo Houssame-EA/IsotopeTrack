@@ -41,6 +41,7 @@ from utils.pyqtgraph_patches import apply_pyqtgraph_patches
 from utils.dialog_chrome import install_dialog_chrome
 from utils.file_dialog_memory import install_file_dialog_memory
 from utils.native_menu import install_native_menus
+from utils import crash_trace
 from utils.worker_pool import stop_worker_pool
 from mainwindow import MainWindow
 
@@ -116,6 +117,9 @@ if __name__ == "__main__":
 
     Creates QApplication instance, initializes MainWindow, and starts event loop.
     """
+    from tools.logging_utils import LOG_DIR
+    crash_trace.start(LOG_DIR)
+
     app = IsotopeTrackApplication(sys.argv)
     app.setAttribute(Qt.AA_DontShowIconsInMenus, False)
     app.setQuitOnLastWindowClosed(True)
@@ -156,6 +160,7 @@ if __name__ == "__main__":
 
     shutdown_crash_reporting()
     _itk_log.info("App closed %.2f s after its last window", time.perf_counter() - closing_since)
+    crash_trace.stop()
     logging.shutdown()
     if sys.stdout is not None:
         sys.stdout.flush()
