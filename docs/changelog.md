@@ -5,6 +5,21 @@ All notable changes to IsotopeTrack are documented here.
 
 ---
 
+## v1.15.0 - 2026-12-23
+
+### What’s Changed
+
+- Version 1.15.0 ([#60](https://github.com/Houssame-EA/IsotopeTrack/pull/60)) [@Houssame-EA](https://github.com/Houssame-EA)
+- IsotopeTrack 1.15.0: set dilutions for several samples, faster detection and figures ([#59](https://github.com/Houssame-EA/IsotopeTrack/pull/59)) [@Houssame-EA](https://github.com/Houssame-EA)
+- Much faster loading, canvas and clustering for large projects ([#58](https://github.com/Houssame-EA/IsotopeTrack/pull/58)) [@Houssame-EA](https://github.com/Houssame-EA)
+- Faster clustering, new linear-range filter, Auto Watershed and Settings window ([#57](https://github.com/Houssame-EA/IsotopeTrack/pull/57)) [@Houssame-EA](https://github.com/Houssame-EA)
+
+### Contributors
+
+@Houssame-EA
+
+**Full Changelog**: [v1.14.0...v1.15.0](https://github.com/Houssame-EA/IsotopeTrack/compare/v1.14.0...v1.15.0)
+
 ## v1.14.0 - 2026-12-06
 
 ### What’s Changed
