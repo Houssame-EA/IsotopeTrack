@@ -377,6 +377,21 @@ def _merge_copies_by_identity(particles, data_key='elements'):
     return [groups_by_key[k] for k in order]
 
 
+def group_axis_names(groups, isotopes):
+    """What each classifier group is called on the axes.
+
+    Args:
+        groups (list): Classifier group names.
+        isotopes (list): Isotopes on the same axes.
+
+    Returns:
+        dict: Group name to axis label. A group named exactly like one of the
+        isotopes gets ``" (group)"`` added, so the two stay apart.
+    """
+    taken = set(isotopes)
+    return {g: f"{g} (group)" if g in taken else g for g in groups}
+
+
 def build_mixed_columns(particles, isotopes, groups, data_key, scope):
     """Per-particle value columns for a MIXED isotope + group vocabulary.
 
@@ -411,11 +426,13 @@ def build_mixed_columns(particles, isotopes, groups, data_key, scope):
         ``{label: [values]}`` parallel across labels, and ``contributing`` is
         ``{group: set(isotopes that actually fed its value)}`` -- the input
         to the triviality masks, since a group correlated against one of its
-        own contributing isotopes is arithmetic rather than evidence.
+        own contributing isotopes is arithmetic rather than evidence. Groups
+        go by their name from :func:`group_axis_names` in both.
     """
     from results import classifier_view as cv
-    columns = {lbl: [] for lbl in list(isotopes) + list(groups)}
-    contributing = {g: set() for g in groups}
+    names = group_axis_names(groups, isotopes)
+    columns = {lbl: [] for lbl in [*isotopes, *names.values()]}
+    contributing = {name: set() for name in names.values()}
     group_set = set(groups)
 
     # One row per REAL particle, not per emitted copy. Under ``double_count``
@@ -446,9 +463,9 @@ def build_mixed_columns(particles, isotopes, groups, data_key, scope):
             value_for_bucket = sum(
                 _clean_value(v, data_key) for lbl, v in items if lbl == bucket)
             per_group[bucket] = value_for_bucket
-            contributing[bucket] |= (cv.scope_isotopes(p, scope) & set(raw))
+            contributing[names[bucket]] |= (cv.scope_isotopes(p, scope) & set(raw))
         for g in groups:
-            columns[g].append(per_group[g])
+            columns[names[g]].append(per_group[g])
 
     return columns, contributing
 
@@ -1537,12 +1554,13 @@ class CorrelationMatrixNode(QObject):
             # Blocked, not interleaved: isotopes first, then groups, so the
             # three regions of the matrix (isotope x isotope, isotope x
             # group, group x group) are visually separable.
-            labels = list(isotopes) + list(groups)
-            if len(labels) < 2:
+            if len(isotopes) + len(groups) < 2:
                 return None
             scope = self.classifier_scope()
             columns, contributing = build_mixed_columns(
                 particles, isotopes, groups, data_key, scope)
+            groups = list(group_axis_names(groups, isotopes).values())
+            labels = list(isotopes) + groups
             mat, p_mat, counts = correlate_columns(
                 columns, labels, min_particles, zero_mode)
             if mat is None:

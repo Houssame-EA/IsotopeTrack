@@ -126,6 +126,42 @@ class Detected:
             out.setdefault(name, []).extend(values)
         return out
 
+    def _sets(self):
+        """Which particles hold the same isotopes.
+
+        Returns:
+            tuple: Positions of the particles with values, where the values of
+            each start, the position in that list for each value, a particle
+            of each different set, and the set of each particle.
+        """
+        held, starts, at = np.unique(self.particle, return_index=True, return_inverse=True)
+        present = np.zeros((len(held), len(self.labels)), dtype=bool)
+        present[at, self.isotope] = True
+        packed = np.ascontiguousarray(np.packbits(present, axis=1))
+        _, first, which = np.unique(packed.view(f'V{packed.shape[1]}').ravel(),
+                                    return_index=True, return_inverse=True)
+        return held, starts, at, first, which
+
+    def names_per_particle(self, separator=' + '):
+        """The isotopes of each particle as text, in alphabetical order.
+
+        Args:
+            separator (str): Text between two isotopes.
+
+        Returns:
+            tuple[np.ndarray, np.ndarray]: The text, empty for the particles
+            without values, and the number of isotopes.
+        """
+        names = np.full(self.count, '', dtype=object)
+        if len(self.value):
+            held, starts, _, first, which = self._sets()
+            ends = np.append(starts[1:], len(self.value))
+            texts = np.empty(len(first), dtype=object)
+            texts[:] = [separator.join(sorted(self.labels[i] for i in self.isotope[a:b].tolist()))
+                        for a, b in zip(starts[first].tolist(), ends[first].tolist())]
+            names[held] = texts[which]
+        return names, np.bincount(self.particle, minlength=self.count)
+
     def combinations(self):
         """The particles grouped by the set of isotopes they hold.
 
@@ -135,12 +171,7 @@ class Detected:
         """
         if not len(self.value):
             return []
-        held, starts, at = np.unique(self.particle, return_index=True, return_inverse=True)
-        present = np.zeros((len(held), len(self.labels)), dtype=bool)
-        present[at, self.isotope] = True
-        packed = np.ascontiguousarray(np.packbits(present, axis=1))
-        _, first, which = np.unique(packed.view(f'V{packed.shape[1]}').ravel(),
-                                    return_index=True, return_inverse=True)
+        held, starts, at, first, which = self._sets()
         sums = np.bincount(at, weights=self.value)
         totals = np.bincount(which, weights=sums).tolist()
         counts = np.bincount(which).tolist()

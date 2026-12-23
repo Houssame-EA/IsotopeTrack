@@ -12,12 +12,13 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QGroupBox,
 from PySide6.QtCore import Qt, QThread, Signal
 from calibration_methods import calibration_registry
 import numpy as np
-import math
 import time
 
 from tools.theme import theme, dialog_qss
 from utils.unit import ExportUnits, units
 from tools.unit import show_advanced_dialog
+from results.particle_reader import particle_values
+from save_export.element_values import ElementValues, counts_by_isotope, is_pure_element
 from utils.app_version import __version__ as APP_VERSION
 from utils.numeric_format import as_scalar as _as_scalar, fmt as _fmt
 import utils.signal_stats
@@ -50,22 +51,6 @@ def _method_cell(main_window, sample_name, element_key, params):
     if detection_registry.get(method).resolver is not None and used and used != method:
         return f"{method} ({used})"
     return method
-
-
-def is_pure_element(mass_fraction):
-    """
-    Check if mass fraction indicates a pure element (effectively 1.0).
-    
-    Args:
-        mass_fraction (float): Mass fraction value
-        
-    Returns:
-        bool: True if pure element, False otherwise
-    """
-    try:
-        return math.isclose(float(_as_scalar(mass_fraction)), 1.0, abs_tol=1e-6)
-    except (TypeError, ValueError):
-        return False
 
 
 class _ExportWorker(QThread):
@@ -770,10 +755,6 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                 molecular_weight = mf_service.get_molecular_weight(element_key, sample_name)
                 molecular_weight_row.append(_fmt(molecular_weight, ".6f") if molecular_weight else _fmt(atomic_mass, ".6f"))
 
-                is_pure = is_pure_element(mass_fraction)
-
-                use_particle_calc = (data_type == "particle" and not is_pure)
-
                 if (sample_name in main_window.sample_detected_peaks
                         and (element, isotope) in main_window.sample_detected_peaks[sample_name]):
                     particles = main_window.sample_detected_peaks[sample_name][(element, isotope)]
@@ -784,60 +765,13 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                         moles = []
                         diameters = []
 
-                        if counts and ionic_data.get(element_key):
-                            cal_data = ionic_data[element_key]
-                            preferred_method = main_window.isotope_method_preferences.get(element_key,
-                                                                                          'Force through zero')
-                            method_map = {
-                                'Force through zero': 'zero',
-                                'Simple linear': 'simple',
-                                'Weighted': 'weighted',
-                                'Manual': 'manual',
-                            }
-                            method_key = method_map.get(preferred_method, 'zero')
-                            method_data = cal_data.get(method_key,
-                                                       cal_data.get('weighted',
-                                                                    cal_data.get('simple',
-                                                                                 cal_data.get(
-                                                                                     'zero',
-                                                                                     cal_data.get(
-                                                                                         'manual',
-                                                                                         {})))))
-
-                            if method_data and 'slope' in method_data and main_window.average_transport_rate > 0:
-                                slope = method_data['slope']
-                                conversion_factor = slope / (main_window.average_transport_rate * 1000)
-
-                                element_density = main_window.periodic_table_info.get_density_by_element(element)
-
-                                if conversion_factor > 0 and atomic_mass > 0:
-                                    for count_val in counts:
-                                        element_mass = count_val / conversion_factor
-
-                                        if use_particle_calc:
-                                            particle_mass = element_mass / mass_fraction
-                                            masses.append(particle_mass)
-
-                                            if molecular_weight and molecular_weight > 0:
-                                                particle_mole = particle_mass / molecular_weight
-                                            else:
-                                                particle_mole = element_mass / atomic_mass
-                                            moles.append(particle_mole)
-
-                                            compound_density = mf_service.get_element_density(element_key, sample_name)
-                                            if compound_density and compound_density > 0:
-                                                diameter = main_window.mass_to_diameter(particle_mass, compound_density)
-                                                if not np.isnan(diameter):
-                                                    diameters.append(diameter)
-                                        else:
-                                            masses.append(element_mass)
-                                            element_mole = element_mass / atomic_mass
-                                            moles.append(element_mole)
-
-                                            if element_density and element_density > 0:
-                                                diameter = main_window.mass_to_diameter(element_mass, element_density)
-                                                if not np.isnan(diameter):
-                                                    diameters.append(diameter)
+                        values = ElementValues.of(main_window, sample_name, element_key,
+                                                  element, atomic_mass, data_type, ionic_data)
+                        if counts and values is not None:
+                            masses, moles = (v.tolist() for v in values.mass_and_moles(
+                                np.array([_as_scalar(c) for c in counts], dtype=float)))
+                            diameters = [d for d in values.diameters(np.array(masses))
+                                         if not np.isnan(d)]
 
                         if masses:
                             mean_mass = np.mean(masses)
@@ -1126,6 +1060,69 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
     summary_file.write("\n")
 
 
+def _signals_by_isotope(main_window, sample_name, particles, all_elements, data_type,
+                        ionic_data):
+    """Counts, mass, moles and diameter of every signal of a sample, by isotope.
+
+    Args:
+        main_window (MainWindow): Main window object.
+        sample_name (str): Sample name.
+        particles (list[dict] | ParticleTable): The sample's particles.
+        all_elements (list): Tuples describing the exported isotopes.
+        data_type (str): Data type ('element' or 'particle').
+        ionic_data (dict): Ionic calibration data.
+
+    Returns:
+        dict: Display label to arrays: position of the particle, counts, mass
+        (fg), moles (fmol) and diameter (nm). Mass, moles and diameter are 0
+        for counts of 0 or less and without a calibration.
+    """
+    held = counts_by_isotope(particles)
+    out = {}
+    for element_key, display_label, element, _, atomic_mass in all_elements:
+        rows, counts = held.get(display_label, (np.empty(0, dtype=np.int64), np.empty(0)))
+        mass, moles, diameter = np.zeros((3, len(rows)))
+        values = ElementValues.of(main_window, sample_name, element_key, element,
+                                  atomic_mass, data_type, ionic_data)
+        above = counts > 0
+        if values is not None and above.any():
+            mass[above], moles[above] = values.mass_and_moles(counts[above])
+            if values.density is not None:
+                diameter[above] = values.diameters(mass[above])
+        out[display_label] = rows, counts, mass, moles, diameter
+    return out
+
+
+def _particle_rows(particles, signals, units):
+    """The lines of the per-particle results, one particle at a time.
+
+    Args:
+        particles (list[dict] | ParticleTable): The sample's particles.
+        signals (dict): See :func:`_signals_by_isotope`.
+        units (ExportUnits): Unit preferences.
+
+    Yields:
+        str: One line of the file.
+    """
+    count = len(particles)
+    absent = f"{_fmt(0, '.4f')},0,0,0"
+    cells = [[absent] * len(signals) for _ in range(count)]
+    total_mass, total_moles = np.zeros((2, count))
+    for column, (rows, counts, mass, moles, diameter) in enumerate(signals.values()):
+        np.add.at(total_mass, rows, mass)
+        np.add.at(total_moles, rows, moles)
+        for row, c, m, n, d in zip(rows.tolist(), counts.tolist(), mass.tolist(),
+                                   moles.tolist(), diameter.tolist()):
+            cells[row][column] = ",".join((
+                _fmt(c, ".4f"), units.fmt_mass_or_zero(m), units.fmt_moles_or_zero(n),
+                units.fmt_diameter_or_zero(d)))
+    times = (particle_values(particles, "start_time"), particle_values(particles, "end_time"))
+    for i, (start, end, row, mass, moles) in enumerate(
+            zip(*times, cells, total_mass.tolist(), total_moles.tolist()), 1):
+        yield ",".join((str(i), _fmt(start, ".6f"), _fmt(end, ".6f"), *row,
+                        units.fmt_mass(mass), units.fmt_moles(moles))) + "\n"
+
+
 def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name, file_path,
                                            all_elements, ionic_data, threshold_data,
                                            dilution_factor, data_type, units=None):
@@ -1381,6 +1378,8 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
 
         if sample_name in main_window.sample_particle_data:
             particles = main_window.sample_particle_data[sample_name]
+            signals = _signals_by_isotope(main_window, sample_name, particles,
+                                          all_elements, data_type, ionic_data)
 
             f.write("Totals:\n")
 
@@ -1398,57 +1397,10 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
 
             f.write(",".join(total_headers) + "\n")
 
-            total_masses = {display_label: 0 for _, display_label, _, _, _ in all_elements}
-            total_moles = {display_label: 0 for _, display_label, _, _, _ in all_elements}
-
-            for particle in particles:
-                for element_key, display_label, element, isotope, atomic_mass in all_elements:
-                    counts = particle['elements'].get(display_label, 0)
-                    mass_fg = 0
-                    moles = 0
-
-                    if counts > 0 and element_key in ionic_data:
-                        cal_data = ionic_data[element_key]
-                        preferred_method = main_window.isotope_method_preferences.get(element_key, 'Force through zero')
-                        method_map = {
-                            'Force through zero': 'zero',
-                            'Simple linear': 'simple',
-                            'Weighted': 'weighted',
-                            'Manual': 'manual',
-                        }
-                        method_key = method_map.get(preferred_method, 'zero')
-                        method_data = cal_data.get(method_key,
-                                                   cal_data.get('weighted',
-                                                                cal_data.get('simple',
-                                                                             cal_data.get(
-                                                                                 'zero',
-                                                                                 cal_data.get(
-                                                                                     'manual',
-                                                                                     {})))))
-
-                        if method_data and 'slope' in method_data and main_window.average_transport_rate > 0:
-                            slope = method_data['slope']
-                            conversion_factor = slope / (main_window.average_transport_rate * 1000)
-                            mass_fraction = mf_service.get_mass_fraction(element_key, sample_name)
-                            molecular_weight = mf_service.get_molecular_weight(element_key, sample_name)
-                            is_pure = is_pure_element(mass_fraction)
-
-                            if conversion_factor > 0 and atomic_mass > 0:
-                                element_mass = counts / conversion_factor
-
-                                use_particle_calc = (data_type == "particle" and not is_pure)
-                                if use_particle_calc:
-                                    mass_fg = element_mass / mass_fraction
-                                    if molecular_weight and molecular_weight > 0:
-                                        moles = mass_fg / molecular_weight
-                                    else:
-                                        moles = element_mass / atomic_mass
-                                else:
-                                    mass_fg = element_mass
-                                    moles = element_mass / atomic_mass
-
-                    total_masses[display_label] += mass_fg
-                    total_moles[display_label] += moles
+            total_masses, total_moles = {}, {}
+            for display_label, (_, _, mass, moles, _) in signals.items():
+                total_masses[display_label] = float(np.cumsum(mass)[-1]) if len(mass) else 0
+                total_moles[display_label] = float(np.cumsum(moles)[-1]) if len(moles) else 0
 
             grand_total_mass = sum(total_masses.values())
             grand_total_moles = sum(total_moles.values())
@@ -1493,80 +1445,4 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
 
             f.write(",".join(headers) + "\n")
 
-            for i, particle in enumerate(main_window.sample_particle_data[sample_name], 1):
-                row_data = [str(i), _fmt(particle["start_time"], ".6f"), _fmt(particle["end_time"], ".6f")]
-
-                total_mass = 0
-                total_moles = 0
-
-                for element_key, display_label, element, isotope, atomic_mass in all_elements:
-                    counts = particle['elements'].get(display_label, 0)
-                    mass_fg = 0
-                    moles = 0
-                    diameter_nm = 0
-                    mass_fraction = mf_service.get_mass_fraction(element_key, sample_name)
-                    molecular_weight = mf_service.get_molecular_weight(element_key, sample_name)
-                    is_pure = is_pure_element(mass_fraction)
-
-                    if counts > 0 and element_key in ionic_data:
-                        cal_data = ionic_data[element_key]
-                        preferred_method = main_window.isotope_method_preferences.get(element_key, 'Force through zero')
-                        method_map = {
-                            'Force through zero': 'zero',
-                            'Simple linear': 'simple',
-                            'Weighted': 'weighted',
-                            'Manual': 'manual',
-                        }
-                        method_key = method_map.get(preferred_method, 'zero')
-                        method_data = cal_data.get(method_key,
-                                                   cal_data.get('weighted',
-                                                                cal_data.get('simple',
-                                                                             cal_data.get(
-                                                                                 'zero',
-                                                                                 cal_data.get(
-                                                                                     'manual',
-                                                                                     {})))))
-
-                        if method_data and 'slope' in method_data and main_window.average_transport_rate > 0:
-                            slope = method_data['slope']
-                            conversion_factor = slope / (main_window.average_transport_rate * 1000)
-
-                            if conversion_factor > 0 and atomic_mass > 0:
-                                element_mass = counts / conversion_factor
-
-                                use_particle_calc = (data_type == "particle" and not is_pure)
-                                if use_particle_calc:
-                                    mass_fg = element_mass / mass_fraction
-                                    if molecular_weight and molecular_weight > 0:
-                                        moles = mass_fg / molecular_weight
-                                    else:
-                                        moles = element_mass / atomic_mass
-
-                                    compound_density = mf_service.get_element_density(element_key, sample_name)
-                                    if compound_density and compound_density > 0:
-                                        diameter_nm = main_window.mass_to_diameter(mass_fg, compound_density)
-                                else:
-                                    mass_fg = element_mass
-                                    moles = element_mass / atomic_mass
-
-                                    element_density = periodic_table.get_density_by_element(element)
-                                    if element_density and element_density > 0:
-                                        diameter_nm = main_window.mass_to_diameter(element_mass,
-                                                                                   element_density)
-
-                                total_mass += mass_fg
-                                total_moles += moles
-
-                    row_data.extend([
-                        _fmt(counts, ".4f"),
-                        units.fmt_mass_or_zero(mass_fg),
-                        units.fmt_moles_or_zero(moles),
-                        units.fmt_diameter_or_zero(diameter_nm),
-                    ])
-
-                row_data.extend([
-                    units.fmt_mass(total_mass),
-                    units.fmt_moles(total_moles),
-                ])
-
-                f.write(",".join(row_data) + "\n")
+            f.writelines(_particle_rows(particles, signals, units))
