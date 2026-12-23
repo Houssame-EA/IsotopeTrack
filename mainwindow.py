@@ -7768,7 +7768,6 @@ class MainWindow(QMainWindow):
     def open_dilution_factor_dialog(self):
         """Open the per sample dilution factor editor dialog."""
         tools.dilution_utils.open_dilution_factor_dialog(self)
-        self._mark_results_changed()
 
     def _on_units_changed(self, *_):
         """Show the element summary again in the newly chosen units."""

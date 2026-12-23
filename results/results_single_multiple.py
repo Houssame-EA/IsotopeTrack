@@ -30,7 +30,8 @@ from results.shared_plot_utils import (
     FontSettingsGroup, LegendGroup, ExportSettingsGroup,
     MplDraggableCanvas, get_display_name, download_matplotlib_figure, LABEL_MODES,
     format_combination_label, Renderer,
-    pick_color_hex, release_window)
+    conc_meta_available, per_ml_factor, pick_color_hex, release_window)
+from utils.dilution import combined_meta
 from widget.colors import default_colors, colorheatmap
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
@@ -142,7 +143,6 @@ DEFAULT_CONFIG = {
     'visualization_type': 'Pie Charts',
     'display_mode': 'Individual Subplots',
     'use_particles_per_ml': False,
-    'dilution_factor': 1.0,
     'single_threshold': 0.5,
     'multiple_threshold': 0.5,
     'quantity_basis': 'Particle Count',
@@ -293,37 +293,7 @@ class SingleMultipleElementHelper:
         return format_combination_label(combo_str, label_mode, Renderer.MATHTEXT, cfg)
 
     @staticmethod
-    def calc_per_ml(count, parent_window, dilution=1.0, sample_info=None):
-        if not parent_window:
-            return count
-        try:
-            tr = getattr(parent_window, 'average_transport_rate', None)
-            if sample_info and sample_info.get('is_summed', False):
-                total_time = 0
-                for sn in sample_info.get('original_samples', []):
-                    if hasattr(parent_window, 'sample_time_data'):
-                        std = parent_window.sample_time_data.get(sn)
-                        if std and len(std) > 0:
-                            total_time += std[-1] - std[0]
-                    elif hasattr(parent_window, 'time_array'):
-                        ta = parent_window.time_array
-                        if ta and len(ta) > 0:
-                            total_time += ta[-1] - ta[0]
-            else:
-                ta = getattr(parent_window, 'time_array', None)
-                total_time = (ta[-1] - ta[0]) if ta is not None and len(ta) > 0 else 0
-
-            if tr and tr > 0 and total_time > 0:
-                vol = (tr * total_time) / 1000
-                return (count / vol * dilution) if vol > 0 else count
-            return count
-        except Exception:
-            _itk_log.exception("Handled exception in calc_per_ml")
-            return count
-
-    @staticmethod
-    def pie_data(results, combo_type, custom_colors=None, per_ml=False,
-                 parent_window=None, dilution=1.0, sample_info=None,
+    def pie_data(results, combo_type, custom_colors=None, per_ml=None,
                  label_mode='Symbol', quantity_basis=None,
                  show_all_quantities=False):
         """Build slice values, labels and colors for one pie chart.
@@ -332,10 +302,8 @@ class SingleMultipleElementHelper:
             results (dict): Analysis result from :meth:`analyze_particles`.
             combo_type (str): ``'single'`` or ``'multiple'``.
             custom_colors (dict | None): Per-combination color overrides.
-            per_ml (bool): Whether to normalise quantities to sample volume.
-            parent_window (Any): Window supplying transport/time metadata.
-            dilution (float): Dilution factor used with the volume conversion.
-            sample_info (dict | None): Sample metadata for the conversion.
+            per_ml (float | None): What one particle counts for in
+                particles/mL; None for plain quantities.
             label_mode (str): Isotope label mode used for display labels.
             quantity_basis (str | None): Quantity the slices represent. When
                 omitted the basis stored on ``results`` is used.
@@ -354,9 +322,8 @@ class SingleMultipleElementHelper:
         basis = normalize_quantity_basis(
             quantity_basis if quantity_basis is not None
             else results.get('quantity_basis', 'Particle Count'))
-        unit = basis_unit(basis, per_ml)
-        convert = (lambda v: SingleMultipleElementHelper.calc_per_ml(
-            v, parent_window, dilution, sample_info)) if per_ml else (lambda v: v)
+        unit = basis_unit(basis, per_ml is not None)
+        convert = lambda v: v if per_ml is None else v * per_ml
         labels, values, colors, keys = [], [], [], []
         for i, (combo, det, pct) in enumerate(combos):
             val = convert(detail_quantity(det, basis))
@@ -365,7 +332,7 @@ class SingleMultipleElementHelper:
             if show_all_quantities:
                 parts = [
                     f"{format_quantity(convert(detail_quantity(det, b)), b)}"
-                    f" {basis_unit(b, per_ml)}"
+                    f" {basis_unit(b, per_ml is not None)}"
                     for b in QUANTITY_BASES
                 ]
                 text += "\n" + " | ".join(parts)
@@ -376,16 +343,14 @@ class SingleMultipleElementHelper:
         return {'labels': labels, 'values': values, 'colors': colors, 'combinations': keys}
 
     @staticmethod
-    def heatmap_data(results_dict, per_ml=False, parent_window=None, dilution=1.0,
-                     label_mode='Symbol', cfg=None, quantity_basis=None):
+    def heatmap_data(results_dict, per_ml=None, label_mode='Symbol', cfg=None, quantity_basis=None):
         """
         Build heatmap matrices for single- and multiple-element combinations.
 
         Args:
             results_dict (dict): Per-sample analysis results.
-            per_ml (bool): Whether to convert counts to particles/mL.
-            parent_window (Any): Parent window with optional transport/time metadata.
-            dilution (float): Dilution factor used with particles/mL conversion.
+            per_ml (callable | None): Sample name to what one of its particles
+                counts for in particles/mL; None for plain quantities.
             label_mode (str): Isotope label mode used for display labels.
             cfg (dict | None): Optional plotting config passed to label formatting.
             quantity_basis (str | None): Quantity the cell values represent -
@@ -427,29 +392,26 @@ class SingleMultipleElementHelper:
         m_pct = pd.DataFrame(0.0, index=top_multi, columns=names)
 
         for sn, sr in results_dict.items():
-            si = {'is_summed': False}
+            factor = 1 if per_ml is None else per_ml(sn)
             basis = _basis_for(sr)
             for combo, det, pct in sr['single_combinations']:
                 clean = SingleMultipleElementHelper.format_clean(combo, label_mode, cfg)
                 if clean in s_part.index:
                     raw = detail_quantity(det, basis)
-                    v = SingleMultipleElementHelper.calc_per_ml(raw, parent_window, dilution, si) if per_ml else raw
-                    s_part.loc[clean, sn] = v
+                    s_part.loc[clean, sn] = raw * factor
                     s_pct.loc[clean, sn] = pct
             for combo, det, pct in sr['multiple_combinations']:
                 clean = SingleMultipleElementHelper.format_clean(combo, label_mode, cfg)
                 if clean in m_part.index:
                     raw = detail_quantity(det, basis)
-                    v = SingleMultipleElementHelper.calc_per_ml(raw, parent_window, dilution, si) if per_ml else raw
-                    m_part.loc[clean, sn] = v
+                    m_part.loc[clean, sn] = raw * factor
                     m_pct.loc[clean, sn] = pct
 
         return {'single_particles': s_part, 'single_percentage': s_pct,
                 'multiple_particles': m_part, 'multiple_percentage': m_pct}
 
     @staticmethod
-    def statistics_table(analysis_data, is_multi=False, per_ml=False,
-                         parent_window=None, dilution=1.0, label_mode='Symbol',
+    def statistics_table(analysis_data, is_multi=False, per_ml=None, label_mode='Symbol',
                          quantity_basis=None):
         """Build the statistics table shown next to the figure.
 
@@ -457,9 +419,9 @@ class SingleMultipleElementHelper:
             analysis_data (dict): Single-sample analysis result, or a mapping
                 ``sample_name -> analysis result`` when ``is_multi``.
             is_multi (bool): Whether ``analysis_data`` holds several samples.
-            per_ml (bool): Whether to normalise quantities to sample volume.
-            parent_window (Any): Window supplying transport/time metadata.
-            dilution (float): Dilution factor used with the volume conversion.
+            per_ml (callable | None): Sample name (None for a single sample) to
+                what one of its particles counts for in particles/mL; None for
+                plain quantities.
             label_mode (str): Isotope label mode used for display labels.
             quantity_basis (str | None): Quantity the ``%`` column refers to.
                 When omitted the basis stored on the analysis result is used.
@@ -469,26 +431,22 @@ class SingleMultipleElementHelper:
             carrying the particle, mass and mole quantities together plus the
             share of the active basis.
         """
-        si = {'is_summed': False}
-        convert = (lambda v: SingleMultipleElementHelper.calc_per_ml(
-            v, parent_window, dilution, si)) if per_ml else (lambda v: v)
-
         def _basis_for(sample_result):
             return normalize_quantity_basis(
                 quantity_basis if quantity_basis is not None
                 else sample_result.get('quantity_basis', 'Particle Count'))
 
-        def _quantity_cells(detail):
-            return [format_quantity(convert(detail_quantity(detail, b)), b)
+        def _quantity_cells(detail, factor):
+            return [format_quantity(detail_quantity(detail, b) * factor, b)
                     for b in QUANTITY_BASES]
 
-        def _total_cells(sample_result):
+        def _total_cells(sample_result, factor):
             totals = {
                 'Particle Count': float(sample_result.get('total_particles', 0)),
                 'Mass (fg)': float(sample_result.get('total_mass_fg', 0.0)),
                 'Moles (fmol)': float(sample_result.get('total_moles_fmol', 0.0)),
             }
-            return [format_quantity(convert(totals[b]), b) for b in QUANTITY_BASES]
+            return [format_quantity(totals[b] * factor, b) for b in QUANTITY_BASES]
 
         def _group_detail(sample_result, group_key):
             detail = {'count': 0, 'mass_fg': 0.0, 'moles_fmol': 0.0}
@@ -500,31 +458,32 @@ class SingleMultipleElementHelper:
 
         def _sample_rows(sample_result, prefix):
             basis = _basis_for(sample_result)
-            unit = basis_unit(basis, per_ml)
+            unit = basis_unit(basis, per_ml is not None)
+            factor = 1 if per_ml is None else per_ml(prefix[0] if prefix else None)
             total_value = float(sample_result.get('total_value', 0.0) or 0.0)
             single_detail = _group_detail(sample_result, 'single_combinations')
             multi_detail = _group_detail(sample_result, 'multiple_combinations')
             share = lambda d: ((detail_quantity(d, basis) / total_value * 100)
                                if total_value else 0.0)
             rows = [
-                prefix + ['SUMMARY', 'Total'] + _total_cells(sample_result)
+                prefix + ['SUMMARY', 'Total'] + _total_cells(sample_result, factor)
                 + ['100.0%', f'All {unit}'],
-                prefix + ['SUMMARY', 'Single Total'] + _quantity_cells(single_detail)
+                prefix + ['SUMMARY', 'Single Total'] + _quantity_cells(single_detail, factor)
                 + [f'{share(single_detail):.1f}%', f'sNPs {unit}'],
-                prefix + ['SUMMARY', 'Multiple Total'] + _quantity_cells(multi_detail)
+                prefix + ['SUMMARY', 'Multiple Total'] + _quantity_cells(multi_detail, factor)
                 + [f'{share(multi_detail):.1f}%', f'mNPs {unit}'],
             ]
             for combo, det, pct in sample_result['single_combinations']:
                 rows.append(
                     prefix + ['SINGLE',
                               SingleMultipleElementHelper.format_clean(combo, label_mode)]
-                    + _quantity_cells(det) + [f'{pct:.1f}%', f'sNP {unit}'])
+                    + _quantity_cells(det, factor) + [f'{pct:.1f}%', f'sNP {unit}'])
             for combo, det, pct in sample_result['multiple_combinations']:
                 ne = len(combo.split(', '))
                 rows.append(
                     prefix + ['MULTIPLE',
                               SingleMultipleElementHelper.format_clean(combo, label_mode)]
-                    + _quantity_cells(det)
+                    + _quantity_cells(det, factor)
                     + [f'{pct:.1f}%', f'mNP ({ne} elem) {unit}'])
             return rows
 
@@ -719,7 +678,7 @@ class SingleMultipleSettingsDialog(QDialog):
         Build settings groups for the selected scope.
 
         ``quantities`` contains scientific/data controls (visualization type, units,
-        dilution, thresholds, display mode, and quantity-side heatmap log scaling).
+        thresholds, display mode, and quantity-side heatmap log scaling).
         ``format`` contains visual controls (pie/heatmap style, labels, fonts, legend,
         and export appearance settings.
 
@@ -748,7 +707,7 @@ class SingleMultipleSettingsDialog(QDialog):
             f1.addRow("Type:", self.viz_combo)
             lay.addWidget(g1)
 
-            g2 = QGroupBox("Units & Dilution")
+            g2 = QGroupBox("Units")
             f2 = QFormLayout(g2)
             self.basis_combo = UnitComboBox(); self.basis_combo.addItems(QUANTITY_BASES)
             self.basis_combo.setCurrentText(normalize_quantity_basis(
@@ -757,11 +716,12 @@ class SingleMultipleSettingsDialog(QDialog):
             self.allq_cb = QCheckBox()
             self.allq_cb.setChecked(self._cfg.get('show_all_quantities', False))
             f2.addRow("Show All Quantities:", self.allq_cb)
-            self.pml_cb = QCheckBox(); self.pml_cb.setChecked(self._cfg.get('use_particles_per_ml', False))
+            self.pml_cb = QCheckBox()
+            self.pml_cb.setToolTip(
+                "Needs a transport rate. Every sample counts with its own analysed volume and\n"
+                "its dilution from Tools → Dilution Factor.")
+            self.pml_cb.setChecked(self._cfg.get('use_particles_per_ml', False))
             f2.addRow("Use Particles/mL:", self.pml_cb)
-            self.dil_spin = QDoubleSpinBox(); self.dil_spin.setRange(0.001, 100000)
-            self.dil_spin.setDecimals(3); self.dil_spin.setValue(self._cfg.get('dilution_factor', 1.0))
-            f2.addRow("Dilution Factor:", self.dil_spin)
             lay.addWidget(g2)
 
             if self._multi:
@@ -895,8 +855,6 @@ class SingleMultipleSettingsDialog(QDialog):
             d['show_all_quantities'] = self.allq_cb.isChecked()
         if hasattr(self, 'pml_cb'):
             d['use_particles_per_ml'] = self.pml_cb.isChecked()
-        if hasattr(self, 'dil_spin'):
-            d['dilution_factor'] = self.dil_spin.value()
         if hasattr(self, 'st_spin'):
             d['single_threshold'] = self.st_spin.value()
         if hasattr(self, 'mt_spin'):
@@ -1106,7 +1064,7 @@ class SingleMultipleElementDisplayDialog(QDialog):
         Open quantities-scoped settings dialog.
 
         Handles scientific quantity/configuration controls (visualization type,
-        units, dilution, thresholds, display mode, and heatmap log scaling).
+        units, thresholds, display mode, and heatmap log scaling).
         """
         _snap = dict(self.node.config)
         ad = self.node.extract_analysis_data()
@@ -1145,8 +1103,7 @@ class SingleMultipleElementDisplayDialog(QDialog):
             QMessageBox.warning(self, "Warning", "No data available"); return
         cfg = self.node.config
         df = SingleMultipleElementHelper.statistics_table(
-            ad, self._multi, cfg.get('use_particles_per_ml'),
-            self.parent_window, cfg.get('dilution_factor', 1.0),
+            ad, self._multi, self._per_ml(ad),
             cfg.get('label_mode', 'Symbol'),
             cfg.get('quantity_basis', 'Particle Count'))
         path, _ = QFileDialog.getSaveFileName(self, "Save Table", "statistics.csv", "CSV (*.csv);;All (*)")
@@ -1220,8 +1177,8 @@ class SingleMultipleElementDisplayDialog(QDialog):
         fp = make_font_properties(cfg)
         fc = cfg.get('font_color', '#000000')
         lc = cfg.get('label_color', '#000000')
-        pml = cfg.get('use_particles_per_ml', False)
-        dil = cfg.get('dilution_factor', 1.0)
+        per_ml = self._per_ml(ad)
+        pml = lambda name=None: None if per_ml is None else per_ml(name)
         s_colors = cfg.get('single_pie_colors', {})
         m_colors = cfg.get('multiple_pie_colors', {})
 
@@ -1236,53 +1193,73 @@ class SingleMultipleElementDisplayDialog(QDialog):
                 for i, sn in enumerate(names):
                     sr = ad[sn]
                     dn = get_display_name(sn, cfg)
-                    si = {'is_summed': False}
 
                     ax1 = self.fig.add_subplot(2, n, i + 1)
-                    self._pie_one(ax1, sr, 'single', s_colors, pml, dil, si, cfg, fp, lc,
+                    self._pie_one(ax1, sr, 'single', s_colors, pml(sn), cfg, fp, lc,
                                   sp_key=f'{sn}_single')
                     ax1.set_title(f'{dn} - Single', fontproperties=fp, color=fc)
 
                     ax2 = self.fig.add_subplot(2, n, n + i + 1)
-                    self._pie_one(ax2, sr, 'multiple', m_colors, pml, dil, si, cfg, fp, lc,
+                    self._pie_one(ax2, sr, 'multiple', m_colors, pml(sn), cfg, fp, lc,
                                   sp_key=f'{sn}_multiple')
                     ax2.set_title(f'{dn} - Multiple', fontproperties=fp, color=fc)
             elif mode == 'Combined View':
                 combined = self._combine_multi_analysis(ad)
                 ax1 = self.fig.add_subplot(1, 2, 1)
-                self._pie_one(ax1, combined, 'single', s_colors, pml, dil, None, cfg, fp, lc,
+                self._pie_one(ax1, combined, 'single', s_colors, pml(), cfg, fp, lc,
                               sp_key='combined_single')
                 ax1.set_title('Combined - Single', fontproperties=fp, color=fc)
 
                 ax2 = self.fig.add_subplot(1, 2, 2)
-                self._pie_one(ax2, combined, 'multiple', m_colors, pml, dil, None, cfg, fp, lc,
+                self._pie_one(ax2, combined, 'multiple', m_colors, pml(), cfg, fp, lc,
                               sp_key='combined_multiple')
                 ax2.set_title('Combined - Multiple', fontproperties=fp, color=fc)
             else:
                 for i, sn in enumerate(names):
                     sr = ad[sn]
                     dn = get_display_name(sn, cfg)
-                    si = {'is_summed': False}
 
                     ax1 = self.fig.add_subplot(n, 2, i*2 + 1)
-                    self._pie_one(ax1, sr, 'single', s_colors, pml, dil, si, cfg, fp, lc,
+                    self._pie_one(ax1, sr, 'single', s_colors, pml(sn), cfg, fp, lc,
                                   sp_key=f'{sn}_single')
                     ax1.set_title(f'{dn} - Single', fontproperties=fp, color=fc)
 
                     ax2 = self.fig.add_subplot(n, 2, i*2 + 2)
-                    self._pie_one(ax2, sr, 'multiple', m_colors, pml, dil, si, cfg, fp, lc,
+                    self._pie_one(ax2, sr, 'multiple', m_colors, pml(sn), cfg, fp, lc,
                                   sp_key=f'{sn}_multiple')
                     ax2.set_title(f'{dn} - Multiple', fontproperties=fp, color=fc)
         else:
             ax1 = self.fig.add_subplot(1, 2, 1)
-            self._pie_one(ax1, ad, 'single', s_colors, pml, dil, None, cfg, fp, lc,
+            self._pie_one(ax1, ad, 'single', s_colors, pml(), cfg, fp, lc,
                           sp_key='single')
             ax1.set_title('Single Element Particles', fontproperties=fp, color=fc)
 
             ax2 = self.fig.add_subplot(1, 2, 2)
-            self._pie_one(ax2, ad, 'multiple', m_colors, pml, dil, None, cfg, fp, lc,
+            self._pie_one(ax2, ad, 'multiple', m_colors, pml(), cfg, fp, lc,
                           sp_key='multiple')
             ax2.set_title('Multiple Element Particles', fontproperties=fp, color=fc)
+
+    def _per_ml(self, analysis):
+        """How particles are converted to particles/mL, when that is asked for and possible.
+
+        Args:
+            analysis (dict): What :meth:`extract_analysis_data` of the node gave.
+
+        Returns:
+            callable | None: Sample name to what one of its particles counts
+            for, or, without a name, for all samples together; None for plain
+            quantities.
+        """
+        data = self.node.input_data
+        if not self.node.config.get('use_particles_per_ml', False) or not conc_meta_available(data):
+            return None
+        if not self._multi:
+            return lambda _name=None: per_ml_factor(data, data.get('sample_name'))
+        meta = data.get('concentration_meta') or {}
+        together = combined_meta([meta.get(name) for name in analysis])
+        volume = together['volume_ml']
+        return lambda name=None: (per_ml_factor(data, name) if name is not None
+                                  else together['dilution_factor'] / volume if volume else 0.0)
 
     def _combine_multi_analysis(self, analysis_by_sample):
         """
@@ -1352,9 +1329,9 @@ class SingleMultipleElementDisplayDialog(QDialog):
             'all_combinations': all_combos,
         }
 
-    def _pie_one(self, ax, results, ctype, custom_colors, pml, dil, si, cfg, fp, lc, sp_key=''):
+    def _pie_one(self, ax, results, ctype, custom_colors, per_ml, cfg, fp, lc, sp_key=''):
         pd_data = SingleMultipleElementHelper.pie_data(
-            results, ctype, custom_colors, pml, self.parent_window, dil, si,
+            results, ctype, custom_colors, per_ml,
             cfg.get('label_mode', 'Symbol'),
             cfg.get('quantity_basis', 'Particle Count'),
             cfg.get('show_all_quantities', False))
@@ -1502,17 +1479,16 @@ class SingleMultipleElementDisplayDialog(QDialog):
 
         fp = make_font_properties(cfg)
         fc = cfg.get('font_color', '#000000')
-        pml = cfg.get('use_particles_per_ml', False)
-        dil = cfg.get('dilution_factor', 1.0)
+        per_ml = self._per_ml(ad)
         basis = normalize_quantity_basis(cfg.get('quantity_basis', 'Particle Count'))
         hd = SingleMultipleElementHelper.heatmap_data(
-            ad, pml, self.parent_window, dil, cfg.get('label_mode', 'Symbol'), cfg,
+            ad, per_ml, cfg.get('label_mode', 'Symbol'), cfg,
             basis)
         if not hd:
             return
         cmap_name = cfg.get('colormap', 'YlGn')
         cmap = plt.cm.get_cmap(cmap_name)
-        unit = basis_unit(basis, pml)
+        unit = basis_unit(basis, per_ml is not None)
         log = cfg.get('use_log_scale', True)
 
         for idx, (title, df_p, df_pct) in enumerate([
@@ -1571,11 +1547,10 @@ class SingleMultipleElementDisplayDialog(QDialog):
 
     def _update_stats(self, ad):
         cfg = self.node.config
-        pml = cfg.get('use_particles_per_ml', False)
-        dil = cfg.get('dilution_factor', 1.0)
+        per_ml = self._per_ml(ad)
         basis = normalize_quantity_basis(cfg.get('quantity_basis', 'Particle Count'))
-        unit = basis_unit(basis, pml)
-        calc = lambda c: SingleMultipleElementHelper.calc_per_ml(c, self.parent_window, dil) if pml else c
+        unit = basis_unit(basis, per_ml is not None)
+        calc = lambda c: c if per_ml is None else c * per_ml()
         group = lambda sr, key: sum(detail_quantity(d, basis) for _, d, _ in sr[key])
         total_key = {'Particle Count': 'total_particles', 'Mass (fg)': 'total_mass_fg',
                      'Moles (fmol)': 'total_moles_fmol'}[basis]
@@ -1606,8 +1581,7 @@ class SingleMultipleElementDisplayDialog(QDialog):
         try:
             cfg = self.node.config
             df = SingleMultipleElementHelper.statistics_table(
-                ad, self._multi, cfg.get('use_particles_per_ml'),
-                self.parent_window, cfg.get('dilution_factor', 1.0),
+                ad, self._multi, self._per_ml(ad),
                 cfg.get('label_mode', 'Symbol'),
                 cfg.get('quantity_basis', 'Particle Count'))
             rows = [[str(v) for v in r] for r in df.itertuples(index=False, name=None)]
