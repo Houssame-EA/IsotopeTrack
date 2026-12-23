@@ -306,20 +306,26 @@ class ParticleTable:
             return column.values
         return np.where(column.present, column.values, default)
 
-    def total(self, name):
+    def total(self, name, default=0.0):
         """One of the sums kept with each particle.
 
         Args:
             name (str): Name of the sum, such as ``"total_element_mass_fg"``.
+            default (float): Value of the particles where it is not known.
 
         Returns:
-            np.ndarray: One number per particle, 0 where it is not known.
+            np.ndarray: One number per particle.
         """
         if TOTALS in self._other:
-            return np.array([t.get(name) or 0 if isinstance(t, dict) else 0
-                             for t in self._other[TOTALS]], dtype=float)
+            held = [t.get(name) if isinstance(t, dict) else None
+                    for t in self._other[TOTALS]]
+            return np.array([default if v is None else v for v in held], dtype=float)
         column = self._totals.get(name)
-        return np.zeros(self._count) if column is None else column.values.astype(float)
+        if column is None:
+            return np.full(self._count, default, dtype=float)
+        if column.present is None:
+            return column.values.astype(float)
+        return np.where(column.present, column.values, default).astype(float)
 
     def matrix(self, field, labels=None):
         """Values of one field as a particles × isotopes array.
@@ -567,6 +573,37 @@ class ParticleTable:
             self._field_rows,
             {k: c for k, c in self._scalars.items() if k not in columns},
             self._totals, self._total_rows, other)
+
+    def regrouped(self, names):
+        """The same particles, shown under other sample names.
+
+        The name a particle had before is kept in ``original_sample``, unless
+        an earlier one is already there.
+
+        Args:
+            names (Sequence[str]): New sample name of each particle.
+
+        Returns:
+            ParticleTable: A new table, or this one when no name changes.
+        """
+        before = self.values("source_sample", _MISSING)
+        first = self.values("original_sample", _MISSING)
+        source, original, changed = [], [], False
+        for name, old, kept in zip(names, before, first, strict=True):
+            if name == (None if old is _MISSING else old):
+                source.append(old)
+            else:
+                changed = True
+                source.append(name)
+                if kept is _MISSING and old:
+                    kept = old
+            original.append(kept)
+        if not changed:
+            return self
+        columns = {"source_sample": source}
+        if any(v is not _MISSING for v in original):
+            columns["original_sample"] = original
+        return self.with_values(columns)
 
     def multiplied(self, fields, totals):
         """The same particles with some quantities multiplied, to change their unit.

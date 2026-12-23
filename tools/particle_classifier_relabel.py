@@ -367,7 +367,7 @@ def classify_particle(particle, definitions, overlap_mode, parsed=None):
         particle (dict): A particle dict (only its ``elements`` key's
             keys are used to build the present-isotope set — matches the
             app's existing convention that presence is driven by raw
-            counts, see ``tools.particle_filter.detected_labels``).
+            counts, see ``results.filter_rules.detected_above``).
         definitions (list): Definitions to test, already filtered to the
             particle's sample and in priority order (index 0 = highest).
         overlap_mode ("double_count" | "priority"): §5 semantics.

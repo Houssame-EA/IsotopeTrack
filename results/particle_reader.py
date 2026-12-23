@@ -221,19 +221,49 @@ def with_values(particles, columns):
     return out
 
 
-def particle_totals(particles, name):
+def regrouped(particles, names):
+    """The same particles shown under other sample names; the originals do not change.
+
+    The name a particle had before is kept in ``original_sample``, unless an
+    earlier one is already there.
+
+    Args:
+        particles (list[dict] | ParticleTable): The particles.
+        names (Sequence[str]): New sample name of each particle.
+
+    Returns:
+        list[dict] | ParticleTable: The particles, stored as they came. In a
+        list, only the particles that get another name are copied.
+    """
+    if isinstance(particles, ParticleTable):
+        return particles.regrouped(names)
+    out = []
+    for p, name in zip(particles, names, strict=True):
+        old = p.get('source_sample')
+        if old != name:
+            p = p.copy()
+            if old:
+                p.setdefault('original_sample', old)
+            p['source_sample'] = name
+        out.append(p)
+    return out
+
+
+def particle_totals(particles, name, default=0.0):
     """One of the sums kept with each particle, such as its total mass.
 
     Args:
         particles (list[dict] | ParticleTable): The particles.
         name (str): Name of the sum, such as ``'total_element_mass_fg'``.
+        default (float): Value of the particles where it is not known.
 
     Returns:
-        np.ndarray: One number per particle, 0 where it is not known.
+        np.ndarray: One number per particle.
     """
     if isinstance(particles, ParticleTable):
-        return particles.total(name)
-    return np.array([(p.get(TOTALS) or {}).get(name) or 0 for p in particles], dtype=float)
+        return particles.total(name, default)
+    held = [(p.get(TOTALS) or {}).get(name) for p in particles]
+    return np.array([default if v is None else v for v in held], dtype=float)
 
 
 def sum_per_particle(particles, field):

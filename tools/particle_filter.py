@@ -19,9 +19,9 @@ multi-sample data with their ``source_sample`` tags, so every downstream
 figure node consumes the result transparently.
 """
 
-import math
 import re
 
+import numpy as np
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton,
     QComboBox, QSpinBox, QDoubleSpinBox, QGroupBox, QFormLayout,
@@ -31,6 +31,12 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QObject, Signal, QTimer, QPointF, QRectF
 from PySide6.QtGui import QPen, QColor
 
+from core.model import ParticleTable
+from results.filter_rules import passing
+from results.particle_reader import (
+    isotope_labels, join_particles, particle_values, regrouped, split_by_sample,
+    take_particles,
+)
 from tools.theme import theme as _app_theme
 from results.results_periodic import IsotopeChipSelector
 from results.shared_plot_utils import release_window
@@ -108,9 +114,6 @@ def default_filter_config():
             'counts': _default_particle_data_field(),
         },
     }
-
-
-_NOT_MODES = {'NOT(AND)': 'AND', 'NOT(OR)': 'OR', 'NOT(EXACT)': 'EXACT'}
 
 
 def _particle_data_field_valid(field):
@@ -281,212 +284,6 @@ def stale_from_available(avail, config):
     return {lbl for lbl in referenced_labels(config) if lbl not in avail}
 
 
-def detected_labels(particle, thr_unit, thr_values):
-    """Build the set of isotope labels detected in a particle.
-
-    Detection means signal > 0 in ``elements``; if a per-isotope threshold
-    is configured, the value in the threshold unit dict must also reach it,
-    so near-zero detections don't count as "present".
-
-    Args:
-        particle (dict): One particle dict.
-        thr_unit (str): 'elements' or 'element_mass_fg' (data schema keys).
-        thr_values (dict): Mapping label -> minimum value, already pruned of
-            stale and zero entries; empty when the threshold axis is off.
-
-    Returns:
-        set: Detected isotope labels.
-    """
-    els = particle.get('elements') or {}
-    detected = set()
-    for lbl, v in els.items():
-        try:
-            if not (v is not None and v > 0):
-                continue
-        except TypeError:
-            _itk_log.exception("Handled exception in detected_labels")
-            continue
-        t = thr_values.get(lbl)
-        if t:
-            if thr_unit == 'elements':
-                ref = v
-            else:
-                ref = (particle.get(thr_unit) or {}).get(lbl, 0)
-            try:
-                ref = float(ref)
-            except (TypeError, ValueError):
-                _itk_log.exception("Handled exception in detected_labels")
-                continue
-            if math.isnan(ref) or ref < t:
-                continue
-        detected.add(lbl)
-    return detected
-
-
-def _composition_passes(comp_labels, mode, detected):
-    """Evaluate the isotopic composition axis for one particle.
-
-    Each NOT(...) variant is computed by negating the corresponding base
-    (AND / OR / EXACT) boolean, never by re-deriving it from negated
-    per-isotope flags — that avoids accidentally flipping a quantifier.
-
-    Args:
-        comp_labels (set): Effective (non-stale) composition labels.
-        mode (str): 'AND', 'OR', 'EXACT', 'NOT(AND)', 'NOT(OR)' or
-            'NOT(EXACT)'.
-        detected (set): Isotope labels detected in the particle.
-
-    Returns:
-        bool: True if the particle satisfies this axis.
-    """
-    base_mode = _NOT_MODES.get(mode, mode)
-    if base_mode == 'AND':
-        result = comp_labels <= detected
-    elif base_mode == 'OR':
-        result = bool(comp_labels & detected)
-    elif base_mode == 'EXACT':
-        result = detected == comp_labels
-    else:
-        result = True
-    if mode in _NOT_MODES:
-        result = not result
-    return result
-
-
-def _particle_scalar_mass_fg(particle):
-    """Read a particle's whole-particle mass total (fg), if computed.
-
-    ``particle['particle_mass_fg']`` is a dict keyed by element/isotope
-    label (individual elements' contributions), not a usable whole-particle
-    value — the real per-particle total lives in
-    ``particle['totals']['total_particle_mass_fg']`` (summed across
-    elements in ``mainwindow.py``'s mass-conversion pass; mass is additive,
-    so this sum is physically valid). Returns None when not yet computed
-    (e.g. before that conversion pass has run).
-
-    Args:
-        particle (dict): One particle dict.
-
-    Returns:
-        float or None.
-    """
-    return (particle.get('totals') or {}).get('total_particle_mass_fg')
-
-
-def _particle_scalar_counts(particle):
-    """Read a particle's whole-particle raw signal count (machine
-    response, dimensionless — same unit/source as the "Counts (elements)"
-    Per-isotope signal threshold option, NOT a count of isotopes/elements).
-
-    There is no top-level ``particle['total_counts']`` on the particle
-    dicts that actually reach this filter — peak detection computes a
-    ``total_counts`` value per isotope internally
-    (``processing/peak_detection.py:1309/1361``), but only its per-isotope
-    breakdown survives into the final particle dict, as
-    ``particle['elements']`` (``processing/peak_detection.py:2129-2141``).
-    That's the exact same dict ``detected_labels()`` already sums/reads
-    for the (working) Per-isotope signal threshold feature. Summing it
-    here is the whole-particle total in the same unit — physically valid
-    since raw counts are additive across isotopes.
-
-    Args:
-        particle (dict): One particle dict.
-
-    Returns:
-        float: Sum of raw per-isotope counts; 0.0 if ``elements`` is empty
-            or absent.
-    """
-    els = particle.get('elements') or {}
-    total = 0.0
-    for v in els.values():
-        try:
-            if v is not None and v > 0:
-                total += v
-        except TypeError:
-            continue
-    return total
-
-
-_PD_SCALAR_GETTERS = {
-    'mass': _particle_scalar_mass_fg,
-    'counts': _particle_scalar_counts,
-}
-
-
-def _particle_data_field_passes(particle, key, field):
-    """Evaluate one Particle Data sub-filter (mass or counts).
-
-    Bounds are inclusive on both ends (a particle exactly at "min" or
-    "max" passes), consistent for both "at least"/"at most" and "between".
-
-    Args:
-        particle (dict): One particle dict.
-        key (str): 'mass' or 'counts'.
-        field (dict): {'enabled', 'expr', 'min', 'max'}.
-
-    Returns:
-        bool: True if the sub-filter is inactive, or the particle's value
-            satisfies it.
-    """
-    if not field or not field.get('enabled'):
-        return True
-    try:
-        val = float(_PD_SCALAR_GETTERS[key](particle))
-    except (TypeError, ValueError):
-        return False
-    if val != val:  # NaN
-        return False
-    expr = field.get('expr', 'at_least')
-    if expr == 'at_least':
-        return val >= field.get('min')
-    if expr == 'at_most':
-        return val <= field.get('max')
-    if expr == 'between':
-        return field.get('min') <= val <= field.get('max')
-    return True
-
-
-def particle_passes(particle, comp_labels, mode, count_cfg,
-                    thr_unit, thr_values, particle_data=None):
-    """Evaluate every active filter axis against one particle (AND logic).
-
-    Args:
-        particle (dict): One particle dict.
-        comp_labels (set): Effective (non-stale) composition labels, empty
-            when the composition axis is inactive.
-        mode (str): 'AND', 'OR', 'EXACT', 'NOT(AND)', 'NOT(OR)' or
-            'NOT(EXACT)'.
-        count_cfg (dict): {'op': 'exact'|'min'|'max', 'value': int} or None.
-        thr_unit (str): Threshold unit key.
-        thr_values (dict): Effective per-isotope thresholds.
-        particle_data (dict): Effective {'mass': field, 'counts': field}
-            sub-filters, or None when the Particle Data axis is inactive.
-
-    Returns:
-        bool: True if the particle passes every active filter.
-    """
-    detected = detected_labels(particle, thr_unit, thr_values)
-    if comp_labels:
-        if not _composition_passes(comp_labels, mode, detected):
-            return False
-    if count_cfg:
-        n = len(detected)
-        op = count_cfg.get('op', 'min')
-        val = count_cfg.get('value', 1)
-        if op == 'exact' and n != val:
-            return False
-        if op == 'min' and n < val:
-            return False
-        if op == 'max' and n > val:
-            return False
-    if particle_data:
-        for key in ('mass', 'counts'):
-            if not _particle_data_field_passes(
-                    particle, key, particle_data.get(key)):
-                return False
-    return True
-
-
 def effective_criteria(config, stale):
     """Resolve a filter configuration into evaluation-ready criteria.
 
@@ -499,7 +296,7 @@ def effective_criteria(config, stale):
 
     Returns:
         tuple: (comp_labels, mode, count_cfg, thr_unit, thr_values,
-            particle_data) ready for :func:`particle_passes`.
+            particle_data) ready for :func:`results.filter_rules.passing`.
     """
     comp = config.get('composition') or {}
     comp_labels = set()
@@ -548,14 +345,8 @@ def _expand_upstream_entries(u):
         return []
     out = []
     if u.get('type') == 'multiple_sample_data':
-        by_name, order = {}, []
-        for p in u.get('particle_data') or []:
-            s = p.get('source_sample', '')
-            if s not in by_name:
-                by_name[s] = []
-                order.append(s)
-            by_name[s].append(p)
-        names = list(u.get('sample_names') or order)
+        by_name = split_by_sample(u.get('particle_data') or [])
+        names = list(u.get('sample_names') or by_name)
         for name in names:
             if not name:
                 continue
@@ -750,9 +541,7 @@ def _apply_duplicate_resolutions(entries, resolutions):
             group_indices = [k for k, v in combined_idx.items() if v == cname]
             used_combine.update(group_indices)
             members = [entries[k] for k in group_indices]
-            merged_particles = []
-            for m in members:
-                merged_particles.extend(m['particles'])
+            merged_particles = join_particles(m['particles'] for m in members)
             base = members[0]
             out.append(dict(base, name=cname, particles=merged_particles,
                             total=len(merged_particles)))
@@ -808,73 +597,87 @@ def source_labels(source):
     for iso in source.get('isotopes') or []:
         if isinstance(iso, dict) and iso.get('label'):
             labels.add(iso['label'])
-    for p in source.get('particles') or []:
-        els = p.get('elements')
-        if isinstance(els, dict):
-            labels.update(els.keys())
-    return labels
+    return labels | isotope_labels(source.get('particles') or [])
 
 
-def apply_sample_filter(source, config, retag=True):
-    """Filter one source's particles with that sample's own configuration.
+def passing_rows(source, config):
+    """Which particles of one source pass that sample's own configuration.
 
-    Kept particles are shallow copies, so upstream data is never mutated.
-    With ``retag`` enabled the copies are regrouped under the source's name:
-    ``source_sample`` is rewritten to the sample name shown in the output's
-    ``sample_names`` (e.g. a summed single sample whose particles still
-    carry their replicate names), so every downstream figure can match
-    particles to samples. The previous tag is preserved in
-    ``original_sample`` and ``sum_group`` / ``is_summed`` keys pass through
+    Args:
+        source (dict): Source entry from :func:`normalize_sources`.
+        config (dict): That sample's filter configuration (or None).
+
+    Returns:
+        tuple: (rows, stale). ``rows`` holds one True or False per particle,
+            or is None when no rule is active; ``stale`` is the set of
+            criteria labels ignored because they are missing in this sample.
+    """
+    if not active_axes(config):
+        return None, set()
+    stale = stale_from_available(source_labels(source), config)
+    criteria = effective_criteria(config, stale)
+    return passing(source.get('particles') or [], *criteria), stale
+
+
+def passing_particles(source, config):
+    """The particles of one source that pass its configuration, as they are.
+
+    Args:
+        source (dict): Source entry from :func:`normalize_sources`.
+        config (dict): That sample's filter configuration (or None).
+
+    Returns:
+        tuple: (particles, stale). A list still holds the upstream particles,
+            so the caller must not change them.
+    """
+    particles = source.get('particles') or []
+    rows, stale = passing_rows(source, config)
+    if rows is None:
+        return particles, stale
+    return take_particles(particles, np.flatnonzero(rows)), stale
+
+
+def apply_sample_filter(source, config):
+    """Filter one source's particles and regroup them under the source's name.
+
+    Upstream data is never changed. ``source_sample`` becomes the sample name
+    shown in the output's ``sample_names`` (e.g. a summed single sample whose
+    particles still carry their replicate names), so every downstream figure
+    can match particles to samples. The previous name is preserved in
+    ``original_sample``, and ``sum_group`` / ``is_summed`` pass through
     untouched; a summed group is filtered as a unit under its group name.
 
     Args:
         source (dict): Source entry from :func:`normalize_sources`.
         config (dict): That sample's filter configuration (or None).
-        retag (bool): Rewrite ``source_sample`` to the source name.
 
     Returns:
         tuple: (kept_particles, stale) where ``stale`` is the set of
             criteria labels ignored because they are missing in this sample.
     """
-    def tag(p):
-        """Copy one particle and regroup it under the source's name.
-
-        Args:
-            p (dict): One particle dict.
-
-        Returns:
-            dict: Tagged shallow copy.
-        """
-        c = p.copy()
-        if retag and c.get('source_sample') != source['name']:
-            if c.get('source_sample'):
-                c.setdefault('original_sample', c['source_sample'])
-            c['source_sample'] = source['name']
-        return c
-
-    if not active_axes(config):
-        return [tag(p) for p in source.get('particles') or []], set()
-    stale = stale_from_available(source_labels(source), config)
-    crit = effective_criteria(config, stale)
-    kept = [tag(p) for p in source.get('particles') or []
-            if particle_passes(p, *crit)]
-    return kept, stale
+    kept, stale = passing_particles(source, config)
+    if not isinstance(kept, ParticleTable):
+        kept = [p.copy() for p in kept]
+    return retag_particles(kept, source['name']), stale
 
 
 def retag_particles(particles, name):
-    """Regroup already-copied particles under a new sample name.
+    """Regroup particles owned by the caller under a new sample name.
 
     The previous ``source_sample`` is preserved in ``original_sample`` so
     traceability is never lost. Used when several Single Sample inputs are
     merged into one output sample at the filter's exit.
 
     Args:
-        particles (list): Particle copies owned by the caller.
+        particles (list[dict] | ParticleTable): The particles. Those in a list
+            are changed, so they must be copies.
         name (str): The new sample name.
 
     Returns:
-        list: The same particles, regrouped under ``name``.
+        list[dict] | ParticleTable: The particles, regrouped under ``name``.
     """
+    if isinstance(particles, ParticleTable):
+        return particles.regrouped([name] * len(particles))
     for p in particles:
         if p.get('source_sample') != name:
             if p.get('source_sample'):
@@ -909,7 +712,7 @@ def merge_single_sources(sources, name):
     return {
         'name': name,
         'origin': 'single',
-        'particles': [p for s in sources for p in s.get('particles') or []],
+        'particles': join_particles(s.get('particles') or [] for s in sources),
         'total': sum(s.get('total', 0) for s in sources),
         'sample_data': next((s.get('sample_data') for s in sources
                              if s.get('sample_data')), None),
@@ -970,29 +773,6 @@ def _bump_filt_suffix(name):
     return f"{name} (filt x1)"
 
 
-def _retag_copy(p, name):
-    """Shallow-copy a particle and regroup the copy under ``name``.
-
-    Unlike :func:`retag_particles` (which mutates in place, for particles the
-    caller already owns), this never touches the input dict — used when the
-    particles are still shared references to upstream data that must not be
-    mutated. The previous ``source_sample`` is preserved in ``original_sample``.
-
-    Args:
-        p (dict): One particle dict (possibly an upstream reference).
-        name (str): The new sample name.
-
-    Returns:
-        dict: A retagged shallow copy.
-    """
-    c = p.copy()
-    if c.get('source_sample') != name:
-        if c.get('source_sample'):
-            c.setdefault('original_sample', c['source_sample'])
-        c['source_sample'] = name
-    return c
-
-
 def _apply_filt_provenance(out):
     """Stamp a filter output dict's sample names with ``"(filt xN)"``.
 
@@ -1025,8 +805,8 @@ def _apply_filt_provenance(out):
             cm[new] = cm.pop(old)
             out['concentration_meta'] = cm
         pd = out.get('particle_data')
-        if isinstance(pd, list):
-            out['particle_data'] = [_retag_copy(p, new) for p in pd]
+        if isinstance(pd, (list, ParticleTable)):
+            out['particle_data'] = regrouped(pd, [new] * len(pd))
         return out
     if t == 'multiple_sample_data':
         names = list(out.get('sample_names') or [])
@@ -1041,11 +821,9 @@ def _apply_filt_provenance(out):
             out['concentration_meta'] = {
                 rename.get(k, k): v for k, v in cm.items()}
         pd = out.get('particle_data')
-        if isinstance(pd, list):
-            out['particle_data'] = [
-                _retag_copy(p, rename.get(p.get('source_sample'),
-                                          p.get('source_sample')))
-                for p in pd]
+        if isinstance(pd, (list, ParticleTable)):
+            out['particle_data'] = regrouped(
+                pd, [rename.get(n, n) for n in particle_values(pd, 'source_sample')])
         return out
     return out
 
@@ -1073,14 +851,8 @@ def build_multi_sample_dict(sources, parent_window=None):
     """
     if not sources:
         return None
-    combined = []
-    for s in sources:
-        name = s['name']
-        for p in s.get('particles') or []:
-            if p.get('source_sample') == name:
-                combined.append(p)
-            else:
-                combined.append(_retag_copy(p, name))
+    parts = [(s['name'], s.get('particles') or []) for s in sources]
+    combined = join_particles(regrouped(p, [name] * len(p)) for name, p in parts)
     adt, csd = {}, {}
     for s in sources:
         sd = s.get('sample_data')
@@ -2209,10 +1981,11 @@ class ParticleFilterDialog(QDialog):
         total = sum(len(s['particles']) for s in chosen)
         kept_total, stale_all, kept_by_name = 0, set(), {}
         for s in chosen:
-            kept, stale = apply_sample_filter(s, self._filters.get(s['name']))
-            kept_total += len(kept)
+            rows, stale = passing_rows(s, self._filters.get(s['name']))
+            kept = len(s['particles']) if rows is None else int(rows.sum())
+            kept_total += kept
             stale_all |= stale
-            kept_by_name[s['name']] = (len(kept), len(s['particles']))
+            kept_by_name[s['name']] = (kept, len(s['particles']))
 
         chosen_singles = [s for s in chosen if s.get('origin') == 'single']
         merge_dominant = self.get_merge_singles()
@@ -2807,11 +2580,9 @@ class ParticleFilterNode(QObject):
             if not any_active:
                 # Inert pass-through still counts as a filter hop.
                 return _apply_filt_provenance(data)
-            combined = []
-            for s in sources:
-                kept, _stale = apply_sample_filter(
-                    s, self.sample_filters.get(s['name']), retag=False)
-                combined.extend(kept)
+            combined = join_particles(
+                passing_particles(s, self.sample_filters.get(s['name']))[0]
+                for s in sources)
             out = dict(data)
             out['particle_data'] = combined
             out['filtered_particles'] = len(combined)
@@ -2837,9 +2608,8 @@ class ParticleFilterNode(QObject):
         if self.merge_singles:
             if len(singles) >= 2:
                 name = (self.merged_name or '').strip() or 'Combined'
-                merged_kept = []
-                for _s, kept in singles:
-                    merged_kept.extend(retag_particles(kept, name))
+                merged_kept = join_particles(
+                    retag_particles(kept, name) for _s, kept in singles)
                 final.append((merge_single_sources(
                     [s for s, _k in singles], name), merged_kept))
             else:
@@ -2857,9 +2627,8 @@ class ParticleFilterNode(QObject):
                     ungrouped.append((s, kept))
             for gname in group_order:
                 members = grouped[gname]
-                merged_kept = []
-                for _s, kept in members:
-                    merged_kept.extend(retag_particles(kept, gname))
+                merged_kept = join_particles(
+                    retag_particles(kept, gname) for _s, kept in members)
                 final.append((merge_single_sources(
                     [s for s, _k in members], gname), merged_kept))
             final.extend(ungrouped)
@@ -2869,8 +2638,6 @@ class ParticleFilterNode(QObject):
         # base (filt x2); a merged/grouped name restarts at x1). Done here,
         # on the output names only, so the per-sample INPUT keys used above
         # (sample_filters / sample_groups / selected_sources) are untouched.
-        # retag_particles mutates the already-owned filtered copies in place,
-        # so this adds no extra allocation.
         stamped = []
         for s, kept in final:
             nm = _bump_filt_suffix(s['name'])
@@ -2922,9 +2689,7 @@ class ParticleFilterNode(QObject):
             dict: Multi-sample data dict readable by every figure node.
         """
         names = [s['name'] for s in sources]
-        combined = []
-        for _name, kept, _total in results:
-            combined.extend(kept)
+        combined = join_particles(kept for _name, kept, _total in results)
         adt, csd = {}, {}
         for s in sources:
             sd = s['sample_data']
