@@ -27,6 +27,7 @@ from results.shared_plot_utils import (
     FontSettingsGroup, ExportSettingsGroup, MplDraggableCanvas,
     LABEL_MODES, format_element_label, Renderer,
     get_display_name, download_matplotlib_figure, release_window)
+from results.particle_reader import isotope_labels, isotope_values, split_by_sample
 from results.utils_sort import sort_elements_by_mass
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
@@ -96,26 +97,26 @@ def _is_multi(input_data):
 
 
 def _compute_edges(particles, elements, data_key, r_threshold, min_n):
-    """Return list of (i, j, r) where |r| >= threshold."""
+    """Return list of (i, j, r) where |r| >= threshold.
+
+    Args:
+        particles (list[dict]): Particle records belonging to one sample.
+        elements (list[str]): Element labels; *i* and *j* are positions in it.
+        data_key (str): Particle key the values come from.
+        r_threshold (float): Smallest absolute Pearson r that makes an edge.
+        min_n (int): Fewest particles that must hold both elements.
+    """
     n = len(elements)
-    vectors = {el: [] for el in elements}
-    for p in particles:
-        d = p.get(data_key, {})
-        for el in elements:
-            v = d.get(el, 0)
-            if data_key != 'elements':
-                if v <= 0 or (isinstance(v, float) and np.isnan(v)):
-                    v = 0
-            vectors[el].append(v)
+    values = isotope_values(particles, data_key, elements)
+    columns = [values.column(el) for el in elements]
+    holders = [np.flatnonzero(column > 0) for column in columns]
     edges = []
     for i in range(n):
         for j in range(i + 1, n):
-            vi = np.array(vectors[elements[i]], dtype=float)
-            vj = np.array(vectors[elements[j]], dtype=float)
-            mask = (vi > 0) & (vj > 0)
-            if mask.sum() >= min_n:
+            both = holders[j][columns[i][holders[j]] > 0]
+            if len(both) >= min_n:
                 try:
-                    r, p = pearsonr(vi[mask], vj[mask])
+                    r, p = pearsonr(columns[i][both], columns[j][both])
                     if abs(r) >= r_threshold:
                         edges.append((i, j, r))
                 except Exception:
@@ -143,31 +144,15 @@ def _compute_node_amounts(particles, elements, data_key, aggregation="Sum"):
     if mode not in {"Sum", "Mean"}:
         mode = "Sum"
 
-    node_amounts = {element: 0.0 for element in elements}
-    mean_totals = {element: 0.0 for element in elements}
-    mean_counts = {element: 0 for element in elements}
-    for particle in particles:
-        values = particle.get(data_key, {})
-        for element in elements:
-            value = values.get(element, 0)
-            try:
-                numeric_value = float(value)
-            except (TypeError, ValueError):
-                _itk_log.exception("Handled exception in _compute_node_amounts")
-                numeric_value = 0.0
-            if mode == "Sum":
-                if np.isfinite(numeric_value):
-                    node_amounts[element] += numeric_value
-            elif np.isfinite(numeric_value) and numeric_value > 0:
-                mean_totals[element] += numeric_value
-                mean_counts[element] += 1
-
-    if mode == "Mean":
-        for element in elements:
-            if mean_counts[element] > 0:
-                node_amounts[element] = mean_totals[element] / mean_counts[element]
-            else:
-                node_amounts[element] = 0.0
+    read = isotope_values(particles, data_key, elements)
+    node_amounts = {}
+    for element in elements:
+        values = read.held(element)
+        values = values[np.isfinite(values)]
+        if mode == "Mean":
+            values = values[values > 0]
+        total = float(np.cumsum(values)[-1]) if len(values) else 0.0
+        node_amounts[element] = total / len(values) if mode == "Mean" and len(values) else total
     return node_amounts
 
 
@@ -879,6 +864,7 @@ class NetworkDisplayDialog(QDialog):
         super().__init__(parent_window)
         self.node = node
         self._initial_refresh_pending = True
+        self._network = None
         self.setWindowTitle("Element Correlation Network")
         self.setMinimumSize(1000, 700)
         self._build_ui()
@@ -894,7 +880,11 @@ class NetworkDisplayDialog(QDialog):
         super().showEvent(event)
         if self._initial_refresh_pending:
             self._initial_refresh_pending = False
-            QTimer.singleShot(0, self._refresh)
+            QTimer.singleShot(0, self._redraw_when_shown)
+
+    def _redraw_when_shown(self):
+        """Draw again at the final window size, with the network already calculated."""
+        self._refresh(recalculate=False)
 
     def _build_ui(self):
         lay = QVBoxLayout(self)
@@ -1028,13 +1018,17 @@ class NetworkDisplayDialog(QDialog):
 
     # ── Refresh / draw ─────────────────────────────────────────────────
 
-    def _refresh(self):
+    def _refresh(self, recalculate=True):
         """Rebuild the Matplotlib figure from current config and extracted data.
 
         The refresh flow finalizes subplot layout before computing the RHS
         node-size visual legend so legend marker sizes are derived from the
         settled network axes transform on the first redraw, not only after a
         second no-op dialog confirmation.
+
+        Args:
+            recalculate (bool): Read the particles again. The redraw right after
+                the window opens only needs the final size, so it passes False.
         """
         try:
             cfg = self.node.config
@@ -1044,7 +1038,9 @@ class NetworkDisplayDialog(QDialog):
             self.figure.clear()
             self.figure.patch.set_facecolor(cfg.get('bg_color', '#FFFFFF'))
 
-            data = self.node.extract_network_data()
+            if recalculate:
+                self._network = self.node.extract_network_data()
+            data = self._network
             reference_ax = None
             if not data:
                 ax = self.figure.add_subplot(111)
@@ -1519,10 +1515,7 @@ class NetworkDiagramNode(QObject):
         if sel:
             return sort_elements_by_mass([i['label'] for i in sel])
         particles = self.input_data.get('particle_data', [])
-        all_elems = set()
-        for p in particles:
-            all_elems.update(p.get('elements', {}).keys())
-        return sort_elements_by_mass(list(all_elems))
+        return sort_elements_by_mass(list(isotope_labels(particles)))
 
     def extract_network_data(self):
         if not self.input_data:
@@ -1591,9 +1584,10 @@ class NetworkDiagramNode(QObject):
         names     = self.input_data.get('sample_names', [])
         if not particles or not names:
             return None
+        by_sample = split_by_sample(particles)
         result = {}
         for sn in names:
-            sp = [p for p in particles if p.get('source_sample') == sn]
+            sp = by_sample.get(sn, [])
             if len(sp) < min_n:
                 continue
             edges = _compute_edges(sp, elements, data_key, r_threshold, min_n)

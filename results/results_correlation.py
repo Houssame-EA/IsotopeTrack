@@ -10,6 +10,7 @@ import pyqtgraph as pg
 import numpy as np
 import re
 
+from results.particle_reader import split_by_sample
 from results.shared_plot_utils import copy_figure_to_clipboard, equalize_panels
 from results.utils_sort import sort_isotopes_by_mass
 from results.shared_plot_utils import (
@@ -2428,14 +2429,10 @@ class CorrelationPlotNode(QObject):
             names = self.input_data.get('sample_names', [])
             if not particles:
                 return None
-            grouped = {n: [] for n in names}
-            for p in particles:
-                src = p.get('source_sample')
-                if src in grouped:
-                    grouped[src].append(p)
+            grouped = split_by_sample(particles)
             result = {}
-            for sn, plist in grouped.items():
-                df = _matrix_with_counts(plist, dk)
+            for sn in names:
+                df = _matrix_with_counts(grouped.get(sn, []), dk)
                 if df is not None:
                     result[sn] = {'element_data': df}
             return result or None

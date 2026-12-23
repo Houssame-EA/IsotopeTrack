@@ -258,13 +258,14 @@ class AppKitBackend:
         screens = AppKit.NSScreen.screens()
         height = screens[0].frame().size.height if screens and len(screens) else 0
         point = self.Foundation.NSMakePoint(float(pos.x()), float(height - pos.y()))
-        _OPEN["registry"], _OPEN["chosen"] = registry, None
+        open_choice(registry)
+        picked = False
         try:
-            menu.popUpMenuPositioningItem_atLocation_inView_(None, point, None)
-            return _OPEN["chosen"]
+            picked = bool(menu.popUpMenuPositioningItem_atLocation_inView_(None, point, None))
         finally:
-            _OPEN["registry"], _OPEN["chosen"] = [], None
+            chosen = close_choice(picked)
             self.reset_mouse_buttons()
+        return chosen
 
     def reset_mouse_buttons(self):
         """Tell Qt's windows that no mouse button is held any more.
@@ -327,6 +328,7 @@ class AppKitBackend:
         AppKit = self.AppKit
         menu = AppKit.NSMenu.alloc().initWithTitle_("")
         menu.setAutoenablesItems_(False)
+        menu.setDelegate_(target)
         for e in entries:
             if e.kind == "separator":
                 menu.addItem_(AppKit.NSMenuItem.separatorItem())
@@ -361,11 +363,66 @@ class AppKitBackend:
 
 _TARGET = None
 
-_OPEN: dict = {"registry": [], "chosen": None}
-"""The system menu now open: its actions by item tag, and the one chosen.
+_OPEN: dict = {"registry": [], "chosen": None, "pointed": None, "late": []}
+"""The system menu now open: its actions by item tag, the one chosen, and the
+one last pointed at. ``late`` holds the actions of a menu that has closed
+without telling what was chosen.
 
 A system menu is modal, so only one is ever open at a time.
 """
+
+
+def open_choice(registry) -> None:
+    """Start listening for the choice in a menu holding the actions of *registry*."""
+    _OPEN.update(registry=registry, chosen=None, pointed=None, late=[])
+
+
+def note_pointed(tag) -> None:
+    """Remember the item the mouse or the arrow keys are on.
+
+    Args:
+        tag (int | None): Position of its action, or None for no such item.
+    """
+    if tag is not None and 0 <= tag < len(_OPEN["registry"]):
+        _OPEN["pointed"] = _OPEN["registry"][tag]
+
+
+def note_chosen(tag) -> None:
+    """Record the item that was chosen, or run it when its menu has already closed.
+
+    Args:
+        tag (int): Position of its action.
+    """
+    if 0 <= tag < len(_OPEN["registry"]):
+        _OPEN["chosen"] = _OPEN["registry"][tag]
+    elif 0 <= tag < len(_OPEN["late"]):
+        action = _OPEN["late"][tag]
+        _OPEN["late"] = []
+        _log.info("The system menu told its choice after closing")
+        QTimer.singleShot(0, lambda: action.trigger() if alive(action) else None)
+
+
+def close_choice(picked):
+    """Stop listening, and return what was chosen.
+
+    macOS usually tells the choice before the menu call returns. When it only
+    says that something was picked, that is the item last pointed at. When it
+    says nothing yet, the choice is still accepted afterwards.
+
+    Args:
+        picked (bool): Whether macOS says an item was picked.
+
+    Returns:
+        QAction | None: The chosen action.
+    """
+    chosen = _OPEN["chosen"]
+    if chosen is None and picked:
+        chosen = _OPEN["pointed"]
+        _log.info("The system menu did not tell its choice; the item pointed at is used")
+    late = [] if chosen is not None else _OPEN["registry"]
+    _OPEN.update(registry=[], chosen=None, pointed=None, late=late)
+    _log.debug("System menu closed: picked=%s, chosen=%s", picked, chosen is not None)
+    return chosen
 
 
 def _target_class(objc, Foundation):
@@ -377,11 +434,14 @@ def _target_class(objc, Foundation):
 
             @objc.typedSelector(b"v@:@")
             def fire_(self, sender):
-                """Called by the chosen menu item; records its action by tag."""
-                tag = int(sender.tag())
-                registry = _OPEN.get("registry") or []
-                if 0 <= tag < len(registry):
-                    _OPEN["chosen"] = registry[tag]
+                """Called by the chosen menu item."""
+                note_chosen(int(sender.tag()))
+
+            @objc.typedSelector(b"v@:@@")
+            def menu_willHighlightItem_(self, menu, item):
+                """Called when another item, or none, is pointed at."""
+                usable = item is not None and item.isEnabled() and item.action() is not None
+                note_pointed(int(item.tag()) if usable else None)
 
         _TARGET = ITKNativeMenuTarget
     return _TARGET
@@ -451,7 +511,7 @@ class NativeMenus(QObject):
                 if entries:
                     chosen = self.backend.popup(entries, menu.pos())
                 if chosen is not None and not alive(chosen):
-                    trace("run: the chosen action was deleted while the menu was open")
+                    _log.warning("The chosen menu item was deleted while its menu was open")
                     chosen = None
                 trace("run: system menu closed, chosen=%r",
                       chosen.text() if chosen is not None else None)
@@ -533,7 +593,12 @@ def deliver(menu: QMenu, chosen) -> None:
         holder.setActiveAction(chosen)
         trace("deliver: %d menus open, active=%r", len(chain),
               holder.activeAction().text() if holder.activeAction() else None)
+        ran = []
+        chosen.triggered.connect(lambda *_: ran.append(True))
         QApplication.sendEvent(holder, QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier))
+        if not ran and alive(chosen):
+            _log.warning("The Qt menu did not run the chosen item; it is run directly")
+            chosen.trigger()
         trace("deliver: after Return, Qt menu visible=%s", menu.isVisible())
         if menu.isVisible():
             menu.close()

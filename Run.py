@@ -6,6 +6,8 @@ which builds the main window, and runs the Qt event loop.
 Import order matters here. The environment variables below are read by Numba
 and joblib the first time those packages are imported, so they are set before
 anything pulls the scientific stack in — setting them later has no effect.
+The scientific stack itself is loaded before PySide6, see
+:mod:`utils.early_imports`.
 """
 
 import sys
@@ -16,6 +18,8 @@ multiprocessing.freeze_support()
 
 os.environ['NUMBA_THREADING_LAYER'] = 'workqueue'
 os.environ.setdefault('JOBLIB_MULTIPROCESSING', '0')
+from utils import early_imports
+early_imports.load()
 from tools.cli_utils import get_argument_parser
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.Run")

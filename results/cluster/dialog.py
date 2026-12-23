@@ -66,17 +66,10 @@ from sklearn.metrics import (
     silhouette_score, calinski_harabasz_score, davies_bouldin_score,
 )
 
-try:
-    import os as _os
-    _os.environ.setdefault('NUMBA_THREADING_LAYER', 'workqueue')
-    from umap import UMAP as _UMAP_CLS
-    _UMAP_OK = True
-except ImportError:
-    _itk_log.debug("Handled exception in <module>")
-    _UMAP_CLS = None
-    _UMAP_OK = False
-
 from utils.numba_guard import numba_serial
+from utils.optional_packages import is_installed
+
+_UMAP_OK = is_installed('umap')
 
 from scipy.cluster.hierarchy import (
     linkage as scipy_linkage,
@@ -92,7 +85,7 @@ from results.shared_plot_utils import (
     per_ml_active,
     per_ml_factor, conc_meta_available,
     format_per_ml, release_window)
-from results.isotope_values import IsotopeValues
+from results.particle_reader import isotope_values, particle_values, take_particles
 from results.utils_sort import (
     sort_elements_by_mass,
 )
@@ -5555,8 +5548,8 @@ class ClusteringDisplayDialog(QDialog):
         sample_names = self.node.input_data.get('sample_names', [])
 
         matrix = particle_matrix(particles, dt, dk, elements)
-        sample_labels = np.array([p.get('source_sample', 'Sample') if is_multi else 'Sample'
-                                  for p in particles])
+        sample_labels = np.array(particle_values(particles, 'source_sample', 'Sample')
+                                 if is_multi else ['Sample'] * len(particles))
 
         original_indices = np.arange(len(particles))
 
@@ -7615,9 +7608,9 @@ class ClusteringDisplayDialog(QDialog):
 
         particles = self.node.input_data.get('particle_data', [])
         if self._particle_indices is not None:
-            particles = [particles[i] for i in np.asarray(self._particle_indices).tolist()
-                         if i < len(particles)]
-        values = IsotopeValues((p.get(data_key, {}) for p in particles), elements)
+            rows = np.asarray(self._particle_indices, dtype=np.int64)
+            particles = take_particles(particles, rows[rows < len(particles)])
+        values = isotope_values(particles, data_key, elements)
         names = codes = None
         if self._particle_samples is not None:
             names, codes = np.unique(self._particle_samples, return_inverse=True)

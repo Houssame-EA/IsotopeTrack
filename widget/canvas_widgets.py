@@ -24,7 +24,7 @@ from collections import Counter, deque
 from contextlib import contextmanager
 from pathlib import Path
 
-from core.model import particles_revision
+from core.model import ParticleTable, particles_revision
 from utils.garbage import no_garbage_collection
 from results.results_pie_charts import (
     PieChartDisplayDialog, PieChartPlotNode,
@@ -73,7 +73,14 @@ from tools.theme import theme as _app_theme
 from tools import window_glass
 from widget import canvas_layout as _layout
 from utils.unit import units
+from results.particle_reader import (
+    join_particles, keep_isotopes, particle_values, split_by_sample, split_particles,
+    take_particles, with_values,
+)
 from results.shared_plot_utils import release_window
+from utils.dilution import combined_meta, detect_dilution_for_sample, normalize_factor
+from widget.dilution_fields import SampleDilution, ShowsDilutions
+from widget.row_highlight import RowHighlight, SampleName, checkbox_style, style_sample_scroll
 import logging
 from collections.abc import Mapping
 _itk_log = logging.getLogger("IsotopeTrack.widget.canvas_widgets")
@@ -156,55 +163,38 @@ def _sample_concentration_meta(window, sample_name):
         return {'volume_ml': 0.0, 'dilution_factor': 1.0, 'te_available': False}
 
 
-def _combine_concentration_meta(metas, dilution_resolution=None):
-    """
-    Combine per member concentration metadata into a single entry.
-
-    Volumes add together, transport availability requires every member to
-    provide it. The dilution factor is taken from the first member UNLESS
-    ``dilution_resolution`` is given (see
-    ``tools.particle_filter.resolve_dilution_conflict``), in which case that
-    already-made decision is used instead -- this function never itself
-    detects a mismatch or prompts; that must already have happened once at
-    Accept/OK time, with the result passed in here on every recompute. If
-    the resolution no longer matches an actual conflict among the CURRENT
-    members (e.g. the user fixed a dilution factor elsewhere since), it's
-    treated as stale and ignored in favor of normal first-member behavior.
+def sample_dilutions_for(node, samples):
+    """The dilution a sample node uses for each sample it lists.
 
     Args:
-        metas (list): List of per member metadata dicts.
-        dilution_resolution (dict | None): A resolution dict from
-            resolve_dilution_conflict, or None when no mismatch resolution
-            applies.
+        node: A Single or Multi-Sample node.
+        samples (list[str]): Samples the node can choose from.
 
     Returns:
-        dict: Combined metadata with volume_ml, dilution_factor and
-            te_available (plus dilution_mismatch/_choice/_source_label/
-            _conflict_values when a resolution actually applies).
+        dict[str, SampleDilution]: Listed sample to its dilution.
     """
-    from tools.particle_filter import dilution_factors_conflict
-    metas = [m for m in metas if m]
-    if not metas:
-        return {'volume_ml': 0.0, 'dilution_factor': 1.0, 'te_available': False}
-    if dilution_resolution is not None:
-        members = [(str(i), m) for i, m in enumerate(metas)]
-        if not dilution_factors_conflict(members):
-            dilution_resolution = None
-    dilution_factor = (dilution_resolution['dilution_factor']
-                       if dilution_resolution is not None
-                       else metas[0].get('dilution_factor', 1.0))
-    result = {
-        'volume_ml': sum(m.get('volume_ml', 0.0) for m in metas),
-        'dilution_factor': dilution_factor,
-        'te_available': all(m.get('te_available', False) for m in metas),
-    }
-    if dilution_resolution is not None:
-        result['dilution_mismatch'] = True
-        result['dilution_choice'] = dilution_resolution['choice']
-        result['dilution_source_label'] = dilution_resolution['source_label']
-        result['dilution_conflict_values'] = \
-            dilution_resolution['conflict_values']
-    return result
+    if node.batch_particle_data is None:
+        owners = {s: (node.parent_window, s) for s in samples}
+    else:
+        owners = {f"{s} [{BatchSampleSelectorNode.window_label(w)}]": (w, s)
+                  for w in _collect_main_windows() for s in getattr(w, 'data_by_sample', None) or {}}
+    out = {}
+    for listed in samples:
+        window, name = owners.get(listed, (None, listed))
+        stored = getattr(window, 'sample_dilutions', None)
+        if isinstance(stored, Mapping):
+            shared = normalize_factor(stored[name]) if name in stored else None
+            detected = detect_dilution_for_sample(window, name)
+        elif node.batch_particle_data is not None:
+            shared = ((node.batch_concentration_meta or {}).get(listed) or {}).get('dilution_factor')
+            detected = None
+        else:
+            continue
+        own = node.own_dilutions.get(listed)
+        value = own[0] if own is not None and own[1] == (shared or 1.0) else shared
+        out[listed] = SampleDilution(value, shared, detected,
+                                     lambda s=listed: node._concentration_meta(s))
+    return out
 
 
 class DS:
@@ -1256,7 +1246,7 @@ def sample_particle_counts(parent_window, samples, batch_particle_data=None):
     Args:
         parent_window: Main window holding ``sample_particle_data``.
         samples (list): Sample names.
-        batch_particle_data (list): Particles from a batch node, each with
+        batch_particle_data (list | ParticleTable): Particles from a batch node, each with
             ``source_sample``; used instead of the main window when given.
 
     Returns:
@@ -1264,11 +1254,8 @@ def sample_particle_counts(parent_window, samples, batch_particle_data=None):
         available yet.
     """
     if batch_particle_data is not None:
-        counts = {}
-        for p in batch_particle_data:
-            s = p.get('source_sample')
-            counts[s] = counts.get(s, 0) + 1
-        return {s: counts.get(s, 0) for s in samples}
+        counts = Counter(particle_values(batch_particle_data, 'source_sample'))
+        return {s: counts[s] for s in samples}
     spd = getattr(parent_window, 'sample_particle_data', None)
     if not isinstance(spd, Mapping) or not spd:
         return {}
@@ -1312,18 +1299,6 @@ def _shift_held():
     return bool(QApplication.keyboardModifiers() & Qt.ShiftModifier)
 
 
-def _checkbox_style(p):
-    """Checkbox look shared by both sample lists."""
-    return (f"QCheckBox {{ padding:6px 8px; border-radius:5px; color:{p.text_primary};"
-            f" background:transparent; }}"
-            f"QCheckBox:hover {{ background:{p.bg_hover}; }}"
-            f"QCheckBox::indicator {{ width:16px; height:16px; border-radius:3px; }}"
-            f"QCheckBox::indicator:unchecked {{ border:2px solid {p.border};"
-            f" background:{p.bg_secondary}; }}"
-            f"QCheckBox::indicator:checked {{ border:2px solid {p.accent};"
-            f" background:{p.accent}; }}")
-
-
 def _step_button(text, tip):
     """A small arrow button for stepping through samples."""
     b = QPushButton(text)
@@ -1333,150 +1308,7 @@ def _step_button(text, tip):
     return b
 
 
-class _RowHighlight:
-    """Finder-style highlighting of sample rows, shared by both selector dialogs.
-
-    Click highlights a row, Shift-click a range, Cmd/Ctrl-click adds or
-    removes one, Cmd/Ctrl+A highlights every shown row and Esc clears. The
-    dialog then acts on the highlighted rows from its action bar or the
-    right-click menu. A dialog using it provides ``_visible_samples()``,
-    ``self._hl_row`` (``{sample: row widget}``) and ``_hl_actions()``.
-    """
-
-    def _hl_init(self):
-        """Start with nothing highlighted."""
-        self._highlighted = []
-        self._hl_anchor = None
-        self._hl_row = {}
-        self._hl_owner = {}
-
-    def _hl_track(self, sample, row_w, *parts):
-        """Make clicks on a row (outside its checkbox and fields) highlight it."""
-        row_w.setObjectName("sampleRow")
-        row_w.setAttribute(Qt.WA_StyledBackground, True)
-        row_w.setContextMenuPolicy(Qt.CustomContextMenu)
-        row_w.customContextMenuRequested.connect(
-            lambda pos, s=sample, w=row_w: self._hl_menu(s, w.mapToGlobal(pos)))
-        self._hl_row[sample] = row_w
-        for w in (row_w,) + parts:
-            self._hl_owner[w] = sample
-            w.installEventFilter(self)
-
-    def eventFilter(self, obj, event):
-        """Highlight on a left click on a tracked row."""
-        sample = self._hl_owner.get(obj) if hasattr(self, '_hl_owner') else None
-        if (sample is not None and event.type() == QEvent.MouseButtonPress
-                and event.button() == Qt.LeftButton):
-            self._hl_click(sample, event.modifiers())
-        return super().eventFilter(obj, event)
-
-    def _hl_click(self, sample, modifiers):
-        """Apply one click with its modifier keys."""
-        shown = self._visible_samples()
-        if modifiers & Qt.ShiftModifier and self._hl_anchor in shown and sample in shown:
-            a, b = sorted((shown.index(self._hl_anchor), shown.index(sample)))
-            self._highlighted = shown[a:b + 1]
-        elif modifiers & Qt.ControlModifier:
-            if sample in self._highlighted:
-                self._highlighted.remove(sample)
-            else:
-                self._highlighted.append(sample)
-            self._hl_anchor = sample
-        else:
-            self._highlighted = [] if self._highlighted == [sample] else [sample]
-            self._hl_anchor = sample
-        self._hl_refresh()
-
-    def _hl_set(self, samples):
-        """Highlight exactly *samples*."""
-        self._highlighted = list(samples)
-        self._hl_refresh()
-
-    def _hl_ordered(self):
-        """Highlighted samples in list order."""
-        return [s for s in self.samples if s in self._highlighted]
-
-    def _hl_refresh(self):
-        """Repaint the rows and update the action bar."""
-        p = _app_theme.palette
-        for s, row_w in self._hl_row.items():
-            on = s in self._highlighted
-            row_w.setStyleSheet(
-                f"#sampleRow {{ border-radius:5px; background:{p.bg_selected if on else 'transparent'};"
-                f" border:1px solid {p.accent if on else 'transparent'}; }}"
-                f"#sampleRow:hover {{ background:{p.bg_selected if on else p.bg_hover}; }}")
-        n = len(self._highlighted)
-        self._hl_bar.setVisible(n > 0)
-        self._hl_label.setText(f"{n} highlighted")
-        self._hl_changed()
-
-    def _hl_changed(self):
-        """Hook for dialogs that update other text when the highlight changes."""
-
-    def _hl_build_bar(self):
-        """The action bar shown under the list while rows are highlighted."""
-        p = _app_theme.palette
-        bar = QFrame()
-        bar.setObjectName("sampleActions")
-        bar.setStyleSheet(
-            f"#sampleActions {{ background:{p.accent_soft}; border:1px solid {p.border_strong};"
-            f" border-radius:6px; }}")
-        lay = QHBoxLayout(bar)
-        lay.setContentsMargins(8, 4, 6, 4)
-        lay.setSpacing(6)
-        self._hl_label = QLabel()
-        self._hl_label.setStyleSheet(
-            f"color:{p.text_primary}; font-weight:600; font-size:12px; background:transparent;")
-        lay.addWidget(self._hl_label)
-        lay.addStretch()
-        for text, slot, tip in self._hl_actions():
-            b = QPushButton(text)
-            b.setObjectName("sampleAction")
-            b.setFixedHeight(28)
-            b.setToolTip(tip)
-            b.clicked.connect(slot)
-            lay.addWidget(b)
-        clear = QPushButton("✕")
-        clear.setFixedSize(28, 28)
-        clear.setObjectName("sampleStep")
-        clear.setToolTip("Clear the highlight (Esc)")
-        clear.clicked.connect(lambda: self._hl_set([]))
-        lay.addWidget(clear)
-        self._hl_bar = bar
-        bar.setVisible(False)
-        return bar
-
-    def _hl_menu(self, sample, global_pos):
-        """Right-click menu with the same actions; a click outside the highlight highlights that row."""
-        if sample not in self._highlighted:
-            self._hl_set([sample])
-            self._hl_anchor = sample
-        menu = QMenu(self)
-        for text, slot, tip in self._hl_actions():
-            act = menu.addAction(f"{text} ({len(self._highlighted)})")
-            act.setToolTip(tip)
-            act.triggered.connect(slot)
-        menu.exec(global_pos)
-
-    def keyPressEvent(self, event):
-        """Cmd/Ctrl+A highlights every shown row; Esc clears the highlight before closing."""
-        if event.matches(QKeySequence.SelectAll) and not self._search.hasFocus():
-            self._hl_set(self._visible_samples())
-            return
-        if event.key() == Qt.Key_Escape and self._highlighted:
-            self._hl_set([])
-            return
-        super().keyPressEvent(event)
-
-
-def _style_sample_scroll(scroll, container):
-    """Let the sample list paint the themed background set in the dialog style."""
-    container.setAttribute(Qt.WA_StyledBackground, True)
-    scroll.viewport().setObjectName("sampleViewport")
-    scroll.viewport().setAttribute(Qt.WA_StyledBackground, True)
-
-
-class SampleSelectorDialog(_RowHighlight, QDialog):
+class SampleSelectorDialog(ShowsDilutions, RowHighlight, QDialog):
     """Single-sample configurator: samples on the left, isotope chips on the right.
 
     Each sample shows its particle count. Shift-click ticks a range. The
@@ -1487,11 +1319,12 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
 
     def __init__(self, parent, samples, current_selection=None,
                  current_isotopes=None, current_sum_replicates=False,
-                 current_replicate_samples=None, counts=None, on_step=None):
+                 current_replicate_samples=None, counts=None, on_step=None,
+                 dilutions=None):
         super().__init__(parent)
         self.setWindowTitle("Single Sample Configuration")
         self.setModal(True)
-        self.resize(900, 580)
+        self.resize(1120, 640)
         self.setMinimumSize(700, 480)
         self.setStyleSheet(_dialog_base_style())
         _app_theme.themeChanged.connect(self._restyle_base)
@@ -1505,6 +1338,7 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
         self._last_clicked = None
         self._stepped = None
         self._hl_init()
+        self._dilution_init(dilutions)
 
         self.sample_config = {}
         for s in samples:
@@ -1528,7 +1362,8 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
         banner = QLabel(
             "Check one sample for individual analysis, or several to sum them. Click rows to highlight "
             "them (Shift for a range, ⌘/Ctrl to add) and act on all of them at once. "
-            "◀ ▶ step through the samples one at a time, or through the highlighted ones.")
+            "◀ ▶ step through the samples one at a time, or through the highlighted ones. "
+            "A dilution typed here is used by this node only.")
         banner.setWordWrap(True)
         banner.setStyleSheet(
             f"padding:10px; background:{p.accent_soft}; border:1px solid {p.border_strong};"
@@ -1563,13 +1398,14 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
         self._scroll.setObjectName("sampleScroll")
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._sample_container = QWidget()
         self._sample_container.setObjectName("sampleList")
         self._sample_layout = QVBoxLayout(self._sample_container)
         self._sample_layout.setContentsMargins(4, 4, 4, 4)
         self._sample_layout.setSpacing(2)
         self._scroll.setWidget(self._sample_container)
-        _style_sample_scroll(self._scroll, self._sample_container)
+        style_sample_scroll(self._scroll, self._sample_container)
         lv.addWidget(self._scroll)
         lv.addWidget(self._hl_build_bar())
 
@@ -1594,7 +1430,7 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
         rv.addWidget(self._chip_selector)
 
         splitter.addWidget(right)
-        splitter.setSizes([380, 480])
+        splitter.setSizes([700, 380])
         root.addWidget(splitter, 1)
 
         self._preview = QLabel()
@@ -1637,13 +1473,11 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
             row.setSpacing(6)
             cb = QCheckBox()
             cb.setChecked(self.sample_config.get(s, False))
-            cb.setStyleSheet(_checkbox_style(p))
+            cb.setStyleSheet(checkbox_style(p))
             cb.stateChanged.connect(lambda _, s=s: self._on_check(s))
             cb.clicked.connect(lambda checked, s=s: self._on_clicked(s, checked))
             row.addWidget(cb)
-            name_lbl = QLabel(s)
-            name_lbl.setStyleSheet(f"color:{p.text_primary}; background:transparent;")
-            name_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            name_lbl = SampleName(s)
             row.addWidget(name_lbl, 1)
             parts = [name_lbl]
             if s in self.counts:
@@ -1651,6 +1485,8 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
                 cnt.setStyleSheet(f"color:{p.text_muted}; font-size:11px; background:transparent;")
                 row.addWidget(cnt)
                 parts.append(cnt)
+            if s in self.dilution.fields:
+                row.addWidget(self.dilution.fields[s])
             self._checkboxes[s] = cb
             self._rows[s] = row_w
             self._hl_track(s, row_w, *parts)
@@ -1695,7 +1531,8 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
 
     def _hl_actions(self):
         """What the action bar and right-click menu can do with the highlighted samples."""
-        return [("Include", self._include_highlighted, "Tick the highlighted samples (several are summed)"),
+        return [*self._dilution_actions(),
+                ("Include", self._include_highlighted, "Tick the highlighted samples (several are summed)"),
                 ("Exclude", self._exclude_highlighted, "Untick the highlighted samples")]
 
     def _include_highlighted(self):
@@ -1783,7 +1620,7 @@ class SampleSelectorDialog(_RowHighlight, QDialog):
             txt = f"Individual analysis of \"{inc[0]}\"{count}{pos}"
         else:
             txt = f"Summed analysis of {len(inc)} samples: {', '.join(inc)}{count}"
-        self._preview.setText(txt)
+        self._preview.setText(txt + self._dilution_text({"Sum": inc} if inc else {}))
         self._preview.setStyleSheet(
             f"padding:10px; background:{p.accent_soft}; border:1px solid {p.border_strong};"
             f" border-radius:6px; color:{p.text_primary}; font-size:12px; font-weight:600;")
@@ -1810,7 +1647,7 @@ def _restyle(widget, css):
         widget.setStyleSheet(css)
 
 
-class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
+class MultipleSampleSelectorDialog(ShowsDilutions, RowHighlight, QDialog):
     """Multi-sample configurator: sample list with group fields, plus isotope chips.
 
     Each sample shows its particle count and, once grouped, a colour tag
@@ -1820,12 +1657,13 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
     """
 
     def __init__(self, parent, samples, current_selection=None,
-                 current_isotopes=None, current_sample_config=None, counts=None):
+                 current_isotopes=None, current_sample_config=None, counts=None,
+                 dilutions=None):
         super().__init__(parent)
         self.setWindowTitle("Multi-Sample Configuration")
         self.setModal(True)
-        self.resize(1000, 600)
-        self.setMinimumSize(800, 480)
+        self.resize(1300, 680)
+        self.setMinimumSize(860, 480)
         self.setStyleSheet(_dialog_base_style())
         _app_theme.themeChanged.connect(self._restyle_base)
 
@@ -1835,6 +1673,7 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
         self.current_isotopes = current_isotopes or []
         self._last_clicked = None
         self._hl_init()
+        self._dilution_init(dilutions)
 
         if current_sample_config:
             # Pruned to the node's CURRENT sample list — carrying the whole
@@ -1870,7 +1709,8 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
         banner = QLabel(
             "Check samples to include; samples with the same Group name are combined. Click rows to "
             "highlight them (Shift for a range, ⌘/Ctrl to add), then Include, Exclude or Group them "
-            "all at once — or right-click. Leave the group blank for individual analysis.")
+            "all at once — or right-click. Leave the group blank for individual analysis. The dilution "
+            "comes from Tools → Dilution Factor; one typed here is used by this node only.")
         banner.setWordWrap(True)
         banner.setStyleSheet(
             f"padding:10px; background:{p.accent_soft}; border:1px solid {p.border_strong};"
@@ -1912,13 +1752,14 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
         self._scroll.setObjectName("sampleScroll")
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._sample_container = QWidget()
         self._sample_container.setObjectName("sampleList")
         self._sample_layout = QVBoxLayout(self._sample_container)
         self._sample_layout.setContentsMargins(4, 4, 4, 4)
         self._sample_layout.setSpacing(2)
         self._scroll.setWidget(self._sample_container)
-        _style_sample_scroll(self._scroll, self._sample_container)
+        style_sample_scroll(self._scroll, self._sample_container)
         lv.addWidget(self._scroll)
         lv.addWidget(self._hl_build_bar())
 
@@ -1948,7 +1789,7 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
         rv.addWidget(self._chip_selector)
 
         splitter.addWidget(right)
-        splitter.setSizes([540, 420])
+        splitter.setSizes([900, 360])
         root.addWidget(splitter, 1)
 
         self._preview = QLabel()
@@ -1995,12 +1836,10 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
 
             cb = QCheckBox()
             cb.setChecked(cfg.get('included', False))
-            cb.setStyleSheet(_checkbox_style(p))
+            cb.setStyleSheet(checkbox_style(p))
             row.addWidget(cb)
 
-            name_lbl = QLabel(s)
-            name_lbl.setStyleSheet(f"color:{p.text_primary}; background:transparent;")
-            name_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            name_lbl = SampleName(s)
             row.addWidget(name_lbl, 1)
             parts = [name_lbl]
 
@@ -2009,6 +1848,9 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
                 cnt.setStyleSheet(f"color:{p.text_muted}; font-size:11px; background:transparent;")
                 row.addWidget(cnt)
                 parts.append(cnt)
+
+            if s in self.dilution.fields:
+                row.addWidget(self.dilution.fields[s])
 
             tag = QLabel()
             tag.setFixedSize(10, 10)
@@ -2144,7 +1986,8 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
 
     def _hl_actions(self):
         """What the action bar and right-click menu can do with the highlighted samples."""
-        return [("Include", self._include_highlighted, "Tick the highlighted samples"),
+        return [*self._dilution_actions(),
+                ("Include", self._include_highlighted, "Tick the highlighted samples"),
                 ("Exclude", self._exclude_highlighted, "Untick the highlighted samples"),
                 ("Group", self._apply_group_to_checked,
                  "Give the highlighted samples one group name (the name field, or the name they share)"),
@@ -2252,7 +2095,8 @@ class MultipleSampleSelectorDialog(_RowHighlight, QDialog):
             parts = [f"{len(indiv)} individual" if indiv else ""] + \
                     [f'group "{g}" ({len(ss)} samples{particles(ss)})' for g, ss in grps.items()]
             parts = [x for x in parts if x]
-            txt = f"Will process: {', '.join(parts)}"
+            txt = f"Will process: {', '.join(parts)}" + self._dilution_text(
+                {**{s: [s] for s in indiv}, **grps})
         self._preview.setText(txt)
         self._preview.setStyleSheet(
             f"padding:10px; background:{p.accent_soft}; border:1px solid {p.border_strong};"
@@ -2281,13 +2125,9 @@ class SharedParticles(list):
     A plain list in every way, except that a node can remember it without
     keeping it alive: once no figure uses it, its memory is freed. It is
     saved and copied as a plain list.
-
-    Attributes:
-        key: The selection the particles were worked out from.
-        sources: The particle lists they were taken from.
     """
 
-    __slots__ = ('key', 'sources', '__weakref__')
+    __slots__ = ('__weakref__',)
 
     def __reduce__(self):
         return list, (list(self),)
@@ -2301,6 +2141,7 @@ class _SharesParticles:
     """
 
     _shared = None
+    """What was sent last: a weak reference to it, its key and its sources."""
 
     def _share_particles(self, key, sources, collect):
         """The node's particles, worked out only when something changed.
@@ -2312,21 +2153,33 @@ class _SharesParticles:
 
         Args:
             key (tuple): The node's selection.
-            sources (list[list]): The particle lists to read.
+            sources (list): The particles to read, a list or table per sample.
             collect (callable): Works the particles out.
 
         Returns:
-            list: The particles, not to be changed by whoever receives them.
+            SharedParticles | ParticleTable: The particles, not to be changed
+            by whoever receives them.
         """
         key = (particles_revision(), tuple(map(len, sources)), key)
-        shared = self._shared() if self._shared is not None else None
-        if (shared is not None and shared.key == key
-                and all(a is b for a, b in zip(shared.sources, sources))):
-            return shared
+        if self._shared is not None:
+            remembered, old_key, old_sources = self._shared
+            shared = remembered()
+            if (shared is not None and old_key == key
+                    and all(a is b for a, b in zip(old_sources, sources))):
+                return shared
         with no_garbage_collection():
-            shared = SharedParticles(collect())
-        shared.key, shared.sources = key, sources
-        self._shared = weakref.ref(shared)
+            shared = collect()
+            if not isinstance(shared, ParticleTable):
+                shared = SharedParticles(shared)
+        node = weakref.ref(self)
+
+        def forget(freed):
+            """Let go of the sources once no figure uses the particles."""
+            me = node()
+            if me is not None and me._shared is not None and me._shared[0] is freed:
+                me._shared = None
+
+        self._shared = weakref.ref(shared, forget), key, sources
         return shared
 
     def _particle_sources(self, samples):
@@ -2337,49 +2190,57 @@ class _SharesParticles:
         return [held.get(s) or _NO_PARTICLES for s in samples]
 
     def _filter(self, particles):
-        """Copies of the particles holding a chosen isotope, with only those isotopes.
+        """The particles holding a chosen isotope, with only those isotopes.
 
         Values of 0 or less and NaN are left out. Without chosen isotopes the
         particles are returned as they are.
 
         Args:
-            particles (list[dict]): The particles to filter.
+            particles (list[dict] | ParticleTable): The particles to filter.
 
         Returns:
-            list[dict]: The kept particles, in the same order.
+            list[dict] | ParticleTable: The kept particles, in the same order.
         """
         if not self.selected_isotopes:
             return particles
-        wanted = {i['label'] for i in self.selected_isotopes}
-        out = []
-        for p in particles:
-            counts = {k: v for k, v in (p.get('elements') or {}).items()
-                      if v > 0 and k in wanted}
-            if not counts:
-                continue
-            kept = p.copy()
-            kept['elements'] = counts
-            for name in _FILTERED_VALUES:
-                values = p.get(name)
-                if values:
-                    kept[name] = {k: v for k, v in values.items() if v > 0 and k in wanted}
-                elif values is not None:
-                    kept[name] = {}
-            out.append(kept)
-        return out
+        return keep_isotopes(particles, [i['label'] for i in self.selected_isotopes],
+                             above_zero=True)
 
 
-_FILTERED_VALUES = ('element_mass_fg', 'particle_mass_fg',
-                    'element_moles_fmol', 'particle_moles_fmol',
-                    'element_diameter_nm', 'particle_diameter_nm')
-"""Per-isotope values that follow the isotope filter, besides the counts."""
+class _OwnDilutions:
+    """Lets a sample node use other dilutions than the samples' own.
+
+    The dilution of a sample is set in Tools → Dilution Factor or when
+    exporting, and every node uses it. A node can be given another one, which
+    changes nothing outside the node and is kept until the sample's own
+    dilution is changed.
+
+    Attributes:
+        own_dilutions (dict[str, list[float]]): Sample to the node's dilution
+            and the sample's own dilution at that time.
+    """
+
+    def _concentration_meta(self, sample):
+        """A listed sample's volume and the dilution this node uses for it."""
+        meta = ((self.batch_concentration_meta or {}).get(sample)
+                if self.batch_particle_data is not None
+                else _sample_concentration_meta(self.parent_window, sample))
+        own = self.own_dilutions.get(sample)
+        if not meta or own is None:
+            return meta
+        value, replaced = own
+        if meta.get('dilution_factor', 1.0) == replaced:
+            return {**meta, 'dilution_factor': value}
+        if meta.get('te_available'):
+            self.own_dilutions.pop(sample, None)
+        return meta
 
 
 _NO_PARTICLES = []
 """Stands for a sample without particles."""
 
 
-class SampleSelectorNode(_SharesParticles, WorkflowNode):
+class SampleSelectorNode(_SharesParticles, _OwnDilutions, WorkflowNode):
     def __init__(self, parent_window=None):
         super().__init__("Single Sample", "sample_selector")
         self.parent_window = parent_window
@@ -2391,13 +2252,8 @@ class SampleSelectorNode(_SharesParticles, WorkflowNode):
         self.selected_isotopes = []
         self.sum_replicates = False
         self.replicate_samples = []
+        self.own_dilutions = {}
         self.insights_number = 0
-        # How a dilution-factor mismatch among self.replicate_samples was
-        # resolved (see tools.particle_filter.resolve_dilution_conflict),
-        # made once at Accept/OK time in configure() and reused here on
-        # every recompute rather than re-prompted. None when summing is off
-        # or its members don't conflict.
-        self.dilution_resolution = None
         self.input_data = None
         self.batch_samples = None
         self.batch_particle_data = None
@@ -2452,11 +2308,7 @@ class SampleSelectorNode(_SharesParticles, WorkflowNode):
             for k, v in sd.items():
                 if isinstance(v, dict):
                     all_dt[k] = v
-        if self.batch_particle_data is not None:
-            metas = [(self.batch_concentration_meta or {}).get(m) for m in members]
-        else:
-            metas = [_sample_concentration_meta(self.parent_window, m) for m in members]
-        conc_meta = _combine_concentration_meta(metas, self.dilution_resolution)
+        conc_meta = combined_meta([self._concentration_meta(m) for m in members])
         mean_signal = {m: self._member_means(m) for m in members}
         return {
             'type': 'sample_data', 'sample_name': name,
@@ -2476,25 +2328,23 @@ class SampleSelectorNode(_SharesParticles, WorkflowNode):
         if self.batch_particle_data is None:
             return sum(map(len, sources))
         wanted = set(members)
-        return sum(1 for p in sources[0] if p.get('source_sample') in wanted)
+        return sum(s in wanted for s in particle_values(sources[0], 'source_sample'))
 
     def _get_particles(self):
         if self.batch_particle_data is not None:
             key = self.replicate_samples if (self.sum_replicates and self.replicate_samples) else [self.selected_sample]
             wanted = set(key)
-            return [p for p in self.batch_particle_data if p.get('source_sample') in wanted]
+            return take_particles(self.batch_particle_data, np.flatnonzero(
+                [s in wanted for s in particle_values(self.batch_particle_data, 'source_sample')]))
         if not hasattr(self.parent_window, 'sample_particle_data'):
             return None
         if not self.sum_replicates or not self.replicate_samples:
             return self.parent_window.sample_particle_data.get(self.selected_sample, [])
-        combined = []
-        for s in self.replicate_samples:
-            for p in self.parent_window.sample_particle_data.get(s, []):
-                pc = p.copy()
-                pc.setdefault('source_sample', s)
-                pc.setdefault('original_sample', s)
-                combined.append(pc)
-        return combined
+        held = self._particle_sources(self.replicate_samples)
+        return join_particles([
+            with_values(mine, {name: particle_values(mine, name, s)
+                               for name in ('source_sample', 'original_sample')})
+            for s, mine in zip(self.replicate_samples, held)])
 
     def _sample_data(self):
         if self.batch_sample_data:
@@ -2510,7 +2360,7 @@ class SampleSelectorNode(_SharesParticles, WorkflowNode):
         samples = (self.batch_samples if self.batch_samples
                    else list(getattr(parent_window, 'sample_to_folder_map', {}).keys()))
         before = (self.selected_sample, list(self.selected_isotopes), self.sum_replicates,
-                  list(self.replicate_samples), self.dilution_resolution)
+                  list(self.replicate_samples))
         live = {'warned': False, 'applied': False}
 
         def on_step(dlg):
@@ -2519,7 +2369,7 @@ class SampleSelectorNode(_SharesParticles, WorkflowNode):
                 if not _warn_before_apply_changes(dlg, self):
                     return False
                 live['warned'] = True
-            if self._apply_selection(dlg.get_selection(), parent_window) is False:
+            if self._apply_selection(dlg.get_selection()) is False:
                 return False
             live['applied'] = True
             return True
@@ -2528,17 +2378,20 @@ class SampleSelectorNode(_SharesParticles, WorkflowNode):
             parent_window, samples, self.selected_sample,
             self.selected_isotopes, self.sum_replicates, self.replicate_samples,
             counts=sample_particle_counts(parent_window, samples, self.batch_particle_data),
-            on_step=on_step)
+            on_step=on_step,
+            dilutions=sample_dilutions_for(self, samples))
         result = dlg.exec()
         release_window(dlg)
         if result == QDialog.Accepted:
             if not live['warned'] and not _warn_before_apply_changes(parent_window, self):
                 self._restore(before, live['applied'])
                 return False
-            if self._apply_selection(dlg.get_selection(), parent_window) is False:
-                self._restore(before, live['applied'])
-                return False
-            return True
+            before_own, self.own_dilutions = self.own_dilutions, dlg.dilution.own()
+            if self._apply_selection(dlg.get_selection()):
+                return True
+            self.own_dilutions = before_own
+            self._restore(before, live['applied'])
+            return False
         self._restore(before, live['applied'])
         return False
 
@@ -2547,43 +2400,22 @@ class SampleSelectorNode(_SharesParticles, WorkflowNode):
         if not applied:
             return
         (self.selected_sample, self.selected_isotopes, self.sum_replicates,
-         self.replicate_samples, self.dilution_resolution) = before
+         self.replicate_samples) = before
         self.configuration_changed.emit()
 
-    def _apply_selection(self, selection, parent_window):
+    def _apply_selection(self, selection):
         """Store a dialog selection on the node and tell the connected nodes.
 
         Args:
             selection (tuple): ``(sample, isotopes, summed)`` from the dialog.
-            parent_window: Main window, for the dilution check of summed samples.
 
         Returns:
-            bool: True when applied, False when nothing was selected or the
-            user backed out of the dilution check.
+            bool: True when applied, False when nothing was selected.
         """
         sample, isotopes, sr = selection
         if not sample:
             return False
         if sr and isinstance(sample, list):
-            if len(sample) >= 2:
-                from tools.particle_filter import (
-                    resolve_dilution_conflict)
-                if self.batch_particle_data is not None:
-                    members = [
-                        (s, (self.batch_concentration_meta or {}).get(s))
-                        for s in sample]
-                else:
-                    members = [
-                        (s, _sample_concentration_meta(parent_window, s))
-                        for s in sample]
-                res = resolve_dilution_conflict(
-                    parent_window, f"Summed: {', '.join(sample)}",
-                    members)
-                if res is False:
-                    return False
-                self.dilution_resolution = res
-            else:
-                self.dilution_resolution = None
             self.replicate_samples = sample
             self.selected_sample = sample[0] if sample else None
             self.sum_replicates = True
@@ -2591,7 +2423,6 @@ class SampleSelectorNode(_SharesParticles, WorkflowNode):
             self.selected_sample = sample
             self.replicate_samples = []
             self.sum_replicates = False
-            self.dilution_resolution = None
         self.selected_isotopes = isotopes
         self.configuration_changed.emit()
         ual = _ual()
@@ -2605,7 +2436,7 @@ class SampleSelectorNode(_SharesParticles, WorkflowNode):
         return True
 
 
-class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
+class MultipleSampleSelectorNode(_SharesParticles, _OwnDilutions, WorkflowNode):
     def __init__(self, parent_window=None):
         super().__init__("Multi-Sample", "multiple_sample_selector")
         self.parent_window = parent_window
@@ -2615,15 +2446,10 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
         self.output_channels = ["output"]
         self.selected_samples = []
         self.sample_config = {}
+        self.own_dilutions = {}
         self.selected_isotopes = []
         self.sum_replicates = False
         self.insights_number = 0
-        # {sum_group_name: resolution_dict} -- how a dilution-factor
-        # mismatch among that group's members was resolved (see
-        # tools.particle_filter.resolve_dilution_conflict), made once at
-        # Accept/OK time in configure() and reused here on every recompute
-        # rather than re-prompted.
-        self.dilution_resolutions = {}
         self.input_data = None
         self.batch_samples = None
         self.batch_particle_data = None
@@ -2691,12 +2517,10 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
         def collect():
             """Filter the samples and label each particle with its output name."""
             held = self._raw_particles(order)
-            out = []
-            for s in indiv:
-                self._add_individual(s, held[s], out)
-            for g, ss in groups.items():
-                self._add_group(g, ss, held, out)
-            return out
+            return join_particles(
+                [self._labelled(held[s], s, s) for s in indiv]
+                + [self._labelled(held[s], g, s, sum_group=g, is_summed=True)
+                   for g, ss in groups.items() for s in ss])
 
         order = indiv + [s for ss in groups.values() for s in ss]
         total = self._count_particles(order)
@@ -2723,10 +2547,6 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
                         for el, val in dv.items():
                             adt[dt].setdefault(el, []).append(val)
 
-        if self.batch_particle_data is not None:
-            conc_src = lambda m: (self.batch_concentration_meta or {}).get(m)
-        else:
-            conc_src = lambda m: _sample_concentration_meta(self.parent_window, m)
         name_members = {}
         if sample_config:
             for s in included:
@@ -2737,8 +2557,7 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
             for s in included:
                 name_members.setdefault(s, []).append(s)
         concentration_meta = {
-            nm: _combine_concentration_meta(
-                [conc_src(m) for m in mem], self.dilution_resolutions.get(nm))
+            nm: combined_meta([self._concentration_meta(m) for m in mem])
             for nm, mem in name_members.items()
         }
         mean_signal = {s: self._member_means(s) for s in included}
@@ -2761,31 +2580,26 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
         sources = self._particle_sources(samples)
         if self.batch_particle_data is None:
             return sum(map(len, sources))
-        held = Counter(p.get('source_sample') for p in sources[0])
+        held = Counter(particle_values(sources[0], 'source_sample'))
         return sum(held[s] for s in samples)
 
-    def _own_copies(self, particles):
-        """Filtered particles that can be labelled without changing the source."""
-        if self.selected_isotopes:
-            return self._filter(particles)
-        return [p.copy() for p in particles]
+    def _labelled(self, particles, name, measured, **extra):
+        """One sample's filtered particles under the name they are plotted as.
 
-    def _add_individual(self, name, particles, out):
-        """Add a sample's filtered particles under its own name."""
-        for p in self._own_copies(particles):
-            p['source_sample'] = name
-            p.setdefault('original_sample', name)
-            out.append(p)
+        Args:
+            particles (list[dict] | ParticleTable): The sample's particles.
+            name (str): The sample's or its group's name.
+            measured (str): Sample they came from, for those that do not say.
+            **extra: More values, the same for every particle.
 
-    def _add_group(self, gname, members, held, out):
-        """Add the filtered particles of summed samples under the group's name."""
-        for s in members:
-            for p in self._own_copies(held[s]):
-                p['source_sample'] = gname
-                p.setdefault('original_sample', s)
-                p['sum_group'] = gname
-                p['is_summed'] = True
-                out.append(p)
+        Returns:
+            list[dict] | ParticleTable: New particles; the source does not change.
+        """
+        kept = self._filter(particles)
+        return with_values(kept, {
+            'source_sample': [name] * len(kept),
+            'original_sample': particle_values(kept, 'original_sample', measured),
+            **{key: [value] * len(kept) for key, value in extra.items()}})
 
     def _raw_particles(self, samples):
         """Unfiltered particles of each sample, reading a batch only once.
@@ -2794,16 +2608,12 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
             samples (list[str]): Sample names.
 
         Returns:
-            dict[str, list]: The particles of each sample.
+            dict: Sample name to its particles, not to be changed.
         """
         if self.batch_particle_data is None:
-            return {s: list(src) for s, src in zip(samples, self._particle_sources(samples))}
-        held = {s: [] for s in samples}
-        for p in self.batch_particle_data:
-            mine = held.get(p.get('source_sample'))
-            if mine is not None:
-                mine.append(p)
-        return held
+            return dict(zip(samples, self._particle_sources(samples)))
+        held = split_by_sample(self.batch_particle_data)
+        return {s: held.get(s, _NO_PARTICLES) for s in samples}
 
     def configure(self, parent_window):
         samples = (self.batch_samples if self.batch_samples
@@ -2811,7 +2621,8 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
         dlg = MultipleSampleSelectorDialog(
             parent_window, samples, self.selected_samples,
             self.selected_isotopes, self.sample_config,
-            counts=sample_particle_counts(parent_window, samples, self.batch_particle_data))
+            counts=sample_particle_counts(parent_window, samples, self.batch_particle_data),
+            dilutions=sample_dilutions_for(self, samples))
         result = dlg.exec()
         release_window(dlg)
         if result == QDialog.Accepted:
@@ -2819,32 +2630,7 @@ class MultipleSampleSelectorNode(_SharesParticles, WorkflowNode):
                 return False
             sel, iso, cfg = dlg.get_selection()
             if sel:
-                groups = {}
-                for s in sel:
-                    g = (cfg.get(s, {}).get('sum_group') or '').strip()
-                    if g:
-                        groups.setdefault(g, []).append(s)
-                groups = {g: names for g, names in groups.items()
-                         if len(names) >= 2}
-                new_resolutions = {}
-                if groups:
-                    from tools.particle_filter import (
-                        resolve_dilution_conflict)
-                    if self.batch_particle_data is not None:
-                        def conc_src(m):
-                            return (self.batch_concentration_meta or {}).get(m)
-                    else:
-                        def conc_src(m):
-                            return _sample_concentration_meta(parent_window, m)
-                    for gname, names in groups.items():
-                        members = [(n, conc_src(n)) for n in names]
-                        res = resolve_dilution_conflict(
-                            parent_window, gname, members)
-                        if res is False:
-                            return False
-                        if res is not None:
-                            new_resolutions[gname] = res
-                self.dilution_resolutions = new_resolutions
+                self.own_dilutions = dlg.dilution.own()
                 self.selected_samples = sel
                 self.selected_isotopes = iso
                 self.sample_config = cfg
@@ -2933,14 +2719,14 @@ class BatchSampleSelectorNode(_SharesParticles, WorkflowNode):
             part['particles'] = before['particles']
             return part
         with no_garbage_collection():
+            copies = []
             for sn, source in zip(names, sources):
                 dn = f"{sn} [{lbl}]"
-                for p in source:
-                    pc = p.copy()
-                    pc['source_sample'] = dn
-                    pc['source_window'] = lbl
-                    pc['original_sample'] = sn
-                    part['particles'].append(pc)
+                n = len(source)
+                copies.append(with_values(source, {
+                    'source_sample': [dn] * n, 'source_window': [lbl] * n,
+                    'original_sample': [sn] * n}))
+            part['particles'] = join_particles(copies)
         return part
 
     @staticmethod
@@ -2965,9 +2751,12 @@ class BatchSampleSelectorNode(_SharesParticles, WorkflowNode):
             part['names'].append(name)
             part['concentration_meta'][name] = (snap.get('concentration_meta') or {}).get(name)
             part['mean_signal'][name] = (snap.get('mean_signal') or {}).get(name) or {}
-        for p in snap.get('particle_data') or []:
-            label = p.get('source_window') or label_of.get(p.get('source_sample'), "Saved batch")
-            part_for(label)['particles'].append(p)
+        particles = snap.get('particle_data') or []
+        labels = [window or label_of.get(sample, "Saved batch") for window, sample in zip(
+            particle_values(particles, 'source_window'),
+            particle_values(particles, 'source_sample'))]
+        for label, mine in split_particles(particles, labels).items():
+            part_for(label)['particles'] = mine
         return parts
 
     @staticmethod
@@ -3039,7 +2828,7 @@ class BatchSampleSelectorNode(_SharesParticles, WorkflowNode):
             return None
         particles = self._share_particles(
             tuple(part['label'] for part in parts), [part['particles'] for part in parts],
-            lambda: [p for part in parts for p in part['particles']])
+            lambda: join_particles([part['particles'] for part in parts]))
         names, data, isos = [], {}, {}
         concentration_meta, mean_signal = {}, {}
         for part in parts:
@@ -5870,7 +5659,7 @@ class EnhancedCanvasScene(QGraphicsScene):
         new_wf = factory(self.parent_window)
         for attr in ('config', 'selected_sample', 'selected_isotopes',
                      'sum_replicates', 'replicate_samples',
-                     'selected_samples', 'sample_config',
+                     'selected_samples', 'sample_config', 'own_dilutions',
                      'sample_filters', 'selected_sources', 'merged_name',
                      'merge_singles', 'sample_groups', 'duplicate_resolutions',
                      'saved_cluster_state',

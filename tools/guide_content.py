@@ -2206,27 +2206,31 @@ SECTION_CALIBRATION = dict(
                     title="Per-sample dilution factors",
                     rect=(0.016, 0.057, 0.969, 0.861),
                     body="""
-                    <p>Each sample has a factor field; corrected
-                    particles/mL = measured value × factor. The <b>Apply
-                    (…)</b> button fills the factor detected from the sample
-                    name (e.g. <i>100000x</i>).</p>
+                    <p>Each sample has a dilution field (<i>100</i>,
+                    <i>100x</i> or <i>1:100</i>); corrected particles/mL =
+                    measured value × dilution. It is filled in from the sample
+                    name when it says one (e.g. <i>100000x</i>).</p>
                     """),
                 dict(
                     id="autofill",
-                    title="Autofill all detected / Reset all",
+                    title="Several samples at once",
                     rect=(0.016, 0.929, 0.107, 0.052),
                     body="""
-                    <p><b>Autofill all detected</b> applies every factor
-                    found in sample names in one click; <b>Reset all</b>
-                    returns to 1.000×.</p>
+                    <p>Click, Shift-click or ⌘/Ctrl-click rows to highlight
+                    them. <b>Apply</b> gives them all the typed dilution, and
+                    <b>From Names</b> reads it from each name.</p>
+                    <p>Right-click → <b>Fill Down</b> copies a dilution to
+                    all rows below it, or from the top highlighted row to
+                    the other highlighted ones.</p>
                     """),
                 dict(
                     id="save",
                     title="Save / Cancel",
                     rect=(0.801, 0.929, 0.183, 0.052),
                     body="""
-                    <p><b>Save</b> stores the factors; they are applied to
-                    concentration outputs in results and exports.</p>
+                    <p><b>Save</b> stores the dilutions and updates the open
+                    figures. The export window shows the same dilutions and
+                    can change them too.</p>
                     """),
             ],
         ),
@@ -2243,11 +2247,9 @@ SECTION_CALIBRATION = dict(
                     title="Reminder text",
                     rect=(0.273, 0.034, 0.689, 0.738),
                     body="""
-                    <p>If your samples were diluted, set the factors under
-                    Tools → Dilution Factor. After entering them, close the
-                    results canvas, reopen it, reselect the sample nodes
-                    containing those samples and click OK so the corrected
-                    concentrations propagate.</p>
+                    <p>If your samples were diluted, enter the dilution of
+                    each one under Tools → Dilution Factor. The figures then
+                    update by themselves.</p>
                     """),
                 dict(
                     id="buttons",
@@ -2661,8 +2663,11 @@ SECTION_RESULTS = dict(
                     rect=(0.443, 0.210, 0.109, 0.244),
                     body="""
                     <p>Each sample's group can also be typed directly —
-                    replicates given the same name (e.g. their dilution) are
-                    merged in the visualizations.</p>
+                    replicates given the same name are merged in the
+                    visualizations. The dilution before it comes from
+                    Tools → Dilution Factor; one typed here is used by this
+                    node only, until the sample's dilution is changed there.
+                    Grouped samples each count with their own dilution.</p>
                     """),
                 dict(
                     id="group_buttons",
@@ -3124,15 +3129,10 @@ SECTION_EXPORT = dict(
                 rect=(0.111, 0.179, 0.774, 0.485),
                 body="""
                 <p>Choose which samples to export — <b>Select all</b> /
-                <b>Clear</b>, with the counter showing the selection.</p>
-                """),
-            dict(
-                id="dilution_btn",
-                title="Set Dilution Factors…",
-                rect=(0.131, 0.669, 0.734, 0.036),
-                body="""
-                <p>Shortcut to the Dilution Factor dialog so exported
-                concentrations are corrected before writing files.</p>
+                <b>Clear</b>, with the counter showing the selection. The
+                dilution beside each sample is the one of Tools → Dilution
+                Factor; changing it here changes it there. Highlight several
+                rows to give them the same dilution.</p>
                 """),
             dict(
                 id="export_section",

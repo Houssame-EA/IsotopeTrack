@@ -3679,7 +3679,7 @@ class AboutDialog(QDialog):
 
         version_row = QHBoxLayout()
         version_row.addStretch()
-        version = QLabel("<h3 style='margin:0; font-size:11px; font-weight:600;'>Version 1.14.0</h3>")
+        version = QLabel("<h3 style='margin:0; font-size:11px; font-weight:600;'>Version 1.15.0</h3>")
         version.setObjectName("helpChip")
         version_row.addWidget(version)
         version_row.addStretch()

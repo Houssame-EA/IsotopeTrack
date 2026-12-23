@@ -348,3 +348,75 @@ def test_menu_rebuilt_while_open_is_closed_without_a_crash(app):
         assert not menu.isVisible()
     finally:
         nm.uninstall_native_menus()
+
+
+def three_actions(app):
+    """A menu with three items, its actions, and the list of those that ran."""
+    menu = QMenu()
+    ran = []
+    actions = [menu.addAction(t) for t in ("Ti", "V", "Cr")]
+    for a in actions:
+        a.triggered.connect(lambda *_, a=a: ran.append(a.text()))
+    return menu, actions, ran
+
+
+def test_choice_told_while_the_menu_is_open(app):
+    """The usual case: the item reports itself before the menu call returns."""
+    _menu, actions, ran = three_actions(app)
+    nm.open_choice(actions)
+    nm.note_pointed(0)
+    nm.note_chosen(1)
+    assert nm.close_choice(True) is actions[1]
+    nm.note_chosen(1)
+    app.processEvents()
+    assert ran == []
+
+
+def test_choice_not_told_is_the_item_pointed_at(app):
+    """macOS says something was picked, but not what; leaving the item is no change."""
+    _menu, actions, _ran = three_actions(app)
+    nm.open_choice(actions)
+    nm.note_pointed(1)
+    nm.note_pointed(None)
+    assert nm.close_choice(True) is actions[1]
+
+
+def test_choice_told_after_the_menu_closed_still_runs_once(app):
+    """A late report runs the item, and only the first time."""
+    _menu, actions, ran = three_actions(app)
+    nm.open_choice(actions)
+    nm.note_pointed(2)
+    assert nm.close_choice(False) is None
+    nm.note_chosen(1)
+    nm.note_chosen(1)
+    app.processEvents()
+    assert ran == ["V"]
+
+
+def test_closing_without_a_choice_runs_nothing(app):
+    """Pointing at items and pressing Esc chooses none, and the next menu starts fresh."""
+    _menu, actions, ran = three_actions(app)
+    nm.open_choice(actions)
+    nm.note_pointed(2)
+    assert nm.close_choice(False) is None
+    nm.open_choice(actions[:1])
+    nm.note_chosen(2)
+    assert nm.close_choice(False) is None
+    app.processEvents()
+    assert ran == []
+
+
+def test_item_runs_even_when_the_qt_menu_ignores_the_key(app, backend):
+    """The chosen item is run directly if Qt's menu does not take the Return key."""
+    class Deaf(QMenu):
+        def keyPressEvent(self, event):
+            event.accept()
+
+    menu = Deaf()
+    ran = []
+    menu.addAction("Ti").triggered.connect(lambda *_: ran.append("Ti"))
+    backend.pick = "Ti"
+    menu.popup(QPoint(5, 5))
+    for _ in range(5):
+        app.processEvents()
+    assert ran == ["Ti"] and not menu.isVisible()

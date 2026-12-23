@@ -39,6 +39,23 @@ class IsotopeValues:
             label: (np.array(rows, dtype=np.int64), np.array(values, dtype=float))
             for label, (rows, values) in found.items()}
 
+    @classmethod
+    def from_table(cls, table, field, labels):
+        """Read the values from a table instead of from dictionaries.
+
+        Args:
+            table (ParticleTable): The particles.
+            field (str): One of the table's isotope fields.
+            labels (Iterable[str]): Isotopes to keep; others are ignored.
+
+        Returns:
+            IsotopeValues: The same values the dictionaries would give.
+        """
+        values = cls((), labels)
+        values.count = len(table)
+        values._entries = table.entries(field, values.labels)
+        return values
+
     def column(self, label):
         """Values of one isotope, 0 for the particles without it.
 
@@ -53,14 +70,30 @@ class IsotopeValues:
         out[rows] = values
         return out
 
-    def matrix(self):
-        """Values of every isotope, 0 where a particle does not have it.
+    def held(self, label):
+        """Values of one isotope, only from the particles that have it.
+
+        Args:
+            label (str): One of :attr:`labels`.
+
+        Returns:
+            np.ndarray: The values, in particle order.
+        """
+        return self._entries[label][1]
+
+    def matrix(self, labels=None):
+        """Values of several isotopes, 0 where a particle does not have them.
+
+        Args:
+            labels (Sequence[str] | None): Some of :attr:`labels`, in the order
+                wanted; all of them when None.
 
         Returns:
             np.ndarray: One row per particle, one column per label.
         """
-        out = np.zeros((self.count, len(self.labels)))
-        for j, label in enumerate(self.labels):
+        labels = self.labels if labels is None else labels
+        out = np.zeros((self.count, len(labels)))
+        for j, label in enumerate(labels):
             rows, values = self._entries[label]
             out[rows, j] = values
         return out

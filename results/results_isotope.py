@@ -15,6 +15,7 @@ import pandas as pd
 
 from results.utils_sort import extract_mass_and_element, sort_isotopes_by_mass
 
+from results.particle_reader import isotope_values, sample_names, split_by_sample
 from results.shared_plot_utils import copy_figure_to_clipboard, equalize_panels
 from results.shared_plot_utils import (
     FONT_FAMILIES, FontSettingsGroup, DATA_TYPE_OPTIONS, DATA_KEY_MAPPING, apply_font_to_pyqtgraph,
@@ -290,59 +291,6 @@ def apply_isotope_correction(r_measured: np.ndarray, config: dict) -> np.ndarray
         return r_measured
 
     return r_measured
-
-
-def _find_particles_for_sample(sample_name, dk, node=None, parent_window=None):
-    """Find unfiltered particles for a sample.
-
-    Prefer window sources (unfiltered) over node input (may be isotope-filtered).
-
-    FIX (batch windows): When sample_name contains a batch suffix like
-    " [W1]", we also search all open windows using the *original* name
-    so that particles from any batch source window can be found.
-    """
-    pw = parent_window
-    original_name = _strip_batch_suffix(sample_name)
-    is_batch_name = (original_name != sample_name)
-
-    if pw and hasattr(pw, 'sample_particle_data'):
-        particles = pw.sample_particle_data.get(sample_name, [])
-        if particles:
-            return particles
-        if is_batch_name:
-            particles = pw.sample_particle_data.get(original_name, [])
-            if particles:
-                return particles
-
-    app = QApplication.instance()
-    if app and hasattr(app, 'main_windows'):
-        for w in app.main_windows:
-            if w is pw:
-                continue
-            if hasattr(w, 'sample_particle_data'):
-                particles = w.sample_particle_data.get(sample_name, [])
-                if particles:
-                    return particles
-                if is_batch_name:
-                    particles = w.sample_particle_data.get(original_name, [])
-                    if particles:
-                        return particles
-
-    if node and hasattr(node, 'input_data') and node.input_data:
-        particles = node.input_data.get('particle_data', [])
-        found = [p for p in particles
-                 if p.get('original_sample', p.get('source_sample', '')) == sample_name
-                 or p.get('source_sample', '') == sample_name]
-        if found:
-            return found
-        if is_batch_name:
-            found = [p for p in particles
-                     if p.get('original_sample', '') == original_name
-                     and p.get('source_sample', '') == sample_name]
-            if found:
-                return found
-
-    return []
 
 
 def get_correction_factor(config: dict) -> float:
@@ -966,15 +914,8 @@ class IsotopeSettingsDialog(QDialog):
         if not particles:
             return []
 
-        seen = set()
-        names = []
-        for p in particles:
-            sn = p.get('original_sample', p.get('source_sample', ''))
-            if sn and sn not in seen:
-                seen.add(sn)
-                names.append(sn)
-
-        return sorted(names)
+        _, measured = sample_names(particles)
+        return sorted({name for name in measured if name})
 
 
     def _move_order_up(self):
@@ -1096,9 +1037,8 @@ class IsotopeSettingsDialog(QDialog):
             more than one.
         """
         samples, groups = [], {}
-        for p in (getattr(self._node, 'input_data', None) or {}).get('particle_data', []) or []:
-            source = p.get('source_sample', '')
-            original = p.get('original_sample', source)
+        particles = (getattr(self._node, 'input_data', None) or {}).get('particle_data', []) or []
+        for source, original in dict.fromkeys(zip(*sample_names(particles))):
             if original and original not in groups.setdefault(source, []):
                 groups[source].append(original)
                 if original not in samples:
@@ -2105,16 +2045,11 @@ class IsotopicRatioDisplayDialog(QDialog):
             for try_name in names_to_try:
                 particles = w.sample_particle_data.get(try_name, [])
                 if particles:
-                    num_sum = den_sum = 0.0
-                    for p in particles:
-                        counts = p.get('elements', {}) or {}
-                        a = float(counts.get(ref_num_label, 0) or 0)
-                        b = float(counts.get(ref_den_label, 0) or 0)
-                        if a > 0 and b > 0:
-                            num_sum += a
-                            den_sum += b
-                    if num_sum > 0 and den_sum > 0:
-                        return num_sum / den_sum
+                    counts = isotope_values(particles, 'elements', (ref_num_label, ref_den_label))
+                    num, den = counts.column(ref_num_label), counts.column(ref_den_label)
+                    both = (num > 0) & (den > 0)
+                    if both.any():
+                        return float(np.cumsum(num[both])[-1]) / float(np.cumsum(den[both])[-1])
 
         node_input = getattr(getattr(self, 'node', None), 'input_data', None) or {}
         result = mean_signal_ratio(node_input.get('mean_signal'), sample_name,
@@ -2744,11 +2679,7 @@ class IsotopicRatioPlotNode(QObject):
             df = build_element_matrix(particles, dk) if particles else None
             if df is not None:
                 df = with_counts(df, particles, dk)
-                sources = [p.get('source_sample', '') for p in particles]
-                originals = [
-                    p.get('original_sample', p.get('source_sample', ''))
-                    for p in particles
-                ]
+                sources, originals = sample_names(particles)
                 if len(sources) == len(df):
                     df['_source_sample'] = sources
                     df['_original_sample'] = originals
@@ -2759,21 +2690,14 @@ class IsotopicRatioPlotNode(QObject):
             names = self.input_data.get('sample_names', [])
             if not particles:
                 return None
-            grouped = {n: [] for n in names}
-            for p in particles:
-                src = p.get('source_sample')
-                if src in grouped:
-                    grouped[src].append(p)
+            grouped = split_by_sample(particles)
             result = {}
-            for sn, plist in grouped.items():
+            for sn in names:
+                plist = grouped.get(sn, [])
                 df = build_element_matrix(plist, dk)
                 if df is not None:
                     df = with_counts(df, plist, dk)
-                    sources = [p.get('source_sample', sn) for p in plist]
-                    originals = [
-                        p.get('original_sample', p.get('source_sample', sn))
-                        for p in plist
-                    ]
+                    sources, originals = sample_names(plist, sn)
                     if len(sources) == len(df):
                         df['_source_sample'] = sources
                         df['_original_sample'] = originals

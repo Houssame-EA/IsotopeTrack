@@ -27,7 +27,7 @@ from results.shared_plot_utils import (
     MplDraggableCanvas, LABEL_MODES, format_element_label,
     Renderer, get_display_name, download_matplotlib_figure,
     pick_color_hex, release_window)
-from results.isotope_values import IsotopeValues
+from results.particle_reader import isotope_labels, isotope_values, split_by_sample
 from results.utils_sort import sort_elements_by_mass
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
@@ -210,20 +210,21 @@ def _clean_value(v, data_key):
     return v
 
 
-def _isotope_columns(compositions, labels, data_key):
+def _isotope_columns(particles, labels, data_key, raw=False):
     """One value column per isotope, 0 for the particles without it.
 
     Args:
-        compositions (Iterable[dict]): ``{label: value}`` of each particle.
+        particles (list[dict] | ParticleTable): The particles.
         labels (list): Isotopes to return; others are ignored.
         data_key (str): Particle key the values come from. Negative and NaN
             values become 0 for every key except ``elements``, as in
             :func:`_clean_value`.
+        raw (bool): Read the real isotopes behind a classifier's groups.
 
     Returns:
         dict[str, numpy.ndarray]: One value per particle for each label.
     """
-    values = IsotopeValues(compositions, labels)
+    values = isotope_values(particles, data_key, labels, raw=raw)
     columns = {label: values.column(label) for label in values.labels}
     if data_key != 'elements':
         for column in columns.values():
@@ -327,8 +328,7 @@ def _compute_correlation_matrix(particles, elements, data_key, min_particles=5,
     n = len(elements)
     if n < 2:
         return None, None, None
-    columns = _isotope_columns(
-        (p.get(data_key, {}) for p in particles), elements, data_key)
+    columns = _isotope_columns(particles, elements, data_key)
     return correlate_columns(columns, elements, min_particles, zero_mode)
 
 
@@ -1479,10 +1479,7 @@ class CorrelationMatrixNode(QObject):
         if labels:
             return sort_elements_by_mass(labels)
         particles = self.input_data.get('particle_data', [])
-        all_elems = set()
-        for p in particles:
-            all_elems.update(cv.composition(p, 'elements', collapsed=False).keys())
-        return sort_elements_by_mass(list(all_elems))
+        return sort_elements_by_mass(list(isotope_labels(particles, raw=True)))
 
     def _group_labels(self, data_key):
         """Classifier groups eligible to sit on the axes under GROUPS role.
@@ -1502,10 +1499,7 @@ class CorrelationMatrixNode(QObject):
         if sel:
             return sort_elements_by_mass([i['label'] for i in sel])
         particles = self.input_data.get('particle_data', [])
-        all_elems = set()
-        for p in particles:
-            all_elems.update(p.get('elements', {}).keys())
-        return sort_elements_by_mass(list(all_elems))
+        return sort_elements_by_mass(list(isotope_labels(particles)))
 
     def _min_particles(self):
         """Return the configured Min Particles value, clamped to a usable minimum.
@@ -1575,9 +1569,7 @@ class CorrelationMatrixNode(QObject):
         # them in silently double-weights that particle's contribution to
         # every Pearson r on this matrix.
         rows = cv.dedupe_particles(particles) if is_clf else particles
-        columns = _isotope_columns(
-            (cv.composition(p, data_key, collapsed=False) for p in rows),
-            elements, data_key)
+        columns = _isotope_columns(rows, elements, data_key, raw=True)
         mat, p_mat, counts = correlate_columns(
             columns, elements, min_particles, zero_mode)
         if mat is None:
@@ -1598,9 +1590,10 @@ class CorrelationMatrixNode(QObject):
         if not particles or not names:
             return None
         min_particles = self._min_particles()
+        by_sample = split_by_sample(particles)
         result = {}
         for sn in names:
-            sp = [p for p in particles if p.get('source_sample') == sn]
+            sp = by_sample.get(sn, [])
             if len(sp) < min_particles:
                 continue
             info = self._matrix_for(sp, data_key)
@@ -1655,9 +1648,7 @@ class CorrelationMatrixNode(QObject):
             labels = sort_elements_by_mass(list(eligible))
             if len(labels) < 2:
                 return None
-            columns = _isotope_columns(
-                (cv.composition(p, data_key, collapsed=False) for p in plist),
-                labels, data_key)
+            columns = _isotope_columns(plist, labels, data_key, raw=True)
             mat, p_mat, counts = correlate_columns(
                 columns, labels, min_particles, zero_mode)
             if mat is None:
@@ -1684,13 +1675,10 @@ class CorrelationMatrixNode(QObject):
         if itype == 'multiple_sample_data':
             particles = self.input_data.get('particle_data', [])
             names = self.input_data.get('sample_names', [])
-            grouped = {n: [] for n in names}
-            for p in particles:
-                if p.get('source_sample') in grouped:
-                    grouped[p['source_sample']].append(p)
+            grouped = split_by_sample(particles)
             result = {}
             for sn in names:
-                for label, info in _by_group(grouped[sn]).items():
+                for label, info in _by_group(grouped.get(sn, [])).items():
                     result.setdefault(label, {})[sn] = info
             return result or None
         return None

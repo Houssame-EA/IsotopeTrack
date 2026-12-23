@@ -50,10 +50,8 @@ def member_samples(input_data):
 
 def _labels(input_data):
     """Isotope labels present in the particles of the input."""
-    out = set()
-    for p in input_data.get('particle_data') or ():
-        out.update((p.get('elements') or {}).keys())
-    return sorted(out)
+    from results.particle_reader import isotope_labels
+    return sorted(isotope_labels(input_data.get('particle_data') or ()))
 
 
 def _stored_limits(window, samples, labels, kind):

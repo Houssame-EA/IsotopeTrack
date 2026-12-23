@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QObject, QEvent, QTimer
 import pyqtgraph as pg
 from utils.unit import units as app_units
+from results.particle_reader import isotope_values
 from results.utils_sort import sort_isotopes_by_mass
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.results.shared_plot_utils")
@@ -2544,38 +2545,6 @@ def per_ml_factor(input_data, sample_name) -> float:
     return entry.get('dilution_factor', 1.0) / volume
 
 
-def dilution_unavailable_for(input_data, sample_name) -> bool:
-    """
-    Whether a sample's particles/mL was explicitly disabled due to a
-    dilution-factor mismatch during a merge (see
-    tools.particle_filter.resolve_dilution_conflict) -- distinct from simply
-    having no calibration entered at all. Callers that render particles/mL
-    as literal text should check this before formatting a number, so a
-    corrupted sample reads as an explicit "N/A" rather than a misleadingly
-    plausible-looking value. Internal scaling arithmetic (bar heights, pie
-    values, etc.) is NOT gated on this -- per_ml_factor keeps returning 0.0
-    for this case, same as the pre-existing "no calibration" convention, by
-    deliberate design (see july22.md issue #7).
-
-    Args:
-        input_data (dict): Node input data dictionary.
-        sample_name (str): Output sample name to look up.
-
-    Returns:
-        bool: True when this sample's particles/mL was explicitly disabled.
-    """
-    meta = (input_data or {}).get('concentration_meta', {})
-    if not isinstance(meta, dict) or not meta:
-        return False
-    entry = meta.get(sample_name)
-    if not entry and len(meta) == 1:
-        entry = next(iter(meta.values()))
-    if not entry:
-        return False
-    return (bool(entry.get('dilution_mismatch'))
-            and entry.get('dilution_choice') == 'unavailable')
-
-
 def single_sample_name(input_data):
     """
     Return the sample name for single-sample input data.
@@ -2621,7 +2590,7 @@ def per_ml_active(cfg, input_data) -> bool:
 
 
 def format_per_ml(value, renderer: Renderer = Renderer.HTML,
-                  config: dict | None = None, unavailable: bool = False) -> str:
+                  config: dict | None = None) -> str:
     """
     Format a particles-per-mL value as a mantissa times ten-to-a-power.
 
@@ -2640,18 +2609,10 @@ def format_per_ml(value, renderer: Renderer = Renderer.HTML,
         config (dict | None): Font config dict. When provided, the label is
             rendered in the configured family/weight/style; for MATHTEXT this
             also syncs the mathtext font immediately.
-        unavailable (bool): When True, ``value`` is ignored and an explicit
-            "N/A" label is returned instead -- pass the result of
-            ``dilution_unavailable_for`` for the sample this label
-            represents.
 
     Returns:
         str: Formatted label ready to pass to the target renderer.
     """
-    if unavailable:
-        if renderer == Renderer.MATHTEXT:
-            return r'$\mathrm{N/A}$'
-        return "N/A (dilution mismatch)"
     try:
         v = float(value)
     except (TypeError, ValueError):
@@ -2808,7 +2769,8 @@ def per_ml_unit_label(per_ml: bool, base: str = "Particle Count") -> str:
 
 def build_element_matrix(particles: list, data_key: str,
                          raw: bool = False,
-                         dedupe: bool = False) -> pd.DataFrame | None:
+                         dedupe: bool = False,
+                         labels: list | None = None) -> pd.DataFrame | None:
     """Build a particles × elements DataFrame from a list of particle dicts.
 
     This is the shared choke point for every node that needs a
@@ -2817,7 +2779,7 @@ def build_element_matrix(particles: list, data_key: str,
     than being re-implemented per node.
 
     Args:
-        particles: list of particle dicts
+        particles: list of particle dicts, or a ParticleTable
         data_key: key inside each particle dict ('elements', 'element_mass_fg', etc.)
         raw: read each particle's REAL isotope composition instead of the
             Particle Classifier's collapsed ``{bucket_label: value}`` entry.
@@ -2832,6 +2794,7 @@ def build_element_matrix(particles: list, data_key: str,
             (Pearson r, clustering) would silently double-weight it. Pair
             this with ``raw=True`` for anything statistical; leave it off
             when per-bucket multiplicity is the point.
+        labels: the columns, in order; every isotope found when None.
 
     Returns:
         A DataFrame, or None when there is nothing to build.
@@ -2839,34 +2802,17 @@ def build_element_matrix(particles: list, data_key: str,
     if not particles:
         return None
 
-    from results.classifier_view import composition, dedupe_particles
-
     if dedupe:
+        from results.classifier_view import dedupe_particles
         particles = dedupe_particles(particles)
 
-    def _comp(p):
-        return composition(p, data_key) if raw else (p.get(data_key) or {})
-
-    all_elements = set()
-    for p in particles:
-        all_elements.update(_comp(p).keys())
-    if not all_elements:
+    read = isotope_values(particles, data_key, labels, raw=raw)
+    if not read.labels:
         return None
-    all_elements = sort_isotopes_by_mass(all_elements)
-
-    rows = []
-    for p in particles:
-        d = _comp(p)
-        row = []
-        for elem in all_elements:
-            v = d.get(elem, 0)
-            if data_key == 'elements':
-                row.append(max(0, v))
-            else:
-                row.append(v if (v > 0 and not np.isnan(v)) else 0)
-        rows.append(row)
-
-    return pd.DataFrame(rows, columns=pd.Index(list(all_elements)))
+    all_elements = labels or sort_isotopes_by_mass(set(read.labels))
+    values = read.matrix(all_elements)
+    values[~(values > 0)] = 0
+    return pd.DataFrame(values, columns=pd.Index(list(all_elements)))
 
 
 # ─────────────────────────────────────────────

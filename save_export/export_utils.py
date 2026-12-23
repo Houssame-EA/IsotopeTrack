@@ -5,7 +5,7 @@ if TYPE_CHECKING:
     from mainwindow import MainWindow
 
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QGroupBox,
-                               QCheckBox, QScrollArea, QWidget, QDialogButtonBox,
+                               QCheckBox, QDialogButtonBox,
                                QFileDialog, QMessageBox, QHBoxLayout,
                                QLabel, QFrame, QPushButton, QButtonGroup,
                                QSizePolicy)
@@ -23,6 +23,8 @@ from utils.numeric_format import as_scalar as _as_scalar, fmt as _fmt
 import utils.signal_stats
 from processing import detection_registry
 from results.shared_plot_utils import release_window
+from tools.dilution_utils import dilutions_changed
+from widget.dilution_fields import DilutionList
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.save_export.export_utils")
 
@@ -216,8 +218,8 @@ def export_data(main_window: MainWindow):
     export_dialog = QDialog(main_window)
     export_dialog.setWindowTitle("Export Options")
     export_dialog.setObjectName("exportOptionsDialog")
-    export_dialog.setMinimumSize(500, 560)
-    export_dialog.resize(540, 640)
+    export_dialog.setMinimumSize(620, 560)
+    export_dialog.resize(660, 640)
 
     # -- Theme application + live updates ---------------------------------
     def _build_dialog_qss(palette):
@@ -341,52 +343,9 @@ def export_data(main_window: MainWindow):
     divider.setFixedHeight(1)
     samples_layout.addWidget(divider)
 
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setFrameShape(QFrame.NoFrame)
-    scroll.setObjectName("sampleScrollArea")
-    scroll_content = QWidget()
-    scroll_content.setObjectName("sampleScrollContent")
-    scroll_layout = QVBoxLayout(scroll_content)
-    scroll_layout.setContentsMargins(2, 2, 2, 2)
-    scroll_layout.setSpacing(2)
-
-    sample_checkboxes = {}
-
-    for sample_name in main_window.sample_to_folder_map.keys():
-        row_widget = QWidget()
-        row_widget.setObjectName("sampleRow")
-        row = QHBoxLayout(row_widget)
-        row.setContentsMargins(6, 2, 6, 2)
-        row.setSpacing(8)
-
-        cb = QCheckBox(sample_name)
-        cb.setChecked(True)
-        cb.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        row.addWidget(cb, 1)
-        sample_checkboxes[sample_name] = cb
-
-        scroll_layout.addWidget(row_widget)
-
-    scroll_layout.addStretch()
-    scroll.setWidget(scroll_content)
-    samples_layout.addWidget(scroll, 1)
-
-    dilution_btn = QPushButton("Set Dilution Factors\u2026")
-    dilution_btn.setToolTip(
-        "Open the per sample dilution factor editor. Corrected particles/mL "
-        "uses these factors.")
-
-    def _open_dilution_editor():
-        """Open the shared dilution factor dialog from the export dialog."""
-        import tools.dilution_utils
-        samples = list(main_window.sample_to_folder_map.keys())
-        dlg = tools.dilution_utils.DilutionFactorDialog(main_window, samples)
-        dlg.exec()
-        release_window(dlg)
-
-    dilution_btn.clicked.connect(_open_dilution_editor)
-    samples_layout.addWidget(dilution_btn)
+    sample_list = DilutionList(main_window, main_window.sample_to_folder_map, checkable=True)
+    sample_checkboxes = sample_list.checkboxes
+    samples_layout.addWidget(sample_list, 1)
 
     samples_group.setLayout(samples_layout)
     layout.addWidget(samples_group, 1)
@@ -458,15 +417,16 @@ def export_data(main_window: MainWindow):
 
     select_all_btn.clicked.connect(select_all)
     clear_btn.clicked.connect(clear_all)
-    for cb in sample_checkboxes.values():
-        cb.stateChanged.connect(lambda *_: update_count_label())
+    sample_list.ticked.connect(update_count_label)
     export_samples_cb.stateChanged.connect(lambda *_: update_count_label())
     export_summary_cb.stateChanged.connect(lambda *_: update_count_label())
     update_count_label()
 
-    result = export_dialog.exec()
+    accepted = export_dialog.exec() == QDialog.Accepted
+    if accepted:
+        dilutions_changed(main_window, sample_list.save())
     release_window(export_dialog)
-    if result != QDialog.Accepted:
+    if not accepted:
         return False
 
     # -- function expects (keeps downstream code unchanged) --------------

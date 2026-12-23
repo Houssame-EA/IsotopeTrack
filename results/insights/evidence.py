@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from results.particle_reader import join_particles, particle_values, with_values
+
 BOOTSTRAP = 400
 """Resamples for bootstrap confidence intervals."""
 
@@ -99,7 +101,7 @@ def table_from(units, pool) -> object | None:
         units: ``(label, members)`` pairs from
             :func:`results.insights.panel.selection_units`; a label shared by
             several members is a pooled replicate group.
-        pool: Sample name to its particle dicts.
+        pool: Sample name to its particles.
 
     Returns:
         A Figure Builder :class:`ParticleTable`, or ``None`` without particles.
@@ -112,11 +114,10 @@ def table_from(units, pool) -> object | None:
     for label, members in units:
         names.append(label)
         for member in members:
-            for p in pool.get(member, ()):
-                q = dict(p)
-                q["source_sample"] = label
-                q["original_sample"] = member
-                particles.append(q)
+            mine = pool.get(member) or []
+            particles.append(with_values(mine, {"source_sample": [label] * len(mine),
+                                                "original_sample": [member] * len(mine)}))
+    particles = join_particles(particles)
     if not particles:
         return None
     from utils.unit import units as app_units
@@ -372,8 +373,8 @@ def coincidence(table, a: str, b: str) -> dict | None:
         particles carry no arrival times.
     """
     va, vb = _eval(table, a), _eval(table, b)
-    starts = np.array([_num(p.get("start_time")) for p in table.particles])
-    ends = np.array([_num(p.get("end_time")) for p in table.particles])
+    starts = np.array([_num(t) for t in particle_values(table.particles, "start_time")])
+    ends = np.array([_num(t) for t in particle_values(table.particles, "end_time")])
     if not np.isfinite(starts).any():
         return None
     duration = np.where(np.isfinite(ends) & (ends >= starts), ends - starts, np.nan)

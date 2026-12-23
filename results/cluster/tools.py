@@ -54,19 +54,13 @@ from results.utils_sort import sort_isotopes_by_mass
 from results.cluster import eta
 from results.cluster import helper as fit_helper
 from results.cluster.particle_matrix import common_types, particle_matrix
+from results.particle_reader import isotope_labels, take_particles
 _itk_log = logging.getLogger("IsotopeTrack.results.cluster.tools")
 
-try:
-    import os as _os
-    _os.environ.setdefault('NUMBA_THREADING_LAYER', 'workqueue')
-    from umap import UMAP as _UMAP_CLS
-    _UMAP_OK = True
-except ImportError:
-    _itk_log.debug("Handled exception in <module>")
-    _UMAP_CLS = None
-    _UMAP_OK = False
-
 from utils.numba_guard import numba_serial
+from utils.optional_packages import is_installed
+
+_UMAP_OK = is_installed('umap')
 
 try:
     from results.cluster import prep as _prep
@@ -917,7 +911,7 @@ class Preprocessor:
         """Initialise the cache and the fixed kept-row mask.
 
         Args:
-            particle_data (list[dict]): Particle records.
+            particle_data (list[dict] | ParticleTable): The particles.
             elements (list[str]): Active element columns, in order.
             filter_zeros (bool): Drop all-zero rows to match the host pipeline.
             tsne_random_state (int): Seed for reproducible t-SNE.
@@ -945,7 +939,7 @@ class Preprocessor:
             kept_idx = np.where(self.keep_mask)[0]
             self.keep_mask[kept_idx] = common_types(counts[kept_idx], self.min_type_count)
 
-        self._particles = [p for p, k in zip(particle_data, self.keep_mask) if k]
+        self._particles = take_particles(particle_data, np.flatnonzero(self.keep_mask))
         self._raw_cache = {}
         self._scaled_cache = {}
         self._reduced_cache = {}
@@ -2749,12 +2743,7 @@ if _QT_OK:
                     val = getattr(self.host, attr, None)
                     if val:
                         return list(val)
-            elems = set()
-            for p in self._get_particle_data():
-                d = p.get('elements', {})
-                if isinstance(d, dict):
-                    elems.update(d.keys())
-            return sort_isotopes_by_mass(elems)
+            return sort_isotopes_by_mass(isotope_labels(self._get_particle_data()))
 
         def _available_algorithms(self):
             """Return the algorithm keys whose cards should be shown.

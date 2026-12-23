@@ -7,4 +7,4 @@ Other modules should import from here rather than hard-coding a version:
     from utils.app_version import __version__
 """
 
-__version__ = "1.14.0"
+__version__ = "1.15.0"
