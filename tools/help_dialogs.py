@@ -16,6 +16,7 @@ from scipy import stats as sp_stats
 from widget.custom_plot_widget import EnhancedPlotWidget
 
 from tools.theme import theme
+from utils.qt_layouts import remove_widgets
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.help_dialogs")
 
@@ -2927,10 +2928,7 @@ class _LUTHeatmapWidget(QWidget):
         )
 
 
-        for i in reversed(range(gl.count())):
-            w = gl.itemAt(i).widget()
-            if w:
-                w.deleteLater()
+        remove_widgets(gl)
         self._cells    = {}
         self._row_lbls = {}
         self._col_lbls = {}

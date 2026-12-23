@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QGridLayout, QPushButton, QVBoxLayout,
 from tools.theme import theme, glass_rgba
 from tools import window_glass
 from loading import nu_blanking
+from utils.qt_layouts import remove_widgets
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.widget.periodic_table_widget")
 
@@ -483,10 +484,7 @@ class IsotopeDisplay(QFrame):
         self.element_data = element
         self.element_symbol = element['symbol']
         
-        for i in reversed(range(self.layout.count())):
-            widget = self.layout.itemAt(i).widget()
-            if widget:
-                widget.deleteLater()
+        remove_widgets(self.layout)
                 
         preferred_isotope = self.PREFERRED_ISOTOPES.get(element['symbol'])
         
