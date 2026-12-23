@@ -19,6 +19,11 @@ Automatic layout of the Workflow Builder canvas.
 
 **0** classes &nbsp;·&nbsp; **8** functions &nbsp;·&nbsp; **0** methods
 
+### [`dilution_fields.py`](dilution-fields.md)
+The dilution of each sample, wherever samples are listed.
+
+**7** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **38** methods
+
 ### [`drag_table.py`](drag-table.md)
 
 
@@ -63,6 +68,11 @@ Small custom controls shared by the Settings, Application Log and help windows.
 Fast model/view table for the Single Element and Multi-Element results.
 
 **2** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **22** methods
+
+### [`row_highlight.py`](row-highlight.md)
+Highlighting sample rows like files in the Finder, and acting on all of them at once.
+
+**2** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **17** methods
 
 ### [`theme_switch.py`](theme-switch.md)
 Sliding light/dark switch for window headers.

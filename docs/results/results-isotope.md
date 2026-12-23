@@ -145,7 +145,6 @@ mass-bias ``factor``, aligned with the plotted points.
 | `get_all_isotope_labels` | `(parent_window) → list` |  |
 | `compute_exponential_correction` | `(r_measured: np.ndarray, m_num: float, m_den: float, ref_certified: fl` |  |
 | `apply_isotope_correction` | `(r_measured: np.ndarray, config: dict) → np.ndarray` |  |
-| `_find_particles_for_sample` | `(sample_name, dk, node=None, parent_window=None)` | Find unfiltered particles for a sample. |
 | `get_correction_factor` | `(config: dict) → float` |  |
 | `build_equation_text` | `(config: dict, sample_name: str=None) → str` |  |
 | `_default_sample_correction` | `() → dict` |  |

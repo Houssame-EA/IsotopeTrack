@@ -35,6 +35,7 @@ usable and testable on its own.  The GUI is defined only when PySide6 imports.
 
 | Name | Value |
 |------|-------|
+| `_UMAP_OK` | `is_installed('umap')` |
 | `EMBED_DIMS` | `_prep.EMBED_DIMS` |
 | `KEEP_ALL` | `_prep.KEEP_ALL` |
 | `DR_METRIC_OPTIONS` | `_prep.DR_METRIC_OPTIONS` |

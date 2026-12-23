@@ -218,6 +218,7 @@ nav:
     - "batch_parameters.py": widgets_ui/batch-parameters.md
     - "calibration_info.py": widgets_ui/calibration-info.md
     - "canvas_layout.py": widgets_ui/canvas-layout.md
+    - "dilution_fields.py": widgets_ui/dilution-fields.md
     - "drag_table.py": widgets_ui/drag-table.md
     - "flow_layout.py": widgets_ui/flow-layout.md
     - "frozen_column.py": widgets_ui/frozen-column.md
@@ -227,6 +228,7 @@ nav:
     - "numeric_table.py": widgets_ui/numeric-table.md
     - "periodic_table_widget.py": widgets_ui/periodic-table-widget.md
     - "results_table_view.py": widgets_ui/results-table-view.md
+    - "row_highlight.py": widgets_ui/row-highlight.md
     - "theme_switch.py": widgets_ui/theme-switch.md
     - "unit_combo.py": widgets_ui/unit-combo.md
     - "wrap_row.py": widgets_ui/wrap-row.md
@@ -255,7 +257,6 @@ nav:
     - "formula_editor.py": tools_utilities/formula-editor.md
     - "formula_utils.py": tools_utilities/formula-utils.md
     - "memory_probe.py": tools_utilities/memory-probe.md
-    - "particle_classifier_dialog.py": tools_utilities/particle-classifier-dialog.md
     - "particle_classifier_expr.py": tools_utilities/particle-classifier-expr.md
     - "particle_classifier_node.py": tools_utilities/particle-classifier-node.md
     - "particle_classifier_relabel.py": tools_utilities/particle-classifier-relabel.md
@@ -278,6 +279,7 @@ nav:
     - "app_version.py": utils/app-version.md
     - "dialog_chrome.py": utils/dialog-chrome.md
     - "dilution.py": utils/dilution.md
+    - "early_imports.py": utils/early-imports.md
     - "file_dialog_memory.py": utils/file-dialog-memory.md
     - "garbage.py": utils/garbage.md
     - "interference_detection.py": utils/interference-detection.md
@@ -285,6 +287,7 @@ nav:
     - "native_menu.py": utils/native-menu.md
     - "numba_guard.py": utils/numba-guard.md
     - "numeric_format.py": utils/numeric-format.md
+    - "optional_packages.py": utils/optional-packages.md
     - "pyqtgraph_patches.py": utils/pyqtgraph-patches.md
     - "signal_stats.py": utils/signal-stats.md
     - "unit.py": utils/unit.md

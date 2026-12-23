@@ -98,6 +98,10 @@ exactly as with Qt's own menus.
 | `owners` | `(action, root: QMenu) → list[QMenu]` | The menus from *root* down to the one holding *action*, outermost first. |
 | `key_equivalent` | `(shortcut: str) → tuple[str, int]` | A shortcut as a macOS key equivalent: ``"Ctrl+Shift+C"`` → ``("c", ⌘⇧)``. |
 | `icon_png` | `(icon, points: int=ICON_POINTS) → bytes` | A ``QIcon`` as PNG bytes at twice *points*, sharp on Retina screens. |
+| `open_choice` | `(registry) → None` | Start listening for the choice in a menu holding the actions of *registry*. |
+| `note_pointed` | `(tag) → None` | Remember the item the mouse or the arrow keys are on. |
+| `note_chosen` | `(tag) → None` | Record the item that was chosen, or run it when its menu has already closed. |
+| `close_choice` | `(picked)` | Stop listening, and return what was chosen. |
 | `_target_class` | `(objc, Foundation)` | The Objective-C class receiving the chosen item, defined once per process. |
 | `alive` | `(obj) → bool` | Whether a Qt object still exists on the C++ side. |
 | `release_buttons` | `(menu: QMenu) → None` | Let Qt know the mouse buttons are up again, without anyone seeing a click. |

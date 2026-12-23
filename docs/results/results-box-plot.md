@@ -41,6 +41,27 @@ Scope-aware settings dialog for Box Plot format or quantity controls.
 | `_move_down` | `(self)` |  |
 | `collect` | `(self)` | Collect settings from the active scope without touching missing widgets. |
 
+### `_BoxMarks`
+
+Collects what the boxes of one plot are made of and adds it in one go.
+
+Every item added to a plot costs more than the one before it, and each box
+has up to seven lines and markers. All lines with the same pen are therefore
+drawn by one item, and so are all outliers and all means. The coloured
+bodies stay separate items, since each one can be recoloured by itself.
+
+Attributes:
+    layer (int): Where new marks go. A higher layer is drawn on top.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `__init__` | `(self, plot_item)` | Start an empty collection. |
+| `_current` | `(self)` | The bodies, lines and points of the current layer. |
+| `add_body` | `(self, item)` | Add a coloured body, such as a box, violin or cloud of dots. |
+| `add_line` | `(self, x, y, color, width)` | Add a straight line between two points; one that is not finite is left out. |
+| `add_points` | `(self, x, y, kind, **style)` | Add markers that share one look. |
+| `flush` | `(self)` | Add everything collected to the plot, lowest layer first. |
+
 ### `BoxPlotDisplayDialog` *(extends `QDialog`)*
 
 Main dialog with PyQtGraph plot and right-click context menu.
@@ -115,13 +136,13 @@ Main dialog with PyQtGraph plot and right-click context menu.
 | `_sort_box_sample_records` | `(records, sort_mode)` | Return ``Subplots by isotope`` sample records in subplot display order. |
 | `_tag_box_color_identity` | `(item, cfg)` | Tag a box rect with its colour identity so double-click edits persist. |
 | `_fit_tick_labels` | `(labels, width_px, char_px=7.5)` | Shorten each line of crowded tick labels so neighbours do not run into each other. |
-| `_draw_box` | `(plot_item, x, values, color, alpha, width, cfg)` |  |
-| `_draw_violin` | `(plot_item, x, values, color, alpha, width, cfg)` |  |
-| `_draw_box_violin` | `(plot_item, x, values, color, alpha, width, cfg)` |  |
-| `_draw_strip` | `(plot_item, x, values, color, alpha, width, cfg)` |  |
-| `_draw_half_violin_box` | `(plot_item, x, values, color, alpha, width, cfg)` |  |
-| `_draw_notched_box` | `(plot_item, x, values, color, alpha, width, cfg)` |  |
-| `_draw_bar_errors` | `(plot_item, x, values, color, alpha, width, cfg)` |  |
-| `_draw_single_element` | `(plot_item, x, values, sample_name, element, cfg, is_multi)` | Dispatch one series to the configured Box Plot shape drawer. |
+| `_draw_box` | `(marks, x, values, color, alpha, width, cfg)` |  |
+| `_draw_violin` | `(marks, x, values, color, alpha, width, cfg)` |  |
+| `_draw_box_violin` | `(marks, x, values, color, alpha, width, cfg)` |  |
+| `_draw_strip` | `(marks, x, values, color, alpha, width, cfg)` |  |
+| `_draw_half_violin_box` | `(marks, x, values, color, alpha, width, cfg)` |  |
+| `_draw_notched_box` | `(marks, x, values, color, alpha, width, cfg)` |  |
+| `_draw_bar_errors` | `(marks, x, values, color, alpha, width, cfg)` |  |
+| `_draw_single_element` | `(marks, x, values, sample_name, element, cfg, is_multi)` | Dispatch one series to the configured Box Plot shape drawer. |
 | `_add_empty_panel_message` | `(plot_item, message='No valid data')` | Add a small, panel-local empty-state note for subplot readability. |
 | `_add_stats_text` | `(plot_item, plot_data, cfg)` | Add statistics text box. |

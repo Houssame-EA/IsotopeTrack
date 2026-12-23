@@ -7,7 +7,6 @@
 | Name | Value |
 |------|-------|
 | `GROUP_TAG_COLORS` | `['#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', '…` |
-| `_FILTERED_VALUES` | `('element_mass_fg', 'particle_mass_fg', 'element_moles_fm…` |
 | `_NO_PARTICLES` | `[]` |
 | `_PENDING_DRAG_NODE_TYPE` | `None` |
 | `_NODE_IO_FAMILIES` | `{'batch_sample_selector': (None, 'batch'), 'sample_select…` |
@@ -120,31 +119,7 @@
 | `itemChange` | `(self, change, value)` |  |
 | `mouseDoubleClickEvent` | `(self, event)` |  |
 
-### `_RowHighlight`
-
-Finder-style highlighting of sample rows, shared by both selector dialogs.
-
-Click highlights a row, Shift-click a range, Cmd/Ctrl-click adds or
-removes one, Cmd/Ctrl+A highlights every shown row and Esc clears. The
-dialog then acts on the highlighted rows from its action bar or the
-right-click menu. A dialog using it provides ``_visible_samples()``,
-``self._hl_row`` (``{sample: row widget}``) and ``_hl_actions()``.
-
-| Method | Signature | Description |
-|--------|-----------|-------------|
-| `_hl_init` | `(self)` | Start with nothing highlighted. |
-| `_hl_track` | `(self, sample, row_w, *parts)` | Make clicks on a row (outside its checkbox and fields) highlight it. |
-| `eventFilter` | `(self, obj, event)` | Highlight on a left click on a tracked row. |
-| `_hl_click` | `(self, sample, modifiers)` | Apply one click with its modifier keys. |
-| `_hl_set` | `(self, samples)` | Highlight exactly *samples*. |
-| `_hl_ordered` | `(self)` | Highlighted samples in list order. |
-| `_hl_refresh` | `(self)` | Repaint the rows and update the action bar. |
-| `_hl_changed` | `(self)` | Hook for dialogs that update other text when the highlight changes. |
-| `_hl_build_bar` | `(self)` | The action bar shown under the list while rows are highlighted. |
-| `_hl_menu` | `(self, sample, global_pos)` | Right-click menu with the same actions; a click outside the highlight highlights that row. |
-| `keyPressEvent` | `(self, event)` | Cmd/Ctrl+A highlights every shown row; Esc clears the highlight before closing. |
-
-### `SampleSelectorDialog` *(extends `_RowHighlight, QDialog`)*
+### `SampleSelectorDialog` *(extends `ShowsDilutions, RowHighlight, QDialog`)*
 
 Single-sample configurator: samples on the left, isotope chips on the right.
 
@@ -174,7 +149,7 @@ while the dialog stays open.
 | `_update_preview` | `(self)` |  |
 | `get_selection` | `(self)` |  |
 
-### `MultipleSampleSelectorDialog` *(extends `_RowHighlight, QDialog`)*
+### `MultipleSampleSelectorDialog` *(extends `ShowsDilutions, RowHighlight, QDialog`)*
 
 Multi-sample configurator: sample list with group fields, plus isotope chips.
 
@@ -220,10 +195,6 @@ A plain list in every way, except that a node can remember it without
 keeping it alive: once no figure uses it, its memory is freed. It is
 saved and copied as a plain list.
 
-Attributes:
-    key: The selection the particles were worked out from.
-    sources: The particle lists they were taken from.
-
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__reduce__` | `(self)` |  |
@@ -239,9 +210,26 @@ connected to the node triggered the same work and kept its own copy.
 |--------|-----------|-------------|
 | `_share_particles` | `(self, key, sources, collect)` | The node's particles, worked out only when something changed. |
 | `_particle_sources` | `(self, samples)` | The particle lists that hold *samples*: the batch, or one list each. |
-| `_filter` | `(self, particles)` | Copies of the particles holding a chosen isotope, with only those isotopes. |
+| `_filter` | `(self, particles)` | The particles holding a chosen isotope, with only those isotopes. |
 
-### `SampleSelectorNode` *(extends `_SharesParticles, WorkflowNode`)*
+### `_OwnDilutions`
+
+Lets a sample node use other dilutions than the samples' own.
+
+The dilution of a sample is set in Tools → Dilution Factor or when
+exporting, and every node uses it. A node can be given another one, which
+changes nothing outside the node and is kept until the sample's own
+dilution is changed.
+
+Attributes:
+    own_dilutions (dict[str, list[float]]): Sample to the node's dilution
+        and the sample's own dilution at that time.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `_concentration_meta` | `(self, sample)` | A listed sample's volume and the dilution this node uses for it. |
+
+### `SampleSelectorNode` *(extends `_SharesParticles, _OwnDilutions, WorkflowNode`)*
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -254,9 +242,9 @@ connected to the node triggered the same work and kept its own copy.
 | `_sample_data` | `(self)` |  |
 | `configure` | `(self, parent_window)` | Open the dialog; arrow steps apply at once and Cancel restores the starting selection. |
 | `_restore` | `(self, before, applied)` | Put back the selection the dialog started from, after live steps were applied. |
-| `_apply_selection` | `(self, selection, parent_window)` | Store a dialog selection on the node and tell the connected nodes. |
+| `_apply_selection` | `(self, selection)` | Store a dialog selection on the node and tell the connected nodes. |
 
-### `MultipleSampleSelectorNode` *(extends `_SharesParticles, WorkflowNode`)*
+### `MultipleSampleSelectorNode` *(extends `_SharesParticles, _OwnDilutions, WorkflowNode`)*
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -265,9 +253,7 @@ connected to the node triggered the same work and kept its own copy.
 | `_member_means` | `(self, sample)` | Mean signal of each isotope of one source sample, from the batch or the main window. |
 | `get_output_data` | `(self)` |  |
 | `_count_particles` | `(self, samples)` | Particles of the chosen samples before the isotope filter. |
-| `_own_copies` | `(self, particles)` | Filtered particles that can be labelled without changing the source. |
-| `_add_individual` | `(self, name, particles, out)` | Add a sample's filtered particles under its own name. |
-| `_add_group` | `(self, gname, members, held, out)` | Add the filtered particles of summed samples under the group's name. |
+| `_labelled` | `(self, particles, name, measured, **extra)` | One sample's filtered particles under the name they are plotted as. |
 | `_raw_particles` | `(self, samples)` | Unfiltered particles of each sample, reading a batch only once. |
 | `configure` | `(self, parent_window)` |  |
 
@@ -709,7 +695,7 @@ Thin handle on the right edge of the canvas node list; drag it to resize.
 | `_node_available_samples` | `(parent_window, wf)` | Samples a sample node can choose from: its batch input's, else the main window's. |
 | `_collect_main_windows` | `()` | Return every visible MainWindow in this process. |
 | `_sample_concentration_meta` | `(window, sample_name)` | Build the per sample concentration metadata for a source window. |
-| `_combine_concentration_meta` | `(metas, dilution_resolution=None)` | Combine per member concentration metadata into a single entry. |
+| `sample_dilutions_for` | `(node, samples)` | The dilution a sample node uses for each sample it lists. |
 | `_warn_before_apply_changes` | `(parent, node)` | Remind the user that applying this node's configuration now may |
 | `_dialog_base_style` | `()` | Dialog stylesheet synced to the current app theme. The canvas itself |
 | `_canvas_chrome_style` | `(glass=False)` | Stylesheet for the canvas dialog chrome (header, palette, statusbar). |
@@ -717,9 +703,7 @@ Thin handle on the right edge of the canvas node list; drag it to resize.
 | `suggest_group_name` | `(names)` | A group name for several samples: their shared replicate root or common prefix. |
 | `_count_text` | `(n)` | Short particle count for a sample row. |
 | `_shift_held` | `()` | Whether Shift is held, for range selection in the sample lists. |
-| `_checkbox_style` | `(p)` | Checkbox look shared by both sample lists. |
 | `_step_button` | `(text, tip)` | A small arrow button for stepping through samples. |
-| `_style_sample_scroll` | `(scroll, container)` | Let the sample list paint the themed background set in the dialog style. |
 | `_restyle` | `(widget, css)` | Give a widget a style sheet, unless it already has that one. |
 | `_make_viz_icon_node` | `(grad_colors, icon_name, label, dialog_class, multi_figure=False)` | Factory: creates a circular icon node for each visualization type. |
 | `_palette_groups` | `()` | Node list shown in the palette and in the canvas right-click menu. |

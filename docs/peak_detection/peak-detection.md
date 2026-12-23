@@ -6,6 +6,7 @@
 
 | Name | Value |
 |------|-------|
+| `MAX_SAMPLE_WORKERS` | `8` |
 | `INTEGRATION_METHODS` | `['Background', 'Threshold', 'Midpoint']` |
 | `AUTO_WATERSHED` | `'Auto Watershed (Dev new)'` |
 | `PEAK_SPLIT_METHODS` | `['No Splitting', '1D Watershed', AUTO_WATERSHED]` |
@@ -131,6 +132,7 @@ Peak splitting methods:
 | `_split_auto_watershed_1d` | `(signal, start_idx, end_idx, lambda_bkgd, threshold, z_limit=AUTO_Z_LI` | 1D watershed with a noise test instead of a fixed valley ratio. |
 | `_apply_shared_counts` | `(time, signal, sub_regions, parts, lambda_bkgd, integration_level)` | Replace the cut totals of split particles with counts shared by fitted shapes. |
 | `_particle_from_region` | `(time, signal, start_idx, end_idx, lambda_bkgd, threshold, integration` | Extract particle metrics from a single [start_idx, end_idx] sub-region. |
+| `_particles_from_regions` | `(self, time, signal, regions, lambda_bkgd, threshold, integration_leve` | Particles of many regions, equal to :meth:`_particle_from_region` for each. |
 | `find_particles_safe` | `(self, time, raw_signal, lambda_bkgd, threshold, min_width=3, min_cont` | Threading-safe particle detection with configurable integration method |
 | `find_particles_vectorized` | `(self, time, raw_signal, lambda_bkgd, threshold, min_width=3, min_cont` | Vectorized particle detection using NumPy with configurable integration |
 | `find_particles` | `(self, time, raw_signal, lambda_bkgd, threshold, min_width=3, min_cont` | Wrapper for safe particle detection. |
@@ -138,7 +140,10 @@ Peak splitting methods:
 | `process_single_sample` | `(self, main_window, sample_name)` |  |
 | `detect_peaks_with_poisson` | `(self, signal, alpha=1e-06, sample_name=None, element_key=None, method` | Detect peaks using Poisson-based methods with iterative calculation. |
 | `detect_particles_incremental` | `(self, main_window)` | Incremental particle detection for changed elements only. |
+| `_detect_samples` | `(self, main_window, samples_to_process)` | Detect several samples at the same time and return them in order. |
 | `process_sample_incremental` | `(self, main_window, sample_name, changed_elements)` | Process only changed elements for a sample incrementally. |
+| `_plan_sample` | `(self, main_window, sample_name, changed_elements)` | Collect the signals and thresholds needed to detect one sample. |
+| `_find_in_sample` | `(self, plan)` | Find the particles of one planned sample; safe to run in a thread. |
 | `merge_detection_results` | `(self, main_window, sample_name, new_results, changed_elements)` | Merge new detection results with existing results. |
 | `update_current_sample_display` | `(self, main_window, sample_name)` | Update display for currently selected sample. |
 | `apply_window_size` | `(self, signal, use_window_size, window_size)` | Apply window size limitation to signal if enabled. |
@@ -165,6 +170,12 @@ Peak splitting methods:
 | `compound_poisson_lognormal_quantile_approximation` | `(q: float, lam: float, mu: float, sigma: float) → float` | Compound Poisson log-normal quantile approximation. |
 | `compound_poisson_lognormal_quantile_approximation_fast` | `(q: float, lam: float, mu: float, sigma: float) → float` | Optimized compound Poisson log-normal quantile approximation. |
 | `_auto_arrival_cdfs` | `()` | Fine time grid (µs) and cumulative ion arrival of one particle for each measured shape. |
+| `_several_maxima` | `(signal, starts, ends, least)` | Which events have at least two maxima, so that they might be split. |
+| `_lowest_threshold` | `(threshold, starts, ends)` | Lowest value of a changing threshold within each event. |
+| `events_to_split` | `(signal, starts, ends, threshold)` | Events that the watershed methods need to look at. |
+| `_pairwise_sum` | `(values, first, count)` | Sum of part of an array, added in the same order as ``np.sum``. |
+| `_measure_regions` | `(signal, starts, ends, threshold, level, min_points)` | Counts and highest point of many regions at once. |
+| `_measure_widths` | `(signal, time, starts, ends, top, background)` | Full width at half maximum of many regions at once, in seconds. |
 | `auto_valley_z` | `(peak_left, peak_right, valley, noise_factor=AUTO_NOISE_FACTOR, flicke` | Size of a valley dip in units of the noise expected there. |
 | `share_counts_by_shape` | `(signal, sub_regions, lambda_bkgd, integration_level, dwell_s, noise_f` | Share the counts of a split event between its particles with fitted peak shapes. |
 | `_assignments_to_regions` | `(assignments: np.ndarray, n_peaks: int, start_idx: int)` | Convert per-sample peak-index assignments to a list of contiguous |

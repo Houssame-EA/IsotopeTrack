@@ -5,7 +5,7 @@ Particle Classifier canvas node.
 Stage 2 (canvas registration, hard-blocked connectivity restrictions, node
 registry entries, minimal placeholder node item) and Stage 3 (real
 definition storage + the configuration dialog from
-``tools/particle_classifier_dialog.py``) per
+``tools/particle_classifier_simple_dialog.py``) per
 the particle classifier design notes §14. Output relabeling (§7) is
 still Stage 4 — ``get_output_data`` still passes upstream data through
 unmodified.
@@ -48,8 +48,8 @@ Particle Classifier workflow node.
 Duck-types the attributes ``WorkflowNode``/``NodeItem`` expect, matching
 the pattern used by :class:`tools.particle_filter.ParticleFilterNode`.
 
-Holds the node-wide state edited by ``ParticleClassifierDialog``
-(``tools/particle_classifier_dialog.py``):
+Holds the node-wide state edited by ``SimpleClassifierDialog``
+(``tools/particle_classifier_simple_dialog.py``):
 
 - ``definitions``: one flat, priority-ordered list of definition dicts,
   each scoped to exactly one sample (design §4). Shape::

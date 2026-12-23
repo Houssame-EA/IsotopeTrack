@@ -7,7 +7,7 @@ Workflow canvas and shared plotting infrastructure.
 ### [`canvas_widgets.py`](canvas-widgets.md)
 
 
-**38** classes &nbsp;·&nbsp; **21** functions &nbsp;·&nbsp; **371** methods
+**38** classes &nbsp;·&nbsp; **19** functions &nbsp;·&nbsp; **359** methods
 
 ### [`custom_plot_widget.py`](custom-plot-widget.md)
 
@@ -17,7 +17,7 @@ Workflow canvas and shared plotting infrastructure.
 ### [`shared_plot_utils.py`](shared-plot-utils.md)
 
 
-**11** classes &nbsp;·&nbsp; **110** functions &nbsp;·&nbsp; **51** methods
+**11** classes &nbsp;·&nbsp; **109** functions &nbsp;·&nbsp; **51** methods
 
 ### [`shared_annotation.py`](shared-annotation.md)
 shared_annotations.py — Figure annotation system for IsotopeTrack.

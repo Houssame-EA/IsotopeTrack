@@ -102,7 +102,7 @@ Matplotlib-based correlation matrix dialog with drag support.
 | `_normalize_highlighted_elements` | `(raw)` | Return ``{element: hex_color}`` from the highlighted_elements config value. |
 | `_is_multi` | `(input_data)` |  |
 | `_clean_value` | `(v, data_key)` | One raw composition value, normalised for correlation. |
-| `_isotope_columns` | `(compositions, labels, data_key)` | One value column per isotope, 0 for the particles without it. |
+| `_isotope_columns` | `(particles, labels, data_key, raw=False)` | One value column per isotope, 0 for the particles without it. |
 | `_finite` | `(values)` | *values* as floats with NaN as 0, copied only when needed. |
 | `correlate_columns` | `(columns, labels, min_particles=5, zero_mode=ZERO_MODE_BOTH)` | Pearson-r matrix over pre-built per-label value columns. |
 | `_compute_correlation_matrix` | `(particles, elements, data_key, min_particles=5, zero_mode=ZERO_MODE_B` | Build NxN Pearson-r matrix from particle data. |

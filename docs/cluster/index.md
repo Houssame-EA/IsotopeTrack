@@ -35,9 +35,9 @@ Interactive clustering tab for the Clustering Analysis dialog.
 **4** classes &nbsp;·&nbsp; **16** functions &nbsp;·&nbsp; **59** methods
 
 ### [`live_engine.py`](live-engine.md)
-Preprocessing, metrics and the parameter schema behind the Cluster Lab tab.
+Scalings, metrics and the parameter schema behind the Cluster Lab tab.
 
-**0** classes &nbsp;·&nbsp; **17** functions &nbsp;·&nbsp; **0** methods
+**0** classes &nbsp;·&nbsp; **14** functions &nbsp;·&nbsp; **0** methods
 
 ### [`output.py`](output.md)
 What the Clustering node sends on: its particles, with each cluster acting as a sample.

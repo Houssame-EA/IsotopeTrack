@@ -216,4 +216,4 @@ Attributes:
 | `only_group` | `(table, name: str)` | A copy of *table* holding only the particles of group *name*, so its numbers are that group's. |
 | `for_clusters` | `(s, ctx: FigureContext, design, story, names) → list` | Lay a finding from a Clustering node out with every cluster in the same panels. |
 | `figure_for` | `(s, ctx: FigureContext) → dict \| None` | Build the figure that tells a finding's story, panels a to f with a legend. |
-| `context_from` | `(particles: list[dict], labels, limits: dict \| None=None, multi_sample` | Work out what a figure can show from the particles it will draw. |
+| `context_from` | `(particles, labels, limits: dict \| None=None, multi_sample: bool=False` | Work out what a figure can show from the particles it will draw. |

@@ -186,3 +186,4 @@ Matplotlib FigureCanvasQTAgg wrapped in a QWidget.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `_is_multi` | `(input_data)` |  |
+| `_combination_totals` | `(particles, data_key)` | Particle count and summed values of each isotope combination. |

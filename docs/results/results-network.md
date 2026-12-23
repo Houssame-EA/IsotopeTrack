@@ -56,6 +56,7 @@ Network-local font settings group with a safe font color picker.
 |--------|-----------|-------------|
 | `__init__` | `(self, node, parent_window=None)` | Create the Matplotlib-backed network display dialog. |
 | `showEvent` | `(self, event)` | Schedule one post-show redraw so the first open uses settled geometry. |
+| `_redraw_when_shown` | `(self)` | Draw again at the final window size, with the network already calculated. |
 | `_build_ui` | `(self)` |  |
 | `_ctx_menu` | `(self, pos)` | Open a quick-toggle context menu for network display settings. |
 | `_toggle` | `(self, key)` | Flip a boolean config flag and redraw the current figure. |
@@ -65,7 +66,7 @@ Network-local font settings group with a safe font color picker.
 | `_open_plot_format_settings` | `(self)` | Open the formatting dialog and apply accepted display settings. |
 | `_open_configure_plot_quantities` | `(self)` | Open the quantities dialog and apply accepted quantity settings. |
 | `_open_settings` | `(self)` | Open the combined settings dialog and apply accepted changes. |
-| `_refresh` | `(self)` | Rebuild the Matplotlib figure from current config and extracted data. |
+| `_refresh` | `(self, recalculate=True)` | Rebuild the Matplotlib figure from current config and extracted data. |
 | `_draw_network` | `(self, ax, net_data, cfg)` | Draw one correlation network on an axes and report legend signs. |
 | `_build_title_and_subtitle` | `(self, net_data, cfg, mean_r)` | Build config-driven title and subtitle text for one network plot. |
 | `_apply_shared_legend` | `(self, cfg, legend_signs, top_layout)` | Add one figure-level correlation legend in the bottom figure margin. |

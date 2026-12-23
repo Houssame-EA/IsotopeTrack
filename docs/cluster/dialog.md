@@ -25,6 +25,7 @@ keep this one consistent with them.
 
 | Name | Value |
 |------|-------|
+| `_UMAP_OK` | `is_installed('umap')` |
 | `ALGORITHMS` | `['K-Means', 'Hierarchical', 'DBSCAN', 'HDBSCAN', 'Spectra…` |
 | `CVI_FUNCS` | `{'silhouette_scores': lambda d, l: float(silhouette_score…` |
 | `METRIC_REGISTRY` | `{'Silhouette': {'display': 'Silhouette Score', 'key': 'si…` |

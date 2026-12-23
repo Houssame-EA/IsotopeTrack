@@ -1,8 +1,8 @@
 # `particle_classifier_simple_dialog.py`
 
-Simple Particle Classifier dialog, in the shared application look.
+Particle Classifier dialog, in the shared application look.
 
-Everything the classic editor does, laid out to read like a sentence:
+Laid out to read like a sentence:
 
 - **Sample** (left, top): which sample is shown, whether it is included in
   the output, whether every sample uses the same groups, and copying one
@@ -18,12 +18,8 @@ Everything the classic editor does, laid out to read like a sentence:
 - **Advanced** (bottom): what happens to a particle that matches several
   groups, and to particles that match none.
 
-On OK it shows the same overlap warning as the classic editor. It reads
-and writes exactly the same data as
-:class:`tools.particle_classifier_dialog.ParticleClassifierDialog` (same
-constructor arguments and ``get_*`` read-back methods), so the node, saved
-projects and the relabelling pass are unchanged, and the classic editor
-stays one click away.
+On OK it warns about rules that can match the same particle. The node reads the
+result back through the ``get_*`` methods.
 
 ---
 
@@ -36,6 +32,22 @@ stays one click away.
 | `_MINUS` | `'−'` |
 
 ## Classes
+
+### `_ColorBtn` *(extends `QPushButton`)*
+
+Small color-square button that opens the shared color picker.
+
+Reports a picked colour through ``colorChanged``. ``clicked`` cannot be used
+for that: the colour window opens on the press, so the release never reaches
+this button and Qt does not count it as a click.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `__init__` | `(self, color='#FFFFFF', parent=None)` |  |
+| `_apply` | `(self)` |  |
+| `color` | `(self)` |  |
+| `set_color` | `(self, c)` |  |
+| `mousePressEvent` | `(self, event)` |  |
 
 ### `SimpleClassifierDialog` *(extends `QDialog`)*
 
@@ -75,13 +87,14 @@ Args:
 | `_build_combos_card` | `(self)` |  |
 | `_sample_combinations` | `(self)` |  |
 | `_refresh_combos` | `(self, *_a)` | List the selected sample's isotope combinations with their groups. |
-| `_on_combo_clicked` | `(self, item)` | Add the clicked combination's isotopes to the selected rule's Must have row. |
+| `_on_combo_clicked` | `(self, index)` | Add the clicked combination's isotopes to the selected rule's Must have row. |
 | `_build_advanced` | `(self)` |  |
 | `_sync_advanced` | `(self)` |  |
 | `_groups` | `(self)` | The group list being edited: the shared one, or the current sample's. |
 | `_current_group` | `(self)` |  |
 | `_current_rule` | `(self)` |  |
 | `_groups_for_output` | `(self)` |  |
+| `_labels_of` | `(self, name)` | Isotopes of one sample, looked up in its particles only once. |
 | `_available_isotopes` | `(self)` | Isotopes offered in the pickers, in mass order. |
 | `_refresh_all` | `(self, select_row=None)` |  |
 | `_refresh_sample_controls` | `(self)` |  |
@@ -93,6 +106,7 @@ Args:
 | `_load_rule` | `(self)` |  |
 | `_select_rule` | `(self, idx, *_a)` |  |
 | `_refresh_chips` | `(self)` |  |
+| `_isotope_chosen` | `(self, kind, iso, *_a)` | Add an isotope picked in a ``+`` menu, once that menu has closed. |
 | `_add_isotope` | `(self, kind, iso, *_a)` |  |
 | `_remove_isotope` | `(self, kind, iso, *_a)` |  |
 | `_rule_changed` | `(self)` |  |
@@ -109,7 +123,7 @@ Args:
 | `_add_group` | `(self)` |  |
 | `_delete_group` | `(self)` |  |
 | `_move_group` | `(self, delta)` | Move the selected group up or down the priority order. |
-| `_add_rule` | `(self)` | Add an alternative rule to the selected group (classic pooling). |
+| `_add_rule` | `(self)` | Add an alternative rule to the selected group. |
 | `_remove_rule` | `(self)` |  |
 | `_ask_pooling` | `(self, group)` | Ask once per group how particle-mass statistics are pooled. |
 | `_on_group_selected` | `(self, row)` |  |
@@ -128,7 +142,6 @@ Args:
 | `_update_count_labels` | `(self)` |  |
 | `_build_output` | `(self)` | Definitions and group colours for the current edits. |
 | `_selected_sources_out` | `(self)` |  |
-| `_open_classic` | `(self)` | Open the classic editor on the current edits and load its result back. |
 | `_show_help` | `(self)` |  |
 | `_show_overlap_warning` | `(self, pairs)` | One warning listing every pair of rules that can match the same particle. |
 | `accept` | `(self)` | Build the node data, warn about overlapping rules, then close. |
@@ -141,3 +154,11 @@ Args:
 | `get_has_unresolved_issues` | `(self)` |  |
 | `get_group_pooling_policies` | `(self)` |  |
 | `get_confound_dismissals` | `(self)` |  |
+
+## Functions
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `_next_palette_color` | `(used_colors)` | Pick the next unused color from the app's default sample palette. |
+| `_colour_square` | `(color)` | A small filled square, shown before a group or a combination. |
+| `_fill_list` | `(widget, rows)` | Replace the rows of a list. |
