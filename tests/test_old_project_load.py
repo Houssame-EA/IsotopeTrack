@@ -93,6 +93,19 @@ def test_saving_it_again_and_reloading_keeps_the_state(window, expected, tmp_pat
         QApplication.processEvents()
 
 
+def test_saved_particles_are_compressed(window, tmp_path):
+    from save_export import fast_project_io as fio
+
+    _load(window, PROJECT)
+    out = tmp_path / "out.itproj"
+    assert fio.save_project_v2(out, window, include_reserve=False)
+    with zipfile.ZipFile(out) as zf:
+        entries = [i for i in zf.infolist() if i.filename.startswith("particles/")]
+    assert len(entries) == 2
+    assert all(i.compress_type == zipfile.ZIP_DEFLATED for i in entries)
+    assert all(i.compress_size < i.file_size for i in entries)
+
+
 def _non_plain(value, path="metadata", found=None):
     found = [] if found is None else found
     if not isinstance(value, PLAIN_TYPES):

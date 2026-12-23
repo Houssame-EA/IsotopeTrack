@@ -363,7 +363,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
     Save project in optimized v2 format.
 
     Uses ZIP archive with separate numpy files per sample, lz4-compressed
-    pickle for metadata, and columnar particle storage. Unless disabled, the
+    pickle for metadata, and compressed columnar particles. Unless disabled, the
     mass channels that are not selected are also kept, compressed, in the
     ``reserve/`` folder of the archive (see ``isotope_reserve``), and every
     sample's resolved spectrum is stored, read from its run folder when it
@@ -457,7 +457,8 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                 particles = mw.sample_particle_data.get(sample_name, [])
                 if particles:
                     safe_name = sample_name.replace('/', '_').replace('\\', '_')
-                    zf.writestr(f'particles/{safe_name}.pkl', pickled(to_project(particles)))
+                    zf.writestr(f'particles/{safe_name}.pkl', pickled(to_project(particles)),
+                                compress_type=zipfile.ZIP_DEFLATED, compresslevel=1)
             timer.mark("particles")
 
             raw_spectra = {}
