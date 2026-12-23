@@ -136,7 +136,18 @@ def nominal_spectrum_from_raw(masses, spectrum, windows, single_ion_area=None) -
 
 
 def _nnls(A: np.ndarray, b: np.ndarray, max_iter: int = 5000) -> np.ndarray:
-    """Solve min ||Ax - b|| with x >= 0 (Lawson-Hanson active set)."""
+    """Solve min ||Ax - b|| with x >= 0 (Lawson-Hanson active set).
+
+    Uses SciPy's compiled solver, which is many times faster than the
+    Python loop below on spectra with many masses (TOFWERK); the loop is
+    kept for when SciPy cannot solve the problem.
+    """
+    try:
+        from scipy.optimize import nnls
+        return nnls(np.asarray(A, dtype=float), np.asarray(b, dtype=float),
+                    maxiter=max(max_iter, 3 * A.shape[1]))[0]
+    except (ImportError, RuntimeError, ValueError):
+        pass
     n = A.shape[1]
     passive = np.zeros(n, dtype=bool)
     x = np.zeros(n)
@@ -518,13 +529,13 @@ def default_elements() -> list[dict]:
 def identify_run(entry: dict | None, run_info: dict, elements: Sequence[dict] | None = None,
                  reference: dict | None = None, blank_entry: dict | None = None,
                  blank_run_info: dict | None = None) -> Identification | None:
-    """Identify the elements of one Nu run from its summed raw snapshots.
+    """Identify the elements of one run from its resolved spectrum (Nu or TOFWERK).
 
     Used by the Spectrum view.
 
     Args:
         entry: ``{'spectrum', 'n_snapshots'}`` of the run.
-        run_info: The run's ``run.info``.
+        run_info: The run's ``run.info`` (Nu; a TOFWERK entry carries its own axis).
         elements: Element dicts; the app's periodic table when None.
         reference: Molecular ion rates; the bundled file when None.
         blank_entry: Spectrum of a blank run, or None.
@@ -533,20 +544,20 @@ def identify_run(entry: dict | None, run_info: dict, elements: Sequence[dict] | 
     Returns:
         Identification | None: None without a usable spectrum.
     """
-    from loading.nu_raw_spectrum import integration_windows, spectrum_masses
-    if not entry or "MassCalCoefficients" not in (run_info or {}):
+    from loading.spectrum import entry_masses, entry_single_ion_area, entry_windows, has_axis
+    if not has_axis(entry, run_info):
         return None
     elements = elements if elements is not None else default_elements()
     spectrum = np.asarray(entry["spectrum"], dtype=np.float64)
-    measured = nominal_spectrum_from_raw(spectrum_masses(run_info, len(spectrum)), spectrum,
-                                         integration_windows(run_info),
-                                         run_info.get("AverageSingleIonArea"))
+    measured = nominal_spectrum_from_raw(entry_masses(entry, run_info), spectrum,
+                                         entry_windows(entry, run_info),
+                                         entry_single_ion_area(entry, run_info))
     blank, scale = None, 1.0
-    if blank_entry and "MassCalCoefficients" in (blank_run_info or {}):
+    if has_axis(blank_entry, blank_run_info):
         blank_spec = np.asarray(blank_entry["spectrum"], dtype=np.float64)
-        blank = nominal_spectrum_from_raw(spectrum_masses(blank_run_info, len(blank_spec)),
-                                          blank_spec, integration_windows(blank_run_info),
-                                          blank_run_info.get("AverageSingleIonArea"))
+        blank = nominal_spectrum_from_raw(entry_masses(blank_entry, blank_run_info),
+                                          blank_spec, entry_windows(blank_entry, blank_run_info),
+                                          entry_single_ion_area(blank_entry, blank_run_info))
         if entry.get("n_snapshots") and blank_entry.get("n_snapshots"):
             scale = entry["n_snapshots"] / float(blank_entry["n_snapshots"])
     return identify_elements(measured, elements, reference or load_reference(),

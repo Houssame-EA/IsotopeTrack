@@ -13,6 +13,7 @@ from calibration_methods.te_common import (
     base_stylesheet, preview_styles,
 )
 from tools.theme import theme
+from calibration_methods import calibration_registry
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.TE_input")
 
@@ -244,6 +245,14 @@ class InputMethodCalibration(QMainWindow):
 
     # ── Slots ─────────────────────────────────────────────────────────────
 
+    def refresh_efficiency(self):
+        """Redraw the preview after the sample flow rate changed, when all fields are filled."""
+        try:
+            self._read_inputs()
+        except ValueError:
+            return
+        self._update_preview()
+
     def _update_preview(self):
         """Recalculate and display the transport rate in the preview label.
 
@@ -253,9 +262,13 @@ class InputMethodCalibration(QMainWindow):
             w_i, w_f, w_w, t = self._read_inputs()
             result = weight_method_transport_rate(w_i, w_f, w_w, t)
             rate = result["transport_rate_ul_s"]
-            self._set_preview(
-                f"Calculated transport rate: {rate:.6f} μL/s", "success"
-            )
+            text = f"Calculated transport rate: {rate:.6f} μL/s"
+            provider = getattr(self, 'flow_rate_ul_s', None)
+            eff = calibration_registry.transport_efficiency_percent(
+                rate, provider() if callable(provider) else None)
+            if eff is not None:
+                text += f" · Transport efficiency: {eff:.1f} %"
+            self._set_preview(text, "success")
         except ValueError as exc:
             _itk_log.exception("Handled exception in _update_preview")
             msg = str(exc)

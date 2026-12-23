@@ -48,7 +48,7 @@ class TestDownstreamRule:
         is unblocked for every Visualization node even though the underlying
         plotting-correctness redesign that would make several of these
         scientifically meaningful is hibernated, not done (see
-        .claude/aug24.md's "Classifier -> viz plotting correctness" section
+        the classifier review notes' "Classifier -> viz plotting correctness" section
         and the classifier-ratio-nodes-meaningless memory note)."""
         assert pcn.is_allowed_downstream(node_type, pcn_viz_types()) is True
         assert node_type not in pcn.WIP_EXCLUDED_DOWNSTREAM_TYPES
@@ -137,7 +137,7 @@ class TestAddLinkEnforcement:
 # Formerly-WIP downstream types -- WIP_EXCLUDED_DOWNSTREAM_TYPES was emptied
 # 2026-08-24 (connectivity unblocked; the plotting-correctness redesign that
 # would make several of these scientifically meaningful is hibernated, not
-# done -- see .claude/aug24.md's "Classifier -> viz plotting correctness"
+# done -- see the classifier review notes' "Classifier -> viz plotting correctness"
 # section and the classifier-ratio-nodes-meaningless memory note). These
 # tests pin down that links to these node types succeed, both direct and
 # through a Temp Node chain, mirroring TestAddLinkEnforcement's positive
@@ -331,7 +331,8 @@ class TestStaleDefinitionsAfterRewire:
         """The actual reported bug: a duplicated-and-rewired node's
         confound warning must never reference a sample that isn't
         connected to THIS dialog session."""
-        from tools.particle_classifier_dialog import ParticleClassifierDialog
+        from tools.particle_classifier_rules import overlapping_pairs
+        from tools.particle_classifier_simple_dialog import SimpleClassifierDialog
         node = self._node_with_defs()
         node.definitions.append({
             'id': 'second-def', 'target_sample': 'Hello',
@@ -345,14 +346,12 @@ class TestStaleDefinitionsAfterRewire:
             'selected_isotopes': [{'label': '56Fe'}], 'total_particles': 1,
             'concentration_meta': {'NewSample': {}}, 'parent_window': None,
         }
-        dlg = ParticleClassifierDialog(None, [snapshot], node.definitions,
-                                       node.groups, node.overlap_mode,
-                                       node.unmatched_mode,
-                                       node.unclassified_color,
-                                       node.selected_sources,
-                                       node.group_pooling_policies,
-                                       node.confound_dismissals)
-        assert dlg._collect_active_confound_pairs() == []
+        dlg = SimpleClassifierDialog(
+            None, [snapshot], node.definitions, node.groups, node.overlap_mode,
+            node.unmatched_mode, node.unclassified_color, node.selected_sources,
+            node.group_pooling_policies, node.confound_dismissals)
+        assert overlapping_pairs(node.definitions, {'Hello'}, set())
+        assert overlapping_pairs(node.definitions, set(dlg._names), dlg._dismissed) == []
 
     def test_real_canvas_duplicate_and_relink_end_to_end(self, cw):
         """Same scenario driven through the REAL canvas mechanics --
@@ -446,7 +445,7 @@ class _FakeSettings:
 
 class _FakeOnboardingBox:
     """Stand-in for QMessageBox inside maybe_show_classifier_onboarding --
-    mirrors the no_modal-style fakes used in test_particle_classifier_dialog.py,
+    mirrors the no_modal-style fakes used in other tests,
     just enough surface for that one function's call sequence."""
     exec_calls = 0
     last_checkbox = None

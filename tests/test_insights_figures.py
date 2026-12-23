@@ -102,6 +102,8 @@ ELEMENTS = {
     "interference": ("140Ce", "156Gd"), "isotope": ("206Pb", "207Pb"),
     "isotope_abundance": ("206Pb", "207Pb"), "isotope_two": ("206Pb", "207Pb"),
     "isotope_track": ("206Pb", "207Pb", "56Fe"), "isotope_groups": ("206Pb", "207Pb"),
+    "isotope_combo": ("206Pb", "207Pb", "56Fe"),
+    "isotope_saturation": ("206Pb", "207Pb"),
     "comparison": ("56Fe",), "replicate_flag": ("56Fe", "48Ti"), "replicate_agree": ("56Fe",),
     "signature": ("140Ce",), "stoichiometry": ("56Fe", "48Ti"),
     "ratio_split": ("56Fe", "48Ti", "140Ce"),
@@ -129,8 +131,17 @@ def test_every_design_draws(app, stream, key):
                               y="mass:56Fe / total")
     elif key.startswith("time"):
         config = _figure_spec("Counts", kind="timeline", time_mode="signal", value="56Fe")
+    facts = {}
+    if key == "isotope_combo":
+        facts = {"combinations": [{"name": "Pb + Fe", "when": "206Pb > 0 and 207Pb > 0 and 56Fe > 0"},
+                                  {"name": "Pb only", "when": "206Pb > 0 and 207Pb > 0 and 56Fe == 0"}],
+                 "combo_low": "Pb only", "combo_high": "Pb + Fe", "combo_gap": 0.02}
+    if key == "isotope_saturation":
+        facts = {"ratio_cut": ("206Pb", 1.0, 20.0), "ratio_top_shift": -0.04,
+                 "saturation_classes": [{"name": "low", "when": "206Pb > 0 and 206Pb < 20"},
+                                        {"name": "high", "when": "206Pb >= 20"}]}
     s = rr.Suggestion("t", "r", key.split("_")[0], 0.5, "x", config=config,
-                      elements=ELEMENTS[key], explain_key=key)
+                      elements=ELEMENTS[key], explain_key=key, facts=facts)
     ctx = F.context_from(parts, s.elements,
                          {"56Fe": {"counts": {"S1": 2.0, "S2": 2.1},
                                    "mass": {"S1": 0.02, "S2": 0.021},

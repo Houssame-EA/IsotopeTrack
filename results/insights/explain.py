@@ -90,7 +90,10 @@ EXPLANATIONS: dict[str, Explanation] = {
             "The ratio of the two isotopes' counts was computed in every particle carrying both. "
             "Only particles in the upper half of the more abundant isotope's signal were used: "
             "near the detection limit the minor isotope is only detected when it happens to read "
-            "high, which would bias the ratio upward."
+            "high, which would bias the ratio upward. When the biggest particles of all the "
+            "samples analysed read a ratio at least 0.5 % and three standard errors off the rest, "
+            "in up to the top three eighths of the signal, they were left out too, since the "
+            "detector under-counts the more abundant isotope above its linear range."
         ),
         meaning=(
             "Both masses belong to the same element, so their ratio describes the element's "
@@ -157,12 +160,61 @@ EXPLANATIONS: dict[str, Explanation] = {
             "either isotope."
         ),
     ),
+    "isotope_combo": Explanation(
+        found=(
+            "Particles used for the ratio were labelled by which of the most often detected "
+            "other elements they carry (up to 8; isotopes of the same element never count), "
+            "and the 6 most common combinations with at least 30 particles were compared. "
+            "Each log ratio was first taken relative to the median of the particles in the "
+            "same fifth of the major isotope's signal, so combinations of different particle "
+            "size are compared at the same signal. Kruskal-Wallis on those adjusted ratios, "
+            "corrected for false discovery; the highest and lowest combination had to differ "
+            "by at least 1 %."
+        ),
+        meaning=(
+            "Both masses are isotopes of one element, so particles of different make-up "
+            "carrying different ratios points to that element coming from more than one "
+            "source, each with its own isotope signature and its own companion elements."
+        ),
+        check=(
+            "Look at the ratio against signal: the medians of the combinations should stay "
+            "apart at the same counts, not only among small, noisy particles. An element in "
+            "the combination can also interfere with one of the two masses, and a particle "
+            "carrying a rarer element not used for the labels is counted in the combination "
+            "it otherwise matches."
+        ),
+    ),
+    "isotope_saturation": Explanation(
+        found=(
+            "Over all the samples analysed, the particles carrying both isotopes in the upper "
+            "half of the more abundant isotope's signal were split into eight classes of equal "
+            "size. Going down from the top, a class was flagged while its ratio of summed counts "
+            "differed from that of the lower half by at least 0.5 % and three standard errors, "
+            "always in the same direction; at most the top three classes."
+        ),
+        meaning=(
+            "Above its linear range the detector under-counts the more abundant isotope: on a ToF "
+            "whose analog-to-digital converter (ADC) integrates each ion's pulse, the pulses of "
+            "many ions of one mass arriving together add up and clip at the converter's ceiling. "
+            "The biggest particles then read a ratio that is off. Isotope cards leave "
+            "them out; other results still include them."
+        ),
+        check=(
+            "A real population of large particles with another isotope signature looks similar, "
+            "but it moves two ratios of the element along a mixing line, while clipping lowers "
+            "every ratio with the more abundant isotope on top. The clipped part of a pulse is "
+            "lost, so it cannot be corrected afterwards; a standard run at rising concentration "
+            "shows where the linear range ends."
+        ),
+    ),
     "isotope_groups": Explanation(
         found=(
-            "Each replicate's median ratio was taken as one observation. With every group "
-            "replicated the groups were compared by one-way ANOVA on those medians; otherwise "
-            "by Kruskal-Wallis on particle ratios. The difference had to be at least 2 % and "
-            "more than twice the spread between replicates, after false discovery correction."
+            "Each replicate's ratio of summed counts, over the particles in the ratio's signal "
+            "window, was taken as one observation (at least 10 particles). With every group "
+            "replicated the groups were compared by one-way ANOVA on those values; otherwise by "
+            "Kruskal-Wallis on particle ratios. The difference had to be at least 2 % and more "
+            "than twice the standard deviation of one replicate, pooled over the groups, after "
+            "false discovery correction."
         ),
         meaning=(
             "Both masses are isotopes of one element, so the groups differ in isotope "

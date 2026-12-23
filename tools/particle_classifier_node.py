@@ -3,8 +3,8 @@
 Stage 2 (canvas registration, hard-blocked connectivity restrictions, node
 registry entries, minimal placeholder node item) and Stage 3 (real
 definition storage + the configuration dialog from
-``tools/particle_classifier_dialog.py``) per
-``.claude/PARTICLE_CLASSIFIER_DESIGN.md`` §14. Output relabeling (§7) is
+``tools/particle_classifier_simple_dialog.py``) per
+the particle classifier design notes §14. Output relabeling (§7) is
 still Stage 4 — ``get_output_data`` still passes upstream data through
 unmodified.
 
@@ -16,7 +16,7 @@ Connectivity (design §2):
                 Visualization node, even though the classifier->viz
                 plotting-correctness redesign that would make several of
                 them scientifically meaningful is hibernated, not done
-                (see .claude/aug24.md's "Classifier -> viz plotting
+                (see the classifier review notes' "Classifier -> viz plotting
                 correctness" section).
 Invalid link attempts must be hard-blocked at the canvas level (the link
 cannot be drawn) with an explicit error dialog — see
@@ -63,10 +63,10 @@ ALLOWED_UPSTREAM_TYPES = frozenset({
 #: particle's composition to one bucket-label key, which breaks any node
 #: that needs 2+ within-particle composition values at once, or that does
 #: its own grouping/aggregation that conflicts with classifier buckets) is
-#: hibernated, not resolved -- see .claude/aug24.md's "Classifier -> viz
+#: hibernated, not resolved -- see the classifier review notes' "Classifier -> viz
 #: plotting correctness" section for the full investigation (which node
 #: types are actually affected, how, and the proposed fix shape) and
-#: .claude/july22.md #7-#10 for the original issue history. Kept as an
+#: the classifier issue notes, #7-#10 for the original issue history. Kept as an
 #: empty frozenset (not deleted) so EXCLUDED_DOWNSTREAM_TYPES and the
 #: canvas refusal-message branch that checks membership in this set both
 #: keep working, and so a real WIP exclusion can be added back here if a
@@ -146,12 +146,8 @@ def new_definition_id():
 #: across sessions and projects, keyed by org+app, not by project file.
 _HIDE_ONBOARDING_SETTING = "hide_particle_classifier_onboarding"
 
-#: Explains the node's nature and how to use it (design §10/§3/§8), shared
-#: verbatim between the one-time onboarding modal (shown on first drag onto
-#: the canvas -- see maybe_show_classifier_onboarding) and the configuration
-#: dialog's persistent Help button (ParticleClassifierDialog._show_help),
-#: so a user who dismissed onboarding can always get the same explanation
-#: back later.
+#: Explains the node and how to use it, in the message shown the first time one
+#: is dragged onto the canvas (see maybe_show_classifier_onboarding).
 CLASSIFIER_HELP_HTML = (
     "<b>What this node does</b><br>"
     "Classifies particles into named buckets based on which isotopes "
@@ -231,8 +227,8 @@ class ParticleClassifierNode(QObject):
     Duck-types the attributes ``WorkflowNode``/``NodeItem`` expect, matching
     the pattern used by :class:`tools.particle_filter.ParticleFilterNode`.
 
-    Holds the node-wide state edited by ``ParticleClassifierDialog``
-    (``tools/particle_classifier_dialog.py``):
+    Holds the node-wide state edited by ``SimpleClassifierDialog``
+    (``tools/particle_classifier_simple_dialog.py``):
 
     - ``definitions``: one flat, priority-ordered list of definition dicts,
       each scoped to exactly one sample (design §4). Shape::
@@ -317,8 +313,7 @@ class ParticleClassifierNode(QObject):
         #: aggregate confound-warning dialog's per-pair "don't warn me
         #: again" checkbox (design §5), so reopening this node's dialog
         #: doesn't re-warn about them. See
-        #: ParticleClassifierDialog._confound_pair_key /
-        #: get_confound_dismissals.
+        #: SimpleClassifierDialog.get_confound_dismissals.
         self.confound_dismissals = []
         #: Sample names actually feeding this node right now, refreshed on
         #: every process_data() call. Mirrors

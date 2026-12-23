@@ -12,10 +12,9 @@ expression or a repaint after a resize costs a dictionary lookup.
 from __future__ import annotations
 
 import logging
-from html import escape
 
 import numpy as np
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
@@ -139,7 +138,19 @@ class MathLabel(QLabel):
         self._last_w = -1
         self._rescaling = False
         self.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+
+    def sizeHint(self):
+        """Ask for the expression's natural width, so a grid column is not squeezed to nothing."""
+        pm = self._pm
+        if pm is None:
+            return super().sizeHint()
+        ratio = pm.devicePixelRatio() or 1.0
+        return QSize(int(pm.width() / ratio) + 2, int(pm.height() / ratio) + 2)
+
+    def minimumSizeHint(self):
+        """Allow the label to shrink; the pixmap is scaled down to fit."""
+        return QSize(20, super().minimumSizeHint().height())
 
     def set_math(self, latex, size, color):
         """Typeset an expression and show it, falling back to plain text.
@@ -243,13 +254,19 @@ class MixedRow(QWidget):
                 m.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
                 lay.addWidget(m)
             else:
-                l = QLabel(escape(part))
-                l.setWordWrap(False)
+                l = QLabel(part)
+                l.setTextFormat(Qt.PlainText)
+                l.setWordWrap(not align_right)
+                if not align_right:
+                    l.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                    l.setMinimumWidth(40)
                 if bold:
                     l.setStyleSheet('font-weight:600;')
-                lay.addWidget(l)
+                lay.addWidget(l, 1 if not align_right else 0)
         if not align_right:
             lay.addStretch(1)
+        else:
+            self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
 
 
 class EquationBox(QWidget):
@@ -352,7 +369,8 @@ class EquationBox(QWidget):
         Returns:
             QLabel: The label.
         """
-        lbl = QLabel(escape(str(s or '')))
+        lbl = QLabel(str(s or ''))
+        lbl.setTextFormat(Qt.PlainText)
         lbl.setWordWrap(True)
         if name:
             lbl.setObjectName(name)
@@ -395,7 +413,8 @@ class EquationBox(QWidget):
             s.setObjectName('eqSub')
             self.grid.addWidget(s, row, 1)
             self.grid.addWidget(
-                MixedRow(val, size, THEME.text, align_right=True), row, 2)
+                MixedRow(val, size, THEME.text, align_right=True), row, 2,
+                Qt.AlignRight | Qt.AlignVCenter)
             row += 1
 
         result = d.get('result')
@@ -404,7 +423,7 @@ class EquationBox(QWidget):
                                 row, 0, 1, 2)
             self.grid.addWidget(
                 MixedRow(result[1], size, THEME.text, align_right=True,
-                         bold=True), row, 2)
+                         bold=True), row, 2, Qt.AlignRight | Qt.AlignVCenter)
             row += 1
 
         if d.get('note'):

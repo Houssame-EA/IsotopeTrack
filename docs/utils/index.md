@@ -22,12 +22,22 @@ Maximise buttons and remembered sizes for every dialog in the application.
 ### [`dilution.py`](dilution.md)
 Dilution and particle-concentration calculations (non-visual).
 
-**0** classes &nbsp;·&nbsp; **9** functions &nbsp;·&nbsp; **0** methods
+**0** classes &nbsp;·&nbsp; **10** functions &nbsp;·&nbsp; **0** methods
+
+### [`early_imports.py`](early-imports.md)
+Load the large scientific packages before PySide6.
+
+**0** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **0** methods
 
 ### [`file_dialog_memory.py`](file-dialog-memory.md)
 Cross-session folder memory for every file dialog in the application.
 
 **0** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **0** methods
+
+### [`garbage.py`](garbage.md)
+Pause Python's search for unused objects while very many are being made.
+
+**0** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **0** methods
 
 ### [`interference_detection.py`](interference-detection.md)
 Blind interference detection for spICP-ToF-MS spectra.
@@ -42,7 +52,7 @@ Isobaric correction engine for spICP-ToF-MS.
 ### [`native_menu.py`](native-menu.md)
 System right-click menus on macOS.
 
-**3** classes &nbsp;·&nbsp; **16** functions &nbsp;·&nbsp; **10** methods
+**3** classes &nbsp;·&nbsp; **20** functions &nbsp;·&nbsp; **10** methods
 
 ### [`numba_guard.py`](numba-guard.md)
 Process-wide serialisation of Numba parallel regions.
@@ -53,6 +63,11 @@ Process-wide serialisation of Numba parallel regions.
 Defensive numeric formatting for text output (CSV exports, tables, logs).
 
 **0** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **0** methods
+
+### [`optional_packages.py`](optional-packages.md)
+Find out whether an optional package is there without loading it.
+
+**0** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **0** methods
 
 ### [`pyqtgraph_patches.py`](pyqtgraph-patches.md)
 Runtime compatibility patches for third-party libraries.
@@ -67,4 +82,4 @@ Exclusion-aware signal statistics (non-visual).
 ### [`unit.py`](unit.md)
 The app's display units: definitions, conversion, formatting and persistence.
 
-**2** classes &nbsp;·&nbsp; **6** functions &nbsp;·&nbsp; **31** methods
+**2** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **31** methods

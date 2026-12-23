@@ -55,3 +55,32 @@ class TestDetectDilutionFromName:
 
     def test_strips_known_extensions_before_matching(self):
         assert du.detect_dilution_from_name("dust_25x.xlsx") == 25.0
+
+
+class TestCombinedMeta:
+    def test_replicates_of_different_dilution(self):
+        """300, 390 and 480 particles in 0.02 mL each, at 100x, 100x and 50x."""
+        meta = du.combined_meta([
+            {"volume_ml": 0.02, "dilution_factor": d, "te_available": True} for d in (100, 100, 50)])
+        per_ml = 1170 * meta["dilution_factor"] / meta["volume_ml"]
+        assert per_ml == pytest.approx(1170 / (0.02 / 100 + 0.02 / 100 + 0.02 / 50))
+        assert per_ml == pytest.approx(1.4625e6)
+
+    def test_replicates_that_agree_give_their_concentration(self):
+        """The same sample measured at 10x and 1000x gives the same answer together."""
+        true, meta = 5e6, []
+        counts = [true / d * v for d, v in ((10, 0.01), (1000, 0.05))]
+        for d, v in ((10, 0.01), (1000, 0.05)):
+            meta.append({"volume_ml": v, "dilution_factor": d, "te_available": True})
+        both = du.combined_meta(meta)
+        assert sum(counts) * both["dilution_factor"] / both["volume_ml"] == pytest.approx(true)
+
+    def test_same_dilution_and_missing_values(self):
+        one = {"volume_ml": 0.3, "dilution_factor": 7.1, "te_available": True}
+        assert du.combined_meta([one, None, one]) == {
+            "volume_ml": 0.6, "dilution_factor": 7.1, "te_available": True}
+        assert du.combined_meta([]) == {
+            "volume_ml": 0.0, "dilution_factor": 1.0, "te_available": False}
+        no_volume = {"volume_ml": 0.0, "dilution_factor": 5.0, "te_available": False}
+        assert du.combined_meta([no_volume, one])["te_available"] is False
+        assert du.combined_meta([no_volume, dict(no_volume, dilution_factor=2.0)])["volume_ml"] == 0.0

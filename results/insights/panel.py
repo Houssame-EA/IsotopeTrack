@@ -30,8 +30,11 @@ from results.insights.engine import (
     _ANALYSERS, _FONT, FOCUSED_CARD_LIMIT, MAX_SELECTOR_NODES, NODE_TYPE_META, AnalysisScope,
     Suggestion, checked_samples, find_selector, numbered_selectors,
     _AnalysisWorker, _dedupe_suggestions, _find_batch_node, _itk_log, analysers_for,
-    category_keys, gather_scope_data, invalidate_context_cache, keep_elements, node_type_keys,
+    category_keys, gather_scope_data, invalidate_context_cache, node_type_keys,
     resolve_scope, shows_in, FILTER_CATEGORIES, CLUSTER_TYPES, CLUSTER_SEP, cluster_count, cluster_pool,
+)
+from results.particle_reader import (
+    isotope_labels, join_particles, keep_isotopes, particle_values,
 )
 from tools.theme import theme as _theme
 from utils.unit import units as app_units
@@ -302,7 +305,7 @@ SECTIONS: tuple[tuple[str, frozenset], ...] = (
     ("Data quality", frozenset({"quality", "time"})),
     ("Clusters", frozenset({"clusters"})),
     ("Interferences", frozenset({"interference"})),
-    ("Isotope ratios", frozenset({"isotope", "isotope_groups"})),
+    ("Isotope ratios", frozenset({"isotope", "isotope_groups", "isotope_saturation"})),
     ("Differences between groups", frozenset({"comparison", "signature"})),
     ("Series of samples", frozenset({"series"})),
     ("Replicates", frozenset({"replicate"})),
@@ -980,16 +983,13 @@ def element_symbols(particles) -> list[str]:
     """Element symbols detected in *particles*, lightest first.
 
     Args:
-        particles: Particle dicts carrying an ``elements`` mapping.
+        particles: Particle dicts or a table.
 
     Returns:
         Each symbol once, ordered by the mass of its lightest isotope.
     """
     lightest: dict[str, int] = {}
-    labels: set = set()
-    for p in particles:
-        labels.update((p.get("elements") or {}).keys())
-    for label in labels:
+    for label in isotope_labels(particles):
         mass, symbol = _disc.mass_symbol(label)
         if not symbol:
             continue
@@ -1944,8 +1944,8 @@ class SmartInsightsPanel(QWidget):
         samples = [m for _label, members in units for m in members]
         pool = _raw_pool_for(self._scene, self._pw, self._scope)
         if direct is not None and self._scope.labels:
-            pool = {name: keep_elements(pool.get(name, ()), self._scope.labels) for name in samples}
-        particles = [p for name in samples for p in pool.get(name, ())]
+            pool = {name: keep_isotopes(pool.get(name) or [], self._scope.labels) for name in samples}
+        particles = join_particles([pool.get(name) or [] for name in samples])
         labels = list(s.elements)
         for panel in (s.config or {}).get("panels") or []:
             for label in (panel.get("types") or {}).get("elements") or ():
@@ -1963,7 +1963,7 @@ class SmartInsightsPanel(QWidget):
             mass_bias=mass_bias_reference(self._scene))
         if self._scope is not None and self._scope.clusters:
             ctx.clusters = True
-            ctx.by_sample = len({str(p.get("cluster_sample", "")) for p in particles}) > 1
+            ctx.by_sample = len(set(map(str, particle_values(particles, "cluster_sample", "")))) > 1
             group_of = {m: g.name for g in self._scope.groups for m in g.members}
             ctx.focus = list(dict.fromkeys(group_of.get(m, m) for m in s.samples))
         spec = _figures.figure_for(s, ctx)

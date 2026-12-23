@@ -50,64 +50,64 @@ Fills a shared buffer with entry dicts until the GUI window takes over.
 | `__init__` | `(self, buffer)` |  |
 | `emit` | `(self, record: logging.LogRecord) → None` |  |
 
-### `_LogStatsBar` *(extends `QFrame`)*
+### `_LevelChips` *(extends `QFrame`)*
 
-Live counters at the bottom of the log window.
+Segmented level filter that also shows how many entries of each level arrived.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent: QWidget \| None=None)` |  |
-| `apply_theme` | `(self, palette=None) → None` |  |
-| `increment` | `(self, key: str) → None` |  |
-| `reset` | `(self) → None` |  |
-| `_tick` | `(self) → None` |  |
+| `currentText` | `(self) → str` | Return the selected level key (ALL, DEBUG, INFO, WARNING, ERROR or USER). |
+| `matches` | `(self, entry: dict) → bool` | Return True when *entry* passes the selected level. |
+| `increment` | `(self, entry: dict) → None` | Count *entry* under its level. |
+| `reset` | `(self) → None` | Set every count back to zero. |
+| `apply_icons` | `(self, colors: dict[str, str]) → None` | Give each level button a small coloured dot of its level colour. |
+| `_select` | `(self, key: str) → None` |  |
+| `_refresh_label` | `(self, key: str) → None` |  |
+| `_refresh_labels` | `(self) → None` |  |
 
 ### `_ContextPanel` *(extends `QFrame`)*
 
-Formatted key-value display for a selected log entry's context.
+Card showing the context and stack trace of the selected log entry.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent: QWidget \| None=None)` |  |
-| `apply_theme` | `(self, palette=None) → None` |  |
+| `apply_theme` | `(self, p) → None` | Recolour the copy icon for palette *p*. |
 | `show_entry` | `(self, entry: dict) → None` |  |
 | `clear` | `(self) → None` |  |
 | `_copy_text` | `(self) → None` |  |
 
 ### `EnhancedLogWindow` *(extends `QDialog`)*
 
-Full-featured log viewer with dark / light theme support.
+Application log viewer drawn in the app's own colours.
 
 Key features
 ------------
-* Theme-aware colour coding — updates live when the app theme changes
-* Level-based colour coding with background tints (dark & light)
-* DEBUG lines show module / function / line number
-* ERROR / CRITICAL lines surface exception traces in the context panel
-* Rate-limited GUI refresh — no freeze on log bursts
-* Jump-to-next-error navigation
-* Copy selected lines to clipboard
-* Save as .txt or export as .jsonl
-* Live statistics bar with session timer
-* All entries are preserved when the window is hidden / closed
+* Follows the app theme (set in Settings) and updates live
+* Level filter with live counts; Errors covers ERROR and CRITICAL
+* Action, module and text filters
+* Warning and error lines are tinted; clicking a line shows its details
+* Rate-limited GUI refresh, so log bursts do not freeze the app
+* Jump to next error, copy, save as .txt, export as .jsonl
+* All entries are kept when the window is hidden or closed
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent: QWidget \| None=None)` |  |
 | `_setup_ui` | `(self) → None` |  |
 | `_muted_lbl` | `(text: str) → QLabel` |  |
-| `_vline` | `() → QFrame` |  |
-| `_flat_btn` | `(icon_name: str, color: str, tooltip: str) → QPushButton` |  |
+| `_icon_btn` | `(tooltip: str) → QPushButton` |  |
+| `_update_subtitle` | `(self) → None` |  |
 | `_on_theme_changed` | `(self, name: str) → None` | Called by ThemeManager.themeChanged — re-theme and re-render. |
-| `_toggle_theme` | `(self) → None` |  |
-| `apply_theme` | `(self, palette=None) → None` | Apply dark or light stylesheet to every component. |
+| `apply_theme` | `(self, palette=None) → None` | Apply the app palette to every part of the window. |
 | `_receive_entry` | `(self, entry: dict) → None` | Buffer incoming entries; actual rendering is done by rate-limiter. |
 | `_flush_pending` | `(self) → None` | Batch-render all buffered entries at most every _GUI_REFRESH_MS. |
 | `_render_entry` | `(self, entry: dict, cursor: QTextCursor) → None` | Append one formatted entry at *cursor*. |
-| `_full_render` | `(self) → None` | Re-render all entries from scratch (used after trim or theme change). |
-| `_update_stats` | `(self, entry: dict) → None` |  |
+| `_full_render` | `(self) → None` | Re-render the visible entries from scratch. |
 | `_update_module_filter` | `(self, entry: dict) → None` |  |
-| `_apply_filter` | `(self) → None` |  |
+| `_passes_filter` | `(self, e: dict) → bool` |  |
+| `_apply_filter` | `(self, *_) → None` |  |
 | `_on_cursor_moved` | `(self) → None` |  |
 | `_jump_to_next_error` | `(self) → None` |  |
 | `_on_autoscroll_toggled` | `(self, checked: bool) → None` |  |
@@ -169,7 +169,10 @@ the window does not hold every log record in memory.
 | `log_context` | `(**fields)` | Stamp domain context onto every log record emitted inside the block. |
 | `set_current_window` | `(window_id) → None` | Set or clear the window identifier stamped on every log record. |
 | `_get_log_dir` | `() → Path` | Return a writable log directory for all platforms and packaging modes. |
-| `_mode` | `(palette=None) → str` | Return 'dark' or 'light' given a Palette object or the live ThemeManager. |
 | `_build_entry` | `(record: logging.LogRecord) → dict` | Convert a LogRecord to a rich entry dict used by the GUI and JSONL. |
+| `_mono_font` | `(size: int) → QFont` | Return the system fixed-width font at *size* points. |
+| `_log_colors` | `(p) → dict[str, str]` | Level colours that sit well on the app's light or dark palette *p*. |
+| `_log_row_tints` | `(p) → dict[str, str]` | Soft background tints that mark warning and error lines. |
+| `_log_window_qss` | `(p) → str` | Style sheet of the Application Log window for palette *p*. |
 | `log_user_action` | `(action_type: str, description: str \| None=None)` | Decorator: automatically log a user action when the decorated method is called. |
 | `log_performance` | `(threshold_ms: float=0)` | Decorator: log wall-clock execution time. |

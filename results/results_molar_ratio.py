@@ -11,7 +11,9 @@ import numpy as np
 import math
 from scipy.stats import gaussian_kde
 
+from results.particle_reader import isotope_values, split_by_sample
 from results.shared_plot_utils import (
+    mirror_axis, tidy_log_ticks, frame_axis_color,
     equalize_panels,
     DEFAULT_SAMPLE_COLORS, make_qfont,
     apply_font_to_pyqtgraph, set_axis_labels, FontSettingsGroup, get_display_name,
@@ -368,6 +370,10 @@ class MolarRatioSettingsDialog(QDialog):
         if self._scope in ('all', 'format'):
             # Format scope owns visual frame presentation controls.
             f4.addRow("Figure Box (frame):", self.box_cb)
+            self.box_cb_ticks = QCheckBox()
+            self.box_cb_ticks.setChecked(self._cfg.get('ticks_inside', False))
+            self.box_cb_ticks.setToolTip("Draw the axis ticks inside the plot instead of outside")
+            f4.addRow("Ticks Inside:", self.box_cb_ticks)
         self.lx_cb = QCheckBox(); self.lx_cb.setChecked(self._cfg.get('log_x', False))
         self.ly_cb = QCheckBox(); self.ly_cb.setChecked(self._cfg.get('log_y', False))
         if self._scope in ('all', 'quantities'):
@@ -696,6 +702,7 @@ class MolarRatioSettingsDialog(QDialog):
                 d['bin_borders'] = self.borders_cb.isChecked()
             if self.box_cb is not None:
                 d['show_box'] = self.box_cb.isChecked()
+                d['ticks_inside'] = self.box_cb_ticks.isChecked()
             if self.median_line_cb is not None:
                 d['show_median_line'] = self.median_line_cb.isChecked()
                 d['median_line_color'] = self._med_color[0]
@@ -843,14 +850,19 @@ def _apply_box(plot_item, cfg):
     flagged with ``_itk_hide_top_axis`` never show the top border, which
     would otherwise draw a solid line across the cut seam.
     """
+    for side in ('bottom', 'left'):
+        tidy_log_ticks(plot_item.getAxis(side))
+    frame_axis_color(plot_item, cfg)
     show = bool(cfg.get('show_box', True))
     show_top = show and not getattr(plot_item, '_itk_hide_top_axis', False)
     plot_item.showAxis('top', show_top)
     plot_item.showAxis('right', show)
     if show_top:
         plot_item.getAxis('top').setStyle(showValues=False)
+        mirror_axis(plot_item, 'top', 'bottom')
     if show:
         plot_item.getAxis('right').setStyle(showValues=False)
+        mirror_axis(plot_item, 'right', 'left')
     else:
         # Ensure hidden-frame state is explicit after any prior enabled state.
         plot_item.getAxis('top').setStyle(showValues=False)
@@ -1207,6 +1219,7 @@ class MolarRatioDisplayDialog(QDialog):
         for key, label in [
             ('show_curve',  'Density Curve'),
             ('show_box',    'Figure Box (frame)'),
+            ('ticks_inside',    'Ticks Inside'),
             ('show_values', 'Values on Bars'),
             ('show_ref_line',    'Reference Line'),
             ('show_median_line', 'Median Line'),
@@ -1388,10 +1401,10 @@ class MolarRatioDisplayDialog(QDialog):
                 cfg['display_mode'] = mode
                 if mode == 'Individual Subplots':
                     self._draw_subplots(plot_data, cfg)
-                    equalize_panels(self.plot_widget, fit_y=cfg.get('auto_y', True))
+                    equalize_panels(self.pw, fit_y=cfg.get('auto_y', True))
                 elif mode == 'Side by Side Subplots':
                     self._draw_side_by_side(plot_data, cfg)
-                    equalize_panels(self.plot_widget, fit_y=cfg.get('auto_y', True))
+                    equalize_panels(self.pw, fit_y=cfg.get('auto_y', True))
                 else:
                     cuts = _get_broken_cuts(cfg)
 
@@ -1702,27 +1715,19 @@ class MolarRatioPlotNode(QObject):
         """
         # Obsolete zero-handling config keys are intentionally ignored.
         # Fixed behavior: skip zero/nonpositive/missing/invalid components.
-        ratios = []
-        for p in particles:
-            pd = p.get(dk, {})
-            nv = pd.get(num)
-            dv = pd.get(den)
-            if nv is None or dv is None:
-                continue
-            if not np.isfinite(nv) or not np.isfinite(dv):
-                continue
-            if nv <= 0 or dv <= 0:
-                continue
-            r = nv / dv
-            if r > 0 and np.isfinite(r):
-                ratios.append(r)
-        if not ratios:
+        values = isotope_values(particles, dk, (num, den))
+        nv, dv = values.column(num), values.column(den)
+        both = np.isfinite(nv) & np.isfinite(dv) & (nv > 0) & (dv > 0)
+        with np.errstate(over='ignore'):
+            ratios = nv[both] / dv[both]
+        ratios = ratios[(ratios > 0) & np.isfinite(ratios)]
+        if not len(ratios):
             return None
         if self.config.get('filter_outliers', True):
             pct = self.config.get('outlier_percentile', 99.0)
             lo, hi = np.percentile(ratios, [100 - pct, pct])
-            ratios = [r for r in ratios if lo <= r <= hi]
-        return np.array(ratios) if ratios else None
+            ratios = ratios[(ratios >= lo) & (ratios <= hi)]
+        return ratios if len(ratios) else None
 
     def _extract_single(self, dk, num, den):
         particles = self.input_data.get('particle_data')
@@ -1739,14 +1744,12 @@ class MolarRatioPlotNode(QObject):
         names = self.input_data.get('sample_names', [])
         if not particles:
             return None
-        buckets = {n: [] for n in names}
-        for p in particles:
-            src = p.get('source_sample')
-            if src and src in buckets:
-                buckets[src].append(p)
+        by_sample = split_by_sample(particles)
         result = {}
-        for sn, plist in buckets.items():
-            r = self._compute_ratios(plist, dk, num, den)
+        for sn in names:
+            if not sn or sn not in by_sample:
+                continue
+            r = self._compute_ratios(by_sample[sn], dk, num, den)
             if r is not None and len(r) > 0:
                 result[sn] = r
         if not result:

@@ -22,7 +22,7 @@ Storage of the sensitivity (ionic) calibration session inside a project file.
 ### [`fast_project_io.py`](fast-project-io.md)
 
 
-**1** classes &nbsp;·&nbsp; **16** functions &nbsp;·&nbsp; **3** methods
+**1** classes &nbsp;·&nbsp; **18** functions &nbsp;·&nbsp; **3** methods
 
 ### [`ionic_session.py`](ionic-session.md)
 
@@ -37,7 +37,7 @@ Reserve of unselected isotopes stored inside an IsotopeTrack project file.
 ### [`project_manager.py`](project-manager.md)
 
 
-**3** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **30** methods
+**3** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **30** methods
 
 ### [`te_store.py`](te-store.md)
 Storage of the transport efficiency (TE) calibration inside a project file.

@@ -19,6 +19,8 @@ import re
 
 import numpy as np
 
+from results.detected import detected
+from results.particle_reader import particle_values, take_particles, with_values
 from results.utils_sort import isotope_mass_key
 
 UNCLASSIFIED = "Unclassified"
@@ -53,7 +55,7 @@ def unclassified(names) -> list[str]:
     return [str(n) for n in names if str(n).split(SAMPLE_SEP)[0] == UNCLASSIFIED]
 
 
-def input_samples(input_data: dict | None, particles: list) -> list[str]:
+def input_samples(input_data: dict | None, particles) -> list[str]:
     """The samples the node was fed, in the order the node before it lists them.
 
     A Single Sample node sends one sample, even when it sums replicates
@@ -61,7 +63,7 @@ def input_samples(input_data: dict | None, particles: list) -> list[str]:
     """
     if (input_data or {}).get("type") == "sample_data":
         return [str(input_data.get("sample_name") or "Sample")]
-    present = list(dict.fromkeys(str(p.get("source_sample", "Sample")) for p in particles))
+    present = list(dict.fromkeys(map(str, particle_values(particles, "source_sample", "Sample"))))
     listed = [str(n) for n in (input_data or {}).get("sample_names") or [] if str(n) in present]
     return listed + [n for n in present if n not in listed]
 
@@ -106,7 +108,7 @@ def result_for(state: dict | None, algorithm: str = "") -> tuple[str, np.ndarray
     return name, np.asarray(labels)
 
 
-def matches(state: dict, particles: list) -> bool:
+def matches(state: dict, particles) -> bool:
     """Whether a saved clustering still belongs to these particles.
 
     The clustering keeps, for every particle it used, the particle's place in
@@ -121,10 +123,9 @@ def matches(state: dict, particles: list) -> bool:
         return False
     if samples is None or len(samples) != len(indices):
         return True
-    for i, s in zip(indices, samples):
-        if str(particles[int(i)].get("source_sample", "Sample")) != str(s) and str(s) != "Sample":
-            return False
-    return True
+    names = particle_values(particles, "source_sample", "Sample")
+    return all(str(names[i]) == str(s) or str(s) == "Sample"
+               for i, s in zip(indices.tolist(), samples))
 
 
 def _symbol(label: str) -> str:
@@ -133,12 +134,18 @@ def _symbol(label: str) -> str:
     return found.group(0) if found else str(label)
 
 
-def cluster_names(particles: list, rows: np.ndarray, labels: np.ndarray, mode: str) -> dict:
+def cluster_names(particles, rows: np.ndarray, labels: np.ndarray, mode: str) -> dict:
     """The name of every cluster, from its number and, by default, its main isotopes.
 
     The isotopes named are those detected in the largest share of the
     cluster's particles; between equally common ones, the lighter first.
     """
+    found = None
+    if mode != "number":
+        found = detected(particles, "elements")
+        cluster_of = np.full(len(particles), -1)
+        cluster_of[rows] = labels
+        cluster_of = cluster_of[found.particle]
     names = {}
     for label in sorted(set(labels.tolist())):
         if label < 0:
@@ -147,11 +154,11 @@ def cluster_names(particles: list, rows: np.ndarray, labels: np.ndarray, mode: s
         if mode == "number":
             names[label] = number
             continue
-        counts: dict[str, int] = {}
-        for i in rows[labels == label]:
-            for iso, value in (particles[int(i)].get("elements") or {}).items():
-                if value and value > 0:
-                    counts[iso] = counts.get(iso, 0) + 1
+        isotope, first, count = np.unique(
+            found.isotope[cluster_of == label], return_index=True, return_counts=True)
+        order = np.argsort(first)
+        counts = {found.labels[i]: n
+                  for i, n in zip(isotope[order].tolist(), count[order].tolist())}
         top = []
         for iso in sorted(counts, key=lambda k: (-counts[k], isotope_mass_key(k))):
             symbol = _symbol(iso)
@@ -280,7 +287,8 @@ def cluster_output(input_data: dict | None, state: dict | None, config: dict | N
         ``Unclassified`` unless it is left out; with more than one sample in
         the input, each of them split by sample (see :func:`group_name`),
         clusters first, then samples in the input's order. Particles are
-        copies; the input is not changed. Each sample sent on keeps the
+        copies, stored like the input's (dictionaries or a table); the input
+        is not changed. Each sample sent on keeps the
         concentration metadata of the sample its particles came from, so
         particles per mL stay right. ``cluster_source`` records the
         algorithm, the number of clusters, their names, whether and how
@@ -298,29 +306,28 @@ def cluster_output(input_data: dict | None, state: dict | None, config: dict | N
     if len(rows) != len(labels):
         return None
     names = cluster_names(particles, rows, labels, config.get("output_names", "composition"))
-    given = {int(r): names.get(int(lab), UNCLASSIFIED) for r, lab in zip(rows, labels)}
-    send_unclassified = config.get("output_unclassified", True)
-    kept = np.array([send_unclassified or given.get(i, UNCLASSIFIED) != UNCLASSIFIED
-                     for i in range(len(particles))], dtype=bool)
+    given = np.full(len(particles), UNCLASSIFIED, dtype=object)
+    given[rows] = [names.get(lab, UNCLASSIFIED) for lab in labels.tolist()]
+    kept = np.full(len(particles), True)
+    if not config.get("output_unclassified", True):
+        kept = (given != UNCLASSIFIED).astype(bool)
     position = np.cumsum(kept) - 1
     samples = input_samples(input_data, particles)
     split = len(samples) > 1
-    out_particles = []
-    for i, p in enumerate(particles):
-        if not kept[i]:
-            continue
-        q = dict(p)
-        cluster = given.get(i, UNCLASSIFIED)
-        sample = str(p.get("source_sample", "Sample"))
-        q["cluster_sample"] = p.get("source_sample", "Sample")
-        q["original_sample"] = p.get("original_sample") or p.get("source_sample", "Sample")
-        q["source_sample"] = group_name(cluster, sample, split)
-        q["cluster"] = cluster
-        out_particles.append(q)
+    sent = take_particles(particles, np.flatnonzero(kept))
+    cluster = given[kept].tolist()
+    sample = particle_values(sent, "source_sample", "Sample")
+    original = [o or s for o, s in zip(particle_values(sent, "original_sample"), sample)]
+    present = set(zip(cluster, map(str, sample)))
+    named = {pair: group_name(*pair, split) for pair in present}
+    out_particles = with_values(sent, {
+        "cluster_sample": sample,
+        "original_sample": original,
+        "source_sample": [named[c, str(s)] for c, s in zip(cluster, sample)],
+        "cluster": cluster})
     clusters = [names[k] for k in sorted(names)]
-    if any(q["cluster"] == UNCLASSIFIED for q in out_particles):
+    if UNCLASSIFIED in cluster:
         clusters.append(UNCLASSIFIED)
-    present = {(q["cluster"], str(q["cluster_sample"])) for q in out_particles}
     if split:
         groups = {group_name(c, s, True): {"cluster": c, "sample": s}
                   for c in clusters for s in samples if (c, s) in present}
@@ -336,7 +343,7 @@ def cluster_output(input_data: dict | None, state: dict | None, config: dict | N
     out.update({
         "type": "multiple_sample_data",
         "sample_names": list(groups),
-        "original_sample_names": list(dict.fromkeys(q["original_sample"] for q in out_particles)),
+        "original_sample_names": list(dict.fromkeys(original)),
         "sample_config": None,
         "particle_data": out_particles,
         "total_particles": len(out_particles),

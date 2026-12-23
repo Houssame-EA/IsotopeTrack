@@ -7,12 +7,12 @@ All plot/analysis result modules (bar charts, isotope ratios, …).
 ### [`results_bar_charts.py`](results-bar-charts.md)
 
 
-**14** classes &nbsp;·&nbsp; **46** functions &nbsp;·&nbsp; **190** methods
+**14** classes &nbsp;·&nbsp; **51** functions &nbsp;·&nbsp; **198** methods
 
 ### [`results_box_plot.py`](results-box-plot.md)
 Distribution Plot Node – Box / Violin / Strip / Bar-with-errors.
 
-**3** classes &nbsp;·&nbsp; **23** functions &nbsp;·&nbsp; **54** methods
+**4** classes &nbsp;·&nbsp; **23** functions &nbsp;·&nbsp; **60** methods
 
 ### [`results_composition_wheel.py`](results-composition-wheel.md)
 Composition Wheel (2D / 3D) — single & multi-sample particle-signature plot.
@@ -32,17 +32,17 @@ Concentration-Comparison Plot Node – dot-and-circle strip chart.
 ### [`results_heatmap.py`](results-heatmap.md)
 
 
-**5** classes &nbsp;·&nbsp; **25** functions &nbsp;·&nbsp; **58** methods
+**5** classes &nbsp;·&nbsp; **25** functions &nbsp;·&nbsp; **57** methods
 
 ### [`results_isotope.py`](results-isotope.md)
 
 
-**5** classes &nbsp;·&nbsp; **19** functions &nbsp;·&nbsp; **81** methods
+**5** classes &nbsp;·&nbsp; **18** functions &nbsp;·&nbsp; **81** methods
 
 ### [`results_matrix.py`](results-matrix.md)
 Correlation-Matrix Plot Node – pairwise Pearson-r heat-maps.
 
-**3** classes &nbsp;·&nbsp; **12** functions &nbsp;·&nbsp; **43** methods
+**3** classes &nbsp;·&nbsp; **14** functions &nbsp;·&nbsp; **43** methods
 
 ### [`results_molar_ratio.py`](results-molar-ratio.md)
 
@@ -52,7 +52,7 @@ Correlation-Matrix Plot Node – pairwise Pearson-r heat-maps.
 ### [`results_network.py`](results-network.md)
 Network / Chord Diagram Node – circular element correlation network.
 
-**5** classes &nbsp;·&nbsp; **17** functions &nbsp;·&nbsp; **36** methods
+**5** classes &nbsp;·&nbsp; **17** functions &nbsp;·&nbsp; **37** methods
 
 ### [`results_periodic.py`](results-periodic.md)
 
@@ -62,7 +62,7 @@ Network / Chord Diagram Node – circular element correlation network.
 ### [`results_pie_charts.py`](results-pie-charts.md)
 
 
-**12** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **82** methods
+**12** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **82** methods
 
 ### [`results_single_multiple.py`](results-single-multiple.md)
 Single vs Multiple Element Analysis Node – Pie charts & heatmaps.
@@ -72,4 +72,4 @@ Single vs Multiple Element Analysis Node – Pie charts & heatmaps.
 ### [`results_triangle.py`](results-triangle.md)
 Ternary Plot Node — full-figure view with right-click context menu.
 
-**6** classes &nbsp;·&nbsp; **12** functions &nbsp;·&nbsp; **84** methods
+**6** classes &nbsp;·&nbsp; **11** functions &nbsp;·&nbsp; **84** methods

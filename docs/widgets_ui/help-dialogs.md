@@ -2,44 +2,67 @@
 
 ---
 
+## Constants
+
+| Name | Value |
+|------|-------|
+| `_REAL_DOUBLE_EVENTS` | `(dict(label='Sn-120 · small then sharp', sample='A6_25X_1…` |
+| `_NOTE_TONES` | `{'#2980b9': 'info', '#4a90d9': 'info', '#3498db': 'info',…` |
+
 ## Classes
 
 ### `SPICPToFMSSimulator`
 
-Background — compound Poisson-lognormal per bin
-------------------------------------------------
-Each dwell bin receives N ~ Poisson(lambda_bg) ions, where each
-ion contributes X_i ~ Lognormal(mu_sir, sigma_sir) with E[X_i]=1.
-Bin signal = sum(X_i).  When N=0 the bin reads exactly zero,
-producing the characteristic sparse, continuous-valued background
-seen in real ToF data.
+Simulated spICP-ToF-MS signal, tuned to measured Nu Vitesse data.
 
-Particle peak width — derived automatically from dwell time
------------------------------------------------------------
-Ion cloud transit duration ~ 400 µs (fixed physical constant).
+Background — compound Poisson-lognormal
+---------------------------------------
+Ions arrive at random times at a mean rate of ``ion_rate`` per dwell.
+Each ion adds a pulse X ~ Lognormal(ln(sir_median), sigma_sir).
 
-    peak_bins = max(1, round(400 µs / dwell_µs))
+Single-ion response (``ELEMENT_TYPES`` and ``RESPONSES``)
+---------------------------------------------------------
+Measured on single ions of the A6-10 project (204.4 µs dwell): the
+pulse is log-normal with σ ≈ 0.63–0.72 and a median that depends on
+the isotope (0.31 for Sn-120 up to 0.61 for Al-27), so one ion reads
+0.4–0.8 on average instead of 1.  Dwells that read less than 0.22
+are recorded as zero.  The "ideal" response (median such that the
+mean is 1, no floor) is kept for comparison with the theory.
 
-Particle signal model (compound Poisson + lognormal temporal profile)
----------------------------------------------------------------------
+The background level ``lambda_bg`` is the mean signal per dwell, as
+IsotopeTrack measures it; the ion rate is lambda_bg / mean pulse.
+
+Particle peak shape
+-------------------
+The ion arrival rate of one particle in physical time (µs) from its
+maximum, so the same shape holds at any dwell time:
+
+    rise    f(t) = exp(-(|t| / tau_rise) ** beta_rise)                        t < 0
+    decay   f(t) = a·exp(-(t / tau_1) ** beta_1) + (1-a)·exp(-t / tau_2)     t ≥ 0
+
+Fitted to the mean profile of bright events at 204.4 µs dwell
+(samples A6, A9 and A10):
+
+  * ``light`` — Al-27 and Ti-48: the signal falls to 0.64, 0.28 and
+    0.10 of the maximum in the next three dwells.
+  * ``heavy`` — Sn-120 and Bi-209: a longer tail, 0.68, 0.42, 0.26.
+
+Particle signal model
+---------------------
 For each nanoparticle:
-  1. Expected ion yield drawn from Lognormal(µ_size, sigma_size)
-     to represent polydisperse particle size distribution.
-  2. Actual detected ions  N ~ Poisson(expected_yield).
-  3. Each ion contributes  X_i ~ Lognormal(µ_sir, sigma_sir)
-     with E[X_i] = 1  (single-ion response distribution).
-  4. Ions are distributed across peak_bins via Multinomial(N, probs)
-     where probs follow a lognormal temporal envelope:
-       probs[k] ∝ LN_PDF(k + 0.5 | µ_temporal, σ_temporal)
-     This produces the asymmetric peak shape observed in real data:
-     sharp rise as the ion cloud enters the plasma, followed by a
-     longer lognormal tail.
-  5. Per-bin signal = sum of lognormal responses for ions in that bin.
+  1. Expected ion yield drawn from Lognormal(ln(particle_mean_ions), sigma_size).
+  2. Detected ions  N ~ Poisson(expected yield).
+  3. Each ion gets an arrival time drawn from the peak shape and a pulse
+     from the single-ion response.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `_temporal_profile` | `(self, dwell_us)` | Compute the lognormal temporal probability vector for distributing |
-| `generate` | `(self, acq_time_s=60.0, dwell_us=76.71, lambda_bg=1.1, n_particles=300` |  |
+| `_shape` | `(cls, t_us, peak_shape)` | Ion arrival rate of one particle at time *t_us* (µs) from its maximum. |
+| `_arrival_cdf` | `(cls, peak_shape)` | Fine time grid (µs) and cumulative distribution of particle ion arrival times. |
+| `response` | `(cls, element_type, measured=True, sigma_sir=None)` | Single-ion pulse parameters: median, sigma, floor and mean pulse. |
+| `expected_profile` | `(self, dwell_us, peak_shape='heavy', n_phases=32)` | Mean signal of one particle in the dwells around its maximum, maximum = 1. |
+| `peak_width_bins` | `(self, dwell_us, peak_shape='heavy')` | Number of dwells at or above half of the event maximum, on average. |
+| `generate` | `(self, acq_time_s=60.0, dwell_us=204.4, lambda_bg=0.1, n_particles=Non` | Generate one simulated trace. |
 
 ### `InteractiveEquationVisualizer` *(extends `QWidget`)*
 
@@ -57,25 +80,29 @@ For each nanoparticle:
 | `_schedule` | `(self)` | Restart the debounce timer so the simulation runs after a short idle period. |
 | `_run_simulation` | `(self)` | Generate a new simulated signal, compute the threshold, and refresh all plots. |
 | `_update_plots` | `(self)` | Redraw both the signal trace and the intensity histogram. |
-| `_draw_trace` | `(self)` | Render the time-domain signal trace with threshold, LOD, and detected events. |
+| `_draw_trace` | `(self)` | Render the signal trace the way the main window does, with detected particles. |
 | `_draw_histogram` | `(self)` | Histogram of DETECTED events only (signal > threshold). |
 | `_update_stats` | `(self)` | Compute and display detection statistics (TP, FP, FN, detection rate). |
 | `_calc_threshold` | `(self, method, bg, alpha, manual, sigma)` | Compute the detection threshold for the selected method. |
 
 ### `PeakIntegrationVisualizer` *(extends `QWidget`)*
 
-Interactive visualizer showing three peak integration methods:
-  - Background: integrate from where signal crosses background level.
-  - Threshold: integrate only the region above the detection threshold.
-  - Midpoint: integrate from where signal crosses (background + threshold) / 2.
+One simulated particle integrated with each of the three methods of the
+parameters table, using IsotopeTrack's own detection code:
+
+  - Background: the region and the area start at the background λ.
+  - Threshold: they start at the detection threshold T.
+  - Midpoint: they start at (λ + T) / 2.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, parent=None)` | Initialise the peak integration visualiser with method controls and a plot. |
-| `_gen_data` | `(self)` | Generate a fixed synthetic Gaussian peak with Poisson-like noise for demonstration. |
-| `update_visualization` | `(self)` | Recompute integration bounds for the current method and redraw the plot. |
+| `__init__` | `(self, parent=None)` | Initialise the peak integration page with its controls, result card and plot. |
+| `_make_event` | `(self, lam, ions, shape)` | Simulate one particle on a background, with fixed random streams. |
+| `update_visualization` | `(self)` | Integrate the event with each method and redraw the result card and the plot. |
 
 ### `IterativeThresholdVisualizer` *(extends `QWidget`)*
+
+Interactive view of the iterative threshold.
 
 The algorithm is a fixed-point iteration:
     T_{n+1} = f(mean(signal[signal < T_n]))
@@ -88,7 +115,8 @@ directly to the fixed point:
 |--------|-----------|-------------|
 | `__init__` | `(self, parent=None)` | Initialise the iterative threshold visualiser with parameter controls and convergence plots. |
 | `_regenerate` | `(self)` | Generate new signal data and re-run iteration. |
-| `_run_iteration` | `(self)` | Run the iterative threshold with and without Aitken, then plot. |
+| `_iterate` | `(self)` | Run IsotopeTrack's own iterative threshold on the current signal. |
+| `_run_iteration` | `(self)` | Run the iteration and redraw the result, plots and table. |
 
 ### `WatershedSplittingVisualizer` *(extends `QWidget`)*
 
@@ -111,7 +139,9 @@ Adapted to 1D peak splitting for spICP-ToF-MS by IsotopeTrack.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent=None)` | Initialise the watershed splitting visualiser with peak and criteria controls. |
-| `_update` | `(self)` | Regenerate the merged peak signal and redraw both before/after watershed plots. |
+| `_example_card` | `(self)` | Card with the real-event chooser and a line about where the event comes from. |
+| `_update` | `(self)` | Run the chosen split method on the real event and redraw the result and the plots. |
+| `_show_result` | `(self, result, threshold)` | Fill the result card with the split decision and the criteria checks. |
 
 ### `HelpManager`
 
@@ -160,7 +190,7 @@ Threshold vs λ loaded directly from cpln_quantiles.npz.
 | `apply_theme` | `(self)` | Reapply the palette-aware QSS whenever the theme changes. |
 | `showEvent` | `(self, event)` | Reapply the theme each time the dialog becomes visible. |
 | `_tab_simulator` | `(self)` | Build the Signal Simulator sub-tab containing the interactive visualiser. |
-| `_tab_integration` | `(self)` | Build the Peak Integration sub-tab with method description and visualiser. |
+| `_tab_integration` | `(self)` | Build the Peak Integration sub-tab. |
 | `_tab_iterative` | `(self)` | Build the Iterative Threshold sub-tab containing the convergence visualiser. |
 | `_tab_watershed` | `(self)` | Build the Watershed Splitting sub-tab containing the splitting visualiser. |
 | `_tab_lut` | `(self)` | CPLN lookup table — Heatmap and λ Profile sub-tabs. |
@@ -185,9 +215,12 @@ Dialog displaying calibration method descriptions and equations.
 
 ### `AboutDialog` *(extends `QDialog`)*
 
+About IsotopeTrack: logo, version, short description and useful links.
+
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent=None)` | Initialise the About dialog with version info and app icon. |
+| `_check_updates` | `(self)` | Run a visible update check from the window that opened About. |
 | `apply_theme` | `(self)` | Reapply the palette-aware QSS whenever the theme changes. |
 | `showEvent` | `(self, event)` | Reapply the theme each time the dialog becomes visible. |
 
@@ -197,14 +230,27 @@ Dialog displaying calibration method descriptions and equations.
 |----------|-----------|-------------|
 | `get_resource_path` | `(relative_path)` | Resolve a resource path relative to the app bundle or source root. |
 | `_slider` | `(lo, hi, val)` | Create a horizontal QSlider with the given range and initial value. |
-| `_help_dialog_qss` | `() → str` | Shared QSS for help/info dialogs — palette-aware. |
+| `_section_label` | `(text)` | Small grey heading placed above a card. |
+| `_steps_card` | `(steps, equations, reference)` | Card listing numbered steps, highlighted equations and a small reference. |
+| `_linked_slider` | `(spin, scale)` | Slider that moves together with *spin*; slider value = spin value × scale. |
+| `_params_card` | `(rows)` | Card of parameter rows: name and number box, with an optional slider below. |
+| `_hide_empty_legend` | `(plot)` | Hide the legend box a plot creates by default when nothing is listed in it. |
+| `_detect_like_app` | `(signal, dwell_s, lam, thr, integration_method='Background', split_met` | Detect particles with IsotopeTrack's own detection code. |
+| `_plot_like_main` | `(plot, x, signal, lam, thr, particles=(), signal_name='Signal', integr` | Draw a trace with the same colours and markers as the main window's signal plot. |
+| `_left_column` | `(widgets)` | Fixed-width scrollable column for the explanation and parameter cards. |
+| `_help_colors` | `()` | Surface colours of the help windows for the current palette. |
+| `_note_tone` | `(border)` | Map an old hard-coded accent colour to a theme-aware note tone. |
+| `_help_dialog_qss` | `() → str` | Shared QSS for the help windows (Detection Methods, Equations, About). |
 | `_lut_load` | `()` | Load cpln_quantiles.npz from the app resource folder. |
 | `_lut_color_for` | `(v, mn, mx)` | Map a value to a blue-white-red colour string + luminance. |
-| `_lut_info` | `(html, bg='#eaf4fb', border='#2980b9')` | Create a styled info QLabel with a left accent border, theme-aware text colour. |
-| `_lut_eq` | `(html)` | Create a monospaced equation QLabel using theme bg/border colours. |
+| `_lut_info` | `(html, bg='#eaf4fb', border='#2980b9')` | Create a note QLabel with a coloured left bar that follows the theme. |
+| `_lut_eq` | `(html)` | Create a monospaced equation QLabel styled by the help window style sheet. |
 | `_lut_ref` | `(text)` | Create a small muted reference citation QLabel. |
-| `_lut_section` | `(title)` | Create a section heading QLabel styled with the current theme text colour. |
-| `_lut_hline` | `()` | Create a horizontal divider QFrame using the theme border colour. |
+| `_lut_section` | `(title)` | Create a section heading QLabel styled by the help window style sheet. |
+| `_lut_hline` | `()` | Create a thin horizontal divider styled by the help window style sheet. |
 | `_lut_scroll` | `(widgets)` | Wrap a list of widgets in a vertical scroll area suitable for LUT sub-tabs. |
-| `_styled_label` | `(html, bg=None, border=None)` | Rich-text section label — clean prose, no decorative box. |
-| `_equation_label` | `(html)` | Equation block — subtle left accent bar, no full box. |
+| `_plot_card` | `(plot)` | Put a plot in a rounded card that matches the help window style. |
+| `_build_sidebar_window` | `(dialog, title, pages)` | Lay out a help window as a sidebar of pages and the selected page. |
+| `_tint_nav` | `(dialog)` | Recolour the sidebar icons of *dialog* for the current theme. |
+| `_styled_label` | `(html, bg=None, border=None)` | Rich-text prose label styled by the help window style sheet. |
+| `_equation_label` | `(html)` | Equation block with a thin accent bar on the left. |

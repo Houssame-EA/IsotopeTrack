@@ -7,6 +7,7 @@
 | Name | Value |
 |------|-------|
 | `GROUP_TAG_COLORS` | `['#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', '…` |
+| `_NO_PARTICLES` | `[]` |
 | `_PENDING_DRAG_NODE_TYPE` | `None` |
 | `_NODE_IO_FAMILIES` | `{'batch_sample_selector': (None, 'batch'), 'sample_select…` |
 | `_NODE_FACTORIES` | `{'sample_selector': SampleSelectorNode, 'multiple_sample_…` |
@@ -46,6 +47,8 @@
 |--------|-----------|-------------|
 | `__init__` | `(self, parent, channel_name, is_input=True)` |  |
 | `_apply_style` | `(self, hover=False)` |  |
+| `set_near` | `(self, on)` | Grow the port while the pointer is close to it, so it is easy to grab. |
+| `paint` | `(self, painter, option, widget=None)` | Draw the port as a small grey dot: hollow for an input, filled for an output. |
 | `itemChange` | `(self, change, value)` |  |
 | `shape` | `(self)` | Creates an invisible, larger hitbox for easier clicking and dragging. |
 | `hoverEnterEvent` | `(self, event)` |  |
@@ -57,6 +60,11 @@
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, workflow_node, parent=None)` |  |
+| `needs_attention` | `(self)` | Whether the node should pulse to ask the user to open it. |
+| `acknowledge_attention` | `(self)` | Note that the user opened the node, so what it reported is now seen. |
+| `refresh_attention` | `(self)` | Start or stop the pulsing ring to match :meth:`needs_attention`. |
+| `_on_attention_step` | `(self, value)` |  |
+| `paint_attention` | `(self, painter, cx, cy, r)` | Draw the amber ring that grows and fades around the node's circle. |
 | `paint_icon_node` | `(self, painter, grad_colors, icon_name, label_text, badge_text='', bad` | Paint a circular icon node with its label. |
 | `paint_number_badge` | `(self, painter, number)` | Draw the node's Insights number in a small disc on the upper left of its circle. |
 | `paint` | `(self, painter, option, widget=None)` |  |
@@ -87,7 +95,7 @@
 | `set_curve_path` | `(self, path)` |  |
 | `set_pen` | `(self, pen)` |  |
 | `boundingRect` | `(self)` |  |
-| `paint` | `(self, painter, option, widget=None)` |  |
+| `paint` | `(self, painter, option, widget=None)` | Draw the link and three small dots that keep moving along it. |
 | `hoverEnterEvent` | `(self, event)` |  |
 | `hoverLeaveEvent` | `(self, event)` |  |
 
@@ -100,6 +108,7 @@
 | `set_sink_anchor` | `(self, anchor)` |  |
 | `set_workflow_link` | `(self, link)` |  |
 | `__update_curve` | `(self)` |  |
+| `current_pen` | `(self)` | Pen for the link in its current state. |
 | `boundingRect` | `(self)` |  |
 | `shape` | `(self)` |  |
 | `mousePressEvent` | `(self, event)` |  |
@@ -110,31 +119,7 @@
 | `itemChange` | `(self, change, value)` |  |
 | `mouseDoubleClickEvent` | `(self, event)` |  |
 
-### `_RowHighlight`
-
-Finder-style highlighting of sample rows, shared by both selector dialogs.
-
-Click highlights a row, Shift-click a range, Cmd/Ctrl-click adds or
-removes one, Cmd/Ctrl+A highlights every shown row and Esc clears. The
-dialog then acts on the highlighted rows from its action bar or the
-right-click menu. A dialog using it provides ``_visible_samples()``,
-``self._hl_row`` (``{sample: row widget}``) and ``_hl_actions()``.
-
-| Method | Signature | Description |
-|--------|-----------|-------------|
-| `_hl_init` | `(self)` | Start with nothing highlighted. |
-| `_hl_track` | `(self, sample, row_w, *parts)` | Make clicks on a row (outside its checkbox and fields) highlight it. |
-| `eventFilter` | `(self, obj, event)` | Highlight on a left click on a tracked row. |
-| `_hl_click` | `(self, sample, modifiers)` | Apply one click with its modifier keys. |
-| `_hl_set` | `(self, samples)` | Highlight exactly *samples*. |
-| `_hl_ordered` | `(self)` | Highlighted samples in list order. |
-| `_hl_refresh` | `(self)` | Repaint the rows and update the action bar. |
-| `_hl_changed` | `(self)` | Hook for dialogs that update other text when the highlight changes. |
-| `_hl_build_bar` | `(self)` | The action bar shown under the list while rows are highlighted. |
-| `_hl_menu` | `(self, sample, global_pos)` | Right-click menu with the same actions; a click outside the highlight highlights that row. |
-| `keyPressEvent` | `(self, event)` | Cmd/Ctrl+A highlights every shown row; Esc clears the highlight before closing. |
-
-### `SampleSelectorDialog` *(extends `_RowHighlight, QDialog`)*
+### `SampleSelectorDialog` *(extends `ShowsDilutions, RowHighlight, QDialog`)*
 
 Single-sample configurator: samples on the left, isotope chips on the right.
 
@@ -164,7 +149,7 @@ while the dialog stays open.
 | `_update_preview` | `(self)` |  |
 | `get_selection` | `(self)` |  |
 
-### `MultipleSampleSelectorDialog` *(extends `_RowHighlight, QDialog`)*
+### `MultipleSampleSelectorDialog` *(extends `ShowsDilutions, RowHighlight, QDialog`)*
 
 Multi-sample configurator: sample list with group fields, plus isotope chips.
 
@@ -182,6 +167,7 @@ the field is empty.
 | `_build_sample_list` | `(self, samples)` |  |
 | `_load_isotopes` | `(self)` |  |
 | `_visible_samples` | `(self)` | Samples shown under the current search, in list order. |
+| `_one_update` | `(self)` | Refresh the dialog once after changing many samples, not after each. |
 | `_on_change` | `(self, sample)` |  |
 | `_on_clicked` | `(self, sample, checked)` | Tick or untick a range when Shift is held. |
 | `_filter_samples` | `(self, text)` |  |
@@ -201,7 +187,49 @@ the field is empty.
 | `_update_preview` | `(self)` |  |
 | `get_selection` | `(self)` |  |
 
-### `SampleSelectorNode` *(extends `WorkflowNode`)*
+### `SharedParticles` *(extends `list`)*
+
+The particles a sample node sends out, shared by all it feeds.
+
+A plain list in every way, except that a node can remember it without
+keeping it alive: once no figure uses it, its memory is freed. It is
+saved and copied as a plain list.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `__reduce__` | `(self)` |  |
+
+### `_SharesParticles`
+
+Lets a sample node send the same particles to every node it feeds.
+
+Filtering makes a copy of every particle. Without sharing, each figure
+connected to the node triggered the same work and kept its own copy.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `_share_particles` | `(self, key, sources, collect)` | The node's particles, worked out only when something changed. |
+| `_particle_sources` | `(self, samples)` | The particle lists that hold *samples*: the batch, or one list each. |
+| `_filter` | `(self, particles)` | The particles holding a chosen isotope, with only those isotopes. |
+
+### `_OwnDilutions`
+
+Lets a sample node use other dilutions than the samples' own.
+
+The dilution of a sample is set in Tools → Dilution Factor or when
+exporting, and every node uses it. A node can be given another one, which
+changes nothing outside the node and is kept until the sample's own
+dilution is changed.
+
+Attributes:
+    own_dilutions (dict[str, list[float]]): Sample to the node's dilution
+        and the sample's own dilution at that time.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `_concentration_meta` | `(self, sample)` | A listed sample's volume and the dilution this node uses for it. |
+
+### `SampleSelectorNode` *(extends `_SharesParticles, _OwnDilutions, WorkflowNode`)*
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -209,14 +237,14 @@ the field is empty.
 | `process_data` | `(self, input_data)` |  |
 | `_member_means` | `(self, sample)` | Mean signal of each isotope of one source sample, from the batch or the main window. |
 | `get_output_data` | `(self)` |  |
+| `_count_particles` | `(self, members)` | Particles of the chosen samples before the isotope filter. |
 | `_get_particles` | `(self)` |  |
-| `_filter` | `(self, particles)` |  |
 | `_sample_data` | `(self)` |  |
 | `configure` | `(self, parent_window)` | Open the dialog; arrow steps apply at once and Cancel restores the starting selection. |
 | `_restore` | `(self, before, applied)` | Put back the selection the dialog started from, after live steps were applied. |
-| `_apply_selection` | `(self, selection, parent_window)` | Store a dialog selection on the node and tell the connected nodes. |
+| `_apply_selection` | `(self, selection)` | Store a dialog selection on the node and tell the connected nodes. |
 
-### `MultipleSampleSelectorNode` *(extends `WorkflowNode`)*
+### `MultipleSampleSelectorNode` *(extends `_SharesParticles, _OwnDilutions, WorkflowNode`)*
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -224,19 +252,36 @@ the field is empty.
 | `process_data` | `(self, input_data)` |  |
 | `_member_means` | `(self, sample)` | Mean signal of each isotope of one source sample, from the batch or the main window. |
 | `get_output_data` | `(self)` |  |
-| `_add_individual` | `(self, name, src, out)` |  |
-| `_add_group` | `(self, gname, members, out)` |  |
-| `_raw_particles` | `(self, sample)` |  |
-| `_filter` | `(self, particles)` |  |
+| `_count_particles` | `(self, samples)` | Particles of the chosen samples before the isotope filter. |
+| `_labelled` | `(self, particles, name, measured, **extra)` | One sample's filtered particles under the name they are plotted as. |
+| `_raw_particles` | `(self, samples)` | Unfiltered particles of each sample, reading a batch only once. |
 | `configure` | `(self, parent_window)` |  |
 
-### `BatchSampleSelectorNode` *(extends `WorkflowNode`)*
+### `BatchSampleSelectorNode` *(extends `_SharesParticles, WorkflowNode`)*
+
+Combines the samples of several main windows into one batch.
+
+Each window contributes a *part* (its samples, particles and means,
+labelled ``W<n> (<project>)``). When a selected window is closed, its
+last part is kept so the batch and everything downstream keep their data;
+the dialog lists it as a closed window, and it leaves the batch only when
+the user unticks or removes it. A batch reopened from a saved project is
+split back into one kept part per window in the same way.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent_window=None)` |  |
-| `get_output_data` | `(self)` | Combined dataset for the selected windows. |
-| `configure` | `(self, parent_window)` | Open the window selector; selecting live windows rebuilds the batch. |
+| `project_key` | `(label)` | Project name inside a window label (``W2 (B7-8)`` → ``b7-8``), or None. |
+| `window_label` | `(w)` | Label of a window inside batch sample names, e.g. ``W2 (B7-8)``. |
+| `_window_part` | `(w, before=None)` | Samples, particles and means one live window adds to the batch. |
+| `split_snapshot` | `(snap)` | Split a saved batch output into one kept part per source window. |
+| `_is_open` | `(w)` | Whether a window is still an open main window. |
+| `_sync_closed` | `(self)` | Keep the data of selected windows that have been closed since. |
+| `kept_parts` | `(self)` | Parts kept from closed windows or a saved project, by window label. |
+| `has_data` | `(self)` | Whether the batch holds any window, open or kept. |
+| `apply_selection` | `(self, windows, kept_labels)` | Use these open windows plus the kept parts named in *kept_labels*. |
+| `get_output_data` | `(self)` | Combined dataset of the open windows and the kept closed windows. |
+| `configure` | `(self, parent_window)` | Open the window selector. |
 
 ### `TempPassThroughNode` *(extends `WorkflowNode`)*
 
@@ -291,13 +336,26 @@ rather than waiting for OK.
 
 ### `BatchSampleSelectorDialog` *(extends `QDialog`)*
 
+Pick the windows of a batch.
+
+Open windows are listed with a checkbox. Windows that were in the batch
+and have been closed (or come from a saved project) are listed after them
+as "window closed · data kept", ticked, with a Remove button; their data
+stays in the batch until they are unticked or removed.
+
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, parent_window, previously_selected=None, saved_snapshot=None)` |  |
+| `__init__` | `(self, parent_window, previously_selected=None, kept_parts=None)` |  |
 | `_restyle_base` | `(self)` | Re-apply the dialog's base stylesheet after a theme switch. |
+| `_part_counts` | `(part)` |  |
 | `_build` | `(self)` |  |
+| `_all_checkboxes` | `(self)` |  |
+| `_on_ticked` | `(self, cb)` | Ticking a window unticks the other windows of the same project. |
+| `_mark_duplicates` | `(self)` | Tooltip on windows that share a project with another listed window. |
+| `_resolve_initial_duplicates` | `(self)` | If two windows of one project start ticked, keep the open one. |
+| `_remove_kept` | `(self, label)` | Drop a closed window from the list; it leaves the batch on OK. |
 | `_preview` | `(self)` |  |
-| `get_selection` | `(self)` |  |
+| `get_selection` | `(self)` | Return ``(open windows ticked, labels of kept windows still ticked)``. |
 
 ### `_CalculationWorker` *(extends `QThread`)*
 
@@ -328,6 +386,7 @@ Adds status badge rendering to icon nodes.
 | `_is_calc_busy` | `(self)` | Return True while a background calculation is running. |
 | `_run_calculation_async` | `(self)` | Compute this node's output in a background thread, then push the |
 | `_on_calc_done` | `(self, result)` | Deliver the freshly computed output to every connected sink. |
+| `_finish_refresh` | `(self)` | Report the end of a canvas refresh calculation to whoever asked for it. |
 | `_on_calc_failed` | `(self, message)` | Handle a failed background calculation. |
 | `_cleanup_finished_worker` | `(self)` | Release the worker that just finished, on the GUI thread. |
 | `_cleanup_worker` | `(self, worker)` | Drop a finished worker so it can be garbage-collected. |
@@ -342,6 +401,8 @@ Single beaker icon.
 | `paint` | `(self, painter, option, widget=None)` |  |
 | `_trigger` | `(self)` | Run the node calculation in a background thread on (re)configure. |
 | `configure_node` | `(self)` |  |
+| `samples_used` | `(self)` | Samples whose results this node shows. |
+| `needs_attention` | `(self)` | Pulse when the node's sample (or one of its replicates) is gone from the project. |
 | `_build_tooltip_lines` | `(self)` |  |
 | `_show_tooltip` | `(self)` |  |
 | `hoverEnterEvent` | `(self, event)` |  |
@@ -435,6 +496,9 @@ Right-click empty canvas → Add Note. Double-click to edit.
 | `paint` | `(self, painter, option, widget=None)` |  |
 | `_trigger` | `(self)` | Run the node calculation in a background thread on (re)configure. |
 | `configure_node` | `(self)` |  |
+| `acknowledge_attention` | `(self)` | Remember the samples the user has seen in the node's dialog. |
+| `samples_used` | `(self)` | Samples whose results this node shows. |
+| `needs_attention` | `(self)` | Pulse when one of the node's samples is gone or new samples arrived. |
 | `_build_tooltip_lines` | `(self)` |  |
 | `_show_tooltip` | `(self)` |  |
 | `hoverEnterEvent` | `(self, event)` |  |
@@ -451,6 +515,9 @@ Globe / multi-window icon.
 | `paint` | `(self, painter, option, widget=None)` |  |
 | `_trigger` | `(self)` |  |
 | `configure_node` | `(self)` |  |
+| `acknowledge_attention` | `(self)` | Remember the windows that were open when the user last opened the node. |
+| `samples_used` | `(self)` | A batch gathers every sample of its windows, so it always updates. |
+| `needs_attention` | `(self)` | Pulse when a window has been opened since the batch was last opened. |
 
 ### `ClusteringPlotNodeItem` *(extends `_ClusteringIconItem`)*
 
@@ -557,12 +624,15 @@ Thin handle on the right edge of the canvas node list; drag it to resize.
 | `add_link` | `(self, src_node, src_ch, snk_node, snk_ch)` |  |
 | `_trigger_data_flow` | `(self, wl)` |  |
 | `_on_units_changed` | `(self, *_)` | Send every node's data again so each figure redraws in the new units. |
+| `refresh_sources` | `(self, changed_samples=None, progress=None)` | Recalculate the sample, Multi-Sample and Batch nodes that use changed samples. |
+| `refresh_attention` | `(self)` | Let every node start or stop its pulsing ring, e.g. after samples were added. |
 | `flush_data_flow` | `(self)` | Push each node's output to its sinks exactly once, sources first. |
 | `_flush_data_flow_inner` | `(self)` | The topological push itself; see :meth:`flush_data_flow`. |
 | `add_node_of_type` | `(self, ntype, scene_pos)` | Create a node of ``ntype`` at ``scene_pos``, snapped to the grid. |
 | `contextMenuEvent` | `(self, event)` | Right-click on empty canvas space → canvas context menu. |
 | `mousePressEvent` | `(self, event)` |  |
 | `mouseMoveEvent` | `(self, event)` |  |
+| `_update_near_port` | `(self, pos)` | Grow the port closest to the pointer, and shrink the one it left. |
 | `mouseReleaseEvent` | `(self, event)` |  |
 | `_nearest_candidate` | `(self, pos, radius)` | Closest highlighted input anchor to ``pos`` within ``radius``, or None. |
 | `_start_drag` | `(self, anchor, pos)` | Begin a connection drag from ``anchor``. |
@@ -599,6 +669,8 @@ Thin handle on the right edge of the canvas node list; drag it to resize.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent=None)` |  |
+| `refresh_data` | `(self, changed_samples=None)` | Update the nodes that use samples whose results changed. |
+| `_show_refresh_progress` | `(self, remaining, total)` | Show in the status bar how many nodes are still updating. |
 | `_apply_chrome_theme` | `(self)` | Re-style the dialog chrome and its header controls for the current theme. |
 | `_logo_style` | `()` |  |
 | `_on_glass_active` | `(self, inset)` | Frosted backdrop is on: let the palette column run up under the window buttons. |
@@ -620,9 +692,10 @@ Thin handle on the right edge of the canvas node list; drag it to resize.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `_ual` | `()` | Return the UserActionLogger, or None if logging isn't ready. |
+| `_node_available_samples` | `(parent_window, wf)` | Samples a sample node can choose from: its batch input's, else the main window's. |
 | `_collect_main_windows` | `()` | Return every visible MainWindow in this process. |
 | `_sample_concentration_meta` | `(window, sample_name)` | Build the per sample concentration metadata for a source window. |
-| `_combine_concentration_meta` | `(metas, dilution_resolution=None)` | Combine per member concentration metadata into a single entry. |
+| `sample_dilutions_for` | `(node, samples)` | The dilution a sample node uses for each sample it lists. |
 | `_warn_before_apply_changes` | `(parent, node)` | Remind the user that applying this node's configuration now may |
 | `_dialog_base_style` | `()` | Dialog stylesheet synced to the current app theme. The canvas itself |
 | `_canvas_chrome_style` | `(glass=False)` | Stylesheet for the canvas dialog chrome (header, palette, statusbar). |
@@ -630,9 +703,8 @@ Thin handle on the right edge of the canvas node list; drag it to resize.
 | `suggest_group_name` | `(names)` | A group name for several samples: their shared replicate root or common prefix. |
 | `_count_text` | `(n)` | Short particle count for a sample row. |
 | `_shift_held` | `()` | Whether Shift is held, for range selection in the sample lists. |
-| `_checkbox_style` | `(p)` | Checkbox look shared by both sample lists. |
 | `_step_button` | `(text, tip)` | A small arrow button for stepping through samples. |
-| `_style_sample_scroll` | `(scroll, container)` | Let the sample list paint the themed background set in the dialog style. |
+| `_restyle` | `(widget, css)` | Give a widget a style sheet, unless it already has that one. |
 | `_make_viz_icon_node` | `(grad_colors, icon_name, label, dialog_class, multi_figure=False)` | Factory: creates a circular icon node for each visualization type. |
 | `_palette_groups` | `()` | Node list shown in the palette and in the canvas right-click menu. |
 | `_io_families` | `(node)` | Return (input_family, output_family) for a node. |

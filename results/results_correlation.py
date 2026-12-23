@@ -10,6 +10,7 @@ import pyqtgraph as pg
 import numpy as np
 import re
 
+from results.particle_reader import split_by_sample
 from results.shared_plot_utils import copy_figure_to_clipboard, equalize_panels
 from results.utils_sort import sort_isotopes_by_mass
 from results.shared_plot_utils import (
@@ -610,6 +611,10 @@ class CorrelationSettingsDialog(QDialog):
         fl.addRow("Alpha:", self.m_alpha)
         self.show_box_cb = QCheckBox(); self.show_box_cb.setChecked(self._config.get('show_box', True))
         fl.addRow("Figure box (frame):", self.show_box_cb)
+        self.show_box_cb_ticks = QCheckBox()
+        self.show_box_cb_ticks.setChecked(self._config.get('ticks_inside', False))
+        self.show_box_cb_ticks.setToolTip("Draw the axis ticks inside the plot instead of outside")
+        fl.addRow("Ticks Inside:", self.show_box_cb_ticks)
         layout.addWidget(g)
         self._format_groups.append(g)
 
@@ -868,6 +873,7 @@ class CorrelationSettingsDialog(QDialog):
 
         if self._scope in {"format", "all"}:
             cfg['show_box'] = self.show_box_cb.isChecked()
+            cfg['ticks_inside'] = self.show_box_cb_ticks.isChecked()
             cfg['trend_lines'] = self.trend_lines_combo.currentData()
             cfg['trend_color_points'] = self.trend_color_points_cb.isChecked()
             cfg['show_sd_band'] = self.show_sd_band.isChecked()
@@ -1347,6 +1353,7 @@ class CorrelationPlotDisplayDialog(QDialog):
             ('show_sd_band',    'SD Envelope',        False),
             ('show_ref_line',   'Reference Line',     False),
             ('show_box',        'Figure Box (frame)', True),
+            ('ticks_inside',        'Ticks Inside', False),
         ]:
             a = tm.addAction(label); a.setCheckable(True)
             a.setChecked(cfg.get(key, default))
@@ -2422,14 +2429,10 @@ class CorrelationPlotNode(QObject):
             names = self.input_data.get('sample_names', [])
             if not particles:
                 return None
-            grouped = {n: [] for n in names}
-            for p in particles:
-                src = p.get('source_sample')
-                if src in grouped:
-                    grouped[src].append(p)
+            grouped = split_by_sample(particles)
             result = {}
-            for sn, plist in grouped.items():
-                df = _matrix_with_counts(plist, dk)
+            for sn in names:
+                df = _matrix_with_counts(grouped.get(sn, []), dk)
                 if df is not None:
                     result[sn] = {'element_data': df}
             return result or None

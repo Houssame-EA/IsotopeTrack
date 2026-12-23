@@ -7,12 +7,12 @@ The discovery engine behind the Insights panel: replicate grouping and the detec
 ### [`discovery.py`](discovery.md)
 Detectors that search particle data for findings worth a plot node.
 
-**0** classes &nbsp;·&nbsp; **61** functions &nbsp;·&nbsp; **0** methods
+**0** classes &nbsp;·&nbsp; **73** functions &nbsp;·&nbsp; **0** methods
 
 ### [`engine.py`](engine.md)
 The Insights engine: what to search, and the detectors that search it.
 
-**6** classes &nbsp;·&nbsp; **68** functions &nbsp;·&nbsp; **25** methods
+**6** classes &nbsp;·&nbsp; **67** functions &nbsp;·&nbsp; **26** methods
 
 ### [`evidence.py`](evidence.md)
 Numbers behind a finding's figure, measured on the particles the figure draws.
@@ -27,7 +27,7 @@ Plain-language explanations of each kind of finding.
 ### [`figures.py`](figures.md)
 Figures that tell the story behind a finding.
 
-**1** classes &nbsp;·&nbsp; **111** functions &nbsp;·&nbsp; **0** methods
+**1** classes &nbsp;·&nbsp; **118** functions &nbsp;·&nbsp; **0** methods
 
 ### [`panel.py`](panel.md)
 The Insights side panel of the results canvas.

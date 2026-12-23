@@ -56,12 +56,11 @@ the extra detectors in :mod:`results.insights.discovery`.
 | `CLUSTER_SEP` | `' · '` |
 | `_CTX_CACHE_MAX` | `3` |
 | `_CTX_LOCK` | `threading.Lock()` |
-| `ELEMENT_KEYS` | `('elements', 'element_mass_fg', 'particle_mass_fg', 'elem…` |
 | `MIN_GROUP_FOLD` | `1.5` |
 | `_REGISTRY` | `(('clusters', _analyse_clusters, 'across', {'figure_build…` |
 | `_DEFAULT_CARD_LIMIT` | `1` |
 | `WARNING_CATEGORIES` | `frozenset({'quality', 'time'})` |
-| `WARNING_KEYS` | `frozenset({'replicate_flag'})` |
+| `WARNING_KEYS` | `frozenset({'replicate_flag', 'isotope_saturation'})` |
 | `FOCUSED_CARD_LIMIT` | `12` |
 | `CLUSTER_SKIPPED` | `frozenset({'quality', 'time', 'types', 'comparison', 'sig…` |
 | `_MULTI_SAMPLE_CATEGORIES` | `('comparison', 'signature')` |
@@ -101,8 +100,9 @@ Attributes:
     details: ``(label, value)`` pairs with the numbers behind the finding,
         shown in the card's details section.
     facts: Numbers behind the finding in machine-readable form, for the
-        explained figure, such as ``{"ratio_cut": ("208Pb", 45.0)}``
-        for the signal cut an isotope ratio was measured above.        evidence: How well the finding holds up, measured after the detector
+        explained figure, such as ``{"ratio_cut": ("208Pb", 45.0, 900.0)}``
+        for the signal window an isotope ratio was measured in.
+    evidence: How well the finding holds up, measured after the detector
         ran (see :mod:`results.insights.robustness`): its effect, evidence,
         per-replicate checks and chance coincidence. ``None`` for kinds of
         finding that are not measured.
@@ -169,7 +169,8 @@ scope and is reused across insight categories.
 
 Attributes:
     scope: The scope this context was built for.
-    particles: The particle dicts in scope, concatenated sample by sample.
+    particles: The particles in scope, concatenated sample by sample; a list
+        of dictionaries or a table.
     matrix: Element label to concentration array, zero-filled at
         non-detects. Every array is ``n`` long.
     det_mask: Element label to boolean detection array, distinguishing a
@@ -185,6 +186,10 @@ Attributes:
         the number of elements per particle.
     label: Which part of the scope this context covers: empty for the
         whole scope, or a replicate group's name for a group subset.
+    whole: For a group subset, the context over the whole scope, where
+        properties of the instrument rather than of one material, such as
+        the signal at which isotope ratios start to saturate, are
+        measured on every particle at once.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -197,6 +202,7 @@ Attributes:
 | `frequent_elements` | `(self, min_frac: float=0.04, min_abs: int=5) → list[str]` | Select the elements detected often enough to be worth testing. |
 | `matrix_for` | `(self, data_key: str) → tuple[dict[str, np.ndarray], dict[str, np.ndar` | Return the matrix and detection mask for one measurement. |
 | `available_data_keys` | `(self, sample_size: int=400) → list[str]` | List the measurements these particles actually carry. |
+| `combinations` | `(self) → tuple[list[tuple[str, ...]], np.ndarray]` | The sets of elements detected together, kept for the life of the context. |
 | `subset` | `(self, mask: np.ndarray, label: str='') → AnalysisContext` | Return a context over the particles where *mask* is true. |
 | `group_mask` | `(self, group: ReplicateGroup) → np.ndarray` | Mark the particles belonging to the samples of *group*. |
 | `particle_mask_for` | `(self, elements) → np.ndarray` | Mark the particles carrying at least one of *elements*. |
@@ -247,7 +253,7 @@ Signals:
 | `symbol_of` | `(label: str) → str` | Element symbol of an isotope label such as ``"56Fe"`` or ``"Fe56"``. |
 | `shown_unit` | `(data_key: str) → str` | Unit to write after a value of *data_key* in card text: the app's chosen one. |
 | `_safe_float` | `(v) → float \| None` | Coerce *v* to a positive float, or ``None`` if it is not usable. |
-| `_build_matrix` | `(particles: list[dict], data_key: str='elements') → tuple[dict[str, np` | Build the element matrix in a single sparse pass. |
+| `_build_matrix` | `(particles, data_key: str='elements') → tuple[dict[str, np.ndarray], d` | Build the element matrix in a single sparse pass. |
 | `_correlate_pair` | `(a: np.ndarray, b: np.ndarray, min_overlap: int=MIN_CORR_OVERLAP) → di` | Correlate two element columns both parametrically and by rank. |
 | `_fmt_q` | `(q: float) → str` | Write a corrected p-value for a card, without printing a bare zero. |
 | `correlated_pairs` | `(ctx, elements) → list[tuple[str, str, dict]]` | Correlate every pair of *elements*, reusing results already computed. |
@@ -260,10 +266,10 @@ Signals:
 | `_find_batch_node` | `(scene)` | Find the batch node feeding the canvas, if there is one. |
 | `_samples_of_node` | `(node) → list[str]` | List the samples a selector node refers to. |
 | `_dedupe` | `(seq) → list[str]` | Drop duplicates and falsy entries while preserving order. |
-| `_split_batch` | `(batch: list) → dict[str, list[dict]]` | Split a batch's particles by sample, reusing the split while the batch is unchanged. |
-| `_raw_pool` | `(scene, parent_window, scope=None) → dict[str, list[dict]]` | Collect every loaded particle, grouped by sample, with all elements intact. |
+| `_split_batch` | `(batch) → dict` | Split a batch's particles by sample, reusing the split while the batch is unchanged. |
+| `_raw_pool` | `(scene, parent_window, scope=None) → dict` | Collect every loaded particle, grouped by sample, with all elements intact. |
 | `cluster_nodes` | `(scene) → list` | The Clustering nodes on the canvas, in the order they were added. |
-| `cluster_pool` | `(node) → dict[str, list[dict]]` | What a Clustering node sends on, split into one Insights sample per group and replicate. |
+| `cluster_pool` | `(node) → dict` | What a Clustering node sends on, split into one Insights sample per group and replicate. |
 | `cluster_groups` | `(node) → dict[str, str]` | The group, a sample the Clustering node sends on, of each Insights sample of :func:`cluster_pool`. |
 | `cluster_count` | `(node) → int` | How many clusters, Unclassified apart, a Clustering node sends on. |
 | `clustering_summary` | `(node) → tuple` | How a Clustering node made the clusters it sends on, as ``(name, value)`` pairs. |
@@ -276,9 +282,8 @@ Signals:
 | `node_labels` | `(node) → tuple[str, ...]` | The isotope labels a selector node sends on; empty when it keeps every element. |
 | `canvas_samples` | `(scene) → tuple[list[str], int]` | The samples checked across the canvas's selector nodes. |
 | `resolve_scope` | `(scene, parent_window, number: int=0, every: bool=False) → AnalysisSco` | Collect the samples to search and work out their replicate groups. |
-| `keep_elements` | `(particles: list[dict], labels) → list[dict]` | Particles reduced to the given isotopes, as a selector node sends them on. |
-| `gather_scope_data` | `(scene, parent_window, scope: AnalysisScope) → tuple[list[dict], np.nd` | Collect the particle list for *scope*. |
-| `build_context_from` | `(scope: AnalysisScope, particles: list[dict], sample_idx: np.ndarray) ` | Build an :class:`AnalysisContext`, reusing a cached one when possible. |
+| `gather_scope_data` | `(scene, parent_window, scope: AnalysisScope) → tuple[object, np.ndarra` | Collect the particles for *scope*. |
+| `build_context_from` | `(scope: AnalysisScope, particles, sample_idx: np.ndarray) → AnalysisCo` | Build an :class:`AnalysisContext`, reusing a cached one when possible. |
 | `build_context` | `(scene, parent_window, scope: AnalysisScope \| None=None) → AnalysisCon` | Resolve, gather and build a context in one call. |
 | `invalidate_context_cache` | `() → None` | Drop every cached context and batch split. |
 | `_say` | `(progress, message: str) → None` | Report progress if the caller supplied a callback. |

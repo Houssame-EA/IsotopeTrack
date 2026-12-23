@@ -52,6 +52,7 @@ def summary_window():
         get_formatted_label=lambda key: "56Fe",
         find_closest_isotope=lambda iso: None,
         particles_per_ml=lambda *a: 0.0,
+        _fit_summary_height=lambda: None,
     )
     return win
 

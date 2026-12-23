@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QObject, QEvent, QTimer
 import pyqtgraph as pg
 from utils.unit import units as app_units
+from results.particle_reader import isotope_values
 from results.utils_sort import sort_isotopes_by_mass
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.results.shared_plot_utils")
@@ -24,15 +25,15 @@ _itk_log = logging.getLogger("IsotopeTrack.results.shared_plot_utils")
 def compute_bin_edges_fixed_geo(values, bin_width, log_x=False, bin_mode='geometric'):
     """Compute bin edges for a single array of (possibly log-transformed) values.
 
-    Geometric mode always uses a fixed 0.25-decade bin width, ignoring
+    Geometric mode always uses a fixed 0.1-decade bin width (10 bins per decade), ignoring
     ``bin_width`` (used by Histogram / Element Bar Chart nodes).
 
     Args:
         values:   1-D array of already-prepared values (log10-transformed when log_x=True).
         bin_width: Bin width in data units for Linear mode; ignored for Geometric mode
-                   (which always uses a fixed 0.25-decade width).
+                   (which always uses a fixed 0.1-decade width).
         log_x:    When True, values are already in log10 space.
-        bin_mode: 'geometric' = equal-width bins in log₁₀ space (0.25-decade fixed);
+        bin_mode: 'geometric' = equal-width bins in log₁₀ space (0.1-decade fixed);
                   'linear'    = equal-width bins in data units using bin_width.
                   These are independent of log_x: all four (mode × axis) combos are valid.
 
@@ -47,8 +48,7 @@ def compute_bin_edges_fixed_geo(values, bin_width, log_x=False, bin_mode='geomet
     v_max = float(np.nanmax(arr))
 
     if bin_mode == 'geometric':
-        # Equal-width bins in log₁₀ space; 0.25 decade per bin.
-        GEO_BW = 0.25
+        GEO_BW = 0.1
         if log_x:
             # Values already in log space → bin directly.
             start = np.floor(v_min / GEO_BW) * GEO_BW
@@ -1895,7 +1895,7 @@ def apply_plot_item_text_styling(
         axis = plot_item.getAxis(axis_name)
         axis.setStyle(tickFont=tick_font, tickTextOffset=10, tickLength=10)
         axis.setTextPen(text_color)
-        axis.setPen(QPen(text_color, 1))
+        axis.setPen(pg.mkPen(text_color, width=1))
         axis.update()
 
     apply_legend_label_style(
@@ -1937,6 +1937,8 @@ def apply_font_to_pyqtgraph(plot_item, config: dict):
             italic=fc['italic'],
             color=fc['color'],
         )
+        for side in ('bottom', 'left'):
+            plot_item.getAxis(side).setStyle(tickLength=tick_length(config))
     except Exception as e:
         _itk_log.exception("Handled exception in apply_font_to_pyqtgraph")
         _itk_log.error(f"Error applying pyqtgraph font settings: {e}")
@@ -2543,38 +2545,6 @@ def per_ml_factor(input_data, sample_name) -> float:
     return entry.get('dilution_factor', 1.0) / volume
 
 
-def dilution_unavailable_for(input_data, sample_name) -> bool:
-    """
-    Whether a sample's particles/mL was explicitly disabled due to a
-    dilution-factor mismatch during a merge (see
-    tools.particle_filter.resolve_dilution_conflict) -- distinct from simply
-    having no calibration entered at all. Callers that render particles/mL
-    as literal text should check this before formatting a number, so a
-    corrupted sample reads as an explicit "N/A" rather than a misleadingly
-    plausible-looking value. Internal scaling arithmetic (bar heights, pie
-    values, etc.) is NOT gated on this -- per_ml_factor keeps returning 0.0
-    for this case, same as the pre-existing "no calibration" convention, by
-    deliberate design (see july22.md issue #7).
-
-    Args:
-        input_data (dict): Node input data dictionary.
-        sample_name (str): Output sample name to look up.
-
-    Returns:
-        bool: True when this sample's particles/mL was explicitly disabled.
-    """
-    meta = (input_data or {}).get('concentration_meta', {})
-    if not isinstance(meta, dict) or not meta:
-        return False
-    entry = meta.get(sample_name)
-    if not entry and len(meta) == 1:
-        entry = next(iter(meta.values()))
-    if not entry:
-        return False
-    return (bool(entry.get('dilution_mismatch'))
-            and entry.get('dilution_choice') == 'unavailable')
-
-
 def single_sample_name(input_data):
     """
     Return the sample name for single-sample input data.
@@ -2620,7 +2590,7 @@ def per_ml_active(cfg, input_data) -> bool:
 
 
 def format_per_ml(value, renderer: Renderer = Renderer.HTML,
-                  config: dict | None = None, unavailable: bool = False) -> str:
+                  config: dict | None = None) -> str:
     """
     Format a particles-per-mL value as a mantissa times ten-to-a-power.
 
@@ -2639,18 +2609,10 @@ def format_per_ml(value, renderer: Renderer = Renderer.HTML,
         config (dict | None): Font config dict. When provided, the label is
             rendered in the configured family/weight/style; for MATHTEXT this
             also syncs the mathtext font immediately.
-        unavailable (bool): When True, ``value`` is ignored and an explicit
-            "N/A" label is returned instead -- pass the result of
-            ``dilution_unavailable_for`` for the sample this label
-            represents.
 
     Returns:
         str: Formatted label ready to pass to the target renderer.
     """
-    if unavailable:
-        if renderer == Renderer.MATHTEXT:
-            return r'$\mathrm{N/A}$'
-        return "N/A (dilution mismatch)"
     try:
         v = float(value)
     except (TypeError, ValueError):
@@ -2807,7 +2769,8 @@ def per_ml_unit_label(per_ml: bool, base: str = "Particle Count") -> str:
 
 def build_element_matrix(particles: list, data_key: str,
                          raw: bool = False,
-                         dedupe: bool = False) -> pd.DataFrame | None:
+                         dedupe: bool = False,
+                         labels: list | None = None) -> pd.DataFrame | None:
     """Build a particles × elements DataFrame from a list of particle dicts.
 
     This is the shared choke point for every node that needs a
@@ -2816,7 +2779,7 @@ def build_element_matrix(particles: list, data_key: str,
     than being re-implemented per node.
 
     Args:
-        particles: list of particle dicts
+        particles: list of particle dicts, or a ParticleTable
         data_key: key inside each particle dict ('elements', 'element_mass_fg', etc.)
         raw: read each particle's REAL isotope composition instead of the
             Particle Classifier's collapsed ``{bucket_label: value}`` entry.
@@ -2831,6 +2794,7 @@ def build_element_matrix(particles: list, data_key: str,
             (Pearson r, clustering) would silently double-weight it. Pair
             this with ``raw=True`` for anything statistical; leave it off
             when per-bucket multiplicity is the point.
+        labels: the columns, in order; every isotope found when None.
 
     Returns:
         A DataFrame, or None when there is nothing to build.
@@ -2838,34 +2802,17 @@ def build_element_matrix(particles: list, data_key: str,
     if not particles:
         return None
 
-    from results.classifier_view import composition, dedupe_particles
-
     if dedupe:
+        from results.classifier_view import dedupe_particles
         particles = dedupe_particles(particles)
 
-    def _comp(p):
-        return composition(p, data_key) if raw else (p.get(data_key) or {})
-
-    all_elements = set()
-    for p in particles:
-        all_elements.update(_comp(p).keys())
-    if not all_elements:
+    read = isotope_values(particles, data_key, labels, raw=raw)
+    if not read.labels:
         return None
-    all_elements = sort_isotopes_by_mass(all_elements)
-
-    rows = []
-    for p in particles:
-        d = _comp(p)
-        row = []
-        for elem in all_elements:
-            v = d.get(elem, 0)
-            if data_key == 'elements':
-                row.append(max(0, v))
-            else:
-                row.append(v if (v > 0 and not np.isnan(v)) else 0)
-        rows.append(row)
-
-    return pd.DataFrame(rows, columns=pd.Index(list(all_elements)))
+    all_elements = labels or sort_isotopes_by_mass(set(read.labels))
+    values = read.matrix(all_elements)
+    values[~(values > 0)] = 0
+    return pd.DataFrame(values, columns=pd.Index(list(all_elements)))
 
 
 # ─────────────────────────────────────────────
@@ -4198,14 +4145,144 @@ def _apply_box(plot_item, cfg: dict):
     show the top border, which would otherwise draw a solid line straight
     across the cut seam between stacked panels.
     """
+    for side in ('bottom', 'left'):
+        tidy_log_ticks(plot_item.getAxis(side))
+    frame_axis_color(plot_item, cfg)
     show = cfg.get('show_box', True)
     show_top = show and not getattr(plot_item, '_itk_hide_top_axis', False)
     plot_item.showAxis('top', show_top)
     plot_item.showAxis('right', show)
     if show_top:
         plot_item.getAxis('top').setStyle(showValues=False)
+        mirror_axis(plot_item, 'top', 'bottom')
     if show:
         plot_item.getAxis('right').setStyle(showValues=False)
+        mirror_axis(plot_item, 'right', 'left')
+
+
+def frame_axis_color(plot_item, cfg: dict | None = None) -> None:
+    """Draw all four axes of a figure, ticks included, in the text colour.
+
+    Without this the bottom and left axes take the font colour (black by
+    default) while the top and right sides of the box keep the theme's
+    slate foreground, so the frame has two colours.
+    """
+    color = QColor(get_font_config(cfg).get('color') or '#000000')
+    for side in ('bottom', 'left', 'top', 'right'):
+        try:
+            axis = plot_item.getAxis(side)
+        except Exception:
+            continue
+        axis.setPen(pg.mkPen(color, width=1))
+        axis.setTextPen(color)
+        if side in ('bottom', 'left'):
+            axis.setStyle(tickLength=tick_length(cfg))
+        axis.picture = None
+        axis.update()
+
+
+def tick_length(cfg: dict | None) -> int:
+    """Tick length for the figure's axes: outside by default, inside with ``ticks_inside``.
+
+    PyQtGraph points positive lengths toward the tick labels (outside the
+    plot) and negative ones away from them (into the plot).
+    """
+    return -10 if (cfg or {}).get('ticks_inside', False) else 10
+
+
+def tidy_log_ticks(axis) -> None:
+    """Label only readable ticks when *axis* is in log mode.
+
+    Decades are labelled (``10²``), plus 2 and 5 when less than two decades
+    are visible; the other minor ticks keep their marks without a label, so
+    labels no longer run into each other. Linear axes are not affected.
+    """
+    if getattr(axis, '_itk_tidy_log', False):
+        return
+
+    def tick_strings(values, scale, spacing, axis=axis):
+        labels = pg.AxisItem.logTickStrings(axis, values, scale, spacing)
+        span = abs(float(axis.range[1]) - float(axis.range[0]))
+        keep = (1,) if span > 2.0 else (1, 2, 5)
+        out = []
+        for v, text in zip(values, labels):
+            mant = 10.0 ** (float(v) - np.floor(float(v) + 1e-9))
+            near = int(round(mant))
+            out.append(text if near in keep and abs(mant - near) < 1e-3 else '')
+        return out
+
+    axis.logTickStrings = tick_strings
+    axis._itk_tidy_log = True
+
+
+def mirror_axis(plot_item, mirror: str, source: str) -> None:
+    """Make a frame axis carry the same ticks as the axis opposite it.
+
+    The top and right axes of the figure box are separate axes. On their
+    own they place linear ticks, so they ignore a log axis, custom tick
+    labels or the scientific y axis of the source side. Here the mirror
+    takes its tick positions, log mode, tick spacing and tick length from
+    the source axis every time it is drawn, so the box always matches the
+    bottom and left axes. Labels stay hidden.
+
+    Args:
+        plot_item: Target ``pg.PlotItem``.
+        mirror: ``'top'`` or ``'right'``.
+        source: ``'bottom'`` or ``'left'``.
+    """
+    try:
+        m = plot_item.getAxis(mirror)
+        src = plot_item.getAxis(source)
+    except Exception:
+        return
+    m._itk_mirror_source = src
+    if getattr(m, '_itk_mirrored', False):
+        m.picture = None
+        m.update()
+        return
+    original = m.generateDrawSpecs
+
+    def generate(p, m=m, original=original):
+        src = m._itk_mirror_source
+        m.logMode = getattr(src, 'logMode', False)
+        m._tickLevels = getattr(src, '_tickLevels', None)
+        m._tickSpacing = getattr(src, '_tickSpacing', None)
+        m._tickPen = getattr(src, '_tickPen', None)
+        if getattr(src, '_pen', None) is not None:
+            m._pen = src._pen
+        for key in ('tickLength', 'tickAlpha'):
+            if key in src.style:
+                m.style[key] = src.style[key]
+        return original(p)
+
+    m.tickValues = lambda minVal, maxVal, size, m=m: m._itk_mirror_source.tickValues(
+        minVal, maxVal, size)
+    m.generateDrawSpecs = generate
+    m._itk_mirrored = True
+    if not getattr(src, '_itk_mirror_hooked', False):
+        src_update = src.update
+
+        def update_both(*args, src=src, src_update=src_update):
+            for other in getattr(src, '_itk_mirrors', ()):
+                other.picture = None
+                other.update()
+            return src_update(*args)
+
+        src._itk_mirrors = []
+        src.update = update_both
+        src._itk_mirror_hooked = True
+    if m not in src._itk_mirrors:
+        src._itk_mirrors.append(m)
+
+    def refresh(*_args, m=m):
+        m.picture = None
+        m.update()
+
+    try:
+        plot_item.getViewBox().sigRangeChanged.connect(refresh)
+    except Exception:
+        pass
+    refresh()
 
 
 def _add_shaded_region_hist(plot_item, values: np.ndarray, cfg: dict):

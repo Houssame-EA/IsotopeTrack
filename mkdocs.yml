@@ -109,6 +109,7 @@ nav:
     - "nu_raw_spectrum.py": loading/nu-raw-spectrum.md
     - "nu_tuning.py": loading/nu-tuning.md
     - "sia_stats.py": loading/sia-stats.md
+    - "spectrum.py": loading/spectrum.md
     - "tofwerk_loading.py": loading/tofwerk-loading.md
     - "vitesse_loading.py": loading/vitesse-loading.md
 - Project & I/O:
@@ -176,12 +177,15 @@ nav:
     - Overview: cluster/index.md
     - "detail.py": cluster/detail.md
     - "dialog.py": cluster/dialog.md
+    - "eta.py": cluster/eta.md
     - "export_workbook.py": cluster/export-workbook.md
+    - "helper.py": cluster/helper.md
     - "live.py": cluster/live.md
     - "live_engine.py": cluster/live-engine.md
     - "output.py": cluster/output.md
     - "palette.py": cluster/palette.md
     - "params.py": cluster/params.md
+    - "particle_matrix.py": cluster/particle-matrix.md
     - "prep.py": cluster/prep.md
     - "safe_switch.py": cluster/safe-switch.md
     - "tools.py": cluster/tools.md
@@ -214,16 +218,20 @@ nav:
     - "batch_parameters.py": widgets_ui/batch-parameters.md
     - "calibration_info.py": widgets_ui/calibration-info.md
     - "canvas_layout.py": widgets_ui/canvas-layout.md
+    - "dilution_fields.py": widgets_ui/dilution-fields.md
     - "drag_table.py": widgets_ui/drag-table.md
     - "flow_layout.py": widgets_ui/flow-layout.md
     - "frozen_column.py": widgets_ui/frozen-column.md
     - "interference_database.py": widgets_ui/interference-database.md
     - "isobaric_correction_dialog.py": widgets_ui/isobaric-correction-dialog.md
+    - "modern_controls.py": widgets_ui/modern-controls.md
     - "numeric_table.py": widgets_ui/numeric-table.md
     - "periodic_table_widget.py": widgets_ui/periodic-table-widget.md
     - "results_table_view.py": widgets_ui/results-table-view.md
+    - "row_highlight.py": widgets_ui/row-highlight.md
     - "theme_switch.py": widgets_ui/theme-switch.md
     - "unit_combo.py": widgets_ui/unit-combo.md
+    - "wrap_row.py": widgets_ui/wrap-row.md
     - "help_dialogs.py": widgets_ui/help-dialogs.md
     - "tutorial.py": widgets_ui/tutorial.md
     - "element_picker.py": widgets_ui/element-picker.md
@@ -249,7 +257,6 @@ nav:
     - "formula_editor.py": tools_utilities/formula-editor.md
     - "formula_utils.py": tools_utilities/formula-utils.md
     - "memory_probe.py": tools_utilities/memory-probe.md
-    - "particle_classifier_dialog.py": tools_utilities/particle-classifier-dialog.md
     - "particle_classifier_expr.py": tools_utilities/particle-classifier-expr.md
     - "particle_classifier_node.py": tools_utilities/particle-classifier-node.md
     - "particle_classifier_relabel.py": tools_utilities/particle-classifier-relabel.md
@@ -272,12 +279,15 @@ nav:
     - "app_version.py": utils/app-version.md
     - "dialog_chrome.py": utils/dialog-chrome.md
     - "dilution.py": utils/dilution.md
+    - "early_imports.py": utils/early-imports.md
     - "file_dialog_memory.py": utils/file-dialog-memory.md
+    - "garbage.py": utils/garbage.md
     - "interference_detection.py": utils/interference-detection.md
     - "isobaric_correction.py": utils/isobaric-correction.md
     - "native_menu.py": utils/native-menu.md
     - "numba_guard.py": utils/numba-guard.md
     - "numeric_format.py": utils/numeric-format.md
+    - "optional_packages.py": utils/optional-packages.md
     - "pyqtgraph_patches.py": utils/pyqtgraph-patches.md
     - "signal_stats.py": utils/signal-stats.md
     - "unit.py": utils/unit.md

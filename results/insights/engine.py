@@ -38,11 +38,16 @@ import numpy as np
 from scipy import stats as _stats
 from PySide6.QtCore import QThread, Signal
 
+from results.detected import detected
 from results.insights import discovery as _disc
 from results.insights import robustness as _robustness
 from results.insights import series as _series
 from results.insights.replicates import (
     ReplicateGroup, describe_grouping, resolve_groups, user_group_map,
+)
+from results.particle_reader import (
+    isotope_labels, iter_compositions, join_particles, keep_isotopes, particle_values, split_by_sample,
+    split_particles, stored_by_column, take_particles,
 )
 from utils.unit import units
 import logging
@@ -76,6 +81,7 @@ _CAT_META: dict[str, dict] = {
     "single_multi": {"icon": "◐", "label": "Single vs multiple"},
     "size":         {"icon": "⤢", "label": "Size trend"},
     "isotope_groups": {"icon": "⚛", "label": "Isotope ratio between groups"},
+    "isotope_saturation": {"icon": "⚛", "label": "Isotope ratio saturation"},
     "types":        {"icon": "◈", "label": "Particle types"},
     "series":       {"icon": "▤", "label": "Series"},
     "clusters":     {"icon": "◎", "label": "How the clusters were made"},
@@ -269,8 +275,9 @@ class Suggestion:
         details: ``(label, value)`` pairs with the numbers behind the finding,
             shown in the card's details section.
         facts: Numbers behind the finding in machine-readable form, for the
-            explained figure, such as ``{"ratio_cut": ("208Pb", 45.0)}``
-            for the signal cut an isotope ratio was measured above.        evidence: How well the finding holds up, measured after the detector
+            explained figure, such as ``{"ratio_cut": ("208Pb", 45.0, 900.0)}``
+            for the signal window an isotope ratio was measured in.
+        evidence: How well the finding holds up, measured after the detector
             ran (see :mod:`results.insights.robustness`): its effect, evidence,
             per-replicate checks and chance coincidence. ``None`` for kinds of
             finding that are not measured.
@@ -326,7 +333,7 @@ def _safe_float(v) -> float | None:
 
 
 def _build_matrix(
-    particles: list[dict], data_key: str = "elements",
+    particles, data_key: str = "elements",
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
     """Build the element matrix in a single sparse pass.
 
@@ -338,7 +345,7 @@ def _build_matrix(
 
     Args:
         particles: Particle dicts, each optionally holding a mapping of element
-            label to measured value under *data_key*.
+            label to measured value under *data_key*, or a table.
         data_key: Which measurement to read, such as ``"elements"`` for raw
             counts or ``"element_diameter_nm"`` for size.
 
@@ -355,12 +362,23 @@ def _build_matrix(
     n = len(particles)
     if not n:
         return {}, {}
+    if stored_by_column(particles, data_key, False):
+        found = detected(particles, data_key)
+        matrix, det_mask = {}, {}
+        isotope, first = np.unique(found.isotope, return_index=True)
+        for i in isotope[np.argsort(first)].tolist():
+            mine = found.isotope == i
+            arr, msk = np.zeros(n), np.zeros(n, dtype=bool)
+            arr[found.particle[mine]] = found.value[mine]
+            msk[found.particle[mine]] = True
+            matrix[found.labels[i]], det_mask[found.labels[i]] = arr, msk
+        return matrix, det_mask
 
     rows: dict[str, list[int]] = {}
     vals: dict[str, list[float]] = {}
     isnan = math.isnan
-    for i, p in enumerate(particles):
-        for el, raw in (p.get(data_key) or {}).items():
+    for i, held in enumerate(iter_compositions(particles, data_key, False)):
+        for el, raw in held.items():
             if type(raw) is float:
                 if not (raw > 0.0) or isnan(raw):
                     continue
@@ -777,7 +795,7 @@ _BATCH_SPLITS: dict[int, tuple[list, int, dict]] = {}
 """Batch list identity to ``(batch, length, pool)``, the last split of each batch."""
 
 
-def _split_batch(batch: list) -> dict[str, list[dict]]:
+def _split_batch(batch) -> dict:
     """Split a batch's particles by sample, reusing the split while the batch is unchanged.
 
     The batch list itself is kept with its split, so its identity cannot be
@@ -785,7 +803,7 @@ def _split_batch(batch: list) -> dict[str, list[dict]]:
     particles were added or removed, and the batch is split again.
 
     Args:
-        batch: Particle dicts carrying ``source_sample``.
+        batch: Particles carrying ``source_sample``, a list or a table.
 
     Returns:
         Sample name to its particle dicts, without unnamed particles.
@@ -794,17 +812,16 @@ def _split_batch(batch: list) -> dict[str, list[dict]]:
     cached = _BATCH_SPLITS.get(key)
     if cached is not None and cached[0] is batch and cached[1] == len(batch):
         return cached[2]
-    pool: dict[str, list[dict]] = {}
-    for p in batch:
-        pool.setdefault(p.get("source_sample", ""), []).append(p)
+    pool = split_by_sample(batch)
     pool.pop("", None)
+    pool.pop(None, None)
     if len(_BATCH_SPLITS) >= 8:
         _BATCH_SPLITS.clear()
     _BATCH_SPLITS[key] = (batch, len(batch), pool)
     return pool
 
 
-def _raw_pool(scene, parent_window, scope=None) -> dict[str, list[dict]]:
+def _raw_pool(scene, parent_window, scope=None) -> dict:
     """Collect every loaded particle, grouped by sample, with all elements intact.
 
     This is the unfiltered source the whole panel reads from, deliberately
@@ -953,7 +970,7 @@ def cluster_nodes(scene) -> list:
             if getattr(n, "node_type", "") in CLUSTER_TYPES]
 
 
-def cluster_pool(node) -> dict[str, list[dict]]:
+def cluster_pool(node) -> dict:
     """What a Clustering node sends on, split into one Insights sample per group and replicate.
 
     The groups are the samples the node sends on: its clusters, each split
@@ -980,18 +997,15 @@ def cluster_pool(node) -> dict[str, list[dict]]:
         out = {}
     order = {name: i for i, name in enumerate(out.get("sample_names") or [])}
     particles = out.get("particle_data") or []
-    replicated = {}
-    for p in particles:
-        group = str(p.get("source_sample", ""))
-        replicated.setdefault(group, set()).add(str(p.get("original_sample", "")))
-    pool: dict[str, list[dict]] = {}
-    groups: dict[str, str] = {}
-    for p in particles:
-        group = str(p.get("source_sample", ""))
-        replicate = str(p.get("original_sample", ""))
-        name = f"{group}{CLUSTER_SEP}{replicate}" if len(replicated[group]) > 1 else group
-        pool.setdefault(name, []).append(p)
-        groups[name] = group
+    origins = list(zip(map(str, particle_values(particles, "source_sample", "")),
+                       map(str, particle_values(particles, "original_sample", ""))))
+    replicated: dict[str, set] = {}
+    for group, replicate in set(origins):
+        replicated.setdefault(group, set()).add(replicate)
+    named = {(group, replicate): f"{group}{CLUSTER_SEP}{replicate}"
+             if len(replicated[group]) > 1 else group for group, replicate in set(origins)}
+    groups = {name: origin[0] for origin, name in named.items()}
+    pool = split_particles(particles, [named[origin] for origin in origins])
     pool = dict(sorted(pool.items(), key=lambda kv: (order.get(groups[kv[0]], 1e9), kv[0])))
     node._insights_pool = (key, pool)
     node._insights_groups = groups
@@ -1007,8 +1021,8 @@ def cluster_groups(node) -> dict[str, str]:
 def cluster_count(node) -> int:
     """How many clusters, Unclassified apart, a Clustering node sends on."""
     from results.cluster.output import UNCLASSIFIED
-    return len({str(p.get("cluster") or "") for members in cluster_pool(node).values()
-                for p in members} - {UNCLASSIFIED, ""})
+    return len({str(c or "") for members in cluster_pool(node).values()
+                for c in particle_values(members, "cluster")} - {UNCLASSIFIED, ""})
 
 
 def clustering_summary(node) -> tuple:
@@ -1218,7 +1232,8 @@ class AnalysisContext:
 
     Attributes:
         scope: The scope this context was built for.
-        particles: The particle dicts in scope, concatenated sample by sample.
+        particles: The particles in scope, concatenated sample by sample; a list
+            of dictionaries or a table.
         matrix: Element label to concentration array, zero-filled at
             non-detects. Every array is ``n`` long.
         det_mask: Element label to boolean detection array, distinguishing a
@@ -1234,10 +1249,14 @@ class AnalysisContext:
             the number of elements per particle.
         label: Which part of the scope this context covers: empty for the
             whole scope, or a replicate group's name for a group subset.
+        whole: For a group subset, the context over the whole scope, where
+            properties of the instrument rather than of one material, such as
+            the signal at which isotope ratios start to saturate, are
+            measured on every particle at once.
     """
 
     scope: AnalysisScope
-    particles: list[dict]
+    particles: object
     matrix: dict[str, np.ndarray]
     det_mask: dict[str, np.ndarray]
     det_counts: dict[str, int]
@@ -1246,6 +1265,7 @@ class AnalysisContext:
     cache: dict = field(default_factory=dict)
     label: str = ""
     focus: str = ""
+    whole: object = field(default=None, repr=False, compare=False)
 
     def involves(self, *labels) -> bool:
         """Whether a finding about *labels* concerns the focused element.
@@ -1341,14 +1361,33 @@ class AnalysisContext:
         Returns:
             Data keys found, in :data:`_DATA_KEY_LABELS` order.
         """
-        seen: set[str] = set()
-        for p in self.particles[:sample_size]:
-            for key in _DATA_KEY_LABELS:
-                if key not in seen and p.get(key):
-                    seen.add(key)
-            if len(seen) == len(_DATA_KEY_LABELS):
-                break
-        return [k for k in _DATA_KEY_LABELS if k in seen]
+        first = take_particles(self.particles, np.arange(min(sample_size, self.n)))
+        return [k for k in _DATA_KEY_LABELS if isotope_labels(first, k)]
+
+    def combinations(self) -> tuple[list[tuple[str, ...]], np.ndarray]:
+        """The sets of elements detected together, kept for the life of the context.
+
+        Returns:
+            ``(combinations, which)``: every combination in the order first
+            met, its elements sorted, and for each particle the position of
+            its combination, or -1 where nothing was detected.
+        """
+        if "combinations" not in self.cache:
+            labels = sorted(self.det_mask)
+            which = np.full(self.n, -1, dtype=np.int64)
+            combos: list[tuple[str, ...]] = []
+            if labels:
+                present = np.column_stack([self.det_mask[el] for el in labels])
+                rows = np.flatnonzero(present.any(axis=1))
+                packed = np.ascontiguousarray(np.packbits(present[rows], axis=1))
+                _, first, of = np.unique(packed.view(f"V{packed.shape[1]}").ravel(),
+                                         return_index=True, return_inverse=True)
+                order = np.argsort(first)
+                which[rows] = np.argsort(order)[of]
+                combos = [tuple(labels[j] for j in np.flatnonzero(present[rows[i]]))
+                          for i in first[order]]
+            self.cache["combinations"] = combos, which
+        return self.cache["combinations"]
 
     def subset(self, mask: np.ndarray, label: str = "") -> AnalysisContext:
         """Return a context over the particles where *mask* is true.
@@ -1379,7 +1418,7 @@ class AnalysisContext:
         }
         return AnalysisContext(
             scope=self.scope,
-            particles=[self.particles[i] for i in idx],
+            particles=take_particles(self.particles, idx),
             matrix=matrix,
             det_mask=det_mask,
             det_counts=det_counts,
@@ -1387,6 +1426,7 @@ class AnalysisContext:
             unit_matrices=units,
             label=label,
             focus=self.focus,
+            whole=self.whole or self,
         )
 
     def group_mask(self, group: ReplicateGroup) -> np.ndarray:
@@ -1421,47 +1461,13 @@ _CTX_CACHE_MAX = 3
 _CTX_LOCK = threading.Lock()
 
 
-ELEMENT_KEYS = ("elements", "element_mass_fg", "particle_mass_fg", "element_moles_fmol",
-                "particle_moles_fmol", "element_diameter_nm", "particle_diameter_nm")
-"""Particle keys holding a value per element."""
-
-
-def keep_elements(particles: list[dict], labels) -> list[dict]:
-    """Particles reduced to the given isotopes, as a selector node sends them on.
-
-    Each particle is copied with its per-element values limited to *labels*;
-    a particle left with none of them is dropped.
-
-    Args:
-        particles: Particle dicts.
-        labels: Isotope labels to keep.
-
-    Returns:
-        New particle dicts; the originals are not changed.
-    """
-    keep = set(labels)
-    out = []
-    for p in particles:
-        elements = {k: v for k, v in (p.get("elements") or {}).items() if k in keep}
-        if not elements:
-            continue
-        q = dict(p)
-        q["elements"] = elements
-        for key in ELEMENT_KEYS[1:]:
-            values = p.get(key)
-            if isinstance(values, dict):
-                q[key] = {k: v for k, v in values.items() if k in keep}
-        out.append(q)
-    return out
-
-
 def gather_scope_data(
     scene, parent_window, scope: AnalysisScope
-) -> tuple[list[dict], np.ndarray]:
-    """Collect the particle list for *scope*.
+) -> tuple[object, np.ndarray]:
+    """Collect the particles for *scope*.
 
-    Only references to dicts that already exist are concatenated, so this is
-    cheap enough to run on the GUI thread. Doing so lets the caller hand plain
+    Only references to dicts that already exist, or the columns of tables, are
+    concatenated, so this is cheap enough to run on the GUI thread. Doing so lets the caller hand plain
     data to a worker and keep the scene off the background thread entirely.
 
     Args:
@@ -1474,23 +1480,23 @@ def gather_scope_data(
         particle's index into ``scope.sample_names``.
     """
     pool = _raw_pool(scene, parent_window, scope)
-    particles: list[dict] = []
+    parts = []
     idx_parts: list[np.ndarray] = []
     for i, name in enumerate(scope.sample_names):
         chunk = pool.get(name) or []
         if scope.labels:
-            chunk = keep_elements(chunk, scope.labels)
-        particles.extend(chunk)
+            chunk = keep_isotopes(chunk, scope.labels)
+        parts.append(chunk)
         idx_parts.append(np.full(len(chunk), i, dtype=np.int32))
 
     sample_idx = (
         np.concatenate(idx_parts) if idx_parts else np.zeros(0, dtype=np.int32)
     )
-    return particles, sample_idx
+    return join_particles(parts), sample_idx
 
 
 def build_context_from(
-    scope: AnalysisScope, particles: list[dict], sample_idx: np.ndarray
+    scope: AnalysisScope, particles, sample_idx: np.ndarray
 ) -> AnalysisContext:
     """Build an :class:`AnalysisContext`, reusing a cached one when possible.
 
@@ -1503,7 +1509,7 @@ def build_context_from(
 
     Args:
         scope: The scope the particles were gathered for.
-        particles: Particle dicts from :func:`gather_scope_data`.
+        particles: The particles from :func:`gather_scope_data`.
         sample_idx: Per-particle sample index from :func:`gather_scope_data`.
 
     Returns:
@@ -1871,14 +1877,8 @@ def _analyse_composition(ctx: AnalysisContext, progress=None) -> list[Suggestion
     out: list[Suggestion] = []
     _say(progress, "Counting element combinations…")
 
-    combos: dict[tuple, int] = {}
-    for p in ctx.particles:
-        detected = tuple(sorted(
-            el for el, v in (p.get("elements") or {}).items()
-            if _safe_float(v) is not None
-        ))
-        if detected:
-            combos[detected] = combos.get(detected, 0) + 1
+    found, which = ctx.combinations()
+    combos = dict(zip(found, np.bincount(which[which >= 0]).tolist()))
     if not combos:
         return out
     if ctx.focus:
@@ -2235,21 +2235,13 @@ def _signature_combination(ctx: AnalysisContext, groups) -> Suggestion | None:
         A suggestion naming the most distinctive combination, or ``None`` when
         no combination is common in one group and rare in the rest.
     """
-    combo_ids = np.full(ctx.n, -1, dtype=np.int64)
-    ids: dict[tuple, int] = {}
-    for position, p in enumerate(ctx.particles):
-        detected = tuple(sorted(
-            el for el, v in (p.get("elements") or {}).items()
-            if _safe_float(v) is not None
-        ))
-        if len(detected) >= 2:
-            combo_ids[position] = ids.setdefault(detected, len(ids))
-    counts = np.bincount(combo_ids[combo_ids >= 0], minlength=len(ids))
+    combos, combo_ids = ctx.combinations()
+    counts = np.bincount(combo_ids[combo_ids >= 0], minlength=len(combos))
 
     floor = max(5, int(0.01 * ctx.n))
     best = None
-    for combo, combo_id in ids.items():
-        if counts[combo_id] < floor or not ctx.involves(*combo):
+    for combo_id, combo in enumerate(combos):
+        if len(combo) < 2 or counts[combo_id] < floor or not ctx.involves(*combo):
             continue
         mask = combo_ids == combo_id
         shares = []
@@ -2530,6 +2522,8 @@ _REGISTRY = (
     ("interference", _disc.analyse_interference, "within", {"interference", "correlation_plot"}),
     ("isotope", _analyse_isotope, "within", {"isotopic_ratio_plot"}),
     ("isotope_groups", _disc.analyse_isotope_groups, "across", {"isotopic_ratio_plot"}),
+    ("isotope_saturation", _disc.analyse_isotope_saturation, "across",
+     {"isotopic_ratio_plot", "figure_builder"}),
     ("comparison", _analyse_comparison, "across", {"concentration_comparison"}),
     ("signature", _analyse_signature, "across",
      {"element_composition_plot", "pie_chart_plot"}),
@@ -2617,7 +2611,7 @@ _DEFAULT_CARD_LIMIT = 1
 WARNING_CATEGORIES = frozenset({"quality", "time"})
 """Findings about whether the data can be trusted."""
 
-WARNING_KEYS = frozenset({"replicate_flag"})
+WARNING_KEYS = frozenset({"replicate_flag", "isotope_saturation"})
 """Explain keys of other findings that question the data."""
 
 
@@ -2853,20 +2847,15 @@ def context_for_stream(data: dict | None) -> AnalysisContext | None:
     """
     if not isinstance(data, dict):
         return None
-    particles = list(data.get("particle_data") or [])
+    particles = data.get("particle_data") or []
     if len(particles) < 5:
         return None
     fallback = data.get("sample_name") or "Sample"
-    by_sample: dict[str, list[dict]] = {}
-    for p in particles:
-        by_sample.setdefault(p.get("source_sample") or fallback, []).append(p)
+    by_sample = split_particles(
+        particles, [n or fallback for n in particle_values(particles, "source_sample")])
     listed = list(data.get("sample_names") or [])
     names = [n for n in listed if n in by_sample] + [n for n in by_sample if n not in listed]
-    flat: list[dict] = []
-    index: list[int] = []
-    for i, name in enumerate(names):
-        flat.extend(by_sample[name])
-        index.extend([i] * len(by_sample[name]))
+    flat = join_particles([by_sample[name] for name in names])
     scope = AnalysisScope(
         tuple(names), "stream", tuple(len(by_sample[n]) for n in names),
         tuple(id(by_sample[n]) for n in names), tuple(resolve_groups(names)),
@@ -2875,7 +2864,8 @@ def context_for_stream(data: dict | None) -> AnalysisContext | None:
     return AnalysisContext(
         scope=scope, particles=flat, matrix=matrix, det_mask=det_mask,
         det_counts={el: int(m.sum()) for el, m in det_mask.items()},
-        sample_idx=np.asarray(index, dtype=np.int32),
+        sample_idx=np.repeat(np.arange(len(names), dtype=np.int32),
+                             [len(by_sample[name]) for name in names]),
     )
 
 

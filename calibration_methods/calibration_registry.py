@@ -86,3 +86,72 @@ def is_ionic(name):
 def is_transport_signal(name):
     """True if ``name`` is one of the transport-rate *signal* names."""
     return name in transport_signal_names()
+
+
+FLOW_RATE_UNITS = {"µL/min": 1.0 / 60.0, "mL/min": 1000.0 / 60.0, "µL/s": 1.0}
+"""Sample flow rate units the user can choose, with their factor to µL/s."""
+
+DEFAULT_FLOW_RATE_UNIT = "µL/min"
+
+
+def flow_rate_to_ul_s(value, unit):
+    """Convert a sample flow rate to µL/s.
+
+    Args:
+        value (float): Flow rate in *unit*.
+        unit (str): One of :data:`FLOW_RATE_UNITS`.
+
+    Returns:
+        float: Flow rate in µL/s.
+    """
+    return float(value) * FLOW_RATE_UNITS.get(unit, FLOW_RATE_UNITS[DEFAULT_FLOW_RATE_UNIT])
+
+
+def flow_rate_from_ul_s(ul_s, unit):
+    """Convert a flow rate in µL/s back to *unit*.
+
+    Args:
+        ul_s (float): Flow rate in µL/s.
+        unit (str): One of :data:`FLOW_RATE_UNITS`.
+
+    Returns:
+        float: Flow rate in *unit*.
+    """
+    return float(ul_s) / FLOW_RATE_UNITS.get(unit, FLOW_RATE_UNITS[DEFAULT_FLOW_RATE_UNIT])
+
+
+def transport_efficiency_percent(transport_rate_ul_s, flow_rate_ul_s):
+    """Transport efficiency in %, the share of the sample flow that reaches the plasma.
+
+    Efficiency = transport rate / sample flow rate.
+
+    Args:
+        transport_rate_ul_s (float | None): Transport rate in µL/s.
+        flow_rate_ul_s (float | None): Sample flow rate in µL/s.
+
+    Returns:
+        float | None: Efficiency in %, or None when either value is missing.
+    """
+    if not transport_rate_ul_s or not flow_rate_ul_s or flow_rate_ul_s <= 0:
+        return None
+    return 100.0 * float(transport_rate_ul_s) / float(flow_rate_ul_s)
+
+
+def flow_rate_summary(window):
+    """The window's sample flow rate and the efficiency of its average transport rate.
+
+    Args:
+        window: Main window holding ``sample_flow_rate_ul_s``,
+            ``sample_flow_rate_unit`` and ``average_transport_rate``.
+
+    Returns:
+        tuple[str, str] | None: ``("20.00 µL/min", "67.74 %")``, or None when
+        no flow rate is set. The efficiency reads "—" without a transport rate.
+    """
+    flow = getattr(window, 'sample_flow_rate_ul_s', None)
+    if not flow:
+        return None
+    unit = getattr(window, 'sample_flow_rate_unit', DEFAULT_FLOW_RATE_UNIT) or DEFAULT_FLOW_RATE_UNIT
+    eff = transport_efficiency_percent(getattr(window, 'average_transport_rate', 0), flow)
+    flow_text = f"{flow_rate_from_ul_s(flow, unit):.2f} {unit}"
+    return flow_text, (f"{eff:.2f} %" if eff is not None else "—")

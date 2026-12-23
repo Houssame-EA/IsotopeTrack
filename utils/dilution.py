@@ -7,7 +7,7 @@ can be unit-tested without a GUI.
 """
 import re
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 _itk_log = logging.getLogger("IsotopeTrack.utils.dilution")
 
 
@@ -55,7 +55,7 @@ def set_sample_dilution(window, sample_name, factor):
         sample_name (str): Sample identifier.
         factor (float): Dilution factor to store, clamped to a minimum of 1.0.
     """
-    if not isinstance(getattr(window, 'sample_dilutions', None), dict):
+    if not isinstance(getattr(window, 'sample_dilutions', None), MutableMapping):
         window.sample_dilutions = {}
     window.sample_dilutions[sample_name] = normalize_factor(factor)
 
@@ -119,6 +119,38 @@ def detect_dilution_for_sample(window, sample_name):
         if detected is not None:
             return detected
     return detect_dilution_from_name(sample_name)
+
+
+def combined_meta(metas):
+    """The volume and dilution of several samples taken together.
+
+    Every sample keeps its own dilution ``D``. Its analysed volume ``V`` holds
+    ``V / D`` of the undiluted sample, so together they give::
+
+        particles/mL = sum(particles) / sum(V / D)
+
+    The result says the same with one volume and one dilution, ``sum(V)`` and
+    ``sum(V) / sum(V / D)``, so it is used like a single sample's.
+
+    Args:
+        metas (list[dict | None]): ``volume_ml``, ``dilution_factor`` and
+            ``te_available`` of each sample.
+
+    Returns:
+        dict: The same three values for all samples together.
+    """
+    metas = [m for m in metas if m]
+    if not metas:
+        return {'volume_ml': 0.0, 'dilution_factor': 1.0, 'te_available': False}
+    volumes = [m.get('volume_ml') or 0.0 for m in metas]
+    factors = [m.get('dilution_factor') or 1.0 for m in metas]
+    undiluted = sum(v / d for v, d in zip(volumes, factors))
+    same = all(d == factors[0] for d in factors) or undiluted <= 0
+    return {
+        'volume_ml': sum(volumes),
+        'dilution_factor': factors[0] if same else sum(volumes) / undiluted,
+        'te_available': all(m.get('te_available', False) for m in metas),
+    }
 
 
 def has_transport_rate(window):

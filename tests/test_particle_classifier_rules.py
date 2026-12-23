@@ -1,7 +1,7 @@
 """Tests for the simple Particle Classifier: the group <-> definition
 conversion in tools/particle_classifier_rules.py and the features of
-tools/particle_classifier_simple_dialog.py that the classic editor also
-has. A bug here would silently change what a saved classifier matches when
+tools/particle_classifier_simple_dialog.py.
+A bug here would silently change what a saved classifier matches when
 the user only opens the dialog and presses OK, so the round trip is pinned
 down first.
 """

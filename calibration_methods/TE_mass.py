@@ -10,6 +10,9 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
                                QApplication, QScrollArea, QListWidget, QMainWindow, QFrame, QProgressBar, QSplitter, QStackedWidget, QProgressDialog)
 from PySide6.QtCore import Qt, Signal
 import loading.vitesse_loading
+from calibration_methods import calibration_registry
+from ui.progress import run_in_background
+from ui.native_picker import run_native_import
 from widget.periodic_table_widget import PeriodicTableWidget
 from widget.results_table_view import ResultsTableView
 from widget.custom_plot_widget import EnhancedPlotWidget, CalibrationPlotWidget, StyledPlotWidget
@@ -376,7 +379,8 @@ class MassMethodWidget(QMainWindow):
             8:  "Enable / set rolling-window size for background",
             9:  "Integration baseline: Background / Threshold / Midpoint",
             10: "Peak-splitting algorithm for overlapping particles",
-            11: "Valley-to-peak ratio for 1D Watershed (lower = fewer splits)",
+            11: "Valley-to-peak ratio for 1D Watershed (lower = fewer splits); "
+                "Auto Watershed (Dev new) sets the split itself",
         }.items():
             item = self.detection_params_table.horizontalHeaderItem(col)
             if item: item.setToolTip(tip)
@@ -835,11 +839,13 @@ class MassMethodWidget(QMainWindow):
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(500)
         quiet_progress(self, progress)
-        
+        n_folders = len(self.particle_folder_paths)
+
         for i, folder_path in enumerate(self.particle_folder_paths):
             progress.setValue(i)
             sample_name = self.folder_data[folder_path].get('sample_name', Path(folder_path).name)
-            progress.setLabelText(f"Processing {sample_name}...")
+            progress.setLabelText(
+                f"Processing {sample_name} ({i + 1}/{n_folders})...")
             QApplication.processEvents()
             
             if progress.wasCanceled():
@@ -861,6 +867,29 @@ class MassMethodWidget(QMainWindow):
                     dwell_time = float(stored.get('dwell') or 0.0)
                     time_array = np.arange(len(isotope_signal)) * dwell_time
                     self.folder_data[folder_path].update({
+                        'isotope_signal': isotope_signal,
+                        'time_array': time_array,
+                        'dwell_time': dwell_time,
+                        'mass_index': mass_index,
+                        'selected_mass': closest_mass,
+                        'total_acquisition_time': time_array[-1] + dwell_time if len(time_array) > 0 else 0
+                    })
+                elif self.folder_data[folder_path].get('source_type') == 'csv':
+                    entry = self.folder_data[folder_path]
+                    masses = np.asarray(entry['masses'], dtype=float)
+                    mass_index = int(np.argmin(np.abs(masses - selected_mass)))
+                    closest_mass = masses[mass_index]
+                    if abs(closest_mass - selected_mass) > 1.0:
+                        raise ValueError(
+                            f"No suitable isotope found for mass {selected_mass:.4f}. "
+                            f"Closest available: {closest_mass:.4f}")
+                    isotope_signal = np.asarray(entry['signals'])[:, mass_index]
+                    time_array = np.asarray(entry.get('time_array'), dtype=float)
+                    if time_array.ndim == 0 or len(time_array) != len(isotope_signal):
+                        time_array = np.arange(len(isotope_signal), dtype=float)
+                    dwell_time = float(np.median(np.diff(time_array))) if len(time_array) > 1 else 0.0
+                    entry.update({
+                        'full_masses': masses,
                         'isotope_signal': isotope_signal,
                         'time_array': time_array,
                         'dwell_time': dwell_time,
@@ -906,7 +935,8 @@ class MassMethodWidget(QMainWindow):
                         raise ValueError(f"Error loading TOFWERK data: {load_error!s}")
                 
                 else:
-                    masses, signals, run_info = loading.vitesse_loading.read_nu_directory(
+                    masses, signals, run_info = run_in_background(
+                        loading.vitesse_loading.read_nu_directory,
                         path=folder_path,
                         autoblank=True,
                         raw=False
@@ -990,8 +1020,15 @@ class MassMethodWidget(QMainWindow):
 
             # ── Col 10: Split Method ───────────────────────────────────
             split_combo = NoWheelComboBox()
-            split_combo.addItems(["No Splitting", "1D Watershed"])
+            split_combo.addItems(["No Splitting", "1D Watershed", "Auto Watershed (Dev new)"])
             split_combo.setCurrentText("1D Watershed")
+            split_combo.setToolTip(
+                "Algorithm used to split overlapping peaks:\n"
+                "  No Splitting – keep merged peaks as-is\n"
+                "  1D Watershed – split at valleys between peaks\n"
+                "  Auto Watershed (Dev new) – split when the valley dip is larger than\n"
+                "    the counting noise, then share the counts with fitted peak shapes"
+            )
             self.detection_params_table.setCellWidget(i, 10, split_combo)
 
             # ── Col 11: Valley Ratio ───────────────────────────────────
@@ -1903,8 +1940,16 @@ class MassMethodWidget(QMainWindow):
         Enhanced calibration folder selection dialog matching particle folder approach.
         
         Opens dialog allowing selection of NU folders, data files, or TOFWERK files for 
-        ionic calibration, with multi-selection support and validation.
+        ionic calibration, with multi-selection support and validation. On macOS
+        the native Open panel takes folders and files together.
         """
+        if run_native_import(
+                self,
+                {'nu': self.process_calibration_folder_selection,
+                 'csv': self.process_calibration_csv_selection,
+                 'tofwerk': self.handle_calibration_tofwerk_import},
+                title="Load Calibration Standards"):
+            return
         choice = show_data_source_dialog(self)
         if choice == "folder":
             self.select_calibration_nu_folders()
@@ -1941,7 +1986,8 @@ class MassMethodWidget(QMainWindow):
                 
                 if not selected_paths:
                     return
-                
+
+                selected_paths = loading.vitesse_loading.expand_nu_run_folders(selected_paths)
                 valid_paths = []
                 for path in selected_paths:
                     run_info_path = Path(path) / "run.info"
@@ -1999,6 +2045,44 @@ class MassMethodWidget(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
 
+    def _calibration_snapshot(self):
+        """The loaded calibration standards, so a load adds to them and an error puts them back.
+
+        Returns:
+            tuple: (calibration_folder_paths, calibration_data_cache).
+        """
+        return list(self.calibration_folder_paths), dict(self.calibration_data_cache)
+
+    def _restore_calibration(self, snapshot):
+        """Put back the standards recorded by :meth:`_calibration_snapshot`."""
+        if snapshot is None:
+            return
+        self.calibration_folder_paths, self.calibration_data_cache = list(snapshot[0]), dict(snapshot[1])
+
+    def _calibration_has_sample(self, sample_name, source_type):
+        """Whether a standard of this name and source is already loaded."""
+        return any(entry.get('sample_name') == sample_name and entry.get('source_type') == source_type
+                   for entry in self.calibration_data_cache.values())
+
+    def _particle_snapshot(self):
+        """The loaded particle samples, so a load adds to them and an error puts them back.
+
+        Returns:
+            tuple: (particle_folder_paths, folder_data, sample_name_to_folder, all_masses).
+        """
+        return (list(self.particle_folder_paths), dict(self.folder_data),
+                dict(self.sample_name_to_folder), list(self.all_masses or []))
+
+    def _restore_particles(self, snapshot):
+        """Put back the particle samples recorded by :meth:`_particle_snapshot`."""
+        if snapshot is None:
+            return
+        paths, data, names, masses = snapshot
+        self.particle_folder_paths = list(paths)
+        self.folder_data = dict(data)
+        self.sample_name_to_folder = dict(names)
+        self.all_masses = list(masses) or None
+
     def handle_calibration_tofwerk_import(self, h5_file_paths):
         """
         Handle TOFWERK .h5 file import for ionic calibration.
@@ -2016,14 +2100,16 @@ class MassMethodWidget(QMainWindow):
             progress.show()
             QApplication.processEvents()
             
-            self.calibration_folder_paths = []
-            self.calibration_data_cache = {}
-            
+            cal_snapshot = self._calibration_snapshot()
+            base = len(self.calibration_folder_paths)
+
             total_files = len(h5_file_paths)
-            
+
             for i, h5_path in enumerate(h5_file_paths):
                 if progress.wasCanceled():
                     break
+                if self._calibration_has_sample(Path(h5_path).stem, 'tofwerk'):
+                    continue
                     
                 file_progress = 10 + int((i / total_files) * 70)
                 progress.setValue(file_progress)
@@ -2045,7 +2131,7 @@ class MassMethodWidget(QMainWindow):
                         masses = np.array([float(label.decode() if isinstance(label, bytes) else label) 
                                         for label in info['label']])
                     
-                    virtual_path = f"tofwerk_calibration_{i}_{sample_name}"
+                    virtual_path = f"tofwerk_calibration_{base + i}_{sample_name}"
                     self.calibration_folder_paths.append(virtual_path)
                     
                     run_info = {
@@ -2072,7 +2158,7 @@ class MassMethodWidget(QMainWindow):
                     
                 except Exception as e:
                     sample_name = h5_file.stem
-                    virtual_path = f"tofwerk_calibration_{i}_{sample_name}"
+                    virtual_path = f"tofwerk_calibration_{base + i}_{sample_name}"
                     self.calibration_folder_paths.append(virtual_path)
                     
                     self.calibration_data_cache[virtual_path] = {
@@ -2098,8 +2184,7 @@ class MassMethodWidget(QMainWindow):
                 progress.close()
             QMessageBox.critical(self, "TOFWERK Import Error", 
                             f"Error importing TOFWERK calibration files: {e!s}")
-            self.calibration_folder_paths = []
-            self.calibration_data_cache = {}
+            self._restore_calibration(locals().get('cal_snapshot'))
 
     def process_calibration_folder_selection(self, selected_paths):
         """
@@ -2126,15 +2211,20 @@ class MassMethodWidget(QMainWindow):
             progress.setMinimumDuration(0)
             progress.show()
 
-            self.calibration_folder_paths = selected_paths
-            self.calibration_data_cache = {}
+            cal_snapshot = self._calibration_snapshot()
+            selected_paths = [p for p in selected_paths if p not in self.calibration_folder_paths]
+            if not selected_paths:
+                progress.close()
+                return
+            self.calibration_folder_paths = list(self.calibration_folder_paths) + list(selected_paths)
 
             total_paths = len(selected_paths)
-            
+
             for i, path in enumerate(selected_paths):
                 progress.setValue(int((i / total_paths) * 90))
                 folder_name = Path(path).name
-                progress.setLabelText(f"Loading {folder_name} ({i+1}/{total_paths})...")
+                progress.setLabelText(
+                    f"Loading {folder_name} ({i+1}/{total_paths})...")
                 QApplication.processEvents()
                 
                 if progress.wasCanceled():
@@ -2149,8 +2239,9 @@ class MassMethodWidget(QMainWindow):
                     else:
                         sample_name = Path(path).name
                         
-                    masses, signals, run_info = loading.vitesse_loading.read_nu_directory(path)
-                    
+                    masses, signals, run_info = run_in_background(
+                        loading.vitesse_loading.read_nu_directory, path)
+
                     self.calibration_data_cache[path] = {
                         'masses': masses,
                         'signals': signals,
@@ -2183,8 +2274,7 @@ class MassMethodWidget(QMainWindow):
             if 'progress' in locals():
                 progress.close()
             QMessageBox.critical(self, "Error", f"Error processing calibration folders: {e!s}")
-            self.calibration_folder_paths = []
-            self.calibration_data_cache = {}
+            self._restore_calibration(locals().get('cal_snapshot'))
 
     def process_calibration_csv_selection(self, file_paths):
         """
@@ -2205,97 +2295,59 @@ class MassMethodWidget(QMainWindow):
     def process_calibration_csv_import(self, config):
         """
         Process calibration CSV import with given configuration.
-        
+
         Args:
-            config: CSV configuration dictionary with file paths and settings
-            
-        Loads CSV data, converts to compatible format, caches data, and updates
-        concentration table.
+            config: Configuration from the data-file dialog (``config['files']``).
+
+        Reads the files with the shared data-file loader, as the Sensitivity
+        window does, caches each standard and updates the concentration table.
+        Standards already loaded are kept and new ones are added after them.
         """
         try:
             progress = QProgressDialog("Importing calibration CSV data...", "Cancel", 0, 100, self)
             progress.setAttribute(Qt.WA_DeleteOnClose)
             progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.show()
-            
-            self.calibration_folder_paths = []
-            self.calibration_data_cache = {}
-            
-            total_files = len(config['file_paths'])
-            
-            for i, file_path in enumerate(config['file_paths']):
-                progress.setValue(int((i / total_files) * 90))
-                file_name = Path(file_path).name
-                progress.setLabelText(f"Processing {file_name} ({i+1}/{total_files})...")
-                QApplication.processEvents()
-                
+            QApplication.processEvents()
+
+            cal_snapshot = self._calibration_snapshot()
+            base = len(self.calibration_folder_paths)
+
+            from loading.csv import DataProcessThread
+
+            results, errors = [], []
+            thread = DataProcessThread(config)
+            thread.progress.connect(progress.setValue)
+            thread.error.connect(errors.append)
+            thread.finished.connect(
+                lambda signals, run_info, time_array, sample_name, _dt:
+                results.append((signals, run_info, time_array, sample_name)))
+            thread.run()
+
+            for i, (signals, run_info, time_array, sample_name) in enumerate(results):
                 if progress.wasCanceled():
                     break
-                    
-                try:
-                    import pandas as pd
-                    df = pd.read_csv(
-                        file_path,
-                        delimiter=config['delimiter'],
-                        header=config['header_row']
-                    )
-                    
-                    time_array = df[config['time_column']].values
-                    
-                    masses = []
-                    signals_list = []
-                    
-                    for col in df.columns:
-                        if col != config['time_column']:
-                            try:
-                                mass = float(col)
-                                masses.append(mass)
-                                signals_list.append(df[col].values)
-                            except ValueError:
-                                _itk_log.exception("Handled exception in process_calibration_csv_import")
-                                continue
-                    
-                    masses = np.array(masses)
-                    signals = np.column_stack(signals_list) if signals_list else np.array([])
-                    
-                    sample_name = Path(file_path).stem
-                    run_info = {
-                        'SampleName': sample_name,
-                        'AnalysisDateTime': 'CSV Import',
-                        'source_type': 'csv',
-                        'SegmentInfo': [{
-                            'AcquisitionPeriodNs': 1e9
-                        }],
-                        'NumAccumulations1': 1,
-                        'NumAccumulations2': 1
-                    }
-                    
-                    virtual_path = f"csv_calibration_{i}_{sample_name}"
-                    self.calibration_folder_paths.append(virtual_path)
-                    
-                    self.calibration_data_cache[virtual_path] = {
-                        'masses': masses,
-                        'signals': signals,
-                        'run_info': run_info,
-                        'sample_name': sample_name,
-                        'status': 'Loaded',
-                        'source_type': 'csv',
-                        'time_array': time_array,
-                        'concentration': config.get('concentrations', {}).get(file_path, -1)
-                    }
-                    
-                except Exception as e:
-                    sample_name = Path(file_path).stem
-                    virtual_path = f"csv_calibration_{i}_{sample_name}"
-                    self.calibration_folder_paths.append(virtual_path)
-                    
-                    self.calibration_data_cache[virtual_path] = {
-                        'status': f'Error: {e!s}',
-                        'sample_name': sample_name,
-                        'source_type': 'csv'
-                    }
-                    QMessageBox.warning(self, "CSV Loading Error", 
-                                    f"Error loading {file_name}: {e!s}")
+                if self._calibration_has_sample(sample_name, 'csv'):
+                    continue
+                masses = list(signals.keys())
+                run_info = dict(run_info or {})
+                run_info.setdefault('SampleName', sample_name)
+                run_info['source_type'] = 'csv'
+                virtual_path = f"csv_calibration_{base + i}_{sample_name}"
+                self.calibration_folder_paths.append(virtual_path)
+                self.calibration_data_cache[virtual_path] = {
+                    'masses': np.array(masses, dtype=float),
+                    'signals': np.column_stack([signals[m] for m in masses]),
+                    'run_info': run_info,
+                    'sample_name': sample_name,
+                    'status': 'Loaded',
+                    'source_type': 'csv',
+                    'time_array': np.asarray(time_array, dtype=float),
+                    'concentration': -1,
+                }
+
+            for message in errors:
+                QMessageBox.warning(self, "CSV Loading Error", message)
 
             progress.setValue(90)
             progress.setLabelText("Updating concentration table...")
@@ -2310,16 +2362,23 @@ class MassMethodWidget(QMainWindow):
             if 'progress' in locals():
                 progress.close()
             QMessageBox.critical(self, "CSV Import Error", f"Error importing calibration CSV: {e!s}")
-            self.calibration_folder_paths = []
-            self.calibration_data_cache = {}
-        
+            self._restore_calibration(locals().get('cal_snapshot'))
+
     def select_particle_folders(self):
         """
         Enhanced folder/file selection matching number method structure.
         
         Displays a dialog allowing user to choose between NU folders with run.info files,
-        data files in various formats (CSV, TXT, Excel), or TOFWERK .h5 files.
+        data files in various formats (CSV, TXT, Excel), or TOFWERK .h5 files. On
+        macOS the native Open panel takes folders and files together.
         """
+        if run_native_import(
+                self,
+                {'nu': self.process_folder_selection,
+                 'csv': self.process_csv_selection,
+                 'tofwerk': self.handle_tofwerk_import},
+                title="Load Particle Samples"):
+            return
         choice = show_data_source_dialog(self)
         if choice == "folder":
             self.select_nu_folders()
@@ -2356,7 +2415,8 @@ class MassMethodWidget(QMainWindow):
                 
                 if not selected_paths:
                     return
-                    
+
+                selected_paths = loading.vitesse_loading.expand_nu_run_folders(selected_paths)
                 self.process_folder_selection(selected_paths)
                     
         except Exception as e:
@@ -2402,9 +2462,10 @@ class MassMethodWidget(QMainWindow):
             
             valid_files = []
             all_masses_from_files = []
-            
+            h5_file_paths = [p for p in h5_file_paths if p not in self.particle_folder_paths]
+
             total_files = len(h5_file_paths)
-            
+
             for i, h5_path in enumerate(h5_file_paths):
                 if progress.wasCanceled():
                     return
@@ -2505,25 +2566,29 @@ class MassMethodWidget(QMainWindow):
             progress.setMinimumDuration(0)
             progress.show()
             
-            self.particle_folder_paths = []
-            self.folder_data = {}
-            self.sample_name_to_folder = {}
+            snapshot = self._particle_snapshot()
+            selected_paths = [p for p in selected_paths if p not in self.particle_folder_paths]
+            if not selected_paths:
+                progress.close()
+                return
 
             total_paths = len(selected_paths)
             valid_folders = []
             all_masses_sets = []
-            
+
             for i, path in enumerate(selected_paths):
                 progress.setValue(int((i / total_paths) * 90))
                 folder_name = Path(path).name
-                progress.setLabelText(f"Processing {folder_name} ({i+1}/{total_paths})...")
+                progress.setLabelText(
+                    f"Processing {folder_name} ({i+1}/{total_paths})...")
                 QApplication.processEvents()
                 
                 if progress.wasCanceled():
                     break
                     
                 try:
-                    masses, signals, run_info = loading.vitesse_loading.read_nu_directory(
+                    masses, signals, run_info = run_in_background(
+                        loading.vitesse_loading.read_nu_directory,
                         path=path,
                         max_integ_files=1,
                         autoblank=False,
@@ -2559,9 +2624,10 @@ class MassMethodWidget(QMainWindow):
             progress.setLabelText("Validating mass consistency...")
             QApplication.processEvents()
 
-            if len(all_masses_sets) > 1:
-                first_masses = all_masses_sets[0]
-                if not all(masses_set == first_masses for masses_set in all_masses_sets):
+            compared = ([set(snapshot[3])] if snapshot[3] else []) + all_masses_sets
+            if len(compared) > 1:
+                first_masses = compared[0]
+                if not all(masses_set == first_masses for masses_set in compared):
                     QMessageBox.warning(
                         self, 
                         "Mass Inconsistency", 
@@ -2569,9 +2635,9 @@ class MassMethodWidget(QMainWindow):
                         "All folders must have identical mass configurations for proper analysis."
                     )
 
-            if all_masses_sets:
+            if all_masses_sets and not snapshot[3]:
                 self.all_masses = sorted(list(all_masses_sets[0]))
-            self.particle_folder_paths = valid_folders
+            self.particle_folder_paths = list(snapshot[0]) + valid_folders
 
             progress.setValue(100)
             progress.close()
@@ -2583,9 +2649,28 @@ class MassMethodWidget(QMainWindow):
             if 'progress' in locals():
                 progress.close()
             QMessageBox.critical(self, "Error", f"Error processing folders: {e!s}")
-            self.particle_folder_paths = []
-            self.folder_data = {}
-            self.sample_name_to_folder = {}
+            self._restore_particles(locals().get('snapshot'))
+
+    def select_data_files(self):
+        """
+        Handle data file selection for the particle samples.
+
+        Opens a file dialog for selecting data files (CSV, TXT, Excel formats)
+        and starts the CSV import with its column configuration.
+        """
+        try:
+            file_paths, _ = QFileDialog.getOpenFileNames(
+                self,
+                "Select Data Files for Particle Analysis",
+                "",
+                "Data Files (*.csv *.txt *.xls *.xlsx *.xlsm *.xlsb);;CSV Files (*.csv);;Text Files (*.txt);;Excel Files (*.xls *.xlsx *.xlsm *.xlsb);;All Files (*)"
+            )
+
+            if file_paths:
+                self.process_csv_selection(file_paths)
+
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Error selecting data files: {e!s}")
 
     def process_csv_selection(self, file_paths):
         """
@@ -2661,7 +2746,8 @@ class MassMethodWidget(QMainWindow):
             }
             
             self.sample_name_to_folder[sample_name] = folder_path
-            self.particle_folder_paths.append(folder_path)
+            if folder_path not in self.particle_folder_paths:
+                self.particle_folder_paths.append(folder_path)
             
             if self.all_masses is None:
                 self.all_masses = sorted(list(data.keys()))
@@ -2957,7 +3043,18 @@ class MassMethodWidget(QMainWindow):
         Update the concentration table with selected folders.
         
         Populates table with sample names, empty concentration fields, and unit selectors.
+        Standards that were already in the table keep their concentration and unit.
         """
+        previous = {}
+        for row in range(self.concentration_table.rowCount()):
+            name_item = self.concentration_table.item(row, 0)
+            conc_item = self.concentration_table.item(row, 1)
+            unit_combo = self.concentration_table.cellWidget(row, 2)
+            if name_item is not None:
+                previous[name_item.data(Qt.ItemDataRole.UserRole)] = (
+                    conc_item.text() if conc_item else "-1",
+                    unit_combo.currentText() if unit_combo else "ppb")
+
         self.concentration_table.setRowCount(len(self.calibration_folder_paths))
         
         numeric_delegate = NumericDelegate(self.concentration_table)
@@ -2984,11 +3081,12 @@ class MassMethodWidget(QMainWindow):
             sample_item.setData(Qt.ItemDataRole.UserRole, folder_path)
             self.concentration_table.setItem(i, 0, sample_item)
             
-            self.concentration_table.setItem(i, 1, QTableWidgetItem("-1"))
-            
+            kept_conc, kept_unit = previous.get(folder_path, ("-1", "ppb"))
+            self.concentration_table.setItem(i, 1, QTableWidgetItem(kept_conc))
+
             unit_combo = QComboBox()
             unit_combo.addItems(["ppb", "ppm", "ppt", "ng/L", "µg/L", "mg/L"])
-            unit_combo.setCurrentText("ppb")
+            unit_combo.setCurrentText(kept_unit)
             self.concentration_table.setCellWidget(i, 2, unit_combo)
         
         self.concentration_table.itemChanged.connect(self.on_concentration_data_changed)
@@ -3020,6 +3118,28 @@ class MassMethodWidget(QMainWindow):
                 _itk_log.error(f"Error validating folder {folder}: {e}")
                 
         return valid_folders
+
+    def _transport_rate_text(self, transport_rate):
+        """Transport rate for the results table, with the efficiency when a flow rate is set.
+
+        Args:
+            transport_rate (float): Transport rate in µL/s.
+
+        Returns:
+            str: e.g. ``"0.2258 · efficiency 67.7 %"``.
+        """
+        provider = getattr(self, 'flow_rate_ul_s', None)
+        eff = calibration_registry.transport_efficiency_percent(
+            transport_rate, provider() if callable(provider) else None)
+        text = f"{transport_rate:.4f}"
+        return text + (f" · efficiency {eff:.1f} %" if eff is not None else "")
+
+    def refresh_efficiency(self):
+        """Rewrite the transport rate cell after the sample flow rate changed."""
+        rate = getattr(self, '_last_transport_rate', None)
+        if rate is None or self.transport_rate_table.rowCount() == 0:
+            return
+        self.transport_rate_table.setItem(0, 2, QTableWidgetItem(self._transport_rate_text(rate)))
 
     def calculate_calibration(self):
         """
@@ -3332,7 +3452,8 @@ class MassMethodWidget(QMainWindow):
             self.transport_rate_table.insertRow(0)
             self.transport_rate_table.setItem(0, 0, QTableWidgetItem(f"{self.particle_calibration_slope:.2e} counts/fg"))
             self.transport_rate_table.setItem(0, 1, QTableWidgetItem(f"{self.ionic_calibration_slope:.2e} counts/s per {ionic_calibration_unit}"))
-            self.transport_rate_table.setItem(0, 2, QTableWidgetItem(f"{transport_rate:.4f}"))
+            self._last_transport_rate = transport_rate
+            self.transport_rate_table.setItem(0, 2, QTableWidgetItem(self._transport_rate_text(transport_rate)))
             self.transport_rate_table.setItem(0, 3, QTableWidgetItem(f"{self.ionic_calibration_r_squared:.4f}"))
 
             all_diameters = {}

@@ -41,13 +41,14 @@ Figure Builder node fed by a selector holding the finding's samples.
 | `KINDS` | `{'mass': 'mass', 'd': 'diameter'}` |
 | `LIMIT_SPREAD` | `1.1` |
 | `ZOOM_PAD` | `0.3` |
+| `ESTIMATE_LABEL_GROUPS` | `6` |
 | `SAME_RATIO` | `1.5` |
 | `CIRCULAR_SHARE` | `0.5` |
 | `POPULATION_COLORS` | `('#2563eb', '#7c3aed')` |
 | `MATRIX_ELEMENTS` | `8` |
 | `LINKED` | `0.5` |
 | `DESIGNS` | `{'clusters': _clusters, 'interference': _interference, 'i…` |
-| `ISOTOPE_DESIGNS` | `{_isotope_pair, _isotope_track, _isotope_groups}` |
+| `ISOTOPE_DESIGNS` | `{_isotope_pair, _isotope_track, _isotope_groups, _isotope…` |
 | `BETWEEN_DESIGNS` | `frozenset({_comparison, _replicates, _signature, _isotope…` |
 | `MAX_PANELS` | `6` |
 | `CAPTION_SIZE` | `9.5` |
@@ -123,8 +124,10 @@ Attributes:
 | `_strip_caption` | `(el: str) → str` | Sentence explaining a bubble dot plot. |
 | `_minerals_for` | `(elements) → list[str]` | Reference minerals holding at least two of *elements*, for a ternary. |
 | `_used` | `(s, num: str, den: str, extra: str='') → str` | Filter keeping the particles the finding's ratio was measured on. |
+| `_upper` | `(cut) → float \| None` | The upper end of a recorded signal window, or ``None``. |
+| `_cut_rule` | `(s) → str` | The signal window of the finding's ratio as a filter to join on, or nothing. |
 | `_cut_sentence` | `(s) → str` | Sentence saying which particles a ratio panel keeps, or nothing. |
-| `_cut_line` | `(s, den: str) → dict` | A vertical line at the signal cut, when the cut is on the denominator. |
+| `_cut_line` | `(s, den: str) → dict` | Vertical lines at the signal window, when the window is on the denominator. |
 | `_cut_line_sentence` | `(s, den: str) → str` | Sentence explaining the signal-cut line, when the panel draws one. |
 | `_bias_factor` | `(ctx: FigureContext, num: str, den: str) → float \| None` | Mass-bias correction factor for *num*/*den*, when a reference is set up. |
 | `_ratio` | `(ctx: FigureContext, num: str, den: str) → str` | The ratio expression the figure plots, corrected for mass bias when it can be. |
@@ -136,11 +139,14 @@ Attributes:
 | `_drift_check` | `(ctx: FigureContext, s, num: str, den: str) → str` | Check, above the signal cut, whether the ratio still changes with signal. |
 | `_natural_check` | `(ctx: FigureContext, s, num: str, den: str, natural) → None` | Check how far the (corrected) median ratio sits from the natural ratio. |
 | `_three_isotope` | `(ctx: FigureContext, s, num: str, den: str, **extra)` | The ²⁰⁸Pb/²⁰⁶Pb against ²⁰⁷Pb/²⁰⁶Pb plot with source references, when Pb allows it. |
+| `_pooled_rules` | `(table, expr: str, rule: str, rules: list) → list` | Each rule group's value of *expr* with its uncertainty, from its particles pooled. |
 | `_zoom` | `(values, sources) → dict` | Axis limits framing group values, their intervals and the reference sources. |
 | `_estimate` | `(ctx: FigureContext, s, num: str, den: str, natural, check: bool=False` | The ratio of each sample as one value with its 95% interval, and its caption. |
 | `_isotope_pair` | `(s, ctx, natural=None)` |  |
 | `_isotope_track` | `(s, ctx, natural=None)` |  |
 | `_isotope_groups` | `(s, ctx, natural=None)` |  |
+| `_isotope_combinations` | `(s, ctx, natural=None)` | The isotope ratio of each element combination, at the same signal and by stage. |
+| `_isotope_saturation` | `(s, ctx, natural=None)` | Why the biggest particles are left out of an isotope ratio, and what it changes. |
 | `_limit_value` | `(ctx: FigureContext, prefix: str, label: str) → float \| None` | The detection-limit value a panel draws for *label*, or ``None``. |
 | `_size_box` | `(ctx: FigureContext, value: str, title: str, y_label: str, rule: str='` | Box plot of *value* in small, medium and large particles. |
 | `_size_sentence` | `(ctx: FigureContext, value: str, what: str, rule: str='') → str` | Measured medians by size class and whether they differ, adding a check. |
@@ -183,6 +189,8 @@ Attributes:
 | `_particle_type` | `(s, ctx)` |  |
 | `caption_height` | `(caption: str, width: float) → float` | Height in inches the legend needs under a figure *width* inches wide. |
 | `story_layout` | `(n: int, caption: str='') → tuple[list[list[float]], list[float], floa` | Place *n* panels above a caption sized to its text. |
+| `_short_caption` | `(panel: dict) → str` | One short phrase for a panel of an isotope figure: its title. |
+| `_window_note` | `(s, ctx: FigureContext) → str` | The isotope figure's one closing line: the signal window and the mass-bias state. |
 | `caption_text` | `(captions: list[str]) → str` | Write the panels' part of the legend: one paragraph per panel, its letter in bold. |
 | `conclusion` | `(s) → str` | The legend's opening paragraph: the finding's title in bold, then what was found. |
 | `legend_text` | `(s, panels: str, notes: list[str], checks) → str` | Put the legend together: the conclusion, the checks, then the panels. |
@@ -193,9 +201,9 @@ Attributes:
 | `_ridges` | `(panel: dict) → dict` | A histogram panel redrawn as one ridge per group. |
 | `by_groups` | `(story: list, names: list[str], ctx: FigureContext \| None=None) → list` | Lay a story out to compare groups. |
 | `arrange` | `(rows, names: list[str], between: bool)` | Choose how a grouped figure is laid out, from what the finding is about. |
-| `_lines` | `(rows, n_groups: int) → list[list[int]]` | Which rows share a line of the page, as lists of row indices. |
+| `_lines` | `(rows, n_groups: int, pair_all: bool=False) → list[list[int]]` | Which rows share a line of the page, as lists of row indices. |
 | `_line_height` | `(rows, members, n_groups: int) → float` | Height in inches of one line of the page. |
-| `rows_layout` | `(rows, n_groups: int, caption: str='')` | Place grouped rows above the legend. |
+| `rows_layout` | `(rows, n_groups: int, caption: str='', pair_all: bool=False)` | Place grouped rows above the legend. |
 | `rows_caption` | `(rows, names: list[str], views=None) → str` | The panels' part of a grouped figure's legend, naming the panel of each group. |
 | `_group_values` | `(ctx: FigureContext, expr: str, rule: str, names: list[str])` | ``(group, values)`` of *expr* among the particles passing *rule*, per group. |
 | `_medians_between` | `(ctx: FigureContext, expr: str, rule: str, what: str, names: list[str]` | Compare a value's median between groups, adding a check; return the sentence. |
@@ -208,4 +216,4 @@ Attributes:
 | `only_group` | `(table, name: str)` | A copy of *table* holding only the particles of group *name*, so its numbers are that group's. |
 | `for_clusters` | `(s, ctx: FigureContext, design, story, names) → list` | Lay a finding from a Clustering node out with every cluster in the same panels. |
 | `figure_for` | `(s, ctx: FigureContext) → dict \| None` | Build the figure that tells a finding's story, panels a to f with a legend. |
-| `context_from` | `(particles: list[dict], labels, limits: dict \| None=None, multi_sample` | Work out what a figure can show from the particles it will draw. |
+| `context_from` | `(particles, labels, limits: dict \| None=None, multi_sample: bool=False` | Work out what a figure can show from the particles it will draw. |

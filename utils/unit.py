@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, QSettings, Signal
 
+from core.model import ParticleTable
 from utils.numeric_format import as_scalar
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.utils.unit")
@@ -119,6 +120,14 @@ def convert_particle(particle, u):
                 t[field] = t[field] * u.factor(kind)
         out["totals"] = t
     return out
+
+
+def convert_table(table, u):
+    """The particles of a table with their unit fields in the units *u*."""
+    if table.irregular & {*PARTICLE_FIELDS, "totals"}:
+        return ParticleTable.from_dicts([convert_particle(p, u) for p in table.to_dicts()])
+    return table.multiplied({f: u.factor(kind) for f, kind in PARTICLE_FIELDS.items()},
+                            {f: u.factor(kind) for f, kind in TOTAL_FIELDS.items()})
 
 
 def base_label(text, u):
@@ -436,7 +445,10 @@ class AppUnits(QObject):
         if not particles:
             return input_data
         out = dict(input_data)
-        out['particle_data'] = [convert_particle(p, self.current) for p in particles]
+        if isinstance(particles, ParticleTable):
+            out['particle_data'] = convert_table(particles, self.current)
+        else:
+            out['particle_data'] = [convert_particle(p, self.current) for p in particles]
         return out
 
 

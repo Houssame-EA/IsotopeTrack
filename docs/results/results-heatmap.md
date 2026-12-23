@@ -64,7 +64,6 @@ Full-figure heatmap dialog with right-click context menu.
 | `_refresh` | `(self)` | Rebuild the Heatmap figure from current config and extracted data. |
 | `_current_data_key` | `(self)` |  |
 | `_all_particles` | `(self)` |  |
-| `_particles_for_sample` | `(self, sample_name)` |  |
 | `_panel_title_for` | `(self, label)` | Panel/window title for one classifier group, honoring the |
 | `_refresh_panels` | `(self)` | Draw PANELS role. |
 | `_draw_multi` | `(self, data, cfg, display_mode, role=None)` | Draw the active multi-sample Heatmap layout. |
@@ -145,5 +144,5 @@ Heatmap plot node with multiple sample support.
 | `_combination_mass_shares` | `(sample_data)` | Return each combination's share of the sample's total signal. |
 | `draw_combinations_heatmap` | `(ax, fig, sample_data, cfg, title='', is_multi=False, row_label_raw=Fa` | Draw a combinations heatmap onto an arbitrary axes/figure. |
 | `_combo_signature` | `(particle, data_key)` | One particle's contribution to a combination row for ``data_key``. |
-| `_build_combinations` | `(particles, data_key, pml_factor=0.0)` | Build combination dict from a list of particle dicts. |
+| `_build_combinations` | `(particles, data_key, pml_factor=0.0)` | Build combination dict from particles. |
 | `_default_row_bucket_colors_by_combo` | `(particles, data_key, input_data)` | ``{combo_key: [hex_color, ...]}`` classifier-derived defaults for |

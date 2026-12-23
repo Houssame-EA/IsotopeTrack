@@ -18,6 +18,7 @@ that button.
 | Name | Value |
 |------|-------|
 | `_ROOT_PATTERNS` | `('(?:^\|[_\\-\\s])(?:replicate\|replica\|rep\|r)[\\s_\\-]?\\d…` |
+| `_BATCH_LABEL` | `re.compile('\\s*\\[W[^\\[\\]]*\\]\\s*$')` |
 
 ## Classes
 

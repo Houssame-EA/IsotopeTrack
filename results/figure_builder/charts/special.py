@@ -14,6 +14,13 @@ TERNARY_FILTERS = {'any': 'At least one of the three', 'all': 'All three present
                    'exact': 'Exactly these three (nothing else)'}
 """Which particles a ternary diagram keeps."""
 
+TERNARY_TEXT_STATS = {'mean': 'Mean ± SD', 'median': 'Median (IQR)'}
+"""How the composition written on a ternary diagram is summarised."""
+
+TERNARY_TEXT_POSITIONS = {'upper left': 'Top left', 'upper right': 'Top right',
+                          'stars': 'Next to each mean point'}
+"""Where the composition text of a ternary diagram goes."""
+
 
 def draw_ternary(fig, ax, panel, table, report, style):
     """Ternary composition plot of three expressions (normalised per particle).
@@ -22,6 +29,7 @@ def draw_ternary(fig, ax, panel, table, report, style):
     exactly the three corner elements; points can be coloured by any value;
     and each group's mean composition can be marked with a star and reported
     with its spread and the share of the particle the three corners cover.
+    The same numbers can be written on the figure (see :func:`_composition_text`).
     """
     if not all((panel.get(k) or '').strip() for k in 'abc'):
         raise ExpressionError('Set the three corner expressions A, B and C')
@@ -50,7 +58,12 @@ def draw_ternary(fig, ax, panel, table, report, style):
     total = 0
     mappable = None
     stars = []
-    tot_all = table.column('total') if len(table) else np.zeros(0)
+    prefix = corner_prefix(panel)
+    tot_all = (table.view(prefix) if prefix else table).column('total') if len(table) else np.zeros(0)
+    names = [panel.get(f'{k}_label') or plain(pretty(panel[k], table, style, with_unit=False))
+             for k in 'abc']
+    short = [_short_name(panel, k, n) for k, n in zip('abc', names)]
+    blocks = []
     for g in groups:
         m = g.mask & keep
         if cvals is not None:
@@ -66,8 +79,12 @@ def draw_ternary(fig, ax, panel, table, report, style):
             mappable = ax.scatter(ta, tb, tc, c=cvals[m], cmap=cmap_name(panel), norm=norm, **kw)
         else:
             ax.scatter(ta, tb, tc, color=g.color, **kw)
+        mean = np.array([ta.mean(), tb.mean(), tc.mean()])
+        if panel.get('tern_text'):
+            blocks.append(_composition_block(panel, g, short, (a[m], b[m], c[m]), s[m],
+                                             tot_all[m] if tot_all.size else None, mean,
+                                             _percent_unit(panel, table)))
         if panel.get('tern_mean'):
-            mean = np.array([ta.mean(), tb.mean(), tc.mean()])
             sd = np.array([ta.std(ddof=1), tb.std(ddof=1), tc.std(ddof=1)]) if ta.size > 1 else np.zeros(3)
             stars.append((g, mean))
             cover = ''
@@ -77,8 +94,6 @@ def draw_ternary(fig, ax, panel, table, report, style):
                 share = share[np.isfinite(share)]
                 if share.size:
                     cover = f'; the three cover {np.mean(share):.1f} ± {np.std(share):.1f}% of the particle'
-            names = [panel.get(f'{k}_label') or plain(pretty(panel[k], table, style, with_unit=False))
-                     for k in 'abc']
             report.stats.append(f'{g.label}: mean composition ' + ', '.join(
                 f'{n} {100 * mu:.1f} ± {100 * sdv:.1f}%' for n, mu, sdv in zip(names, mean, sd))
                 + f' (n = {ta.size}){cover}')
@@ -86,6 +101,8 @@ def draw_ternary(fig, ax, panel, table, report, style):
     for g, mean in stars:
         ax.scatter([mean[0]], [mean[1]], [mean[2]], marker='*', s=size * 14 + 120, color=g.color,
                    edgecolors=ink('#111827'), linewidths=1.0, zorder=10)
+    if blocks:
+        _composition_text(fig, ax, panel, blocks)
     ax.set_tlabel(panel.get('a_label') or pretty(panel['a'], table, style))
     ax.set_llabel(panel.get('b_label') or pretty(panel['b'], table, style))
     ax.set_rlabel(panel.get('c_label') or pretty(panel['c'], table, style))
@@ -99,6 +116,138 @@ def draw_ternary(fig, ax, panel, table, report, style):
     if mappable is not None:
         add_colorbar(fig, ax, mappable, panel, report, pretty(panel['color_by'], table, style))
     add_legend(ax, panel, default_loc='ternary')
+
+
+def corner_prefix(panel) -> str | None:
+    """The quantity prefix the three corners share (``'moles'``, ``'mass'``, ...), or None.
+
+    Corners written without a prefix use the figure's default quantity, so
+    None also means "the default"; the particle total is then read in it.
+    """
+    import re
+    from results.figure_builder.core.expressions import QUANTITY_PREFIXES
+    found = set()
+    for k in 'abc':
+        m = re.match(r'^\s*(\w+):', panel.get(k) or '')
+        found.add(m.group(1) if m and m.group(1) in QUANTITY_PREFIXES else None)
+    return found.pop() if len(found) == 1 else None
+
+
+def _percent_unit(panel, table) -> str:
+    """``'mol %'``, ``'mass %'`` or ``'%'`` for percentages of the corners' quantity."""
+    prefix = corner_prefix(panel) or getattr(table, 'default_prefix', None)
+    return {'moles': 'mol %', 'pmoles': 'mol %', 'mass': 'mass %', 'pmass': 'mass %'}.get(prefix, '%')
+
+
+def _summary(values, how):
+    """``(centre, text)`` of percentages, as mean ± SD or median (IQR)."""
+    v = np.asarray(values, dtype=float)
+    v = v[np.isfinite(v)]
+    if not v.size:
+        return float('nan'), 'n/a'
+    if how == 'median':
+        q1, med, q3 = np.percentile(v, [25, 50, 75])
+        return float(med), f'{med:.1f} ({q1:.1f}–{q3:.1f})'
+    sd = float(np.std(v, ddof=1)) if v.size > 1 else 0.0
+    return float(np.mean(v)), f'{np.mean(v):.1f} ± {sd:.1f}'
+
+
+def _short_name(panel, key, fallback):
+    """The corner's name in the composition text: its label, or the element as typed (``Fe``, ``56Fe``)."""
+    import re
+    if panel.get(f'{key}_label'):
+        return panel[f'{key}_label']
+    text = re.sub(r'^\s*\w+:', '', panel.get(key) or '').strip()
+    return text if re.fullmatch(r'\d*[A-Z][a-z]?\d*', text) else fallback
+
+
+def _composition_block(panel, group, names, corners, corner_sum, particle_total, mean, unit):
+    """The lines written on a ternary diagram for one group.
+
+    Args:
+        panel (dict): Panel settings (``tern_text_*``).
+        group: The group (label and colour).
+        names (list): Short names of the three corners.
+        corners (tuple): The three corner values of each kept particle.
+        corner_sum (np.ndarray): Their sum per particle.
+        particle_total (np.ndarray | None): Each particle's total in the same quantity.
+        mean (np.ndarray): Mean composition, where the text goes next to the star.
+        unit (str): ``'mol %'``, ``'mass %'`` or ``'%'``.
+
+    Returns:
+        dict: ``color``, ``title``, ``lines``, ``short`` (one line with the
+        mean composition, for the text next to the star) and ``at`` (the
+        mean point).
+    """
+    how = panel.get('tern_text_stat') or 'mean'
+    n = int(corner_sum.size)
+    title = str(group.label) + (f'  (n = {n})' if panel.get('tern_text_n', True) else '')
+    three = '+'.join(names)
+    show_corners = panel.get('tern_text_corners', True)
+    show_particle = bool(panel.get('tern_text_particle')) and particle_total is not None
+    lines = []
+    with np.errstate(all='ignore'):
+        of_three = [_summary(100 * v / corner_sum, how) for v in corners]
+        of_particle = ([_summary(100 * v / particle_total, how) for v in corners]
+                       if show_particle else None)
+        if show_corners and show_particle:
+            lines.append(f'{unit}: of {three} | of the particle')
+            lines += [f'{name}  {a[1]} | {b[1]}' for name, a, b in zip(names, of_three, of_particle)]
+        elif show_corners:
+            lines += [f'{name}  {a[1]} {unit}' for name, a in zip(names, of_three)]
+        elif show_particle:
+            lines += [f'{name}  {b[1]} {unit} of the particle' for name, b in zip(names, of_particle)]
+        if panel.get('tern_text_cover', True) and particle_total is not None:
+            cover = _summary(100 * corner_sum / particle_total, how)[1]
+            lines.append(f'{three} in the particle: {cover} {unit}')
+    short = f'{group.label}: ' + ' · '.join(
+        f'{name} {100 * v:.0f}' for name, v in zip(names, mean)) + f' {unit}'
+    return {'color': group.color, 'title': title, 'lines': lines, 'short': short, 'at': mean}
+
+
+def _composition_text(fig, ax, panel, blocks):
+    """Write each group's composition on a ternary diagram.
+
+    In a top corner of the panel the groups are stacked, each headed by its
+    name in the group's colour. Next to the mean points each group gets one
+    line (its mean composition, the star's position) beside its star, so
+    groups with close means stay readable. The letters are outlined in the
+    figure's colour so they stay readable where they cross the points.
+    """
+    from matplotlib import transforms
+    from matplotlib.offsetbox import AnchoredOffsetbox, TextArea, VPacker
+    size = float_or_none(panel.get('tern_text_size')) or panel.get('legend_size') or 'small'
+    where = panel.get('tern_text_pos') or 'upper left'
+    body = ink('#111827')
+    halo = _halo(fig.get_facecolor())
+    if where == 'stars':
+        shift = transforms.ScaledTranslation(10 / 72, 0, fig.dpi_scale_trans)
+        for b in blocks:
+            t, l, r = b['at']
+            txt = ax.text(t, l, r, b['short'], fontsize=size, color=b['color'],
+                          ha='left', va='center', zorder=13, linespacing=1.25,
+                          path_effects=halo)
+            txt.set_transform(txt.get_transform() + shift)
+            txt._fb_cell = True
+        return
+    parts = []
+    for i, b in enumerate(blocks):
+        parts.append(TextArea(b['title'], textprops=dict(color=b['color'], fontsize=size,
+                                                          fontweight='bold', path_effects=halo)))
+        if b['lines']:
+            parts.append(TextArea('\n'.join(b['lines']),
+                                  textprops=dict(color=body, fontsize=size, linespacing=1.3,
+                                                 path_effects=halo)))
+        if i < len(blocks) - 1:
+            parts.append(TextArea(' ', textprops=dict(fontsize=size)))
+    x, y, w, _h = (list(panel.get('rect') or [0, 0, 1, 1]) + [0, 0, 1, 1])[:4]
+    pad = 0.01
+    anchor = (x + pad, 1 - y - pad) if where == 'upper left' else (x + w - pad, 1 - y - pad)
+    box = AnchoredOffsetbox(loc=where, child=VPacker(children=parts, align='left', pad=0, sep=2),
+                            frameon=False, bbox_to_anchor=anchor, bbox_transform=fig.transFigure,
+                            borderpad=0.0)
+    box.set_zorder(13)
+    ax.add_artist(box)
 
 
 def corner_basis(panel, table) -> str | None:
@@ -123,10 +272,10 @@ def corner_basis(panel, table) -> str | None:
     return bases.pop() if len(bases) == 1 and None not in bases else None
 
 
-def _halo():
-    """White outline that keeps a label readable over dense points."""
+def _halo(color='white'):
+    """Outline (white by default) that keeps a label readable over dense points."""
     from matplotlib import patheffects
-    return [patheffects.withStroke(linewidth=2.6, foreground='white')]
+    return [patheffects.withStroke(linewidth=2.6, foreground=color)]
 
 
 def _draw_references(ax, panel, table, report):

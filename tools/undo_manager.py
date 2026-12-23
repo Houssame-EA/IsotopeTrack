@@ -43,6 +43,8 @@ _MAIN_WINDOW_FIELDS = (
     '_sigma_mode',
     'detection_states',
     'saturation_filter_enabled',
+    'saturation_remove',
+    'saturation_limit_overrides',
 )
 _MASS_FRACTION_SERVICE_FIELDS = {
     'element_mass_fractions',

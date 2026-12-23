@@ -22,7 +22,7 @@ a finding instead of blending into a wall of guaranteed 1s.
 Dialogs are built through a ``_FigureView``, never the bare node -- that is
 the path the app actually uses for multi-figure viz nodes, and testing the
 node directly is how a whole day of heatmap work shipped broken while the
-suite stayed green (see ``.claude/aug24.md``).
+suite stayed green (see the classifier review notes).
 """
 import numpy as np
 import pytest
@@ -716,3 +716,44 @@ class TestExplicitTrivialityMasks:
         _, dlg = view_and_dialog
         texts = self._draw(dlg)
         assert texts.count(TRIVIALITY_MARKER) == 3, texts
+
+
+class TestFastPathMatchesReadingEveryLabel:
+    """Reading only the isotopes a particle holds changes no number."""
+
+    @staticmethod
+    def _slow(particles, labels, key, min_pairs, mode):
+        """The matrix worked out the direct way, one pair at a time."""
+        from scipy.stats import pearsonr
+        from results.results_matrix import _clean_value, _pair_mask
+        cols = [np.nan_to_num(np.array(
+            [_clean_value(p[key].get(e, 0), key) for p in particles], dtype=float), nan=0.0)
+            for e in labels]
+        n = len(labels)
+        r, pv, used = np.full((n, n), np.nan), np.full((n, n), np.nan), np.zeros((n, n), int)
+        for i in range(n):
+            for j in range(n):
+                mask = _pair_mask(cols[i], cols[j], mode)
+                used[i, j] = mask.sum()
+                if used[i, j] >= min_pairs:
+                    r[i, j], pv[i, j] = pearsonr(cols[i][mask], cols[j][mask])
+        return r, pv, used
+
+    @pytest.mark.filterwarnings("ignore")
+    @pytest.mark.parametrize("mode", [ZERO_MODE_BOTH, ZERO_MODE_EITHER, ZERO_MODE_ALL])
+    @pytest.mark.parametrize("key", ["elements", "element_mass_fg"])
+    def test_same_numbers(self, key, mode):
+        from results.results_matrix import _compute_correlation_matrix
+        rng = np.random.default_rng(1)
+        labels = [f"{i}X" for i in range(12)] + ["absent"]
+        particles = []
+        for _ in range(800):
+            mine = rng.choice(labels[:-1], rng.integers(1, 6), replace=False)
+            values = rng.lognormal(3, 1, len(mine))
+            values[rng.random(len(mine)) < 0.05] = np.nan
+            values[rng.random(len(mine)) < 0.05] = -4.0
+            values[rng.random(len(mine)) < 0.05] = 0.0
+            particles.append({key: dict(zip(mine.tolist(), values.tolist()), other=5.0)})
+        fast = _compute_correlation_matrix(particles, labels, key, 5, mode)
+        for got, expected in zip(fast, self._slow(particles, labels, key, 5, mode)):
+            assert np.array_equal(got, expected, equal_nan=True)

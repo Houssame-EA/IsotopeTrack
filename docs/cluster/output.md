@@ -33,12 +33,12 @@ Pure logic, no Qt dependency.
 |----------|-----------|-------------|
 | `group_name` | `(cluster: str, sample: str, split: bool) → str` | The sample name a cluster's particles of one sample are sent on under. |
 | `unclassified` | `(names) → list[str]` | The names among *names* holding the particles the clustering left out, split by sample or not. |
-| `input_samples` | `(input_data: dict \| None, particles: list) → list[str]` | The samples the node was fed, in the order the node before it lists them. |
+| `input_samples` | `(input_data: dict \| None, particles) → list[str]` | The samples the node was fed, in the order the node before it lists them. |
 | `_meta_for` | `(meta: dict, sample: str, alone: bool)` | A sample's concentration metadata. |
 | `result_for` | `(state: dict \| None, algorithm: str='') → tuple[str, np.ndarray] \| Non` | The algorithm whose clusters are sent on, and its label of every clustered particle. |
-| `matches` | `(state: dict, particles: list) → bool` | Whether a saved clustering still belongs to these particles. |
+| `matches` | `(state: dict, particles) → bool` | Whether a saved clustering still belongs to these particles. |
 | `_symbol` | `(label: str) → str` | The element of an isotope label: ``27Al`` → ``Al``. |
-| `cluster_names` | `(particles: list, rows: np.ndarray, labels: np.ndarray, mode: str) → d` | The name of every cluster, from its number and, by default, its main isotopes. |
+| `cluster_names` | `(particles, rows: np.ndarray, labels: np.ndarray, mode: str) → dict` | The name of every cluster, from its number and, by default, its main isotopes. |
 | `reduction_info` | `(method: str \| None, model=None, features: list \| None=None) → dict \| ` | What the clustering's own reduction can show, recorded when it ran. |
 | `tree_info` | `(estimator, linkage: str='ward') → dict \| None` | The top of the tree a hierarchical clustering built, read from its fit. |
 | `cluster_views` | `(state: dict, algorithm: str, rows: np.ndarray, names: dict, kept: np.` | The map and the tree of the clustering, as the node computed them. |

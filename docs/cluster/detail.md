@@ -71,6 +71,7 @@ always produced.
 | `_spectrum` | `(est, X, want=12)` | Smallest eigenvalues of the normalised Laplacian of the affinity graph. |
 | `_hdbscan` | `(ctx)` | Detail view for HDBSCAN. |
 | `_som` | `(ctx)` | Detail view for the Self-Organising Map. |
+| `som_quality` | `(som, X=None)` | Return a trained map's quantization and topographic errors. |
 | `_umatrix` | `(som, rows, cols)` | Mean distance from every neuron to its grid neighbours. |
 | `som_overlay` | `(som, X, xy)` | Place the trained map's neurons in the scatter's display coordinates. |
 | `build` | `(algo, params, X, labels, k, estimator=None, som=None)` | Describe a finished fit as a detail view and a worked example. |

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from results.figure_builder.core.expressions import ExpressionError, ParticleTable, evaluate
+from results.particle_reader import take_particles
 
 
 class FrameModel(QAbstractTableModel):
@@ -181,7 +182,7 @@ class DataExplorer(QWidget):
         else:
             sub = table
             if mask is not None:
-                sub = ParticleTable([p for p, m in zip(table.particles, mask) if m],
+                sub = ParticleTable(take_particles(table.particles, np.flatnonzero(mask)),
                                     table.default_prefix, table.labels, table.sample_order,
                                     table.class_order, table.class_colors)
                 sub._single_sample = getattr(table, '_single_sample', None)

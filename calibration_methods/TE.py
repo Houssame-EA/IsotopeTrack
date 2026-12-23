@@ -1,9 +1,10 @@
 import sys
 from PySide6.QtWidgets import (
     QApplication, QDialog, QVBoxLayout, QHBoxLayout, QPushButton,
-    QComboBox, QLabel, QWidget, QScrollArea, QFrame
+    QComboBox, QLabel, QWidget, QScrollArea, QFrame, QLineEdit
 )
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QTimer
+from PySide6.QtGui import QDoubleValidator
 import qtawesome as qta
 
 from calibration_methods.TE_input import InputMethodCalibration
@@ -121,6 +122,25 @@ class TransportRateCalibrationWindow(QDialog):
         self.method_combo.addItems(self.selected_methods)
         header.addWidget(QLabel("Method"))
         header.addWidget(self.method_combo)
+        header.addSpacing(20)
+
+        header.addWidget(QLabel("Sample flow rate"))
+        self.flow_rate_edit = QLineEdit()
+        self.flow_rate_edit.setPlaceholderText("optional")
+        self.flow_rate_edit.setFixedWidth(80)
+        self.flow_rate_edit.setValidator(QDoubleValidator(0.0, 1e6, 4))
+        self.flow_rate_edit.setToolTip(
+            "Sample flow rate (uptake rate) into the nebulizer.\n"
+            "When set, the transport efficiency is shown next to each\n"
+            "transport rate: efficiency = transport rate / flow rate.")
+        header.addWidget(self.flow_rate_edit)
+        self.flow_rate_unit = QComboBox()
+        self.flow_rate_unit.addItems(list(calibration_registry.FLOW_RATE_UNITS))
+        header.addWidget(self.flow_rate_unit)
+        self.efficiency_label = QLabel("")
+        self.efficiency_label.setObjectName("efficiencyLabel")
+        header.addSpacing(8)
+        header.addWidget(self.efficiency_label)
         header.addStretch()
         main_layout.addWidget(toolbar)
 
@@ -134,6 +154,7 @@ class TransportRateCalibrationWindow(QDialog):
         }
         for w in self._method_widgets.values():
             w.calibration_completed.connect(self._on_calibration_completed)
+            w.flow_rate_ul_s = self.flow_rate_ul_s
 
         if self.selected_methods:
             self._content_layout.addWidget(
@@ -152,7 +173,82 @@ class TransportRateCalibrationWindow(QDialog):
         dialog_layout.addWidget(scroll)
 
         self.method_combo.currentIndexChanged.connect(self._show_selected_method)
+        self._load_flow_rate()
+        self.flow_rate_edit.editingFinished.connect(self._on_flow_rate_changed)
+        self.flow_rate_unit.currentTextChanged.connect(self._on_flow_rate_unit_changed)
         self.setMinimumSize(800, 600)
+
+    # ── Sample flow rate ──────────────────────────────────────────────────
+
+    def flow_rate_ul_s(self):
+        """Sample flow rate entered in the top bar, in µL/s, or None when empty.
+
+        Returns:
+            float | None: Flow rate in µL/s.
+        """
+        text = self.flow_rate_edit.text().strip().replace(",", ".")
+        try:
+            value = float(text)
+        except ValueError:
+            return None
+        if value <= 0:
+            return None
+        return calibration_registry.flow_rate_to_ul_s(value, self.flow_rate_unit.currentText())
+
+    def _load_flow_rate(self):
+        """Fill the top bar from the flow rate stored in the main window (project)."""
+        main = self.parent()
+        unit = getattr(main, 'sample_flow_rate_unit', None) or calibration_registry.DEFAULT_FLOW_RATE_UNIT
+        flow = getattr(main, 'sample_flow_rate_ul_s', None)
+        self.flow_rate_unit.blockSignals(True)
+        self.flow_rate_unit.setCurrentText(unit)
+        self.flow_rate_unit.blockSignals(False)
+        self._shown_unit = unit
+        self.flow_rate_edit.setText(
+            f"{calibration_registry.flow_rate_from_ul_s(flow, unit):g}" if flow else "")
+        self._refresh_efficiency()
+
+    def _on_flow_rate_unit_changed(self, unit):
+        """Keep the same flow when only the unit changes, by converting the number shown."""
+        text = self.flow_rate_edit.text().strip().replace(",", ".")
+        try:
+            ul_s = calibration_registry.flow_rate_to_ul_s(float(text), self._shown_unit)
+            self.flow_rate_edit.setText(f"{calibration_registry.flow_rate_from_ul_s(ul_s, unit):g}")
+        except ValueError:
+            pass
+        self._shown_unit = unit
+        self._on_flow_rate_changed()
+
+    def _on_flow_rate_changed(self):
+        """Store the flow rate in the main window and show the new efficiency."""
+        main = self.parent()
+        if main is not None:
+            flow = self.flow_rate_ul_s()
+            unit = self.flow_rate_unit.currentText()
+            if (flow != getattr(main, 'sample_flow_rate_ul_s', None)
+                    or unit != getattr(main, 'sample_flow_rate_unit', None)):
+                main.sample_flow_rate_ul_s = flow
+                main.sample_flow_rate_unit = unit
+                main.unsaved_changes = True
+                ual = _ual()
+                if ual:
+                    ual.log_action('ANALYSIS', 'Sample flow rate set',
+                                   {'flow_rate_uL_s': flow, 'unit': unit})
+                if hasattr(main, 'update_calibration_display'):
+                    main.update_calibration_display()
+        self._refresh_efficiency()
+        for w in self._method_widgets.values():
+            refresh = getattr(w, 'refresh_efficiency', None)
+            if refresh is not None:
+                refresh()
+
+    def _refresh_efficiency(self):
+        """Show the efficiency of the main window's average transport rate."""
+        main = self.parent()
+        eff = calibration_registry.transport_efficiency_percent(
+            getattr(main, 'average_transport_rate', 0), self.flow_rate_ul_s())
+        self.efficiency_label.setText(
+            f"Transport efficiency: {eff:.1f} % (average)" if eff is not None else "")
 
     # ── Slots ─────────────────────────────────────────────────────────────
 
@@ -201,6 +297,7 @@ class TransportRateCalibrationWindow(QDialog):
                            {'method': standardised,
                             'transport_rate_uL_s': round(transport_rate, 6)})
         self.calibration_completed.emit(standardised, transport_rate)
+        QTimer.singleShot(0, self._refresh_efficiency)
 
 
 if __name__ == "__main__":

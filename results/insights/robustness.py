@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy import stats as _stats
 
+from results.particle_reader import particle_values
+
 MIN_REPLICATE_PARTICLES = 25
 """Particles a replicate needs before its own check is run."""
 
@@ -448,8 +450,8 @@ def _times(ctx) -> tuple[np.ndarray, np.ndarray]:
     """Arrival time and event duration of every particle, cached on the context."""
     found = ctx.cache.get("robustness_times")
     if found is None:
-        starts = np.array([_num(p.get("start_time")) for p in ctx.particles])
-        ends = np.array([_num(p.get("end_time")) for p in ctx.particles])
+        starts = np.array([_num(t) for t in particle_values(ctx.particles, "start_time")])
+        ends = np.array([_num(t) for t in particle_values(ctx.particles, "end_time")])
         duration = np.where(np.isfinite(ends) & (ends >= starts), ends - starts, np.nan)
         found = (starts, duration)
         ctx.cache["robustness_times"] = found

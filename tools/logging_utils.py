@@ -14,10 +14,12 @@ from datetime import datetime
 from functools import wraps
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QColor, QFont, QFontDatabase, QTextBlockFormat, QTextCharFormat, QTextCursor,
+)
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout,
+    QApplication, QButtonGroup, QComboBox, QDialog, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QSplitter, QTextEdit, QVBoxLayout,
     QWidget,
 )
@@ -98,7 +100,8 @@ class _ContextFilter(logging.Filter):
             bool: Always True so the record is never dropped.
         """
         ctx = _LOG_CONTEXT.get()
-        record.context = dict(ctx)
+        own = getattr(record, "context", None)
+        record.context = {**ctx, **own} if isinstance(own, dict) else dict(ctx)
         record.context_str = (
             "  " + " ".join(f"[{k}={v}]" for k, v in ctx.items()) if ctx else ""
         )
@@ -139,40 +142,6 @@ LOG_DIR = _get_log_dir()
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
 
-_LEVEL_FG: dict[str, dict[str, str]] = {
-    "dark": {
-        "DEBUG":    "#8a9ba8",
-        "INFO":     "#4ec9b0",
-        "WARNING":  "#ffcc02",
-        "ERROR":    "#f44747",
-        "CRITICAL": "#ff5555",
-    },
-    "light": {
-        "DEBUG":    "#4a6a8a",
-        "INFO":     "#1a7f6f",
-        "WARNING":  "#9a6f00",
-        "ERROR":    "#c0392b",
-        "CRITICAL": "#8e0000",
-    },
-}
-
-_LEVEL_BG: dict[str, dict[str, str]] = {
-    "dark": {
-        "DEBUG":    "#1e1e1e",
-        "INFO":     "#1e2a2a",
-        "WARNING":  "#2a2500",
-        "ERROR":    "#2a1515",
-        "CRITICAL": "#3a0000",
-    },
-    "light": {
-        "DEBUG":    "#f8f9fa",
-        "INFO":     "#f0faf8",
-        "WARNING":  "#fffbe6",
-        "ERROR":    "#fff5f5",
-        "CRITICAL": "#ffeef0",
-    },
-}
-
 _ACTION_FG: dict[str, dict[str, str]] = {
     "dark": {
         "CLICK":            "#00bcd4",
@@ -204,34 +173,8 @@ _ACTION_FG: dict[str, dict[str, str]] = {
     },
 }
 
-_ACTION_BG: dict[str, str] = {
-    "dark":  "#1a2030",
-    "light": "#eff4ff",
-}
-
-_LEVEL_ICONS: dict[str, tuple[str, str]] = {
-    "DEBUG":    ("fa6s.bug",                  "#8a9ba8"),
-    "INFO":     ("fa6s.circle-info",          "#4ec9b0"),
-    "WARNING":  ("fa6s.triangle-exclamation", "#ffcc02"),
-    "ERROR":    ("fa6s.circle-xmark",         "#f44747"),
-    "CRITICAL": ("fa6s.skull-crossbones",     "#ff5555"),
-    "USER":     ("fa6s.user",                 "#00bcd4"),
-}
-
 _MAX_GUI_ENTRIES = 5_000
 _GUI_REFRESH_MS  = 80
-
-
-def _mode(palette=None) -> str:
-    """Return 'dark' or 'light' given a Palette object or the live ThemeManager."""
-    if palette is not None:
-        return palette.name if hasattr(palette, "name") else str(palette)
-    try:
-        from tools.theme import ThemeManager
-        return "dark" if ThemeManager().is_dark else "light"
-    except Exception:
-        _itk_log.exception("Handled exception in _mode")
-        return "dark"
 
 
 # ---------------------------------------------------------------------------
@@ -340,166 +283,153 @@ class _BufferHandler(logging.Handler):
 
 
 # ---------------------------------------------------------------------------
-#  Statistics bar
+#  Level filter with live counts
 # ---------------------------------------------------------------------------
 
-class _LogStatsBar(QFrame):
-    """Live counters at the bottom of the log window."""
+class _LevelChips(QFrame):
+    """Segmented level filter that also shows how many entries of each level arrived."""
+
+    currentTextChanged = Signal(str)
+
+    _SPECS = (
+        ("ALL", "All"),
+        ("DEBUG", "Debug"),
+        ("INFO", "Info"),
+        ("WARNING", "Warnings"),
+        ("ERROR", "Errors"),
+        ("USER", "User"),
+    )
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setFrameShape(QFrame.StyledPanel)
-        self.setFixedHeight(28)
+        self.setObjectName("LogLevelChips")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(3, 3, 3, 3)
+        lay.setSpacing(2)
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        self._buttons: dict[str, QPushButton] = {}
+        self._counts: dict[str, int] = {k: 0 for k, _ in self._SPECS if k != "ALL"}
+        self._current = "ALL"
+        for key, text in self._SPECS:
+            btn = QPushButton(text)
+            btn.setObjectName("LogChip")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setFixedHeight(26)
+            btn.clicked.connect(lambda _=False, k=key: self._select(k))
+            self._group.addButton(btn)
+            self._buttons[key] = btn
+            lay.addWidget(btn)
+        self._buttons["ALL"].setChecked(True)
+        self._refresh_labels()
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 2, 10, 2)
-        layout.setSpacing(16)
+    def currentText(self) -> str:
+        """Return the selected level key (ALL, DEBUG, INFO, WARNING, ERROR or USER)."""
+        return self._current
 
-        self._counts: dict[str, int] = {
-            "DEBUG": 0, "INFO": 0, "WARNING": 0, "ERROR": 0, "CRITICAL": 0, "USER": 0,
-        }
-        self._labels: dict[str, QLabel] = {}
+    def matches(self, entry: dict) -> bool:
+        """Return True when *entry* passes the selected level."""
+        key = self._current
+        if key == "ALL":
+            return True
+        if key == "USER":
+            return bool(entry["is_user_action"])
+        if key == "ERROR":
+            return entry["level"] in ("ERROR", "CRITICAL")
+        return entry["level"] == key and not entry["is_user_action"]
 
-        specs = [
-            ("DEBUG",    _LEVEL_ICONS["DEBUG"]),
-            ("INFO",     _LEVEL_ICONS["INFO"]),
-            ("WARNING",  _LEVEL_ICONS["WARNING"]),
-            ("ERROR",    _LEVEL_ICONS["ERROR"]),
-            ("CRITICAL", _LEVEL_ICONS["CRITICAL"]),
-            ("USER",     _LEVEL_ICONS["USER"]),
-        ]
-        for key, (icon_name, color) in specs:
-            lbl_icon = QLabel()
-            lbl_icon.setPixmap(qta.icon(icon_name, color=color).pixmap(14, 14))
-            lbl_count = QLabel("0")
-            lbl_count.setStyleSheet(
-                f"color:{color}; font-weight:bold; font-size:12px;"
-                f" font-family:Consolas,monospace;"
-            )
-            layout.addWidget(lbl_icon)
-            layout.addWidget(lbl_count)
-            self._labels[key] = lbl_count
-
-        layout.addStretch()
-
-        self._session_lbl = QLabel("")
-        layout.addWidget(self._session_lbl)
-
-        self._t0    = datetime.now()
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._tick)
-        self._timer.start(1_000)
-
-        self.apply_theme()
-
-    # -- public ------------------------------------------------------------
-
-    def apply_theme(self, palette=None) -> None:
-        mode = _mode(palette)
-        if mode == "dark":
-            bg, border, muted = "#252526", "#3c3c3c", "#777"
+    def increment(self, entry: dict) -> None:
+        """Count *entry* under its level."""
+        if entry["is_user_action"]:
+            key = "USER"
+        elif entry["level"] == "CRITICAL":
+            key = "ERROR"
         else:
-            bg, border, muted = "#f0f4f8", "#cccccc", "#666"
-        self.setStyleSheet(
-            f"QFrame {{ background:{bg}; border-top:1px solid {border}; }}"
-            f"QLabel {{ color:{muted}; font-size:12px; font-family:Consolas,monospace; }}"
-        )
-        self._session_lbl.setStyleSheet(
-            f"color:{muted}; font-size:11px; font-family:Consolas,monospace;"
-        )
-
-    def increment(self, key: str) -> None:
-        if key in self._counts:
-            self._counts[key] += 1
-            self._labels[key].setText(str(self._counts[key]))
+            key = entry["level"] if entry["level"] in self._counts else "INFO"
+        self._counts[key] += 1
+        self._refresh_label(key)
 
     def reset(self) -> None:
+        """Set every count back to zero."""
         for k in self._counts:
             self._counts[k] = 0
-            self._labels[k].setText("0")
-        self._t0 = datetime.now()
+        self._refresh_labels()
 
-    # -- private -----------------------------------------------------------
+    def apply_icons(self, colors: dict[str, str]) -> None:
+        """Give each level button a small coloured dot of its level colour."""
+        for key, btn in self._buttons.items():
+            if key == "ALL":
+                continue
+            btn.setIcon(qta.icon("fa6s.circle", color=colors[key]))
+            btn.setIconSize(QSize(7, 7))
 
-    def _tick(self) -> None:
-        elapsed = int((datetime.now() - self._t0).total_seconds())
-        h, r    = divmod(elapsed, 3600)
-        m, s    = divmod(r, 60)
-        self._session_lbl.setText(f"Session  {h:02d}:{m:02d}:{s:02d}")
+    def _select(self, key: str) -> None:
+        if key != self._current:
+            self._current = key
+            self.currentTextChanged.emit(key)
+
+    def _refresh_label(self, key: str) -> None:
+        text = dict(self._SPECS)[key]
+        n = self._counts.get(key, 0)
+        self._buttons[key].setText(f" {text}  {n}" if n else f" {text}")
+
+    def _refresh_labels(self) -> None:
+        for key in self._counts:
+            self._refresh_label(key)
 
 
 # ---------------------------------------------------------------------------
-#  Context / stack-trace panel
+#  Details panel
 # ---------------------------------------------------------------------------
 
 class _ContextPanel(QFrame):
-    """Formatted key-value display for a selected log entry's context."""
+    """Card showing the context and stack trace of the selected log entry."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setFrameShape(QFrame.StyledPanel)
-        self.setMaximumHeight(180)
-
+        self.setObjectName("LogCard")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 4, 8, 4)
-        layout.setSpacing(2)
+        layout.setContentsMargins(14, 8, 8, 8)
+        layout.setSpacing(4)
 
         title_row = QHBoxLayout()
-        self._title_lbl = QLabel("  Context / Stack Trace")
-        self._title_lbl.setObjectName("CtxTitle")
+        self._title_lbl = QLabel("DETAILS")
+        self._title_lbl.setObjectName("LogCardTitle")
         title_row.addWidget(self._title_lbl)
         title_row.addStretch()
 
         self._copy_btn = QPushButton()
-        self._copy_btn.setIcon(qta.icon("fa6s.copy", color="#888"))
-        self._copy_btn.setToolTip("Copy to clipboard")
-        self._copy_btn.setFixedSize(22, 22)
-        self._copy_btn.setFlat(True)
+        self._copy_btn.setObjectName("LogIconBtn")
+        self._copy_btn.setToolTip("Copy details")
+        self._copy_btn.setFixedSize(26, 26)
+        self._copy_btn.setCursor(Qt.PointingHandCursor)
         self._copy_btn.clicked.connect(self._copy_text)
         title_row.addWidget(self._copy_btn)
         layout.addLayout(title_row)
 
         self._text = QTextEdit()
+        self._text.setObjectName("LogDetailsText")
         self._text.setReadOnly(True)
-        self._text.setFont(QFont("Consolas", 11))
+        self._text.setFont(_mono_font(11))
+        self._text.setPlaceholderText("Click a line to see its context and stack trace.")
         layout.addWidget(self._text)
 
-        self.apply_theme()
-
-    # -- public ------------------------------------------------------------
-
-    def apply_theme(self, palette=None) -> None:
-        mode = _mode(palette)
-        if mode == "dark":
-            frame_bg   = "#252526"
-            border     = "#3c3c3c"
-            title_fg   = "#888"
-            text_bg    = "#1e1e1e"
-            text_fg    = "#d4d4d4"
-            icon_color = "#888"
-        else:
-            frame_bg   = "#f4f4f6"
-            border     = "#cccccc"
-            title_fg   = "#555"
-            text_bg    = "#ffffff"
-            text_fg    = "#2c3e50"
-            icon_color = "#555"
-
-        self.setStyleSheet(
-            f"QFrame {{ background:{frame_bg}; border-top:1px solid {border}; }}"
-            f"QLabel#CtxTitle {{ color:{title_fg}; font-size:11px;"
-            f"  font-weight:bold; font-family:Consolas,monospace; }}"
-        )
-        self._text.setStyleSheet(
-            f"QTextEdit {{ background:{text_bg}; color:{text_fg}; border:none; }}"
-        )
-        self._copy_btn.setIcon(qta.icon("fa6s.copy", color=icon_color))
+    def apply_theme(self, p) -> None:
+        """Recolour the copy icon for palette *p*."""
+        self._copy_btn.setIcon(qta.icon("fa6s.copy", color=p.text_secondary))
 
     def show_entry(self, entry: dict) -> None:
         lines: list[str] = []
+        lines.append(
+            f"{entry.get('level', '')}  ·  {entry.get('timestamp_full', '')}  ·  "
+            f"{entry.get('module', '?')}.{entry.get('funcName', '?')}:{entry.get('lineno', 0)}"
+        )
+        lines.append(entry.get("message", ""))
         ctx = entry.get("context") or {}
         if ctx:
-            lines.append("── Context ─────────────────────────────────────")
+            lines.append("")
+            lines.append("Context")
             for k, v in ctx.items():
                 if isinstance(v, dict):
                     lines.append(f"  {k}:")
@@ -511,26 +441,217 @@ class _ContextPanel(QFrame):
         exc = entry.get("exc_text", "")
         if exc:
             lines.append("")
-            lines.append("── Exception / Stack Trace ─────────────────────")
+            lines.append("Stack trace")
             lines.extend(exc.rstrip().splitlines())
 
-        if entry.get("level") == "DEBUG":
-            lines.append("")
-            lines.append("── Source ──────────────────────────────────────")
-            lines.append(
-                f"  {entry.get('logger')} › {entry.get('funcName')}()  "
-                f"line {entry.get('lineno')}  [{entry.get('module')}]"
-            )
-
-        self._text.setPlainText("\n".join(lines) if lines else "(no context)")
+        self._text.setPlainText("\n".join(lines))
 
     def clear(self) -> None:
         self._text.clear()
 
-    # -- private -----------------------------------------------------------
-
     def _copy_text(self) -> None:
         QApplication.clipboard().setText(self._text.toPlainText())
+
+
+def _mono_font(size: int) -> QFont:
+    """Return the system fixed-width font at *size* points."""
+    font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+    font.setPointSize(size)
+    return font
+
+
+def _log_colors(p) -> dict[str, str]:
+    """Level colours that sit well on the app's light or dark palette *p*."""
+    if p.name == "dark":
+        return {
+            "DEBUG": "#858585", "INFO": "#4ec9b0", "WARNING": "#e2c08d",
+            "ERROR": "#f48771", "CRITICAL": "#ff6b6b", "USER": "#4fa3e0",
+            "window": "#c5a44e", "source": "#6f8aa3", "time": "#6a6a6a",
+        }
+    return {
+        "DEBUG": "#8796a5", "INFO": "#1a7f6f", "WARNING": "#a86a00",
+        "ERROR": "#c0392b", "CRITICAL": "#8e0000", "USER": p.accent,
+        "window": "#8a6d00", "source": "#7a9ab0", "time": "#9aa7b4",
+    }
+
+
+def _log_row_tints(p) -> dict[str, str]:
+    """Soft background tints that mark warning and error lines."""
+    if p.name == "dark":
+        return {"WARNING": "#2c2818", "ERROR": "#3a201d", "CRITICAL": "#4a1818"}
+    return {"WARNING": "#fff7e6", "ERROR": "#fdeeee", "CRITICAL": "#fbe1e1"}
+
+
+def _log_window_qss(p) -> str:
+    """Style sheet of the Application Log window for palette *p*."""
+    from widget.modern_controls import chevron_icon, mix_colors
+
+    dark = p.name == "dark"
+    window_bg = p.bg_primary if dark else p.bg_secondary
+    card_bg = p.bg_secondary if dark else "#ffffff"
+    header_bg = p.bg_sidebar_alt if dark else p.bg_tertiary
+    input_bg = p.bg_tertiary if dark else "#ffffff"
+    chip_track = mix_colors(header_bg, p.text_primary, 0.06).name()
+    chip_on = p.bg_tertiary if dark else "#ffffff"
+    hover = mix_colors(header_bg, p.text_primary, 0.08).name()
+    danger_bg = _log_row_tints(p)["ERROR"]
+    down = chevron_icon(p.text_secondary, False)
+    return f"""
+        QDialog#LogWindow {{
+            background: {window_bg};
+        }}
+        QFrame#LogHeader {{
+            background: {header_bg};
+            border: none;
+            border-bottom: 1px solid {p.border};
+        }}
+        QLabel#LogTitle {{
+            color: {p.text_primary};
+            font-size: 17px;
+            font-weight: 700;
+        }}
+        QLabel#LogSubtitle {{
+            color: {p.text_secondary};
+            font-size: 12px;
+        }}
+        QLabel#LogMuted {{
+            color: {p.text_secondary};
+            font-size: 12px;
+        }}
+        QFrame#LogLevelChips {{
+            background: {chip_track};
+            border: 1px solid {p.border};
+            border-radius: 9px;
+        }}
+        QPushButton#LogChip {{
+            background: transparent;
+            color: {p.text_secondary};
+            border: none;
+            border-radius: 7px;
+            padding: 0 12px;
+            font-size: 12px;
+            font-weight: 500;
+        }}
+        QPushButton#LogChip:hover {{
+            color: {p.text_primary};
+        }}
+        QPushButton#LogChip:checked {{
+            background: {chip_on};
+            color: {p.text_primary};
+            font-weight: 600;
+            border: 1px solid {p.border};
+        }}
+        QPushButton#LogPill {{
+            background: {card_bg};
+            color: {p.text_primary};
+            border: 1px solid {p.border};
+            border-radius: 8px;
+            padding: 5px 12px;
+            font-size: 12px;
+            font-weight: 600;
+        }}
+        QPushButton#LogPill:hover {{
+            background: {hover};
+            border-color: {p.text_muted};
+        }}
+        QPushButton#LogDangerPill {{
+            background: {danger_bg};
+            color: {p.danger};
+            border: 1px solid {mix_colors(danger_bg, p.danger, 0.35).name()};
+            border-radius: 8px;
+            padding: 5px 12px;
+            font-size: 12px;
+            font-weight: 600;
+        }}
+        QPushButton#LogDangerPill:hover {{
+            border-color: {p.danger};
+        }}
+        QPushButton#LogIconBtn {{
+            background: transparent;
+            border: none;
+            border-radius: 7px;
+        }}
+        QPushButton#LogIconBtn:hover {{
+            background: {hover};
+        }}
+        QLineEdit#LogSearch, QComboBox#LogCombo {{
+            background: {input_bg};
+            color: {p.text_primary};
+            border: 1px solid {p.border};
+            border-radius: 8px;
+            padding: 4px 8px;
+            min-height: 20px;
+            font-size: 12px;
+            selection-background-color: {p.accent};
+        }}
+        QLineEdit#LogSearch:focus, QComboBox#LogCombo:focus {{
+            border-color: {p.accent};
+        }}
+        QComboBox#LogCombo::drop-down {{
+            border: none;
+            width: 22px;
+        }}
+        QComboBox#LogCombo::down-arrow {{
+            image: url({down});
+            width: 10px;
+            height: 10px;
+        }}
+        QComboBox#LogCombo QAbstractItemView {{
+            background: {card_bg};
+            color: {p.text_primary};
+            border: 1px solid {p.border};
+            selection-background-color: {p.accent_soft};
+            selection-color: {p.text_primary};
+            outline: 0;
+        }}
+        QFrame#LogCard {{
+            background: {card_bg};
+            border: 1px solid {p.border};
+            border-radius: 12px;
+        }}
+        QLabel#LogCardTitle {{
+            color: {p.text_muted};
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.6px;
+        }}
+        QTextEdit#LogText, QTextEdit#LogDetailsText {{
+            background: {card_bg};
+            color: {p.text_primary};
+            border: none;
+            selection-background-color: {p.accent_soft if dark else p.bg_selected};
+            selection-color: {p.text_primary};
+        }}
+        QSplitter::handle {{
+            background: transparent;
+        }}
+        QScrollBar:vertical {{
+            background: transparent;
+            width: 10px;
+            margin: 2px;
+        }}
+        QScrollBar::handle:vertical {{
+            background: {p.border if not dark else p.disabled};
+            border-radius: 3px;
+            min-height: 24px;
+        }}
+        QScrollBar:horizontal {{
+            background: transparent;
+            height: 10px;
+            margin: 2px;
+        }}
+        QScrollBar::handle:horizontal {{
+            background: {p.border if not dark else p.disabled};
+            border-radius: 3px;
+            min-width: 24px;
+        }}
+        QScrollBar::add-line, QScrollBar::sub-line,
+        QScrollBar::add-page, QScrollBar::sub-page {{
+            background: none;
+            width: 0;
+            height: 0;
+        }}
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -539,27 +660,25 @@ class _ContextPanel(QFrame):
 
 class EnhancedLogWindow(QDialog):
     """
-    Full-featured log viewer with dark / light theme support.
+    Application log viewer drawn in the app's own colours.
 
     Key features
     ------------
-    * Theme-aware colour coding — updates live when the app theme changes
-    * Level-based colour coding with background tints (dark & light)
-    * DEBUG lines show module / function / line number
-    * ERROR / CRITICAL lines surface exception traces in the context panel
-    * Rate-limited GUI refresh — no freeze on log bursts
-    * Jump-to-next-error navigation
-    * Copy selected lines to clipboard
-    * Save as .txt or export as .jsonl
-    * Live statistics bar with session timer
-    * All entries are preserved when the window is hidden / closed
+    * Follows the app theme (set in Settings) and updates live
+    * Level filter with live counts; Errors covers ERROR and CRITICAL
+    * Action, module and text filters
+    * Warning and error lines are tinted; clicking a line shows its details
+    * Rate-limited GUI refresh, so log bursts do not freeze the app
+    * Jump to next error, copy, save as .txt, export as .jsonl
+    * All entries are kept when the window is hidden or closed
     """
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
+        self.setObjectName("LogWindow")
         self.setWindowTitle("IsotopeTrack — Application Log")
         self.setWindowIcon(qta.icon("fa6s.file-lines", color="#007acc"))
-        self.resize(1_300, 750)
+        self.resize(1_200, 760)
         self.setWindowFlags(
             Qt.Window |
             Qt.WindowMinimizeButtonHint |
@@ -568,10 +687,11 @@ class EnhancedLogWindow(QDialog):
         )
 
         self._entries:        list[dict] = []
+        self._shown:          list[dict] = []
         self._pending:        list[dict] = []
         self._auto_scroll     = True
         self._unread_errors   = 0
-        self._mode            = _mode()
+        self._t0              = datetime.now()
 
         self._setup_ui()
 
@@ -585,137 +705,148 @@ class EnhancedLogWindow(QDialog):
         self._flush_timer.timeout.connect(self._flush_pending)
         self._flush_timer.start(_GUI_REFRESH_MS)
 
+        self._clock = QTimer(self)
+        self._clock.timeout.connect(self._update_subtitle)
+        self._clock.start(1_000)
+        self._update_subtitle()
+
     # ------------------------------------------------------------------
     #  UI construction
     # ------------------------------------------------------------------
 
     def _setup_ui(self) -> None:
+        from widget.modern_controls import ToggleSwitch
+
         root = QVBoxLayout(self)
         root.setSpacing(0)
         root.setContentsMargins(0, 0, 0, 0)
 
-        # ── toolbar ─────────────────────────────────────────────────────
         self._toolbar = QFrame()
-        self._toolbar.setObjectName("LogToolbar")
-        tb = QHBoxLayout(self._toolbar)
-        tb.setContentsMargins(10, 5, 10, 5)
-        tb.setSpacing(8)
+        self._toolbar.setObjectName("LogHeader")
+        head = QVBoxLayout(self._toolbar)
+        head.setContentsMargins(20, 16, 20, 14)
+        head.setSpacing(12)
 
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        titles = QVBoxLayout()
+        titles.setSpacing(1)
         self._title_lbl = QLabel("Application Log")
         self._title_lbl.setObjectName("LogTitle")
-        tb.addWidget(self._title_lbl)
+        self._subtitle_lbl = QLabel("")
+        self._subtitle_lbl.setObjectName("LogSubtitle")
+        titles.addWidget(self._title_lbl)
+        titles.addWidget(self._subtitle_lbl)
+        top.addLayout(titles)
+        top.addStretch()
 
-        tb.addWidget(self._vline())
+        self._jump_btn = QPushButton(" Next error")
+        self._jump_btn.setObjectName("LogDangerPill")
+        self._jump_btn.setToolTip("Jump to the next error (cycles through all of them)")
+        self._jump_btn.setCursor(Qt.PointingHandCursor)
+        self._jump_btn.clicked.connect(self._jump_to_next_error)
+        top.addWidget(self._jump_btn)
 
-        tb.addWidget(self._muted_lbl("Level"))
-        self._level_filter = QComboBox()
-        self._level_filter.addItems(
-            ["ALL", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL", "USER ACTION"]
-        )
-        self._level_filter.setMinimumWidth(110)
-        self._level_filter.currentTextChanged.connect(self._apply_filter)
-        tb.addWidget(self._level_filter)
+        self._copy_sel_btn = QPushButton(" Copy")
+        self._copy_sel_btn.setObjectName("LogPill")
+        self._copy_sel_btn.setToolTip("Copy the selected log text")
+        self._copy_sel_btn.setCursor(Qt.PointingHandCursor)
+        self._copy_sel_btn.clicked.connect(self._copy_selected)
+        top.addWidget(self._copy_sel_btn)
 
-        tb.addWidget(self._muted_lbl("Action"))
+        top.addSpacing(6)
+        self._clear_btn = self._icon_btn("Clear all log entries")
+        self._clear_btn.clicked.connect(self._clear)
+        top.addWidget(self._clear_btn)
+        self._save_btn = self._icon_btn("Save log as .txt")
+        self._save_btn.clicked.connect(self._save_txt)
+        top.addWidget(self._save_btn)
+        self._export_btn = self._icon_btn("Export log as .jsonl")
+        self._export_btn.clicked.connect(self._export_jsonl)
+        top.addWidget(self._export_btn)
+        head.addLayout(top)
+
+        filters = QHBoxLayout()
+        filters.setSpacing(10)
+        self._level_chips = _LevelChips()
+        self._level_chips.currentTextChanged.connect(self._apply_filter)
+        filters.addWidget(self._level_chips)
+        filters.addSpacing(4)
+
         self._action_filter = QComboBox()
-        self._action_filter.addItems(
-            ["ALL", "CLICK", "MENU", "DIALOG_OPEN", "FILE_OP",
-             "DATA_OP", "ANALYSIS", "PERFORMANCE", "STARTUP",
-             "SAMPLE_SELECT", "PARAMETER_CHANGE"]
-        )
-        self._action_filter.setMinimumWidth(130)
-        self._action_filter.currentTextChanged.connect(self._apply_filter)
-        tb.addWidget(self._action_filter)
+        self._action_filter.setObjectName("LogCombo")
+        self._action_filter.addItem("All actions", "ALL")
+        for action in ("CLICK", "MENU", "DIALOG_OPEN", "FILE_OP", "DATA_OP",
+                       "ANALYSIS", "PERFORMANCE", "STARTUP", "SAMPLE_SELECT",
+                       "PARAMETER_CHANGE"):
+            self._action_filter.addItem(action.replace("_", " ").title(), action)
+        self._action_filter.setMinimumWidth(140)
+        self._action_filter.currentIndexChanged.connect(self._apply_filter)
+        filters.addWidget(self._action_filter)
 
-        tb.addWidget(self._muted_lbl("Module"))
         self._module_filter = QComboBox()
-        self._module_filter.addItems(["ALL"])
-        self._module_filter.setMinimumWidth(140)
-        self._module_filter.currentTextChanged.connect(self._apply_filter)
-        tb.addWidget(self._module_filter)
+        self._module_filter.setObjectName("LogCombo")
+        self._module_filter.addItem("All modules", "ALL")
+        self._module_filter.setMinimumWidth(150)
+        self._module_filter.currentIndexChanged.connect(self._apply_filter)
+        filters.addWidget(self._module_filter)
 
         self._search = QLineEdit()
+        self._search.setObjectName("LogSearch")
         self._search.setPlaceholderText("Search messages…")
-        self._search.setMinimumWidth(200)
+        self._search.setClearButtonEnabled(True)
+        self._search.setMinimumWidth(220)
         self._search.textChanged.connect(self._apply_filter)
-        self._search.addAction(
+        self._search_action = self._search.addAction(
             qta.icon("fa6s.magnifying-glass", color="#888"),
             QLineEdit.LeadingPosition,
         )
-        tb.addWidget(self._search)
+        filters.addWidget(self._search, 1)
 
-        tb.addStretch()
-
-        self._jump_btn = QPushButton()
-        self._jump_btn.setIcon(qta.icon("fa6s.bolt", color="#f44747"))
-        self._jump_btn.setText(" Next Error")
-        self._jump_btn.setToolTip("Jump to next ERROR / CRITICAL entry  (repeats cyclically)")
-        self._jump_btn.setObjectName("JumpErrorBtn")
-        self._jump_btn.clicked.connect(self._jump_to_next_error)
-        tb.addWidget(self._jump_btn)
-
-        self._copy_sel_btn = QPushButton()
-        self._copy_sel_btn.setIcon(qta.icon("fa6s.copy", color="#888"))
-        self._copy_sel_btn.setText(" Copy")
-        self._copy_sel_btn.setToolTip("Copy selected log text to clipboard")
-        self._copy_sel_btn.clicked.connect(self._copy_selected)
-        tb.addWidget(self._copy_sel_btn)
-
-        self._autoscroll_cb = QCheckBox("Auto-scroll")
+        filters.addSpacing(8)
+        self._autoscroll_cb = ToggleSwitch()
         self._autoscroll_cb.setChecked(True)
         self._autoscroll_cb.toggled.connect(self._on_autoscroll_toggled)
-        tb.addWidget(self._autoscroll_cb)
-
-        self._wrap_cb = QCheckBox("Wrap")
+        filters.addWidget(self._autoscroll_cb)
+        filters.addWidget(self._muted_lbl("Auto-scroll"))
+        filters.addSpacing(6)
+        self._wrap_cb = ToggleSwitch()
         self._wrap_cb.setChecked(False)
         self._wrap_cb.toggled.connect(self._on_wrap_toggled)
-        tb.addWidget(self._wrap_cb)
-
-        tb.addWidget(self._vline())
-
-        self._clear_btn = self._flat_btn("fa6s.trash",       "#888", "Clear all log entries")
-        self._clear_btn.clicked.connect(self._clear)
-        tb.addWidget(self._clear_btn)
-
-        self._save_btn = self._flat_btn("fa6s.floppy-disk",  "#888", "Save log as .txt")
-        self._save_btn.clicked.connect(self._save_txt)
-        tb.addWidget(self._save_btn)
-
-        self._export_btn = self._flat_btn("fa6s.file-export", "#888", "Export log as .jsonl")
-        self._export_btn.clicked.connect(self._export_jsonl)
-        tb.addWidget(self._export_btn)
-
-        self._theme_btn = QPushButton()
-        self._theme_btn.setFixedSize(28, 28)
-        self._theme_btn.setFlat(True)
-        self._theme_btn.setToolTip("Toggle dark / light theme")
-        self._theme_btn.clicked.connect(self._toggle_theme)
-        tb.addWidget(self._theme_btn)
+        filters.addWidget(self._wrap_cb)
+        filters.addWidget(self._muted_lbl("Wrap"))
+        head.addLayout(filters)
 
         root.addWidget(self._toolbar)
 
-        # ── splitter: log text | context panel ──────────────────────────
+        body = QVBoxLayout()
+        body.setContentsMargins(16, 14, 16, 16)
         self._splitter = QSplitter(Qt.Vertical)
-        self._splitter.setHandleWidth(4)
+        self._splitter.setHandleWidth(10)
+        self._splitter.setChildrenCollapsible(False)
 
+        log_card = QFrame()
+        log_card.setObjectName("LogCard")
+        card_lay = QVBoxLayout(log_card)
+        card_lay.setContentsMargins(6, 6, 2, 6)
         self._log_text = QTextEdit()
+        self._log_text.setObjectName("LogText")
         self._log_text.setReadOnly(True)
-        self._log_text.setFont(QFont("Consolas", 12))
+        self._log_text.setFont(_mono_font(12))
         self._log_text.setLineWrapMode(QTextEdit.NoWrap)
+        self._log_text.document().setDocumentMargin(8)
         self._log_text.cursorPositionChanged.connect(self._on_cursor_moved)
-        self._splitter.addWidget(self._log_text)
+        card_lay.addWidget(self._log_text)
+        self._splitter.addWidget(log_card)
 
         self._ctx_panel = _ContextPanel()
+        self._ctx_panel.setMinimumHeight(90)
         self._splitter.addWidget(self._ctx_panel)
-        self._splitter.setSizes([580, 150])
+        self._splitter.setSizes([560, 160])
 
-        root.addWidget(self._splitter)
+        body.addWidget(self._splitter)
+        root.addLayout(body, 1)
 
-        # ── stats bar ───────────────────────────────────────────────────
-        self._stats = _LogStatsBar()
-        root.addWidget(self._stats)
-
-        # ── error-jump state ────────────────────────────────────────────
         self._error_positions: list[int] = []
         self._error_jump_idx  = 0
 
@@ -727,26 +858,28 @@ class EnhancedLogWindow(QDialog):
 
     @staticmethod
     def _muted_lbl(text: str) -> QLabel:
-        lbl = QLabel(text + ":")
-        lbl.setObjectName("MutedLabel")
+        lbl = QLabel(text)
+        lbl.setObjectName("LogMuted")
         return lbl
 
     @staticmethod
-    def _vline() -> QFrame:
-        f = QFrame()
-        f.setFrameShape(QFrame.VLine)
-        f.setFixedHeight(20)
-        f.setObjectName("VDivider")
-        return f
-
-    @staticmethod
-    def _flat_btn(icon_name: str, color: str, tooltip: str) -> QPushButton:
+    def _icon_btn(tooltip: str) -> QPushButton:
         btn = QPushButton()
-        btn.setIcon(qta.icon(icon_name, color=color))
+        btn.setObjectName("LogIconBtn")
         btn.setToolTip(tooltip)
-        btn.setFixedSize(28, 28)
-        btn.setFlat(True)
+        btn.setFixedSize(30, 30)
+        btn.setIconSize(QSize(15, 15))
+        btn.setCursor(Qt.PointingHandCursor)
         return btn
+
+    def _update_subtitle(self) -> None:
+        elapsed = int((datetime.now() - self._t0).total_seconds())
+        h, r = divmod(elapsed, 3600)
+        m, s = divmod(r, 60)
+        n = len(self._entries)
+        self._subtitle_lbl.setText(
+            f"Session {h:02d}:{m:02d}:{s:02d}  ·  {n:,} entr{'y' if n == 1 else 'ies'}"
+        )
 
     # ------------------------------------------------------------------
     #  Theme
@@ -757,185 +890,31 @@ class EnhancedLogWindow(QDialog):
         Args:
             name (str): Name string.
         """
-        self._mode = name
         self.apply_theme()
-        self._full_render()
-
-    def _toggle_theme(self) -> None:
-        try:
-            from tools.theme import ThemeManager
-            ThemeManager().toggle()
-        except Exception:
-            _itk_log.exception("Handled exception in _toggle_theme")
+        self._apply_filter()
 
     def apply_theme(self, palette=None) -> None:
-        """Apply dark or light stylesheet to every component.
+        """Apply the app palette to every part of the window.
 
-        Call this at startup and whenever the theme changes.
-        Accepts an optional Palette object; otherwise reads ThemeManager.
+        Accepts an optional Palette object; otherwise reads the live theme.
         """
-        if palette is not None:
-            self._mode = _mode(palette)
-        mode = self._mode
-
-        if mode == "dark":
-            win_bg        = "#1e1e1e"
-            toolbar_bg    = "#2d2d2d"
-            border        = "#3c3c3c"
-            text_primary  = "#cccccc"
-            text_muted    = "#888888"
-            input_bg      = "#3c3c3c"
-            input_fg      = "#d4d4d4"
-            input_border  = "#555555"
-            log_bg        = "#1e1e1e"
-            sel_bg        = "#264f78"
-            scroll_bg     = "#252526"
-            scroll_handle = "#555555"
-            splitter_h    = "#3c3c3c"
-            jump_bg       = "#5a1a1a"
-            jump_fg       = "#f44747"
-            jump_border   = "#f44747"
-            jump_hover    = "#7a2a2a"
-            cb_color      = "#cccccc"
-            theme_icon    = "fa6s.sun"
-            theme_color   = "#ffcc02"
-        else:
-            win_bg        = "#f0f4f8"
-            toolbar_bg    = "#f6f8fb"
-            border        = "#cccccc"
-            text_primary  = "#2c3e50"
-            text_muted    = "#666666"
-            input_bg      = "#f6f8fb"
-            input_fg      = "#2c3e50"
-            input_border  = "#aaaaaa"
-            log_bg        = "#f6f8fb"
-            sel_bg        = "#c8e4fb"
-            scroll_bg     = "#f0f0f0"
-            scroll_handle = "#aaaaaa"
-            splitter_h    = "#cccccc"
-            jump_bg       = "#fde8e8"
-            jump_fg       = "#c0392b"
-            jump_border   = "#c0392b"
-            jump_hover    = "#f9c8c8"
-            cb_color      = "#2c3e50"
-            theme_icon    = "fa6s.moon"
-            theme_color   = "#5a7aaa"
-
-        self._theme_btn.setIcon(qta.icon(theme_icon, color=theme_color))
-        self._theme_btn.setToolTip(
-            "Switch to light theme" if mode == "dark" else "Switch to dark theme"
-        )
-
-        self.setStyleSheet(f"QDialog {{ background:{win_bg}; }}")
-
-        self._toolbar.setStyleSheet(f"""
-            QFrame#LogToolbar {{
-                background: {toolbar_bg};
-                border-bottom: 1px solid {border};
-            }}
-            QLabel {{
-                color: {text_primary};
-                font-size: 12px;
-            }}
-            QLabel#LogTitle {{
-                color: {text_primary};
-                font-size: 13px;
-                font-weight: bold;
-                font-family: Consolas, monospace;
-            }}
-            QLabel#MutedLabel {{
-                color: {text_muted};
-                font-size: 11px;
-            }}
-            QFrame#VDivider {{
-                color: {border};
-            }}
-            QComboBox, QLineEdit {{
-                background: {input_bg};
-                color: {input_fg};
-                border: 1px solid {input_border};
-                border-radius: 4px;
-                padding: 2px 6px;
-                font-size: 12px;
-            }}
-            QComboBox::drop-down {{ border: none; }}
-            QComboBox QAbstractItemView {{
-                background: {input_bg};
-                color: {input_fg};
-                selection-background-color: {sel_bg};
-            }}
-            QCheckBox {{
-                color: {cb_color};
-                font-size: 12px;
-            }}
-            QPushButton {{
-                background: transparent;
-                color: {text_primary};
-                border: 1px solid {input_border};
-                border-radius: 4px;
-                padding: 3px 10px;
-                font-size: 12px;
-            }}
-            QPushButton:hover {{
-                background: {input_bg};
-                border-color: {text_muted};
-            }}
-            QPushButton:flat {{
-                border: none;
-                background: transparent;
-            }}
-            QPushButton:flat:hover {{
-                background: {input_bg};
-                border-radius: 4px;
-            }}
-            QPushButton#JumpErrorBtn {{
-                background: {jump_bg};
-                color: {jump_fg};
-                border: 1px solid {jump_border};
-                border-radius: 4px;
-                font-weight: bold;
-            }}
-            QPushButton#JumpErrorBtn:hover {{
-                background: {jump_hover};
-            }}
-        """)
-
-        self._log_text.setStyleSheet(f"""
-            QTextEdit {{
-                background: {log_bg};
-                border: none;
-                selection-background-color: {sel_bg};
-            }}
-            QScrollBar:vertical {{
-                background: {scroll_bg};
-                width: 10px;
-                margin: 0;
-            }}
-            QScrollBar::handle:vertical {{
-                background: {scroll_handle};
-                border-radius: 4px;
-                min-height: 20px;
-            }}
-            QScrollBar::add-line:vertical,
-            QScrollBar::sub-line:vertical {{ height: 0; }}
-            QScrollBar:horizontal {{
-                background: {scroll_bg};
-                height: 10px;
-            }}
-            QScrollBar::handle:horizontal {{
-                background: {scroll_handle};
-                border-radius: 4px;
-            }}
-            QScrollBar::add-line:horizontal,
-            QScrollBar::sub-line:horizontal {{ width: 0; }}
-        """)
-
-        self._splitter.setStyleSheet(
-            f"QSplitter::handle {{ background: {splitter_h}; }}"
-        )
-
-        self._ctx_panel.apply_theme(palette)
-        self._stats.apply_theme(palette)
+        if palette is None:
+            from tools.theme import theme
+            palette = theme.palette
+        p = palette
+        self._palette = p
+        self.setStyleSheet(_log_window_qss(p))
+        icon = p.text_secondary
+        self._jump_btn.setIcon(qta.icon("fa6s.bolt", color=p.danger))
+        self._copy_sel_btn.setIcon(qta.icon("fa6s.copy", color=icon))
+        self._clear_btn.setIcon(qta.icon("fa6s.trash-can", color=icon))
+        self._save_btn.setIcon(qta.icon("fa6s.floppy-disk", color=icon))
+        self._export_btn.setIcon(qta.icon("fa6s.file-export", color=icon))
+        self._search_action.setIcon(qta.icon("fa6s.magnifying-glass", color=p.text_muted))
+        self._level_chips.apply_icons(_log_colors(p))
+        self._ctx_panel.apply_theme(p)
+        for toggle in (self._autoscroll_cb, self._wrap_cb):
+            toggle.update()
 
     # ------------------------------------------------------------------
     #  Receiving records (from Qt handler via signal)
@@ -952,26 +931,27 @@ class EnhancedLogWindow(QDialog):
 
         batch, self._pending = self._pending, []
 
-        trim = len(self._entries) + len(batch) - _MAX_GUI_ENTRIES
-        if trim > 0:
-            self._entries = self._entries[trim:]
-            self._entries.extend(batch)
-            self._full_render()
-            return
-
-        self._entries.extend(batch)
-
-        cursor = self._log_text.textCursor()
-        cursor.movePosition(QTextCursor.End)
         for entry in batch:
-            self._render_entry(entry, cursor)
-            self._update_stats(entry)
+            self._level_chips.increment(entry)
             self._update_module_filter(entry)
 
-        if self._auto_scroll:
-            self._log_text.setTextCursor(cursor)
-            self._log_text.ensureCursorVisible()
+        trim = len(self._entries) + len(batch) - _MAX_GUI_ENTRIES
+        self._entries.extend(batch)
+        if trim > 0:
+            self._entries = self._entries[trim:]
+            self._apply_filter()
+        else:
+            cursor = self._log_text.textCursor()
+            cursor.movePosition(QTextCursor.End)
+            for entry in batch:
+                if self._passes_filter(entry):
+                    self._render_entry(entry, cursor)
+                    self._shown.append(entry)
+            if self._auto_scroll:
+                self._log_text.setTextCursor(cursor)
+                self._log_text.ensureCursorVisible()
 
+        self._update_subtitle()
         errors = sum(1 for e in batch if e["level"] in ("ERROR", "CRITICAL"))
         if errors:
             self._unread_errors += errors
@@ -985,149 +965,103 @@ class EnhancedLogWindow(QDialog):
 
     def _render_entry(self, entry: dict, cursor: QTextCursor) -> None:
         """Append one formatted entry at *cursor*."""
-        level       = entry["level"]
-        is_ua       = entry["is_user_action"]
-        action_type = entry.get("context", {}).get("action_type", "")
-        mode        = self._mode
+        p = getattr(self, "_palette", None)
+        if p is None:
+            from tools.theme import theme
+            p = theme.palette
+        colors = _log_colors(p)
+        tints = _log_row_tints(p)
+        level = entry["level"]
+        is_ua = entry["is_user_action"]
+        action_type = (entry.get("context") or {}).get("action_type", "")
+        loud = level in ("WARNING", "ERROR", "CRITICAL")
 
-        level_fg_map  = _LEVEL_FG.get(mode, _LEVEL_FG["dark"])
-        level_bg_map  = _LEVEL_BG.get(mode, _LEVEL_BG["dark"])
-        action_fg_map = _ACTION_FG.get(mode, _ACTION_FG["dark"])
-
-        if is_ua and action_type:
-            fg = action_fg_map.get(action_type, action_fg_map.get("CLICK", "#00bcd4"))
-            bg = _ACTION_BG.get(mode, "#1a2030")
+        if is_ua:
+            action_map = _ACTION_FG["dark" if p.name == "dark" else "light"]
+            fg = action_map.get(action_type, colors["USER"])
+            badge = "USER"
         else:
-            fg = level_fg_map.get(level, level_fg_map.get("INFO", "#d4d4d4"))
-            bg = level_bg_map.get(level, level_bg_map.get("DEBUG", "#1e1e1e"))
+            fg = colors.get(level, colors["INFO"])
+            badge = level
 
-        badge   = f" {'USER':<8} " if is_ua else f" {level:<8} "
-        body_fg = "#d4d4d4" if mode == "dark" else "#2c3e50"
-        ts_fg   = "#555555" if mode == "dark" else "#999999"
-
-        fmt_ts = QTextCharFormat()
-        fmt_ts.setForeground(QColor(ts_fg))
-        fmt_ts.setBackground(QColor(bg))
-
-        fmt_badge = QTextCharFormat()
-        fmt_badge.setForeground(QColor(fg))
-        fmt_badge.setBackground(QColor(bg))
-        fmt_badge.setFontWeight(700 if level in ("ERROR", "CRITICAL", "WARNING") else 400)
-
-        fmt_msg = QTextCharFormat()
-        fmt_msg.setForeground(
-            QColor(fg if level in ("ERROR", "CRITICAL", "WARNING") else body_fg)
-        )
-        fmt_msg.setBackground(QColor(bg))
-
+        if cursor.position() > 0:
+            cursor.insertBlock()
+        block_fmt = QTextBlockFormat()
+        if level in tints:
+            block_fmt.setBackground(QColor(tints[level]))
+        block_fmt.setTopMargin(1)
+        block_fmt.setBottomMargin(1)
+        cursor.setBlockFormat(block_fmt)
         pos_before = cursor.position()
 
-        cursor.setCharFormat(fmt_ts)
-        cursor.insertText(f"[{entry['timestamp']}]")
+        def put(text: str, color: str, bold: bool = False, italic: bool = False) -> None:
+            fmt = QTextCharFormat()
+            fmt.setForeground(QColor(color))
+            fmt.setFontWeight(QFont.DemiBold if bold else QFont.Normal)
+            fmt.setFontItalic(italic)
+            cursor.setCharFormat(fmt)
+            cursor.insertText(text)
 
-        cursor.setCharFormat(fmt_badge)
-        cursor.insertText(badge)
+        put(f"{entry['timestamp']}  ", colors["time"])
+        put(f"{badge:<8} ", fg, bold=True)
 
         win = (entry.get("context") or {}).get("window")
         if win:
-            fmt_win = QTextCharFormat()
-            fmt_win.setForeground(QColor("#c8a020" if mode == "dark" else "#8a6d00"))
-            fmt_win.setBackground(QColor(bg))
-            fmt_win.setFontWeight(700)
-            cursor.setCharFormat(fmt_win)
-            cursor.insertText(f" {win} ")
+            put(f"{win}  ", colors["window"], bold=True)
 
         if level == "DEBUG":
-            fmt_mod = QTextCharFormat()
-            fmt_mod.setForeground(
-                QColor("#5a7a9a" if mode == "dark" else "#7a9ab0")
-            )
-            fmt_mod.setBackground(QColor(bg))
-            fmt_mod.setFontItalic(True)
-            cursor.setCharFormat(fmt_mod)
-            cursor.insertText(
-                f"{entry.get('module','?')}.{entry.get('funcName','?')}"
-                f":{entry.get('lineno', 0)}  "
-            )
+            put(f"{entry.get('module', '?')}.{entry.get('funcName', '?')}"
+                f":{entry.get('lineno', 0)}  ", colors["source"], italic=True)
 
-        cursor.setCharFormat(fmt_msg)
-        cursor.insertText(entry["message"])
+        put(entry["message"], fg if loud else p.text_primary)
 
         if entry.get("exc_text"):
-            fmt_exc = QTextCharFormat()
-            fmt_exc.setForeground(
-                QColor("#f44747" if mode == "dark" else "#c0392b")
-            )
-            fmt_exc.setBackground(QColor(bg))
             first_line = entry["exc_text"].splitlines()[0]
-            cursor.setCharFormat(fmt_exc)
-            cursor.insertText(f"  ▶ {first_line}")
-
-        cursor.setCharFormat(QTextCharFormat())
-        cursor.insertText("\n")
+            put(f"   ▸ {first_line}", colors["ERROR"])
 
         if level in ("ERROR", "CRITICAL"):
             self._error_positions.append(pos_before)
 
     def _full_render(self) -> None:
-        """Re-render all entries from scratch (used after trim or theme change)."""
-        self._log_text.clear()
-        self._error_positions.clear()
-        cursor = self._log_text.textCursor()
-        for entry in self._entries:
-            self._render_entry(entry, cursor)
-        if self._auto_scroll:
-            cursor.movePosition(QTextCursor.End)
-            self._log_text.setTextCursor(cursor)
-            self._log_text.ensureCursorVisible()
-
-    def _update_stats(self, entry: dict) -> None:
-        key = "USER" if entry["is_user_action"] else entry["level"]
-        if key in self._stats._counts:
-            self._stats.increment(key)
-        else:
-            self._stats.increment("INFO")
+        """Re-render the visible entries from scratch."""
+        self._apply_filter()
 
     def _update_module_filter(self, entry: dict) -> None:
         mod = entry.get("module", "")
-        if mod and self._module_filter.findText(mod) < 0:
-            self._module_filter.addItem(mod)
+        if mod and self._module_filter.findData(mod) < 0:
+            self._module_filter.addItem(mod, mod)
 
     # ------------------------------------------------------------------
     #  Filtering
     # ------------------------------------------------------------------
 
-    def _apply_filter(self) -> None:
-        level_sel   = self._level_filter.currentText()
-        action_sel  = self._action_filter.currentText()
-        module_sel  = self._module_filter.currentText()
+    def _passes_filter(self, e: dict) -> bool:
+        if not self._level_chips.matches(e):
+            return False
+        action_sel = self._action_filter.currentData()
+        if action_sel not in (None, "ALL"):
+            if (e.get("context") or {}).get("action_type", "") != action_sel:
+                return False
+        module_sel = self._module_filter.currentData()
+        if module_sel not in (None, "ALL"):
+            if e.get("module", "") != module_sel:
+                return False
         search_text = self._search.text().lower()
+        if search_text:
+            haystack = e["message"].lower() + str(e.get("context", "")).lower()
+            if search_text not in haystack:
+                return False
+        return True
 
-        filtered: list[dict] = []
-        for e in self._entries:
-            if level_sel != "ALL":
-                if level_sel == "USER ACTION":
-                    if not e["is_user_action"]:
-                        continue
-                elif e["level"] != level_sel:
-                    continue
-            if action_sel != "ALL":
-                if e.get("context", {}).get("action_type", "") != action_sel:
-                    continue
-            if module_sel != "ALL":
-                if e.get("module", "") != module_sel:
-                    continue
-            if search_text:
-                haystack = e["message"].lower() + str(e.get("context", "")).lower()
-                if search_text not in haystack:
-                    continue
-            filtered.append(e)
-
+    def _apply_filter(self, *_) -> None:
+        self._shown = [e for e in self._entries if self._passes_filter(e)]
+        self._log_text.blockSignals(True)
         self._log_text.clear()
         self._error_positions.clear()
         cursor = self._log_text.textCursor()
-        for entry in filtered:
+        for entry in self._shown:
             self._render_entry(entry, cursor)
+        self._log_text.blockSignals(False)
 
         if self._auto_scroll:
             cursor.movePosition(QTextCursor.End)
@@ -1135,13 +1069,13 @@ class EnhancedLogWindow(QDialog):
             self._log_text.ensureCursorVisible()
 
     # ------------------------------------------------------------------
-    #  Context panel — cursor click
+    #  Details panel — cursor click
     # ------------------------------------------------------------------
 
     def _on_cursor_moved(self) -> None:
         line_no = self._log_text.textCursor().blockNumber()
-        if 0 <= line_no < len(self._entries):
-            self._ctx_panel.show_entry(self._entries[line_no])
+        if 0 <= line_no < len(self._shown):
+            self._ctx_panel.show_entry(self._shown[line_no])
         else:
             self._ctx_panel.clear()
 
@@ -1180,17 +1114,20 @@ class EnhancedLogWindow(QDialog):
     def _copy_selected(self) -> None:
         text = self._log_text.textCursor().selectedText()
         if text:
-            QApplication.clipboard().setText(text)
+            QApplication.clipboard().setText(text.replace("\u2029", "\n"))
 
     def _clear(self) -> None:
         self._entries.clear()
+        self._shown.clear()
         self._pending.clear()
         self._error_positions.clear()
         self._error_jump_idx = 0
         self._unread_errors  = 0
         self._log_text.clear()
         self._ctx_panel.clear()
-        self._stats.reset()
+        self._level_chips.reset()
+        self._t0 = datetime.now()
+        self._update_subtitle()
         self.setWindowTitle("IsotopeTrack — Application Log")
 
     def _save_txt(self) -> None:

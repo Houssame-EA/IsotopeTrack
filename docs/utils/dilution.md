@@ -18,6 +18,7 @@ can be unit-tested without a GUI.
 | `set_sample_dilution` | `(window, sample_name, factor)` | Store a dilution factor for a sample on a window. |
 | `detect_dilution_from_name` | `(name)` | Detect a dilution factor encoded in a sample or file name. |
 | `detect_dilution_for_sample` | `(window, sample_name)` | Detect a dilution factor for a sample, preferring its source file name. |
+| `combined_meta` | `(metas)` | The volume and dilution of several samples taken together. |
 | `has_transport_rate` | `(window)` | Report whether a window has a usable transport rate calibration. |
 | `effective_acquisition_time` | `(window, sample_name, element_key=None)` | Return the analyzed acquisition time in seconds for a sample. |
 | `effective_volume_ml` | `(window, sample_name, element_key=None)` | Return the analyzed sample volume in millilitres for a sample. |

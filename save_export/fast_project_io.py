@@ -14,6 +14,7 @@ import zipfile
 import time
 import logging
 import numbers
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -22,10 +23,14 @@ from calibration_methods import calibration_registry
 from save_export.isotope_reserve import ReserveSource, write_sample_reserve, SOURCE_NONE
 from save_export.calibration_store import snapshot_state, te_snapshot_state, write_ionic_data
 from save_export.te_store import write_te_data
+from utils.garbage import no_garbage_collection
 _itk_log = logging.getLogger("IsotopeTrack.save_export.fast_project_io")
 
 logger = logging.getLogger("IsotopeTrack.save_export.fast_project_io")
 
+
+MAX_LOAD_WORKERS = 8
+"""Samples decompressed at the same time while a project loads."""
 
 FORMAT_V2_MAGIC = b"ITPROJ_V2\n"
 FORMAT_V1_GZIP_MAGIC = b"\x1f\x8b"
@@ -174,46 +179,37 @@ def _columnar_to_particles(col_data):
         return []
 
     element_labels = col_data.get('element_labels', [])
-    scalars = col_data.get('scalars', {})
-    element_arrays = col_data.get('element_arrays', {})
-    totals_arrays = col_data.get('totals', {})
-    extras = col_data.get('extras', [{}] * n)
 
-    particles = []
-    for i in range(n):
-        p = {}
+    particles = [{} for _ in range(n)]
+    for key, arr in col_data.get('scalars', {}).items():
+        whole = key in ('left_idx', 'right_idx', 'element_count')
+        values = np.asarray(arr, dtype=float).tolist()
+        for p, value in zip(particles, values):
+            p[key] = int(value) if whole else value
 
-        for key, arr in scalars.items():
-            val = float(arr[i])
-            if key in ('left_idx', 'right_idx', 'element_count'):
-                p[key] = int(val)
-            else:
-                p[key] = val
+    for dict_key, mat in col_data.get('element_arrays', {}).items():
+        mat = np.asarray(mat, dtype=float)
+        rows, cols = np.nonzero(mat)
+        labels = [element_labels[j] for j in cols.tolist()]
+        values = mat[rows, cols].tolist()
+        ends = np.cumsum(np.bincount(rows, minlength=n)).tolist()
+        start = 0
+        for p, end in zip(particles, ends):
+            p[dict_key] = dict(zip(labels[start:end], values[start:end]))
+            start = end
 
-        for dict_key, mat in element_arrays.items():
-            d = {}
-            for j, lbl in enumerate(element_labels):
-                val = float(mat[i, j])
-                if val != 0.0:
-                    d[lbl] = val
-            if d:
-                p[dict_key] = d
-            else:
-                p[dict_key] = {}
+    for p in particles:
+        p.setdefault('elements', {})
 
-        if 'elements' not in p:
-            p['elements'] = {}
+    totals = {key: np.asarray(arr, dtype=float).tolist()
+              for key, arr in col_data.get('totals', {}).items()}
+    if totals:
+        for p, values in zip(particles, zip(*totals.values())):
+            p['totals'] = dict(zip(totals, values))
 
-        if totals_arrays:
-            t = {}
-            for key, arr in totals_arrays.items():
-                t[key] = float(arr[i])
-            p['totals'] = t
-
-        if i < len(extras) and extras[i]:
-            p.update(extras[i])
-
-        particles.append(p)
+    for p, extra in zip(particles, col_data.get('extras', [])):
+        if extra:
+            p.update(extra)
 
     return particles
 
@@ -275,10 +271,14 @@ def build_metadata(mw: MainWindow):
         'csv_config': getattr(mw, 'csv_config', None),
         'pending_csv_processing': getattr(mw, 'pending_csv_processing', False),
         'saturation_filter_enabled': getattr(mw, 'saturation_filter_enabled', False),
+        'saturation_remove': getattr(mw, 'saturation_remove', True),
+        'saturation_limit_overrides': getattr(mw, 'saturation_limit_overrides', {}),
         'saturation_filtered_peaks': getattr(mw, 'saturation_filtered_peaks', {}),
         'saturation_filtered_multi': getattr(mw, 'saturation_filtered_multi', {}),
         'saturation_windows': getattr(mw, 'saturation_windows', {}),
         'saturation_excluded_time_s': getattr(mw, 'saturation_excluded_time_s', {}),
+        'sample_flow_rate_ul_s': getattr(mw, 'sample_flow_rate_ul_s', None),
+        'sample_flow_rate_unit': getattr(mw, 'sample_flow_rate_unit', 'µL/min'),
         'ionic_session': snapshot_state(mw),
         'te_session': te_snapshot_state(mw),
     }
@@ -318,8 +318,8 @@ def _read_spectrum(folder_path):
     if not folder_path:
         return None
     try:
-        from loading.nu_raw_spectrum import read_nu_raw_spectrum
-        return read_nu_raw_spectrum(folder_path)
+        from loading.spectrum import read_sample_spectrum
+        return read_sample_spectrum(folder_path)
     except Exception:
         logger.exception(f"Could not read the resolved spectrum from {folder_path}")
         return None
@@ -414,6 +414,54 @@ def _write_sample_arrays(zf, entry, sample_data, time_arr):
     buf = io.BytesIO()
     np.savez_compressed(buf, **arrays_dict)
     zf.writestr(entry, buf.getvalue())
+
+
+def _read_sample_arrays(stored):
+    """Decompress one sample's entry written by :func:`_write_sample_arrays`.
+
+    Args:
+        stored (bytes): The entry as it is in the project file.
+
+    Returns:
+        tuple: ``(time array or None, {mass: signal})``.
+    """
+    with np.load(io.BytesIO(stored), allow_pickle=False) as npz:
+        time_arr = npz['__time__'] if '__time__' in npz else None
+        data = {}
+        if '__mass_keys__' in npz and '__mass_safe_keys__' in npz:
+            for mass, key in zip(npz['__mass_keys__'], npz['__mass_safe_keys__']):
+                data[float(mass)] = npz[str(key)]
+    return time_arr, data
+
+
+def _read_all_arrays(zf, entries):
+    """Read the raw signals of many samples, several at a time.
+
+    Decompressing takes most of the time and can use all processor cores. Only
+    a few samples are read ahead, so the compressed data does not pile up in
+    memory.
+
+    Args:
+        zf (zipfile.ZipFile): Project archive opened for reading.
+        entries (list[tuple[str, str]]): ``(sample, entry path)`` pairs.
+
+    Yields:
+        tuple: ``(sample, time array or None, {mass: signal})``, in order.
+    """
+    workers = max(1, min(len(entries), os.cpu_count() or 4, MAX_LOAD_WORKERS))
+    pool = ThreadPoolExecutor(max_workers=workers)
+    waiting = deque()
+    try:
+        for name, path in entries:
+            waiting.append((name, pool.submit(_read_sample_arrays, zf.read(path))))
+            if len(waiting) > workers:
+                done, job = waiting.popleft()
+                yield done, *job.result()
+        while waiting:
+            done, job = waiting.popleft()
+            yield done, *job.result()
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def _archive_part_sizes(zf):
@@ -595,6 +643,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
             timer.mark("particles")
 
             raw_spectra = {}
+            spectrum_meta = {}
             for sample_name in sample_names:
                 entry = (getattr(mw, 'sample_raw_spectrum', None) or {}).get(sample_name)
                 waiting = sample_name in (getattr(mw, '_raw_spectrum_on_request', None) or ())
@@ -609,6 +658,16 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                 zf.writestr(f'spectra/{safe_name}.npy', buf.getvalue(),
                             compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
                 raw_spectra[sample_name] = int(entry.get('n_snapshots') or 0)
+                if entry.get('masses') is not None:
+                    buf = io.BytesIO()
+                    np.save(buf, np.asarray(entry['masses'], dtype=np.float32), allow_pickle=False)
+                    zf.writestr(f'spectra/{safe_name}.masses.npy', buf.getvalue(),
+                                compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+                    spectrum_meta[sample_name] = {
+                        'source': entry.get('source'),
+                        'windows': [list(map(float, w)) for w in entry.get('windows') or []],
+                        'single_ion_area': entry.get('single_ion_area'),
+                    }
             timer.mark("spectra")
 
             reserve_index = {}
@@ -664,6 +723,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                 'ionic_entries': ionic_entries,
                 'te_entries': te_entries,
                 'raw_spectra': raw_spectra,
+                'spectrum_meta': spectrum_meta,
                 'array_fingerprints': array_fingerprints,
             }
             zf.writestr('manifest.json', json.dumps(manifest, indent=2))
@@ -757,35 +817,26 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
             with gzip.GzipFile(fileobj=buf, mode='rb') as gz:
                 meta_pkl = gz.read()
         
-        metadata = pickle.loads(meta_pkl)
+        with no_garbage_collection():
+            metadata = pickle.loads(meta_pkl)
 
         _progress(10, "Restoring settings...")
 
         _restore_metadata(mw, metadata)
 
         total_samples = len(sample_names)
-        for idx, sample_name in enumerate(sample_names):
-            pct = 15 + int(40 * idx / max(total_samples, 1))
-            _progress(pct, f"Loading arrays: {sample_name}")
-
+        stored = set(zf.namelist())
+        entries = []
+        for sample_name in sample_names:
             safe_name = sample_name.replace('/', '_').replace('\\', '_')
             arrays_path = f'arrays/{safe_name}.npz'
-            
-            if arrays_path in zf.namelist():
-                buf = io.BytesIO(zf.read(arrays_path))
-                npz = np.load(buf, allow_pickle=False)
-                
-                if '__time__' in npz:
-                    mw.time_array_by_sample[sample_name] = npz['__time__']
-                
-                sample_data = {}
-                if '__mass_keys__' in npz and '__mass_safe_keys__' in npz:
-                    mass_keys = npz['__mass_keys__']
-                    safe_keys = npz['__mass_safe_keys__']
-                    for mk, sk in zip(mass_keys, safe_keys):
-                        sample_data[float(mk)] = npz[str(sk)]
-                
-                mw.data_by_sample[sample_name] = sample_data
+            if arrays_path in stored:
+                entries.append((sample_name, arrays_path))
+        for idx, (sample_name, time_arr, sample_data) in enumerate(_read_all_arrays(zf, entries)):
+            _progress(15 + int(40 * idx / max(total_samples, 1)), f"Loading arrays: {sample_name}")
+            if time_arr is not None:
+                mw.time_array_by_sample[sample_name] = time_arr
+            mw.data_by_sample[sample_name] = sample_data
 
         for idx, sample_name in enumerate(sample_names):
             pct = 55 + int(40 * idx / max(total_samples, 1))
@@ -794,10 +845,10 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
             safe_name = sample_name.replace('/', '_').replace('\\', '_')
             particles_path = f'particles/{safe_name}.pkl'
             
-            if particles_path in zf.namelist():
-                buf = io.BytesIO(zf.read(particles_path))
-                col_data = pickle.loads(buf.getvalue())
-                mw.sample_particle_data[sample_name] = _columnar_to_particles(col_data)
+            if particles_path in stored:
+                with no_garbage_collection():
+                    col_data = pickle.loads(zf.read(particles_path))
+                    mw.sample_particle_data[sample_name] = _columnar_to_particles(col_data)
             else:
                 mw.sample_particle_data[sample_name] = []
 
@@ -812,7 +863,15 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
                 continue
             try:
                 spectrum = np.load(io.BytesIO(zf.read(entry_name)), allow_pickle=False)
-                mw.sample_raw_spectrum[sample_name] = {'spectrum': spectrum, 'n_snapshots': int(n_snapshots)}
+                entry = {'spectrum': spectrum, 'n_snapshots': int(n_snapshots)}
+                meta = (manifest.get('spectrum_meta') or {}).get(sample_name)
+                masses_name = f'spectra/{safe_name}.masses.npy'
+                if meta and masses_name in names:
+                    entry['masses'] = np.load(io.BytesIO(zf.read(masses_name)), allow_pickle=False)
+                    entry['windows'] = [tuple(w) for w in meta.get('windows') or []]
+                    entry['single_ion_area'] = meta.get('single_ion_area')
+                    entry['source'] = meta.get('source')
+                mw.sample_raw_spectrum[sample_name] = entry
             except (ValueError, OSError):
                 logger.exception(f"Could not read the resolved spectrum of {sample_name}")
 
@@ -853,6 +912,8 @@ def _restore_metadata(mw: MainWindow, metadata):
         'saturation_filter_enabled', 'saturation_filtered_peaks',
         'saturation_filtered_multi', 'saturation_windows',
         'saturation_excluded_time_s',
+        'saturation_remove', 'saturation_limit_overrides',
+        'sample_flow_rate_ul_s', 'sample_flow_rate_unit',
     ]
     
     for attr in simple_attrs:

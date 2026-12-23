@@ -31,7 +31,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from results.detected import detected
 from results.insights import evidence as ev
+from results.particle_reader import isotope_values, take_particles
 
 QUANTITY_NAMES = {"counts": "counts", "mass": "mass (fg)", "d": "size (nm)"}
 """Readable names for the quantities a panel can show."""
@@ -372,33 +374,63 @@ def _used(s, num: str, den: str, extra: str = "") -> str:
     more abundant isotope must sit at or above the signal cut the card's
     median used. *extra* is joined on with ``and``.
     """
-    rule = f"{num} > 0 and {den} > 0"
-    cut = (getattr(s, "facts", None) or {}).get("ratio_cut")
-    if cut:
-        rule += f" and {cut[0]} >= {cut[1]:.6g}"
+    rule = f"{num} > 0 and {den} > 0" + _cut_rule(s)
     return f"{rule} and {extra}" if extra else rule
+
+
+def _upper(cut) -> float | None:
+    """The upper end of a recorded signal window, or ``None``."""
+    return cut[2] if cut and len(cut) > 2 and cut[2] is not None else None
+
+
+def _cut_rule(s) -> str:
+    """The signal window of the finding's ratio as a filter to join on, or nothing."""
+    cut = (getattr(s, "facts", None) or {}).get("ratio_cut")
+    if not cut:
+        return ""
+    rule = f" and {cut[0]} >= {cut[1]:.6g}"
+    if _upper(cut) is not None:
+        rule += f" and {cut[0]} < {_upper(cut):.6g}"
+    return rule
 
 
 def _cut_sentence(s) -> str:
     """Sentence saying which particles a ratio panel keeps, or nothing."""
-    cut = (getattr(s, "facts", None) or {}).get("ratio_cut")
+    facts = getattr(s, "facts", None) or {}
+    cut = facts.get("ratio_cut")
     if not cut:
         return ""
-    return (f" Only particles with {cut[0]} at or above {cut[1]:.4g} counts, the upper half of its "
+    text = (f" Only particles with {cut[0]} at or above {cut[1]:.4g} counts, the upper half of its "
             "signal, are used, as for the card's numbers: near the detection limit the minor "
             "isotope is seen only when it happens to read high.")
+    upper = _upper(cut)
+    if upper is not None:
+        shift = facts.get("ratio_top_shift")
+        text += (f" Particles at {upper:.4g} counts of {cut[0]} and above are left out too: over "
+                 "all the particles analysed, the biggest ones read a ratio "
+                 + (f"{shift:+.1%} off " if shift is not None else "off ")
+                 + "the rest: the detector under-counts above its linear range.")
+    return text
 
 
 def _cut_line(s, den: str) -> dict:
-    """A vertical line at the signal cut, when the cut is on the denominator."""
+    """Vertical lines at the signal window, when the window is on the denominator."""
     cut = (getattr(s, "facts", None) or {}).get("ratio_cut")
-    return {"vlines": f"{cut[1]:.6g}"} if cut and cut[0] == den else {}
+    if not cut or cut[0] != den:
+        return {}
+    ends = [cut[1]] + ([_upper(cut)] if _upper(cut) is not None else [])
+    return {"vlines": ", ".join(f"{v:.6g}" for v in ends)}
 
 
 def _cut_line_sentence(s, den: str) -> str:
     """Sentence explaining the signal-cut line, when the panel draws one."""
     if not _cut_line(s, den):
         return ""
+    cut = (getattr(s, "facts", None) or {}).get("ratio_cut")
+    if _upper(cut) is not None:
+        return (" The vertical dashed lines are the signal window used for the card's numbers; "
+                "below it the ratio is pulled up by the threshold, above it the biggest "
+                "particles exceed the detector's linear range.")
     return (" The vertical dashed line is the signal cut used for the card's numbers; below "
             "it the ratio is pulled up by the threshold.")
 
@@ -547,10 +579,7 @@ def _three_isotope(ctx: FigureContext, s, num: str, den: str, **extra):
     if not all(k in have for k in ("206Pb", "207Pb", "208Pb")):
         return None
     p6, p7, p8 = have["206Pb"], have["207Pb"], have["208Pb"]
-    rule = f"{p6} > 0 and {p7} > 0 and {p8} > 0"
-    cut = (getattr(s, "facts", None) or {}).get("ratio_cut")
-    if cut:
-        rule += f" and {cut[0]} >= {cut[1]:.6g}"
+    rule = f"{p6} > 0 and {p7} > 0 and {p8} > 0" + _cut_rule(s)
     rx, ry = _ratio(ctx, p7, p6), _ratio(ctx, p8, p6)
     from results.figure_builder.core.references import isotope_sources, source_ratio
     sources = [(source_ratio(n, p7, p6), source_ratio(n, p8, p6)) for n in isotope_sources()]
@@ -559,8 +588,10 @@ def _three_isotope(ctx: FigureContext, s, num: str, den: str, **extra):
                    filter=rule, iso_refs="all", iso_ref_line=len(sources) == 2,
                    ellipse="mean95", x_label=_ratio_name(ctx, p7, p6),
                    y_label=_ratio_name(ctx, p8, p6), marker_size=6, alpha=0.15, **extra)
-    grouped = extra.get("group_by") == "sample"
-    whose = "each sample's" if grouped else "the sample's"
+    combos = extra.get("rules") if extra.get("group_by") == "rules" else None
+    grouped = extra.get("group_by") == "sample" or bool(combos)
+    whose = ("each combination's" if combos else "each sample's" if grouped
+             else "the sample's")
     caption = ("²⁰⁸Pb/²⁰⁶Pb against ²⁰⁷Pb/²⁰⁶Pb, the standard plot for tracing lead to its "
                f"source. The filled dot is {whose} own value, the ratio of its summed counts, "
                "and the ellipse around it the 95% region of that value; the faint points are "
@@ -573,7 +604,11 @@ def _three_isotope(ctx: FigureContext, s, num: str, den: str, **extra):
                  "sources, such as a smelter's ore, under Reference values.")
     if ctx.table is not None:
         try:
-            xs, ys = dict(ev.pooled(ctx.table, rx, rule)), dict(ev.pooled(ctx.table, ry, rule))
+            if combos:
+                xs = dict(_pooled_rules(ctx.table, rx, rule, combos))
+                ys = dict(_pooled_rules(ctx.table, ry, rule, combos))
+            else:
+                xs, ys = dict(ev.pooled(ctx.table, rx, rule)), dict(ev.pooled(ctx.table, ry, rule))
         except Exception:
             xs, ys = {}, {}
         rows = [(n, xs[n], ys[n]) for n in xs if n in ys]
@@ -589,6 +624,25 @@ def _three_isotope(ctx: FigureContext, s, num: str, den: str, **extra):
                 caption += (" The axes are zoomed to the sample values and the sources; "
                             "particles further out are not shown.")
     return panel, caption
+
+
+def _pooled_rules(table, expr: str, rule: str, rules: list) -> list:
+    """Each rule group's value of *expr* with its uncertainty, from its particles pooled.
+
+    Groups follow the first-match-wins order of the Figure Builder's rules,
+    so the numbers are those the chart draws.
+    """
+    from results.figure_builder.charts.estimate import group_estimate
+    v = ev._eval(table, expr)
+    left = ev.mask(table, rule) & np.isfinite(v) & (v > 0)
+    out = []
+    for r in rules:
+        m = left & ev.mask(table, r["when"])
+        left &= ~m
+        est = group_estimate(table, expr, m)
+        if est is not None:
+            out.append((r["name"], est))
+    return out
 
 
 ZOOM_PAD = 0.3
@@ -618,6 +672,10 @@ def _zoom(values, sources) -> dict:
     return out
 
 
+ESTIMATE_LABEL_GROUPS = 6
+"""Most groups an estimate panel writes its values beside; with more they would overlap."""
+
+
 def _estimate(ctx: FigureContext, s, num: str, den: str, natural, check: bool = False):
     """The ratio of each sample as one value with its 95% interval, and its caption.
 
@@ -627,8 +685,10 @@ def _estimate(ctx: FigureContext, s, num: str, den: str, natural, check: bool = 
     """
     ratio = _ratio(ctx, num, den)
     used = _used(s, num, den)
+    many = ctx.table is not None and len(ctx.table.samples()) > ESTIMATE_LABEL_GROUPS
     panel = _panel("estimate", f"{num}/{den} by sample", value=ratio, group_by="sample",
-                   filter=used, x_label=_ratio_name(ctx, num, den), **_ratio_lines(natural, "x"))
+                   filter=used, x_label=_ratio_name(ctx, num, den), annotate=not many,
+                   **_ratio_lines(natural, "x"))
     caption = (f"Each sample's {num}/{den} as the ratio of its summed counts, with its 95% "
                "interval. Large, well-counted particles decide this value, so it is steadier "
                "than the median of the particles' own ratios (open diamond), which many small, "
@@ -783,7 +843,7 @@ def _isotope_groups(s, ctx, natural=None):
     name = _ratio_name(ctx, num, den)
     used = _used(s, num, den)
     diff = _detail(s, "Difference")
-    spread = _detail(s, "Spread between replicates")
+    spread = _detail(s, "Scatter of one replicate") or _detail(s, "Spread between replicates")
     measured = ""
     if ctx.table is not None:
         meds = ev.replicate_medians(ctx.table, ratio, used)
@@ -802,7 +862,7 @@ def _isotope_groups(s, ctx, natural=None):
         (est_panel,
          f"The samples differ in their {num}/{den} isotope ratio"
          + (f" by {diff}" if diff else "")
-         + (f", while the replicates of each agree within {spread}" if spread and "%" in spread
+         + (f", while one replicate scatters by {spread}" if spread and "%" in spread
             else "") + ". " + est_caption
          + measured.replace(" Measured medians:", " Medians of the particles' ratios:")
          + _cut_sentence(s) + _bias_sentence(ctx, num, den, natural)),
@@ -811,7 +871,7 @@ def _isotope_groups(s, ctx, natural=None):
          "The whole distribution of the ratio in each sample; curves shifted sideways mean "
          "the difference is shared by most particles, not a few."),
         (_ratio_signal(ctx, num, den, f"{num}/{den} against {den} signal, by sample", natural,
-                       group_by="sample", filter=f"{num} > 0 and {den} > 0", **_cut_line(s, den)),
+                       group_by="sample", filter=used, band_shared=True),
          f"Every particle's ratio against its {den} counts, by sample."
          + _band_sentence(den, natural, grouped=True) + _cut_line_sentence(s, den)
          + " The difference is in isotope signature when the medians stay apart from small to "
@@ -825,6 +885,129 @@ def _isotope_groups(s, ctx, natural=None):
                   "Samples with very different signal ranges have different counting noise, which "
                   "matters when comparing their ratios."))
     return story
+
+
+def _isotope_combinations(s, ctx, natural=None):
+    """The isotope ratio of each element combination, at the same signal and by stage."""
+    num, den = s.elements[0], s.elements[1]
+    facts = getattr(s, "facts", None) or {}
+    rules = [dict(r) for r in facts.get("combinations") or []]
+    if len(rules) < 2:
+        return []
+    word, words = "combination", "combinations"
+    ratio = _ratio(ctx, num, den)
+    name = _ratio_name(ctx, num, den)
+    used = _used(s, num, den)
+    grouping = {"group_by": "rules", "rules": rules, "show_other": False}
+    low, high = facts.get("combo_low", ""), facts.get("combo_high", "")
+    gap = facts.get("combo_gap")
+    major = facts.get("combo_major") or den
+    names = ", ".join(r["name"] for r in rules)
+    measured = ""
+    if ctx.table is not None:
+        try:
+            rows = _pooled_rules(ctx.table, ratio, used, rules)
+        except Exception:
+            rows = []
+        if rows:
+            from results.figure_builder.core.estimates import difference, fmt_pm
+            measured = (" Measured: " + "; ".join(f"{n} {fmt_pm(e.value, e.half)} ({e.n:,} particles)"
+                                                   for n, e in rows) + ".")
+            est = dict(rows)
+            if low in est and high in est:
+                z, p = difference(est[high], est[low])
+                if math.isfinite(z):
+                    ctx.checks.add(p < 0.05 and est[high].value > est[low].value,
+                                   f"pooled ratios of {high} and {low} "
+                                   + ("differ" if p < 0.05 else "overlap")
+                                   + f": {fmt_pm(est[high].value, est[high].half)} against "
+                                     f"{fmt_pm(est[low].value, est[low].half)} ({ev.p_text(p)})")
+    if gap is not None:
+        ctx.checks.add(True, f"at the same {major} signal {high} sits {gap:.1%} above {low}")
+    member = (f"A particle belongs to the combination of the elements it carries among the most "
+              f"often detected ones: {names}.")
+    story = [
+        (_panel("estimate", f"{num}/{den} by element {word}", value=ratio, filter=used,
+                x_label=name, **grouping, **_ratio_lines(natural, "x")),
+         f"Each {word}'s {num}/{den} as the ratio of its summed counts, with its 95% "
+         "interval; the open diamond is the median of the particles' own ratios. " + member
+         + measured + _cut_sentence(s) + _bias_sentence(ctx, num, den, natural)),
+        (_ratio_signal(ctx, num, den, f"{num}/{den} against {den} signal, by {word}", natural,
+                       filter=used, band_shared=True, **grouping),
+         f"Every particle's ratio against its {den} counts, one running median per {word}. "
+         "The grey band is the mean ratio of all of them ± 2σ that counting statistics alone "
+         f"would give. Medians that stay apart at the same counts mean the {words} differ "
+         "in isotope signature; medians that only part among small particles, inside the band, "
+         "come from counting noise. Only the particles of panel a are drawn."),
+    ]
+    three = _three_isotope(ctx, s, num, den, **grouping)
+    if three:
+        story.append(three)
+    story.append((_panel("box", f"{den} counts by {word}", value=den, filter=used, log_y=True,
+                         y_label=f"{den} counts", **grouping),
+                  f"How strongly each {word}'s particles are counted. {words.capitalize()} with "
+                  f"smaller signals scatter more in their ratio, which is why the finding compares "
+                  f"them at the same {major} signal."))
+    if ctx.multi_sample and ctx.table is not None:
+        samples = [str(n) for n in ctx.table.samples()]
+        if len(samples) > MAX_SPLIT_GROUPS:
+            shown = [r for r in rules if r["name"] in (low, high)]
+            for r in reversed(shown):
+                story.insert(1, (
+                    _panel("estimate", f"{num}/{den} of {r['name']} by sample", value=ratio,
+                           group_by="sample", filter=f"({used}) and ({r['when']})", x_label=name,
+                           **_ratio_lines(natural, "x")),
+                    f"The {r['name']} particles of each sample, as the ratio of their summed "
+                    f"counts with its 95% interval, so the {word}'s ratio can be followed from "
+                    "stage to stage."))
+    return story
+
+
+def _isotope_saturation(s, ctx, natural=None):
+    """Why the biggest particles are left out of an isotope ratio, and what it changes."""
+    num, den = s.elements[0], s.elements[1]
+    facts = getattr(s, "facts", None) or {}
+    cut, rules = facts.get("ratio_cut"), facts.get("saturation_classes")
+    if not cut or _upper(cut) is None or not rules:
+        return []
+    major, lo, upper = cut[0], cut[1], _upper(cut)
+    ratio = _ratio(ctx, num, den)
+    name = _ratio_name(ctx, num, den)
+    both = f"{num} > 0 and {den} > 0"
+    shift = facts.get("ratio_top_shift")
+    if shift is not None:
+        ctx.checks.add(True, f"above {upper:.4g} counts of {major} the ratio is {shift:+.1%} off "
+                             "the lower half, beyond three standard errors")
+    if ctx.table is not None and ctx.multi_sample:
+        try:
+            inside = dict(ev.pooled(ctx.table, ratio, f"{both} and {major} >= {lo:.6g} "
+                                                      f"and {major} < {upper:.6g}"))
+            every = dict(ev.pooled(ctx.table, ratio, f"{both} and {major} >= {lo:.6g}"))
+        except Exception:
+            inside, every = {}, {}
+        moves = [inside[n].value / every[n].value - 1 for n in inside if n in every]
+        if moves and shift:
+            same = all(np.sign(m) == -np.sign(shift) or abs(m) < 0.001 for m in moves)
+            ctx.checks.add(same, f"leaving them out moves every sample's ratio the same way "
+                                 f"({min(moves):+.1%} to {max(moves):+.1%})" if same else
+                                 f"leaving them out moves the samples' ratios both ways "
+                                 f"({min(moves):+.1%} to {max(moves):+.1%})")
+    return [
+        (_panel("estimate", f"{num}/{den} in each class of {major} signal", value=ratio,
+                filter=both, group_by="rules", rules=rules, show_other=False, x_label=name,
+                y_label=f"{major} counts", est_replicates=False, annotate=False,
+                show_n=False), ""),
+        (_panel("histogram", f"{major} counts per particle and the limit", value=major,
+                filter=both, log_x=True, log_y=True, bins=50, vlines=f"{upper:.6g}",
+                x_label=f"{major} counts"), ""),
+        (_panel("bar", f"Share of particles above {upper:.4g} counts, by sample",
+                value=f"{major} - {upper:.6g}", agg="detect_pct", group_by="sample",
+                filter=f"{both} and {major} >= {lo:.6g}", y_label="% of particles",
+                legend=False), ""),
+        (_panel("estimate", f"{num}/{den} by sample, without them", value=ratio,
+                group_by="sample", filter=f"{both} and {major} >= {lo:.6g} and {major} < {upper:.6g}",
+                x_label=name, annotate=False, show_n=False, **_ratio_lines(natural, "x")), ""),
+    ]
 
 
 def _limit_value(ctx: FigureContext, prefix: str, label: str) -> float | None:
@@ -2114,6 +2297,8 @@ DESIGNS = {
     "isotope_two": _isotope_pair,
     "isotope_track": _isotope_track,
     "isotope_groups": _isotope_groups,
+    "isotope_combo": _isotope_combinations,
+    "isotope_saturation": _isotope_saturation,
     "comparison": _comparison,
     "replicate_flag": _replicates,
     "replicate_agree": _replicates,
@@ -2144,7 +2329,8 @@ the evidence, the meaning, then the limits. The captions become the
 figure's legend.
 """
 
-ISOTOPE_DESIGNS = {_isotope_pair, _isotope_track, _isotope_groups}
+ISOTOPE_DESIGNS = {_isotope_pair, _isotope_track, _isotope_groups, _isotope_combinations,
+                   _isotope_saturation}
 
 BETWEEN_DESIGNS = frozenset({_comparison, _replicates, _signature, _isotope_groups, _time})
 """Stories whose finding is a difference between groups, laid out one row per view."""
@@ -2200,6 +2386,30 @@ def story_layout(n: int, caption: str = "") -> tuple[list[list[float]], list[flo
         offset = (cols - in_row) / (2 * cols)
         rects.append([offset + (i % cols) / cols, row * top / rows, 1.0 / cols, top / rows])
     return rects, [0.0, top, 1.0, 1.0 - top], width, height
+
+
+def _short_caption(panel: dict) -> str:
+    """One short phrase for a panel of an isotope figure: its title."""
+    return (panel.get("title") or "").strip().rstrip(".") + "."
+
+
+def _window_note(s, ctx: FigureContext) -> str:
+    """The isotope figure's one closing line: the signal window and the mass-bias state."""
+    facts = getattr(s, "facts", None) or {}
+    cut = facts.get("ratio_cut")
+    parts = []
+    if cut:
+        upper = _upper(cut)
+        if upper is not None:
+            shift = facts.get("ratio_top_shift")
+            parts.append(f"Particles with {cut[0]} from {cut[1]:.4g} to {upper:.4g} counts are used; "
+                         "above that the biggest particles exceed the detector's linear range"
+                         + (f" ({shift:+.1%})" if shift is not None else ""))
+        else:
+            parts.append(f"Particles with {cut[0]} at or above {cut[1]:.4g} counts are used")
+    parts.append("ratios corrected for mass bias" if ctx.mass_bias
+                 else "ratios not corrected for mass bias")
+    return "; ".join(parts) + ". The full method is in the card's details."
 
 
 def caption_text(captions: list[str]) -> str:
@@ -2300,7 +2510,8 @@ def same_ranges(ctx: FigureContext, panels: list[dict]) -> list[dict]:
     on different scales cannot be compared by eye. The range covers every
     group's particles that the panels draw. X–Y panels share both axes;
     histograms, cumulative curves, boxes and violins share the axis their
-    value runs along.
+    value runs along. An axis the story already zoomed, such as a
+    three-isotope plot framed on its values and sources, keeps its window.
     """
     if ctx.table is None or not panels:
         return panels
@@ -2315,7 +2526,7 @@ def same_ranges(ctx: FigureContext, panels: list[dict]) -> list[dict]:
     out = [dict(p) for p in panels]
     for key, axis in axes:
         expr = first.get(key)
-        if not expr or "," in str(expr):
+        if not expr or "," in str(expr) or (first.get(f"{axis}_min") and first.get(f"{axis}_max")):
             continue
         try:
             v = ev._eval(ctx.table, expr)
@@ -2457,7 +2668,7 @@ PAIR_GROUPS = 4
 """Most groups for which two full-width panels are set side by side."""
 
 
-def _lines(rows, n_groups: int) -> list[list[int]]:
+def _lines(rows, n_groups: int, pair_all: bool = False) -> list[list[int]]:
     """Which rows share a line of the page, as lists of row indices.
 
     Two panels that each span the figure are set side by side while there
@@ -2465,13 +2676,15 @@ def _lines(rows, n_groups: int) -> list[list[int]]:
     this keeps a story of four such panels to two lines instead of four.
     With more groups, only panels that do not draw the groups apart, such
     as a matrix or a network of all particles, are paired. A row holding
-    one panel per group keeps a line of its own.
+    one panel per group keeps a line of its own. With *pair_all*, every two
+    panels spanning the figure share a line, however many groups they show.
     """
     def pairs(i: int) -> bool:
         panels, _caption, kind = rows[i]
         if kind != "wide":
             return False
-        return n_groups <= PAIR_GROUPS or (panels[0].get("group_by") or "none") != "sample"
+        return (pair_all or n_groups <= PAIR_GROUPS
+                or (panels[0].get("group_by") or "none") != "sample")
 
     lines: list[list[int]] = []
     for i in range(len(rows)):
@@ -2498,12 +2711,12 @@ def _line_height(rows, members, n_groups: int) -> float:
     return 3.9
 
 
-def rows_layout(rows, n_groups: int, caption: str = ""):
+def rows_layout(rows, n_groups: int, caption: str = "", pair_all: bool = False):
     """Place grouped rows above the legend.
 
     A row with one panel per group shares its line equally between them. A
     panel spanning the figure takes a whole line, or half of one beside the
-    next such panel (see :func:`_lines`).
+    next such panel (see :func:`_lines`, which *pair_all* is passed to).
 
     Returns:
         ``(panel_rects, caption_rect, width, height)`` as :func:`story_layout`.
@@ -2511,7 +2724,7 @@ def rows_layout(rows, n_groups: int, caption: str = ""):
     cells = [len(panels) for panels, _c, kind in rows if kind != "wide"]
     cols = max(2, min(max(cells) if cells else n_groups, max(MAX_SPLIT_GROUPS, GROUP_ROW_VIEWS)))
     width = 5.4 * cols
-    lines = _lines(rows, n_groups)
+    lines = _lines(rows, n_groups, pair_all)
     heights = [_line_height(rows, members, n_groups) for members in lines]
     plot_height = sum(heights)
     height = plot_height + caption_height(caption, width)
@@ -2793,7 +3006,7 @@ def only_group(table, name: str):
     import copy
     keep = np.asarray(table.column("sample")) == name
     out = copy.copy(table)
-    out.particles = [p for p, k in zip(table.particles, keep) if k]
+    out.particles = take_particles(table.particles, np.flatnonzero(keep))
     out._cache = {}
     out._busy = set()
     return out
@@ -2872,8 +3085,11 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
     story = [(panel, caption) for panel, caption in story if panel][:MAX_PANELS]
     if not story:
         return None
+    short = design in ISOTOPE_DESIGNS
+    if short:
+        story = [(panel, _short_caption(panel)) for panel, _c in story]
     names = (group_names(ctx) if design not in (_types_overview, _particle_type, _series,
-                                                _clusters) else [])
+                                                _clusters, _isotope_saturation) else [])
     if ctx.clusters and names:
         story, names = for_clusters(s, ctx, design, story, names), []
     if names:
@@ -2889,10 +3105,14 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
         if single:
             notes.insert(0, f"Measured values are those of {single}, where the finding holds.")
         flat = [panel for panel, _c in story]
-    notes.append(limits_sentence(ctx))
+    if short:
+        notes = ([f"Measured values are those of {single}, where the finding holds."] if single
+                 else []) + [_window_note(s, ctx)]
+    else:
+        notes.append(limits_sentence(ctx))
     legend = legend_text(s, body, notes, ctx.checks)
     if names:
-        rects, caption_rect, width, height = rows_layout(rows, len(names), legend)
+        rects, caption_rect, width, height = rows_layout(rows, len(names), legend, pair_all=short)
     elif design is _series:
         rects, caption_rect, width, height = series_layout(legend)
     else:
@@ -2909,7 +3129,7 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
     return normalise_spec(spec)
 
 
-def context_from(particles: list[dict], labels, limits: dict | None = None,
+def context_from(particles, labels, limits: dict | None = None,
                  multi_sample: bool = False, groups: int | None = None, table=None,
                  mass_bias: dict | None = None) -> FigureContext:
     """Work out what a figure can show from the particles it will draw.
@@ -2937,28 +3157,16 @@ def context_from(particles: list[dict], labels, limits: dict | None = None,
     quantities = set()
     smallest: dict = {}
     wanted = set(labels or ())
-    for p in particles:
-        for key, prefix in keys.items():
-            values = p.get(key)
-            if not values:
-                continue
+    for key, prefix in keys.items():
+        values = isotope_values(particles, key, None)
+        if values.labels:
             quantities.add(prefix)
-            for label in wanted:
-                v = values.get(label)
-                try:
-                    v = float(v)
-                except (TypeError, ValueError):
-                    continue
-                if v > 0 and (smallest.get((prefix, label)) is None or v < smallest[(prefix, label)]):
-                    smallest[(prefix, label)] = v
-    seen_count: dict = {}
-    for p in particles:
-        for label, v in (p.get("elements") or {}).items():
-            try:
-                if float(v) > 0:
-                    seen_count[label] = seen_count.get(label, 0) + 1
-            except (TypeError, ValueError):
-                continue
+        for label in wanted.intersection(values.labels):
+            found = values.held(label)
+            found = found[found > 0]
+            if len(found):
+                smallest[(prefix, label)] = float(found.min())
+    seen_count = detected(particles, "elements").particles_per_isotope()
     main = max(seen_count, key=seen_count.get) if seen_count else ""
     present = {label for label, n in seen_count.items() if n >= 10}
     flat = {(prefix, label): dict(per_sample)

@@ -11,7 +11,7 @@ Why this module exists
 
 The Particle Classifier collapses each particle's composition dicts to a
 single ``{bucket_label: value}`` entry so a bucket looks "exactly like
-another isotope" downstream (``.claude/PARTICLE_CLASSIFIER_DESIGN.md`` §7).
+another isotope" downstream (the particle classifier design notes §7).
 That works for any node reading one composition key at a time, and breaks
 every node that needs the particle's whole key-SET (co-occurrence
 groupings) or 2+ keys from one particle at once (ratios, correlations,
@@ -19,7 +19,7 @@ ternary vertices). Rather than a bespoke fix per node, the classifier now
 *dual-carries* the untouched originals alongside the collapse, and this
 module is the single seam every viz node reads them through.
 
-See ``.claude/aug24.md``, "Classifier -> viz plotting correctness".
+See the classifier review notes, "Classifier -> viz plotting correctness".
 
 The role model
 --------------
@@ -124,7 +124,7 @@ _ROLES_BY_ARITY = {
     # histogram color-coded by particle type" are both real comparative
     # questions -- but they're deliberately OUT OF SCOPE for the
     # classifier->viz push and deferred as a future "extra feature" (see
-    # .claude/aug24.md's improvements list for the rationale and worked
+    # the classifier review notes' improvements list for the rationale and worked
     # examples). GROUPS already answers what these charts are for; the
     # multi-key/set-of-keys nodes need the effort far more.
     ARITY_PER_KEY: (ROLE_SERIES, ROLE_OFF),
@@ -376,7 +376,7 @@ def bucket_caption(input_data, label, max_len=80):
 
     "orange = Smelter" means nothing to a scientist evaluating whether a
     classification is sound; the isotope expression does
-    (``.claude/july22.md`` #8). Use this anywhere a bucket is titled.
+    (the classifier issue notes, #8). Use this anywhere a bucket is titled.
 
     Args:
         input_data (dict | None): The node's upstream data.
@@ -963,7 +963,7 @@ def sort_label_dict_by_mass(input_data, label_dict, data_key='elements'):
 # renders confident nonsense rather than failing.
 #
 # Until each node gets its own role wiring (see the per-node checklist in
-# .claude/aug24.md), the honest behaviour is the one the user asked for:
+# the classifier review notes), the honest behaviour is the one the user asked for:
 # operate EXACTLY as if no classifier were attached, and say so once.
 # `declassified_stream` provides the "exactly as if" half.
 CLASSIFIER_WIP_NODE_TYPES = frozenset({

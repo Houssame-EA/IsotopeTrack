@@ -67,6 +67,110 @@ def is_nu_directory(path: Path) -> bool:
     return True
 
 
+def expand_nu_run_folders(selected_paths) -> list[str]:
+    """
+    Expand selected folders into Nu run folders, descending into sample subfolders.
+
+    A selected folder that holds a run.info file is kept as is. Otherwise it is
+    treated as a parent run folder and each immediate subfolder holding a
+    run.info file becomes a separate sample. A parent without any such
+    subfolder is returned unchanged so the caller's own validation still
+    reports it.
+
+    Args:
+        selected_paths (list): Folder paths chosen by the user
+
+    Returns:
+        list[str]: Folder paths, each pointing to a single Nu sample
+    """
+    expanded = []
+    for selected in selected_paths:
+        path = Path(selected)
+        if (path / "run.info").exists():
+            expanded.append(str(path))
+            continue
+        children = []
+        if path.is_dir():
+            children = [str(c) for c in sorted(path.iterdir())
+                        if c.is_dir() and (c / "run.info").exists()]
+        expanded.extend(children or [str(path)])
+    return expanded
+
+
+def acquisition_summary(run_info: dict | None) -> dict | None:
+    """Dwell time, accumulations, cycles and length of a run, from its run info.
+
+    Nu ``run.info`` files give the acquisition period of the first segment,
+    the accumulations (``NumAccumulations1`` × ``NumAccumulations2``), the
+    cycles written and the number of points; data and TOFWERK files carry
+    the same keys once loaded, without the cycles.
+
+    Args:
+        run_info (dict | None): Run information.
+
+    Returns:
+        dict | None: ``dwell_ms``, ``acc1``, ``acc2``, ``cycles`` (int or
+        None), ``duration_s`` (float or None); None when the dwell time
+        cannot be told.
+    """
+    if not run_info:
+        return None
+    try:
+        period_ns = float(run_info["SegmentInfo"][0]["AcquisitionPeriodNs"])
+        acc1 = int(run_info.get("NumAccumulations1", 1) or 1)
+        acc2 = int(run_info.get("NumAccumulations2", 1) or 1)
+    except (KeyError, IndexError, TypeError, ValueError):
+        dwell_ms = run_info.get("DwellTimeMs")
+        if not dwell_ms:
+            return None
+        return {"dwell_ms": float(dwell_ms), "acc1": 1, "acc2": 1,
+                "cycles": None, "duration_s": None}
+    dwell_s = period_ns * 1e-9 * acc1 * acc2
+    cycles = run_info.get("CyclesWritten")
+    points = run_info.get("TotalAcquisitions")
+    return {
+        "dwell_ms": dwell_s * 1e3,
+        "acc1": acc1,
+        "acc2": acc2,
+        "cycles": int(cycles) if cycles else None,
+        "duration_s": float(points) * dwell_s if points else None,
+    }
+
+
+def acquisition_text(summary: dict | None) -> tuple[str, str]:
+    """Short line and tooltip describing a run's acquisition.
+
+    Args:
+        summary (dict | None): Output of :func:`acquisition_summary`.
+
+    Returns:
+        tuple[str, str]: e.g. ``("dwell 0.204 ms · 8 acc. · 1 cycle · 61.3 s",
+        tooltip)``; empty strings without a summary.
+    """
+    if not summary:
+        return "", ""
+    acc = summary["acc1"] * summary["acc2"]
+    dwell_ms = summary["dwell_ms"]
+    dwell = f"{dwell_ms / 1000:.3g} s" if dwell_ms >= 100 else f"{dwell_ms:.3g} ms"
+    parts = [f"dwell {dwell}", f"{acc:,} acc."]
+    cycles = summary.get("cycles")
+    if cycles:
+        parts.append(f"{cycles} cycle{'s' if cycles != 1 else ''}"
+                     + (" (joined)" if cycles > 1 else ""))
+    if summary.get("duration_s"):
+        parts.append(f"{summary['duration_s']:.1f} s")
+    tip = (f"Dwell time: {summary['dwell_ms']:.4f} ms\n"
+           f"Accumulations: {acc:,}"
+           + (f" ({summary['acc1']:,} × {summary['acc2']:,})" if summary['acc2'] != 1 else ""))
+    if cycles:
+        tip += f"\nCycles: {cycles}"
+        if cycles > 1:
+            tip += " — joined end to end into one signal"
+    if summary.get("duration_s"):
+        tip += f"\nRun length: {summary['duration_s']:.1f} s"
+    return " · ".join(parts), tip
+
+
 def blank_nu_signal_data(
     autob_events: list[np.ndarray],
     signals: np.ndarray,

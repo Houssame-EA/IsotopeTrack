@@ -300,14 +300,13 @@ Call .build() to get the QGroupBox, then .collect() to read current values.
 | `make_viridis_colormap` | `()` | Create a viridis-like PyQtGraph ColorMap. |
 | `conc_meta_available` | `(input_data) → bool` | Report whether any sample in the input carries a usable transport rate. |
 | `per_ml_factor` | `(input_data, sample_name) → float` | Return the multiplier that converts a particle count to particles per mL. |
-| `dilution_unavailable_for` | `(input_data, sample_name) → bool` | Whether a sample's particles/mL was explicitly disabled due to a |
 | `single_sample_name` | `(input_data)` | Return the sample name for single-sample input data. |
 | `count_to_per_ml` | `(count, input_data, sample_name) → float` | Convert a particle count to particles per mL for a given sample. |
 | `per_ml_active` | `(cfg, input_data) → bool` | Report whether the particles-per-mL unit should be used for drawing. |
-| `format_per_ml` | `(value, renderer: Renderer=Renderer.HTML, config: dict \| None=None, un` | Format a particles-per-mL value as a mantissa times ten-to-a-power. |
+| `format_per_ml` | `(value, renderer: Renderer=Renderer.HTML, config: dict \| None=None) → ` | Format a particles-per-mL value as a mantissa times ten-to-a-power. |
 | `apply_sci_y_axis` | `(plot_item, config: dict \| None=None)` | Render the left axis tick labels of a pyqtgraph plot as ten-to-a-power. |
 | `per_ml_unit_label` | `(per_ml: bool, base: str='Particle Count') → str` | Return the appropriate y-axis label for the active unit. |
-| `build_element_matrix` | `(particles: list, data_key: str, raw: bool=False, dedupe: bool=False) ` | Build a particles × elements DataFrame from a list of particle dicts. |
+| `build_element_matrix` | `(particles: list, data_key: str, raw: bool=False, dedupe: bool=False, ` | Build a particles × elements DataFrame from a list of particle dicts. |
 | `compute_correlation_matrix` | `(df: pd.DataFrame, min_nonzero: int=10) → pd.DataFrame` | Compute pairwise Pearson correlation for all element columns. |
 | `find_top_correlations` | `(df: pd.DataFrame, n_top: int=10, min_nonzero: int=10) → list[dict]` | Find the top-N strongest correlations (by \|r\|) among all element pairs. |
 | `create_single_color_scatter` | `(plot_item, x, y, config, color='#3B82F6')` | Add a uniform-color scatter to plot_item. Returns the ScatterPlotItem. |
@@ -324,6 +323,10 @@ Call .build() to get the QGroupBox, then .collect() to read current values.
 | `filter_outliers_percentile` | `(values: np.ndarray, pct: float=99.0) → np.ndarray` | Remove values outside [100-pct, pct] percentile range. |
 | `apply_outlier_filter` | `(values: np.ndarray, cfg: dict) → np.ndarray` | Apply percentile outlier filter when cfg['filter_outliers'] is True. |
 | `_apply_box` | `(plot_item, cfg: dict)` | Show or hide the top + right axes (figure box frame). |
+| `frame_axis_color` | `(plot_item, cfg: dict \| None=None) → None` | Draw all four axes of a figure, ticks included, in the text colour. |
+| `tick_length` | `(cfg: dict \| None) → int` | Tick length for the figure's axes: outside by default, inside with ``ticks_inside``. |
+| `tidy_log_ticks` | `(axis) → None` | Label only readable ticks when *axis* is in log mode. |
+| `mirror_axis` | `(plot_item, mirror: str, source: str) → None` | Make a frame axis carry the same ticks as the axis opposite it. |
 | `_add_shaded_region_hist` | `(plot_item, values: np.ndarray, cfg: dict)` | Vertical shaded statistical band for histogram-type plots. |
 | `_add_hband` | `(plot_item, lo: float, hi: float, color: str='#534AB7', alpha: float=0` | Horizontal shaded band for scatter / box plots (Y-axis range). |
 | `_add_stat_lines_hist` | `(plot_item, values: np.ndarray, cfg: dict)` | Vertical stat lines (median / mean / mode) for histogram plots. |

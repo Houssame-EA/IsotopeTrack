@@ -78,13 +78,12 @@ scrolling page the frame grew a little every time the view was switched.
 | `revert_isobaric_correction` | `(self, sample_names=None)` | Restore the raw signals; see :meth:`app.isobaric.IsobaricCorrector.revert`. |
 | `_invalidate_particle_detection` | `(self, sample_names=None)` | Clear stale particle-detection results after the signal changed. |
 | `_set_results_attention` | `(self, on)` | Highlight or un-highlight the sidebar Results button. |
-| `_mark_results_changed` | `(self)` | Flag that the stored results are now out of date. |
+| `_mark_results_changed` | `(self, samples=None)` | Flag that the stored results are now out of date. |
+| `take_changed_samples` | `(self)` | Samples changed since the canvas was last updated, and forget them. |
 | `create_sidebar` | `(self)` | Create sidebar with calibration and sample management tools. |
 | `create_menu_bar` | `(self)` | Create application menu bar with actions. |
 | `show_bug_report` | `(self)` | Open the anonymous Report a Bug form. |
 | `_maybe_ask_crash_consent` | `(self)` | Ask once, after the window is on screen, whether crash reports may be sent. |
-| `_on_crash_reports_toggled` | `(self, enabled)` | Store the crash report choice and mirror it in every open window. |
-| `_sync_crash_reports_actions` | `(enabled)` | Set the Help menu tick of every open window without re-triggering it. |
 | `open_new_window` | `(self)` |  |
 | `close_all_windows` | `(self)` | Close all open windows and quit application. |
 | `create_status_bar` | `(self)` | Create application status bar with progress indicator. |
@@ -92,6 +91,7 @@ scrolling page the frame grew a little every time the view was switched.
 | `create_plot_widget` | `(self)` | Create plot widget for data visualization with an inline Time / m/z toggle. |
 | `create_control_panel` | `(self)` | Create control panel for particle detection parameters. |
 | `create_summary_widget` | `(self)` | Create widget for particle summary statistics display. |
+| `_fit_summary_height` | `(self)` | Size the summary strip to its table, plus room for its own scroll bar. |
 | `create_results_container` | `(self)` | Create container for results display with element and particle tables. |
 | `create_sample_table` | `(self)` | Create sample list table widget. |
 | `create_results_table` | `(self)` | Create table for single element detection results. |
@@ -154,6 +154,7 @@ scrolling page the frame grew a little every time the view was switched.
 | `_sample_masses_for` | `(self, sample_name)` | Masses measured in one loaded sample, read once per folder. |
 | `_sample_blanking_for` | `(self, sample_name)` | Blanker windows and autoblank periods of one Nu sample, read once per folder. |
 | `_refresh_periodic_table_sample` | `(self)` | Point the periodic table at the sample that is open. |
+| `_sample_acquisition_for` | `(self, name)` | Dwell time, accumulations, cycles and run length of one sample. |
 | `show_periodic_table` | `(self)` | Display periodic table for element selection. |
 | `show_periodic_table_after_load` | `(self)` | Show periodic table after data is loaded. |
 | `_add_isotopes_from_reserve` | `(self, newly_added)` | Add newly selected isotopes without going back to the raw data when possible. |
@@ -197,6 +198,11 @@ scrolling page the frame grew a little every time the view was switched.
 | `detect_peaks_with_poisson` | `(self, signal, alpha=1e-06, sample_name=None, element_key=None, method` | Detect peaks using Poisson-based methods. |
 | `find_particles` | `(self, time, raw_signal, lambda_bkgd, threshold, min_continuous_points` | Find individual particles in signal. |
 | `process_multi_element_particles` | `(self, all_particles)` | Process and identify multi-element particles. |
+| `show_detect_menu` | `(self, pos)` | Show the right-click menu of the Detect Peaks button. |
+| `redetect` | `(self, sample_name, isotopes=None)` | Detect isotopes of one sample again, even when their settings did not change. |
+| `pending_detection` | `(self)` | Sample isotopes that the next Detect Peaks would detect, per sample. |
+| `pending_detection_count` | `(self)` | Number of sample isotopes that the next Detect Peaks would detect. |
+| `_update_detect_attention` | `(self)` | Pulse Detect Peaks while some isotopes are waiting for detection. |
 | `mark_element_changed` | `(self, sample_name, element_key)` | Mark element as having changed parameters. |
 | `get_parameter_hash` | `(self, sample_name, element_key)` | Generate hash of current parameters for change detection. |
 | `update_results_table` | `(self, detected_particles, signal, element, isotope)` | Update single element results table with detection results. |
@@ -249,11 +255,11 @@ scrolling page the frame grew a little every time the view was switched.
 | `has_transport_rate` | `(self)` | Report whether a transport rate calibration is available. |
 | `open_dilution_factor_dialog` | `(self)` | Open the per sample dilution factor editor dialog. |
 | `_on_units_changed` | `(self, *_)` | Show the element summary again in the newly chosen units. |
-| `open_units_dialog` | `(self)` | Open the Units dialog; the choice applies to every window of the app. |
-| `open_autosave_settings` | `(self)` | Open the Auto Save Settings dialog. |
+| `open_settings` | `(self)` | Open the Settings window (theme, units, auto save, updates and privacy). |
 | `maybe_prompt_dilution` | `(self)` | Show the one time dilution correction prompt when appropriate. |
 | `update_calculations` | `(self)` | Update calculations after transport rate changes. |
 | `_calculate_mass_data_optimized` | `(self, particles, element_cache, sample_name: str, progress=None)` | Calculate comprehensive mass, mole, and diameter data for particles of a sample. |
+| `_write_mass_data` | `(self, particles, element_cache, sample_name, progress=None)` | Write mass, mole and diameter values into each particle. |
 | `update_progress` | `(self, value)` | Update progress bar value. |
 | `update_sample_progress` | `(self, thread_progress, sample_name, current_sample, total_samples)` | Update progress bar for sample processing. |
 | `update_element_progress` | `(self, thread_progress, sample_name, current_sample, total_samples)` | Update progress bar during element processing. |
@@ -263,15 +269,15 @@ scrolling page the frame grew a little every time the view was switched.
 | `_do_undo` | `(self)` | Step back to the previous editable-input state (Cmd/Ctrl+Z). |
 | `_do_redo` | `(self)` | Step forward again after an undo (Cmd/Ctrl+Shift+Z). |
 | `load_project` | `(self, filepath: str \| None=None)` | Load project from file. |
-| `_update_saturation_button_text` | `(self)` | Show the non-linearity filter's state on its button (see :mod:`ui.dialogs.saturation`). |
-| `apply_saturation_filter` | `(self, samples=None)` | Re-evaluate the non-linearity filter; see :meth:`app.saturation.SaturationFilter.apply`. |
+| `_update_saturation_button_text` | `(self)` | Show the linear-range filter's state on its button (see :mod:`ui.dialogs.saturation`). |
+| `apply_saturation_filter` | `(self, samples=None)` | Re-evaluate the linear-range filter; see :meth:`app.saturation.SaturationFilter.apply`. |
 | `restore_saturation_filtered` | `(self, samples=None)` | Bring filtered particles back; see :meth:`app.saturation.SaturationFilter.restore`. |
-| `get_saturation_excluded_time` | `(self, sample_name=None)` | Analysis time removed by the non-linearity filter, in seconds. |
-| `_on_isotopes_removed` | `(self, removed_isotopes)` | Keep the non-linearity filter consistent after isotopes are removed. |
-| `_sync_saturation_filter_ui` | `(self)` | Match the non-linearity filter button to its state, e.g. after loading a project. |
-| `on_saturation_filter_toggled` | `(self, checked)` | Switch the non-linearity filter on or off from its button. |
-| `show_saturation_filter_menu` | `(self, pos)` | Show the right-click menu of the non-linearity filter button. |
-| `configure_saturation_filter` | `(self)` | Open the non-linearity filter settings dialog. |
+| `get_saturation_excluded_time` | `(self, sample_name=None)` | Analysis time removed by the linear-range filter, in seconds. |
+| `_on_isotopes_removed` | `(self, removed_isotopes)` | Keep the linear-range filter consistent after isotopes are removed. |
+| `_sync_saturation_filter_ui` | `(self)` | Match the linear-range filter button to its state, e.g. after loading a project. |
+| `on_saturation_filter_toggled` | `(self, checked)` | Switch the linear-range filter on or off from its button. |
+| `show_saturation_filter_menu` | `(self, pos)` | Show the right-click menu of the linear-range filter button. |
+| `configure_saturation_filter` | `(self)` | Open the linear-range filter settings dialog. |
 | `_refresh_after_saturation_change` | `(self)` | Refresh the plot, the results tables and the summary of the |
 | `export_data` | `(self)` | Export all data using external export utility. |
 | `_offer_crash_recovery` | `(self)` | Offer to reload an autosave snapshot left behind by a crashed session. |

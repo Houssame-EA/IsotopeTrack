@@ -32,10 +32,9 @@ Analysis helper for single vs multiple element particle classification.
 |--------|-----------|-------------|
 | `analyze_particles` | `(particle_data, pct_single=0.5, pct_multiple=0.5, quantity_basis='Part` | Classify particles into single- and multiple-element combinations. |
 | `format_clean` | `(combo_str, label_mode='Symbol', cfg=None)` | Format a raw combination label for display using the selected isotope label mode. |
-| `calc_per_ml` | `(count, parent_window, dilution=1.0, sample_info=None)` |  |
-| `pie_data` | `(results, combo_type, custom_colors=None, per_ml=False, parent_window=` | Build slice values, labels and colors for one pie chart. |
-| `heatmap_data` | `(results_dict, per_ml=False, parent_window=None, dilution=1.0, label_m` | Build heatmap matrices for single- and multiple-element combinations. |
-| `statistics_table` | `(analysis_data, is_multi=False, per_ml=False, parent_window=None, dilu` | Build the statistics table shown next to the figure. |
+| `pie_data` | `(results, combo_type, custom_colors=None, per_ml=None, label_mode='Sym` | Build slice values, labels and colors for one pie chart. |
+| `heatmap_data` | `(results_dict, per_ml=None, label_mode='Symbol', cfg=None, quantity_ba` | Build heatmap matrices for single- and multiple-element combinations. |
+| `statistics_table` | `(analysis_data, is_multi=False, per_ml=None, label_mode='Symbol', quan` | Build the statistics table shown next to the figure. |
 
 ### `_ColorBtn` *(extends `QPushButton`)*
 
@@ -89,8 +88,9 @@ Main dialog with matplotlib figure and right-click context menu.
 | `_persist_positions` | `(self, _event)` | Save current annotation positions into config so they survive redraws. |
 | `_refresh` | `(self)` |  |
 | `_draw_pies` | `(self, ad, cfg)` | Draw pie/donut visualizations for single vs multiple-element distributions. |
+| `_per_ml` | `(self, analysis)` | How particles are converted to particles/mL, when that is asked for and possible. |
 | `_combine_multi_analysis` | `(self, analysis_by_sample)` | Combine per-sample analysis into one aggregated analysis structure. |
-| `_pie_one` | `(self, ax, results, ctype, custom_colors, pml, dil, si, cfg, fp, lc, s` |  |
+| `_pie_one` | `(self, ax, results, ctype, custom_colors, per_ml, cfg, fp, lc, sp_key=` |  |
 | `_draw_heatmaps` | `(self, ad, cfg)` |  |
 | `_update_stats` | `(self, ad)` |  |
 | `_summary_row_brush` | `(row)` | Tint SUMMARY rows with the theme's soft accent colour. |
@@ -114,5 +114,5 @@ Main dialog with matplotlib figure and right-click context menu.
 | `normalize_quantity_basis` | `(basis)` | Return a supported quantity basis name. |
 | `basis_unit` | `(basis, per_ml=False)` | Return the display unit belonging to a quantity basis. |
 | `format_quantity` | `(value, basis)` | Format a quantity for axis, slice and table text. |
-| `particle_quantity` | `(particle, basis)` | Return one particle's contribution on the requested basis. |
+| `quantity_per_particle` | `(particles, basis)` | Each particle's mass or moles. |
 | `detail_quantity` | `(detail, basis)` | Return a combination's aggregated quantity on the requested basis. |

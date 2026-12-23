@@ -85,7 +85,7 @@ its Poisson uncertainty.
 | `analysis_time` | `(run_info: dict \| None) → float \| None` | Return the run's analysis time from ``run.info`` as a timestamp, or None. |
 | `pick_blank` | `(sample: str, run_infos: dict[str, dict]) → str \| None` | Choose the blank to compare a sample with: the blank run closest in time. |
 | `default_elements` | `() → list[dict]` | Element data of the app's periodic table, read once. |
-| `identify_run` | `(entry: dict \| None, run_info: dict, elements: Sequence[dict] \| None=N` | Identify the elements of one Nu run from its summed raw snapshots. |
+| `identify_run` | `(entry: dict \| None, run_info: dict, elements: Sequence[dict] \| None=N` | Identify the elements of one run from its resolved spectrum (Nu or TOFWERK). |
 | `peak_centre` | `(masses, spectrum, target, half_width=0.4, single_ion_area=None)` | Return ``(centre, ions)`` of the strongest peak near a mass, or None. |
 | `mass_offset` | `(masses, spectrum, ident: Identification, table, single_ion_area=None,` | Measure the calibration offset of the resolved spectrum on clean peaks. |
 | `position_match` | `(centre: float, offset: float, candidates) → list[tuple[str, float, st` | Rank candidate ions by distance between their m/z and the corrected centre. |

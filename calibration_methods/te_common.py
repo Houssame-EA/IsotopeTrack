@@ -221,6 +221,7 @@ def show_data_source_dialog(parent=None):
     for text in (
         "• Select folders containing NU instrument data with run.info files\n"
         "• Supports multiple folders for batch processing\n"
+        "• A run folder holding several sample folders loads each sample\n"
         "• ⚠️ Mass ranges must match main analysis",
 
         "• Select Data Files with mass spectrometry data\n"

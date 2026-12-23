@@ -12,6 +12,8 @@ import numpy as np
 import math
 import re
 
+from results.detected import detected
+from results.particle_reader import split_by_sample
 from results.shared_plot_utils import copy_figure_to_clipboard
 from results.shared_plot_utils import (
     DATA_KEY_MAPPING, FontSettingsGroup,
@@ -1040,10 +1042,6 @@ class HeatmapDisplayDialog(QDialog):
     def _all_particles(self):
         return self.node.input_data.get('particle_data', []) if self.node.input_data else []
 
-    def _particles_for_sample(self, sample_name):
-        return [p for p in self._all_particles()
-               if p.get('source_sample') == sample_name]
-
     # ── PANELS role ────────────────────────────────────────────────────
 
     def _panel_title_for(self, label):
@@ -1145,6 +1143,7 @@ class HeatmapDisplayDialog(QDialog):
         names = list(data.keys())
         n = len(names)
         data_key = self._current_data_key()
+        by_sample = split_by_sample(self._all_particles())
 
         if display_mode == 'Individual Subplots':
             cols = min(2, n)
@@ -1153,7 +1152,7 @@ class HeatmapDisplayDialog(QDialog):
                 ax = self.figure.add_subplot(rows, cols, i + 1)
                 self._axes_sample_map[id(ax)] = sn
                 self._draw_heatmap(ax, data[sn], cfg, get_display_name(sn, cfg),
-                                   role=role, particles_for_colors=self._particles_for_sample(sn),
+                                   role=role, particles_for_colors=by_sample.get(sn, []),
                                    data_key=data_key)
                 apply_font_to_matplotlib(ax, cfg)
 
@@ -1162,7 +1161,7 @@ class HeatmapDisplayDialog(QDialog):
                 ax = self.figure.add_subplot(1, n, i + 1)
                 self._axes_sample_map[id(ax)] = sn
                 self._draw_heatmap(ax, data[sn], cfg, get_display_name(sn, cfg),
-                                   role=role, particles_for_colors=self._particles_for_sample(sn),
+                                   role=role, particles_for_colors=by_sample.get(sn, []),
                                    data_key=data_key)
                 apply_font_to_matplotlib(ax, cfg)
 
@@ -2178,14 +2177,10 @@ class HeatmapPlotNode(QObject):
         if not particles:
             return None
 
-        grouped = {n: [] for n in names}
-        for p in particles:
-            src = p.get('source_sample')
-            if src in grouped:
-                grouped[src].append(p)
-
+        grouped = split_by_sample(particles)
         result = {}
-        for sn, plist in grouped.items():
+        for sn in names:
+            plist = grouped.get(sn, [])
             pml = per_ml_factor(self.input_data, sn)
             rows = (self._group_rows(plist, data_key, pml) if role == cv.ROLE_SERIES
                    else _build_combinations(plist, data_key, pml))
@@ -2249,7 +2244,7 @@ class HeatmapPlotNode(QObject):
         inspect unmatched particles switches the classifier's unmatched
         mode to "unclassified", rather than this node inventing a synthetic
         panel for data the classifier declined to label. (Noted as a known
-        rough edge in ``.claude/aug24.md``.)
+        rough edge in the classifier review notes.)
         """
         from results import classifier_view as cv
         return list(cv.bucket_registry(self.input_data).keys())
@@ -2331,15 +2326,11 @@ class HeatmapPlotNode(QObject):
             names = self.input_data.get('sample_names', [])
             if not particles:
                 return None
-            grouped = {n: [] for n in names}
-            for p in particles:
-                src = p.get('source_sample')
-                if src in grouped:
-                    grouped[src].append(p)
+            grouped = split_by_sample(particles)
             result = {}
             for sn in names:  # sample_names order, not dict insertion order
                 for label, combos in _by_group(
-                        grouped[sn], per_ml_factor(self.input_data, sn)).items():
+                        grouped.get(sn, []), per_ml_factor(self.input_data, sn)).items():
                     result.setdefault(label, {})[sn] = combos
             return result or None
         return None
@@ -2363,7 +2354,7 @@ def _combo_signature(particle, data_key):
     sharing a bucket would otherwise produce the IDENTICAL one-isotope
     signature ``frozenset({bucket_label})`` -- the exact "degenerates to a
     1x1 diagonal per bucket" failure this whole classifier-heatmap effort
-    exists to fix (``.claude/aug24.md``'s arity taxonomy table). Safe for
+    exists to fix (the classifier review notes' arity taxonomy table). Safe for
     non-classifier data unconditionally: ``composition()`` falls back to
     the particle's own real dict whenever there is no dual-carried raw
     snapshot to read instead, so this is a strict bugfix, not a behavior
@@ -2385,39 +2376,21 @@ def _combo_signature(particle, data_key):
 
 
 def _build_combinations(particles, data_key, pml_factor=0.0):
-    """Build combination dict from a list of particle dicts.
+    """Build combination dict from particles.
+
     Args:
-        particles (Any): The particles.
-        data_key (Any): The data key.
+        particles (list[dict] | ParticleTable): The particles.
+        data_key (str): Quantity, such as ``'elements'``.
         pml_factor (float): Multiplier converting a particle count to
             particles per mL for the sample these particles belong to.
     """
     try:
         combos = {}
-        # sort_elements_by_mass() output depends only on the SET of element
-        # names (it re-sorts regardless of input order), and real particle
-        # populations reuse the same handful of isotope combinations across
-        # many thousands of particles — memoizing by that set avoids
-        # re-running the mass-parsing regex + sort for every repeat.
-        key_cache = {}
-        for particle in particles:
-            sig = _combo_signature(particle, data_key)
-            if sig is None:
-                continue
-            combo_id, vals = sig
-
-            key = key_cache.get(combo_id)
-            if key is None:
-                key = ', '.join(sort_elements_by_mass(list(combo_id)))
-                key_cache[combo_id] = key
-            if key not in combos:
-                combos[key] = {'count': 0, 'particle_count': 0, 'pml': 0.0,
-                               'total_values': {}}
-            combos[key]['count'] += 1
-            combos[key]['particle_count'] += 1
-            combos[key]['pml'] += pml_factor
-            for e, v in vals.items():
-                combos[key]['total_values'].setdefault(e, []).append(v)
+        for c in detected(particles, data_key, raw=True).combinations():
+            combos[', '.join(sort_elements_by_mass(list(c.labels)))] = {
+                'count': c.count, 'particle_count': c.count,
+                'pml': float(np.cumsum(np.full(c.count, float(pml_factor)))[-1]),
+                'total_values': c.values}
 
         return combos or None
     except Exception as e:

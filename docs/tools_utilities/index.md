@@ -17,7 +17,7 @@ tools/crash_reporting.py
 ### [`dilution_utils.py`](dilution-utils.md)
 Dilution factor UI: the per-sample editor dialog and the one-time prompt.
 
-**1** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **6** methods
+**1** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **2** methods
 
 ### [`equations_reference.py`](equations-reference.md)
 Equations & References — complete mathematical reference.
@@ -42,7 +42,7 @@ Interactive user-guide framework.
 ### [`logging_utils.py`](logging-utils.md)
 
 
-**10** classes &nbsp;·&nbsp; **9** functions &nbsp;·&nbsp; **62** methods
+**10** classes &nbsp;·&nbsp; **12** functions &nbsp;·&nbsp; **65** methods
 
 ### [`mass_fraction_calculator.py`](mass-fraction-calculator.md)
 Mass-fraction calculator dialog is the widget that handles mass fraction
@@ -89,11 +89,6 @@ Memory readings of the app, written to the log after canvas actions.
 
 **1** classes &nbsp;·&nbsp; **17** functions &nbsp;·&nbsp; **0** methods
 
-### [`particle_classifier_dialog.py`](particle-classifier-dialog.md)
-Particle Classifier configuration dialog (Stage 3).
-
-**2** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **66** methods
-
 ### [`particle_classifier_expr.py`](particle-classifier-expr.md)
 Core expression-logic engine for the Particle Classifier node.
 
@@ -115,14 +110,14 @@ Groups and rules for the simple Particle Classifier dialog.
 **1** classes &nbsp;·&nbsp; **25** functions &nbsp;·&nbsp; **12** methods
 
 ### [`particle_classifier_simple_dialog.py`](particle-classifier-simple-dialog.md)
-Simple Particle Classifier dialog, in the shared application look.
+Particle Classifier dialog, in the shared application look.
 
-**1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **82** methods
+**2** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **88** methods
 
 ### [`particle_filter.py`](particle-filter.md)
 Particle Filter node for the Workflow Canvas.
 
-**3** classes &nbsp;·&nbsp; **37** functions &nbsp;·&nbsp; **64** methods
+**2** classes &nbsp;·&nbsp; **35** functions &nbsp;·&nbsp; **57** methods
 
 ### [`periodic_table_info.py`](periodic-table-info.md)
 This file contains a readonly service (info) for periodic table data.

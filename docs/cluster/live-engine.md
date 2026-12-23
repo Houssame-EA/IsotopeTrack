@@ -1,6 +1,6 @@
 # `live_engine.py`
 
-Preprocessing, metrics and the parameter schema behind the Cluster Lab tab.
+Scalings, metrics and the parameter schema behind the Cluster Lab tab.
 
 This module used to carry a second, hand-written NumPy implementation of every
 clustering algorithm, exposed as generators that yielded one frame per iteration
@@ -13,10 +13,6 @@ that same fit.
 
 What remains here is everything that was never about animation:
 
-``preprocess`` / ``build_matrix``
-    Turn the dialog's particle records into a matrix, apply the zero filter and
-    the configured scaling, and project to the 2-D display coordinates the
-    scatter draws in.
 ``silhouette`` / ``davies_bouldin`` / ``cheap_metrics`` / ``full_metrics``
     The validity scores shown beside the plot.
 ``ALGORITHMS`` / ``algorithm_schema``
@@ -47,9 +43,6 @@ Depends only on NumPy.
 | `_clr` | `(X)` | Centred log-ratio transform of a composition matrix. |
 | `_robust_z` | `(X)` | Median/MAD robust z-score standardisation. |
 | `_standardize` | `(X)` | Mean/standard-deviation standardisation. |
-| `_pca_2d` | `(X)` | Project to 2 components; returns (P, explained_variance_ratio[:2]). |
-| `build_matrix` | `(input_data, elements, cfg)` | Turn ``input_data`` into (raw_matrix, sample_labels) for ``elements``. |
-| `preprocess` | `(input_data, elements, cfg)` | Full pipeline: matrix -> filter -> scale -> PCA-2D display projection. |
 | `_inertia` | `(P, labels, centroids)` | Total within-cluster squared distance to the centroids. |
 | `silhouette` | `(P, labels, max_points=500, rng=None)` | Subsampled silhouette score (mean over up to ``max_points`` points). |
 | `davies_bouldin` | `(P, labels, centroids=None)` | Davies-Bouldin cluster-validity index (lower is better). |

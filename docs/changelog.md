@@ -5,6 +5,21 @@ All notable changes to IsotopeTrack are documented here.
 
 ---
 
+## v1.14.0 - 2026-12-06
+
+### What’s Changed
+
+- Release 1.14.0 ([#56](https://github.com/Houssame-EA/IsotopeTrack/pull/56)) [@Houssame-EA](https://github.com/Houssame-EA)
+- Improvement v11 ([#55](https://github.com/Houssame-EA/IsotopeTrack/pull/55)) [@Houssame-EA](https://github.com/Houssame-EA)
+- Improvement v10 ([#54](https://github.com/Houssame-EA/IsotopeTrack/pull/54)) [@Houssame-EA](https://github.com/Houssame-EA)
+- Fix memory leaks across the app and move to PySide6 6.12 ([#53](https://github.com/Houssame-EA/IsotopeTrack/pull/53)) [@Houssame-EA](https://github.com/Houssame-EA)
+
+### Contributors
+
+@Houssame-EA and [@github-actions[bot]](https://github.com/apps/github-actions)
+
+**Full Changelog**: [v1.13.2...v1.14.0](https://github.com/Houssame-EA/IsotopeTrack/compare/v1.13.2...v1.14.0)
+
 ## v1.13.2 - 2026-11-12
 
 ### What’s Changed

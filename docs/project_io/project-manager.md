@@ -2,6 +2,12 @@
 
 ---
 
+## Constants
+
+| Name | Value |
+|------|-------|
+| `SAME_MASS_TOLERANCE` | `0.3` |
+
 ## Classes
 
 ### `ProjectLoadCancelled` *(extends `Exception`)*
@@ -57,5 +63,6 @@ Manages project state serialization/deserialization including canvas workflows.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
+| `merged_instrument_masses` | `(saved, selected_isotopes, reserve=None)` | The instrument's mass list after loading a project. |
 | `_alive` | `(obj)` | Return True when ``obj``'s underlying C++ object still exists. |
 | `samples_waiting_for_spectrum` | `(mw) → set` | Samples of a just-opened project whose resolved spectrum was not saved with it. |

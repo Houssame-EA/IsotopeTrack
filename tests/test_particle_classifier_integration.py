@@ -274,12 +274,12 @@ class TestContradictionShowsRealBadge:
     definition never showed the node icon's ⚠ warning badge --
     _recompute_unresolved_issues only checked syntax errors and stale
     isotopes, never classify_formula's contradiction verdict. Fixed in
-    tools/particle_classifier_dialog.py. Verified here end-to-end: real
+    tools/particle_classifier_rules.py. Verified here end-to-end: real
     dialog -> real accept() -> real node -> real node-item paint()."""
 
     def test_single_contradiction_produces_warning_badge_on_real_node_item(
             self, cw, monkeypatch):
-        from tools.particle_classifier_dialog import ParticleClassifierDialog
+        from tools.particle_classifier_simple_dialog import SimpleClassifierDialog
 
         monkeypatch.setattr(cw.QMessageBox, "warning", lambda *a, **kw: None)
 
@@ -291,18 +291,13 @@ class TestContradictionShowsRealBadge:
         scene.add_link(src, "output", clf, "input")
 
         snapshots = clf._pull_upstream_all()
-        dlg = ParticleClassifierDialog(
+        dlg = SimpleClassifierDialog(
             None, snapshots, clf.definitions, clf.groups, clf.overlap_mode,
             clf.unmatched_mode, clf.unclassified_color, clf.selected_sources,
             clf.group_pooling_policies, clf.confound_dismissals)
-        # Auto-choose "Save Anyway" on the contradiction modal without
-        # blocking on a real exec() loop.
-        dlg._show_contradiction_modal = lambda d: True
-
-        dlg._list.setCurrentRow(0)
-        dlg._add_definition()
+        dlg._add_group()
+        dlg._toggle_text_mode()
         dlg._expr_edit.setText("60Ni+!(60Ni)")
-        dlg._validate_current()
         dlg.accept()
 
         clf.definitions = dlg.get_definitions()

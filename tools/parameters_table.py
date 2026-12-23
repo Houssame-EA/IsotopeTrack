@@ -28,13 +28,15 @@ COL_WINDOW    = 8
 COL_INTEG     = 9
 COL_SPLIT     = 10
 COL_VALLEY    = 11
+COL_SHARE     = 12
 
-NUM_COLUMNS = 12
+NUM_COLUMNS = 13
 
 _HEADERS = [
     'Element', 'Include', 'Detection Method', 'Sigma',
     'Manual Threshold', 'Min Points', 'Alpha (Error Rate)', 'Iterative',
     'Window Size', 'Integration Method', 'Split Method', 'Valley Ratio',
+    'Split Correction',
 ]
 
 _TOOLTIPS = [
@@ -49,13 +51,16 @@ _TOOLTIPS = [
     'iterative background calculation (recommended)',
     'window size for background calculation',
     'integration method',
-    'split method',
+    'split method; Auto Watershed (Dev new) splits with a noise test and shares '
+    'the counts with fitted peak shapes',
     'valley ratio for watershed',
+    'when an event is split, give each particle the counts hidden under its '
+    'neighbour, shared with fitted peak shapes (default: on)',
 ]
 
 METHOD_OPTIONS = detection_registry.selectable_labels()
 INTEG_OPTIONS  = ["Background", "Threshold", "Midpoint"]
-SPLIT_OPTIONS  = ["No Splitting", "1D Watershed"]
+SPLIT_OPTIONS  = ["No Splitting", "1D Watershed", "Auto Watershed (Dev new)"]
 
 _SIGMA_HIGHLIGHT_LIGHT = "#FFF3CD"
 _SIGMA_HIGHLIGHT_DARK  = "#3a3a1f"
@@ -127,6 +132,8 @@ class ParametersModel(QAbstractTableModel):
                 return Qt.Checked if d['include'] else Qt.Unchecked
             if c == COL_ITERATIVE:
                 return Qt.Checked if d['iterative'] else Qt.Unchecked
+            if c == COL_SHARE:
+                return Qt.Checked if d.get('share_split_counts', True) else Qt.Unchecked
         if role == Qt.BackgroundRole:
             bg = d.get('_bg_color')
             if bg is not None:
@@ -151,6 +158,8 @@ class ParametersModel(QAbstractTableModel):
                 d['include'] = (value == Qt.Checked)
             elif c == COL_ITERATIVE:
                 d['iterative'] = (value == Qt.Checked)
+            elif c == COL_SHARE:
+                d['share_split_counts'] = (value == Qt.Checked)
             else:
                 return False
             self.dataChanged.emit(index, index, [role, Qt.DisplayRole])
@@ -245,6 +254,7 @@ _FIELD_TO_COL = {
     'integration_method': COL_INTEG,
     'split_method': COL_SPLIT,
     'valley_ratio': COL_VALLEY,
+    'share_split_counts': COL_SHARE,
 }
 
 
@@ -257,13 +267,17 @@ def _display(d, col):
     if col == COL_MIN_CONT:  return str(int(d.get('min_continuous', 1)))
     if col == COL_ALPHA:     return _fmt_alpha(d.get('alpha', 0))
     if col == COL_ITERATIVE: return ''
+    if col == COL_SHARE:     return ''
     if col == COL_WINDOW:
         if d.get('use_window_size'):
             return '✓ {}'.format(int(d.get('window_size', 5000)))
         return '☐ —'
     if col == COL_INTEG:     return d.get('integration_method', '')
     if col == COL_SPLIT:     return d.get('split_method', '')
-    if col == COL_VALLEY:    return '{:.2f}'.format(d.get('valley_ratio', 0))
+    if col == COL_VALLEY:
+        if d.get('split_method') == 'Auto Watershed (Dev new)':
+            return 'auto (z > 3)'
+        return '{:.2f}'.format(d.get('valley_ratio', 0))
     return ''
 
 
@@ -280,6 +294,7 @@ def _edit_value(d, col):
     if col == COL_INTEG:     return d.get('integration_method', 'Background')
     if col == COL_SPLIT:     return d.get('split_method', '1D Watershed')
     if col == COL_VALLEY:    return d.get('valley_ratio', 0.50)
+    if col == COL_SHARE:     return d.get('share_split_counts', True)
     return None
 
 
@@ -298,6 +313,7 @@ def _apply_edit(d, col, value):
     elif col == COL_INTEG:   d['integration_method'] = str(value)
     elif col == COL_SPLIT:   d['split_method'] = str(value)
     elif col == COL_VALLEY:  d['valley_ratio'] = float(value)
+    elif col == COL_SHARE:   d['share_split_counts'] = bool(value)
 
 
 # ==============================================================================
@@ -337,9 +353,10 @@ class ParametersDelegate(QStyledItemDelegate):
                 painter.fillRect(rect, QColor(p.bg_tertiary if alt else p.bg_secondary))
         painter.restore()
 
-        if col in (COL_INCLUDE, COL_ITERATIVE):
+        if col in (COL_INCLUDE, COL_ITERATIVE, COL_SHARE):
             checked = index.data(Qt.CheckStateRole) == Qt.Checked
-            self._paint_check(painter, rect, checked, option)
+            self._paint_check(painter, rect, checked, option,
+                              dimmed=_is_cell_disabled(d, col))
         else:
             text = index.data(Qt.DisplayRole) or ''
 
@@ -362,7 +379,7 @@ class ParametersDelegate(QStyledItemDelegate):
             painter.restore()
 
     @staticmethod
-    def _paint_check(painter, rect, checked, option):
+    def _paint_check(painter, rect, checked, option, dimmed=False):
         """Draw a rounded check box centred in the cell.
 
         Args:
@@ -370,6 +387,7 @@ class ParametersDelegate(QStyledItemDelegate):
             rect (QRect): Cell rectangle.
             checked (bool): Whether the box is ticked.
             option (QStyleOptionViewItem): Paint options of the cell.
+            dimmed (bool): Draw it faded, for a setting that does not apply.
         """
         from tools.theme import theme
         p = theme.palette
@@ -378,6 +396,8 @@ class ParametersDelegate(QStyledItemDelegate):
                      rect.y() + (rect.height() - size) / 2, size, size)
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
+        if dimmed:
+            painter.setOpacity(0.4)
         if checked:
             painter.setPen(QPen(QColor(p.accent), 1))
             painter.setBrush(QColor(p.accent))
@@ -401,7 +421,7 @@ class ParametersDelegate(QStyledItemDelegate):
     def editorEvent(self, event, model, option, index):
         col = index.column()
 
-        if col in (COL_INCLUDE, COL_ITERATIVE):
+        if col in (COL_INCLUDE, COL_ITERATIVE, COL_SHARE):
             if event.type() == QEvent.MouseButtonRelease:
                 cur = index.data(Qt.CheckStateRole)
                 new = Qt.Unchecked if cur == Qt.Checked else Qt.Checked
@@ -424,7 +444,7 @@ class ParametersDelegate(QStyledItemDelegate):
     def createEditor(self, parent, option, index):
         col = index.column()
 
-        if col in (COL_INCLUDE, COL_ITERATIVE, COL_ELEMENT):
+        if col in (COL_INCLUDE, COL_ITERATIVE, COL_SHARE, COL_ELEMENT):
             return None
 
         if col == COL_METHOD:
@@ -537,6 +557,8 @@ def _is_cell_disabled(d, col):
         return d.get('method', '') != 'Manual'
     if col == COL_VALLEY:
         return d.get('split_method', '') != '1D Watershed'
+    if col == COL_SHARE:
+        return d.get('split_method', '') == 'No Splitting'
     return False
 
 
@@ -545,7 +567,7 @@ def _is_cell_disabled(d, col):
 # ==============================================================================
 _DEFAULT_COL_WIDTHS = {
     0: 80, 1: 50, 2: 155, 3: 130, 4: 130, 5: 100,
-    6: 130, 7: 90, 8: 140, 9: 130, 10: 140, 11: 100,
+    6: 130, 7: 90, 8: 140, 9: 130, 10: 190, 11: 100, 12: 120,
 }
 
 

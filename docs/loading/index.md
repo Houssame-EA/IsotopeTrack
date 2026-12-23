@@ -34,12 +34,17 @@ Statistics and history for single-ion area (SIA) distributions.
 
 **1** classes &nbsp;·&nbsp; **16** functions &nbsp;·&nbsp; **6** methods
 
+### [`spectrum.py`](spectrum.md)
+Resolved spectrum of a sample, whatever instrument wrote it.
+
+**0** classes &nbsp;·&nbsp; **8** functions &nbsp;·&nbsp; **0** methods
+
 ### [`tofwerk_loading.py`](tofwerk-loading.md)
 Loading data from TOFWERK ICP-ToF.
 
-**0** classes &nbsp;·&nbsp; **6** functions &nbsp;·&nbsp; **0** methods
+**0** classes &nbsp;·&nbsp; **8** functions &nbsp;·&nbsp; **0** methods
 
 ### [`vitesse_loading.py`](vitesse-loading.md)
 Loading data from Nu Instruments.
 
-**0** classes &nbsp;·&nbsp; **14** functions &nbsp;·&nbsp; **0** methods
+**0** classes &nbsp;·&nbsp; **17** functions &nbsp;·&nbsp; **0** methods

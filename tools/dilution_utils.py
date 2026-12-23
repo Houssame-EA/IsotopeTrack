@@ -4,18 +4,17 @@ The underlying calculations (dilution detection, effective volume,
 particles/mL, etc.) live in ``utils/dilution.py``. This module only builds
 the Qt dialogs and menu hints.
 """
-from PySide6.QtCore import Qt, QPropertyAnimation, QSettings
+from PySide6.QtCore import QPropertyAnimation, QSettings
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QWidget,
-    QPushButton, QDoubleSpinBox, QMessageBox, QCheckBox, QGraphicsOpacityEffect,
+    QApplication, QCheckBox, QDialog, QDialogButtonBox, QGraphicsOpacityEffect, QLabel,
+    QMessageBox, QVBoxLayout,
 )
 from results.shared_plot_utils import release_window
+from tools.theme import dialog_qss, theme
 import logging
 
-from utils.dilution import (
-    normalize_factor, get_sample_dilution, set_sample_dilution,
-    detect_dilution_for_sample, has_transport_rate,
-)
+from utils.dilution import has_transport_rate, normalize_factor
+from widget.dilution_fields import DilutionList
 
 _itk_log = logging.getLogger("IsotopeTrack.tools.dilution_utils")
 
@@ -30,6 +29,23 @@ def open_dilution_factor_dialog(window):
     dialog = DilutionFactorDialog(window, samples)
     dialog.exec()
     release_window(dialog)
+
+
+def dilutions_changed(window, samples):
+    """Update the open canvases after the dilution of some samples was changed.
+
+    Args:
+        window: The main window owning the samples.
+        samples (set[str]): The changed samples. Batch nodes in the other
+            windows' canvases update too, since they may hold them.
+    """
+    if not samples:
+        return
+    windows = {w for w in QApplication.topLevelWidgets() if hasattr(w, 'canvas_results_dialog')}
+    for shown in windows | {window}:
+        canvas = getattr(shown, 'canvas_results_dialog', None)
+        if canvas is not None:
+            canvas.refresh_data(set(samples) if shown is window else set())
 
 
 def maybe_prompt_dilution(window):
@@ -52,11 +68,8 @@ def maybe_prompt_dilution(window):
     box.setWindowTitle("Correct Particles per mL?")
     box.setText("A transport rate is available, so particle concentrations "
         "(particles/mL) can be reported.\n\n"
-        "If your samples were diluted, enter the dilution factor under "
-        "Tools → Dilution Factor to correct the concentrations. \n\n"
-        "After entering the dilution factor(s), close this results canvas,"
-        "open it again, reselect the single/multi sample nodes that contain the" 
-        "samples for which you entered a dilution factor for, then click 'OK'") 
+        "If your samples were diluted, enter the dilution of each one under "
+        "Tools → Dilution Factor. The figures then update by themselves.")
     dont_show = QCheckBox("Don't show this message again")
     box.setCheckBox(dont_show)
     open_btn = box.addButton("Open Dilution Factor", QMessageBox.AcceptRole)
@@ -109,110 +122,38 @@ def highlight_tools_menu(window):
 
 
 class DilutionFactorDialog(QDialog):
-    """Per sample dilution factor editor with filename auto detection."""
+    """The dilution of every sample of a main window."""
 
     def __init__(self, main_window, sample_names):
-        """Build the dilution factor dialog for the given samples.
+        """Build the dialog.
 
         Args:
-            main_window (Any): Owning window providing dilution storage.
-            sample_names (list): Sample identifiers to expose for editing.
+            main_window (Any): Window owning the samples.
+            sample_names (list): The samples.
         """
         super().__init__(main_window)
         self.main_window = main_window
-        self.sample_names = list(sample_names)
-        self.spinboxes = {}
         self.setWindowTitle("Dilution Factor")
-        self.setMinimumWidth(460)
-        self._build_ui()
-
-    def _build_ui(self):
-        """Construct the dialog widgets and populate stored values."""
-        outer = QVBoxLayout(self)
-
+        self.resize(640, 560)
+        lay = QVBoxLayout(self)
         info = QLabel(
-            "Set a dilution factor per sample. Corrected particles/mL is the "
-            "measured value multiplied by this factor.")
+            "Particles/mL is multiplied by the dilution of its sample, in the figures and in the "
+            "export. Click rows to highlight them (Shift for a range, ⌘/Ctrl to add), type a "
+            "dilution and apply it to all of them.")
         info.setWordWrap(True)
-        outer.addWidget(info)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        container = QWidget()
-        grid = QVBoxLayout(container)
-
-        any_detected = False
-        for sample_name in self.sample_names:
-            row = QHBoxLayout()
-            label = QLabel(sample_name)
-            label.setMinimumWidth(180)
-            row.addWidget(label)
-
-            spin = QDoubleSpinBox()
-            spin.setRange(1.0, 1000000.0)
-            spin.setDecimals(3)
-            spin.setSuffix("x")
-            spin.setFocusPolicy(Qt.StrongFocus)
-            spin.setValue(get_sample_dilution(self.main_window, sample_name))
-            self.spinboxes[sample_name] = spin
-            row.addWidget(spin)
-
-            detected = detect_dilution_for_sample(self.main_window, sample_name)
-            if detected is not None:
-                any_detected = True
-                btn = QPushButton(f"Apply ({detected:g}x)")
-                btn.clicked.connect(
-                    lambda _=False, s=sample_name, d=detected: self._apply_detected(s, d))
-                row.addWidget(btn)
-
-            grid.addLayout(row)
-
-        grid.addStretch(1)
-        scroll.setWidget(container)
-        outer.addWidget(scroll)
-
-        btn_row = QHBoxLayout()
-        if any_detected:
-            apply_all = QPushButton("Autofill all detected")
-            apply_all.clicked.connect(self._apply_all_detected)
-            btn_row.addWidget(apply_all)
-        reset_btn = QPushButton("Reset all")
-        reset_btn.clicked.connect(self._reset_all)
-        btn_row.addWidget(reset_btn)
-        btn_row.addStretch(1)
-        cancel_btn = QPushButton("Cancel")
-        cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(cancel_btn)
-        save_btn = QPushButton("Save")
-        save_btn.setDefault(True)
-        save_btn.clicked.connect(self._save)
-        btn_row.addWidget(save_btn)
-        outer.addLayout(btn_row)
-
-    def _apply_detected(self, sample_name, value):
-        """Set a single sample spinbox to a detected dilution factor.
-
-        Args:
-            sample_name (str): Sample to update.
-            value (float): Detected dilution factor.
-        """
-        if sample_name in self.spinboxes:
-            self.spinboxes[sample_name].setValue(value)
-
-    def _apply_all_detected(self):
-        """Apply every detectable dilution factor to its sample spinbox."""
-        for sample_name, spin in self.spinboxes.items():
-            detected = detect_dilution_for_sample(self.main_window, sample_name)
-            if detected is not None:
-                spin.setValue(detected)
-
-    def _reset_all(self):
-        """Reset every sample spinbox to a dilution factor of one."""
-        for spin in self.spinboxes.values():
-            spin.setValue(1.0)
+        lay.addWidget(info)
+        self.list = DilutionList(main_window, sample_names)
+        lay.addWidget(self.list, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._save)
+        buttons.rejected.connect(self.reject)
+        lay.addWidget(buttons)
+        self.setStyleSheet(dialog_qss(theme.palette))
 
     def _save(self):
-        """Persist all spinbox values into the main window dilution store."""
-        for sample_name, spin in self.spinboxes.items():
-            set_sample_dilution(self.main_window, sample_name, spin.value())
+        """Store the dilutions and update the open canvases."""
+        changed = self.list.save()
+        _itk_log.info("Dilution Factor saved: %d of %d samples changed",
+                      len(changed), len(self.list.samples))
         self.accept()
+        dilutions_changed(self.main_window, changed)
