@@ -54,7 +54,10 @@ def exported(w, path, data_type, units):
 def test_sample_file(tmp_path, data_type, units):
     a, b = (exported(window(s), tmp_path / "a.csv", data_type, units) for s in STORES)
     assert a == b
+    totals = a[a.index("Totals:") + 2].split(",")
+    assert totals[1] == f"{420.0 + 610.5 + 0.0 - 2.0:.4f}"
     rows = a[a.index("Results:") + 2:]
+    assert float(totals[1]) == sum(float(r.split(",")[3]) for r in rows)
     assert len(rows) == 5
     assert rows[2].split(",")[3:] == ["0.0000", "0", "0", "0", "0.0000", "0.000000"]
     assert rows[3].split(",")[3:7] == ["-2.0000", "0", "0", "0"]

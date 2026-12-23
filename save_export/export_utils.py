@@ -1414,7 +1414,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
                 mole_percent = (moles / grand_total_moles * 100) if grand_total_moles > 0 else 0
 
                 total_row.extend([
-                    "0",
+                    _fmt(float(np.sum(signals[display_label][1])), ".4f"),
                     units.fmt_mass(mass),
                     units.fmt_moles(moles),
                     _fmt(mass_percent, ".2f"),
