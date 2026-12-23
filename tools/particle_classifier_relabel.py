@@ -457,7 +457,8 @@ def _relabel_composition(particle, group):
     """Build the relabeled composition dicts for one matched particle.
 
     Per-element calculator metadata (:data:`REPRESENTATIVE_FIELDS`) cannot be
-    added up, so the first matched isotope's entry stands for the group.
+    added up, so the entry of the first matched isotope, in the order of the
+    particle's elements, stands for the group.
 
     Args:
         particle (dict): Source particle (read-only here).
@@ -477,7 +478,8 @@ def _relabel_composition(particle, group):
         if not isinstance(src, dict) or (
                 key in CALCULATED_FIELDS and not group.keep_calculated):
             continue
-        mine = [v for iso, v in src.items() if iso in group.isotopes]
+        order = particle.get('elements', src) if key in REPRESENTATIVE_FIELDS else src
+        mine = [src[iso] for iso in order if iso in src and iso in group.isotopes]
         if mine:
             out[key] = {group.label: mine[0] if key in REPRESENTATIVE_FIELDS else sum(mine)}
     return out

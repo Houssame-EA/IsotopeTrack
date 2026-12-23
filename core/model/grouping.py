@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from core.model.particles import _MISSING, GROUPED_FIELDS, _Column
+from core.model.particles import _MISSING, GROUPED_FIELDS
 
 REPRESENTATIVE_FIELDS = ("mass_fractions_used", "densities_used", "molar_masses")
 """Fields that cannot be added up: the value of the first isotope is kept."""
@@ -137,6 +137,6 @@ def grouped(table, groups, group_of):
         other[name] = column
     return table._changed(
         labels=labels, start=start, isotope=new_isotope,
-        fields={name: _Column(v, s) for name, (v, s) in fields.items()},
+        fields={name: table._fields[name].like(v, s) for name, (v, s) in fields.items()},
         field_rows=field_rows, other=other, raw=raw,
         raw_rows=np.ones(count, dtype=bool))

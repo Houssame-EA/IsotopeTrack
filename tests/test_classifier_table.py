@@ -35,7 +35,7 @@ def particles(sample, count=150, seed=0):
     for i in range(count):
         held = r.sample(LABELS, r.randint(0, 4))
         p = {"start_time": float(i), "source_sample": sample,
-             "densities_used": {k: {"element_density": 1.0 + len(k)} for k in held}}
+             "densities_used": {k: {"element_density": float(k[:-2])} for k in sorted(held)}}
         for field in (*GROUPED_FIELDS, "element_diameter_nm"):
             if field != "densities_used":
                 p[field] = {k: r.randint(1, 80) / 8 for k in held}

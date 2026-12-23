@@ -101,23 +101,6 @@ def test_new_calibration_is_seen(node):
     assert after == {k: v * 2 for k, v in before.items()}
 
 
-def test_mass_calculation_reports_the_change():
-    import mainwindow
-    from core.model import particles_revision
-
-    class Cancelled:
-        def setValue(self, _):
-            pass
-
-        def wasCanceled(self):
-            return True
-
-    before = particles_revision()
-    win = mainwindow.MainWindow.__new__(mainwindow.MainWindow)
-    mainwindow.MainWindow._calculate_mass_data_optimized(win, [{"elements": {}}], {}, "A", Cancelled())
-    assert particles_revision() == before + 1
-
-
 def test_other_isotopes_are_seen(node):
     old = sent(node)
     node.selected_isotopes = ISOTOPES[2:]

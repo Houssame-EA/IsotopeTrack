@@ -47,7 +47,8 @@ from loading.data_thread import DataProcessThread
 from loading import nu_blanking
 from processing.peak_detection import PeakDetection
 from tools.info_file import FileInfoMenu
-from core.model import install_legacy_attributes, note_particles_changed
+from core.model import install_legacy_attributes
+from app.amounts import update_amounts
 from app.saturation import SaturationFilter, install_window_attributes as install_saturation_attributes
 from ui.dialogs import saturation as saturation_ui
 from app.isobaric import IsobaricCorrector, install_window_attributes as install_isobaric_attributes
@@ -4311,52 +4312,6 @@ class MainWindow(QMainWindow):
                 display_label = self.get_formatted_label(element_key)
                 self._display_label_to_element[display_label] = (element, isotope, element_key)
 
-    def _build_element_conversion_cache(self):
-        """Build cache for element count to mass conversions.
-
-        Returns:
-            dict: Cache mapping display labels to conversion data with keys:
-                - 'element_key' (str): Element identifier
-                - 'conversion_factor' (float or None): Counts to mass conversion factor
-        """
-        cache = {}
-
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                element_key = f"{element}-{isotope:.4f}"
-                display_label = self.get_formatted_label(element_key)
-
-                conversion_factor = None
-                if ("Ionic Calibration" in self.calibration_results and
-                        element_key in self.calibration_results["Ionic Calibration"]):
-
-                    cal_data = self.calibration_results["Ionic Calibration"][element_key]
-
-                    preferred_method = self.isotope_method_preferences.get(element_key, 'Force through zero')
-                    method_map = {
-                        'Force through zero': 'zero',
-                        'Simple linear': 'simple',
-                        'Weighted': 'weighted',
-                        'Manual': 'manual'
-                    }
-                    method_key = method_map.get(preferred_method, 'zero')
-
-                    method_data = cal_data.get(method_key)
-                    if not method_data:
-                        method_data = cal_data.get('weighted', cal_data.get('simple', cal_data.get('zero', cal_data.get(
-                            'manual', {}))))
-
-                    if method_data and 'slope' in method_data and self.average_transport_rate > 0:
-                        slope = method_data['slope']
-                        conversion_factor = slope / (self.average_transport_rate * 1000)
-
-                cache[display_label] = {
-                    'element_key': element_key,
-                    'conversion_factor': conversion_factor
-                }
-
-        return cache
-
     def _update_periodic_table_selections(self):
         """Update periodic table with current isotope selections.
 
@@ -5922,8 +5877,6 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "No Data", "No particle data available. Please run particle detection first.")
             return
 
-        element_cache = self._build_element_conversion_cache()
-
         if getattr(self, 'saturation_filter_enabled', False):
             for sample_name in list(self.sample_particle_data.keys()):
                 self.rebuild_particle_data(sample_name)
@@ -5947,8 +5900,7 @@ class MainWindow(QMainWindow):
                 if progress.wasCanceled():
                     break
 
-                particles = self.sample_particle_data[sample_name]
-                self._calculate_mass_data_optimized(particles, element_cache, sample_name)
+                update_amounts(self, sample_name)
 
             progress.close()
         else:
@@ -5962,7 +5914,7 @@ class MainWindow(QMainWindow):
             else:
                 progress = None
 
-            self._calculate_mass_data_optimized(particles, element_cache, self.current_sample, progress)
+            update_amounts(self, self.current_sample, progress)
 
             if progress:
                 progress.close()
@@ -7421,9 +7373,7 @@ class MainWindow(QMainWindow):
             if (self.current_sample
                     and self.current_sample in self.sample_particle_data
                     and self.sample_particle_data[self.current_sample]):
-                element_cache = self._build_element_conversion_cache()
-                particles = self.sample_particle_data[self.current_sample]
-                self._calculate_mass_data_optimized(particles, element_cache, self.current_sample)
+                update_amounts(self, self.current_sample)
 
     def update_calibration_display(self):
         """Update calibration information display panel."""
@@ -7682,9 +7632,7 @@ class MainWindow(QMainWindow):
         if (self.current_sample
                 and self.current_sample in self.sample_particle_data
                 and self.sample_particle_data[self.current_sample]):
-            element_cache = self._build_element_conversion_cache()
-            particles = self.sample_particle_data[self.current_sample]
-            self._calculate_mass_data_optimized(particles, element_cache, self.current_sample)
+            update_amounts(self, self.current_sample)
 
             self.status_label.setText("Recalculated particle masses with new mass fractions and molecular weights")
 
@@ -7790,167 +7738,6 @@ class MainWindow(QMainWindow):
 
     def update_calculations(self):
         """Update calculations after transport rate changes."""
-
-    def _calculate_mass_data_optimized(self,
-                                       particles,
-                                       element_cache,
-                                       sample_name: str,
-                                       progress=None):
-        """Calculate comprehensive mass, mole, and diameter data for particles of a sample.
-
-        The values are written into the particles, also when the user cancels
-        partway, so the change is recorded for the results canvas either way.
-        """
-        try:
-            self._write_mass_data(particles, element_cache, sample_name, progress)
-        finally:
-            note_particles_changed()
-
-    def _write_mass_data(self, particles, element_cache, sample_name, progress=None):
-        """Write mass, mole and diameter values into each particle."""
-
-        for i, particle in enumerate(particles):
-            if progress and i % 100 == 0:
-                progress.setValue(i)
-                if progress.wasCanceled():
-                    return
-                QApplication.processEvents()
-
-            sample_name = particle.get('_source_sample', sample_name)
-
-            if 'element_mass_fg' not in particle:
-                particle['element_mass_fg'] = {}
-            if 'element_moles_fmol' not in particle:
-                particle['element_moles_fmol'] = {}
-            if 'particle_mass_fg' not in particle:
-                particle['particle_mass_fg'] = {}
-            if 'particle_moles_fmol' not in particle:
-                particle['particle_moles_fmol'] = {}
-            if 'element_diameter_nm' not in particle:
-                particle['element_diameter_nm'] = {}
-            if 'particle_diameter_nm' not in particle:
-                particle['particle_diameter_nm'] = {}
-            if 'mass_fractions_used' not in particle:
-                particle['mass_fractions_used'] = {}
-            if 'densities_used' not in particle:
-                particle['densities_used'] = {}
-            if 'molar_masses' not in particle:
-                particle['molar_masses'] = {}
-
-            if 'mass_fg' not in particle:
-                particle['mass_fg'] = {}
-
-            total_element_mass_fg = 0
-            total_element_moles_fmol = 0
-            total_particle_mass_fg = 0
-            total_particle_moles_fmol = 0
-
-            for element_display, counts in particle['elements'].items():
-                if counts <= 0:
-                    continue
-
-                if element_display in element_cache:
-                    cache_entry = element_cache[element_display]
-                    conversion_factor = cache_entry['conversion_factor']
-                    element_key = cache_entry['element_key']
-
-                    element = element_key.split('-')[0]
-                    isotope = float(element_key.split('-')[1])
-                    atomic_mass = self.periodic_table_info.get_mass_by_element(element) or float(isotope)
-
-                    mass_fraction = self.mass_fraction_service.get_mass_fraction(element_key, sample_name)
-                    compound_density = self.mass_fraction_service.get_element_density(element_key, sample_name)
-
-                    element_density = self.periodic_table_info.get_density_by_element(element)
-
-                    particle['mass_fractions_used'][element_display] = mass_fraction
-                    particle['densities_used'][element_display] = {
-                        'element_density': element_density,
-                        'compound_density': compound_density
-                    }
-                    particle['molar_masses'][element_display] = atomic_mass
-
-                    if conversion_factor and conversion_factor > 0 and atomic_mass > 0:
-
-                        element_mass_fg = counts / conversion_factor
-                        element_moles_fmol = element_mass_fg / atomic_mass
-
-                        particle['element_mass_fg'][element_display] = element_mass_fg
-                        particle['element_moles_fmol'][element_display] = element_moles_fmol
-
-                        particle_mass_fg = element_mass_fg / mass_fraction
-
-                        compound_molecular_weight = self.mass_fraction_service.get_molecular_weight(element_key,
-                                                                                                    sample_name)
-
-                        if compound_molecular_weight and compound_molecular_weight > 0:
-                            particle_moles_fmol = particle_mass_fg / compound_molecular_weight
-                        else:
-                            particle_moles_fmol = element_moles_fmol
-
-                        particle['particle_mass_fg'][element_display] = particle_mass_fg
-                        particle['particle_moles_fmol'][element_display] = particle_moles_fmol
-
-                        if element_density and element_density > 0:
-                            element_diameter_nm = self.mass_to_diameter(element_mass_fg, element_density)
-                            if not np.isnan(element_diameter_nm):
-                                particle['element_diameter_nm'][element_display] = element_diameter_nm
-                            else:
-                                particle['element_diameter_nm'][element_display] = 0
-                        else:
-                            particle['element_diameter_nm'][element_display] = 0
-
-                        if compound_density and compound_density > 0:
-                            particle_diameter_nm = self.mass_to_diameter(particle_mass_fg, compound_density)
-                            if not np.isnan(particle_diameter_nm):
-                                particle['particle_diameter_nm'][element_display] = particle_diameter_nm
-                            else:
-                                particle['particle_diameter_nm'][element_display] = 0
-                        else:
-                            particle['particle_diameter_nm'][element_display] = particle['element_diameter_nm'][
-                                element_display]
-
-                        particle['mass_fg'][element_display] = particle_mass_fg
-
-                        total_element_mass_fg += element_mass_fg
-                        total_element_moles_fmol += element_moles_fmol
-                        total_particle_mass_fg += particle_mass_fg
-                        total_particle_moles_fmol += particle_moles_fmol
-
-                    else:
-                        particle['element_mass_fg'][element_display] = 0
-                        particle['element_moles_fmol'][element_display] = 0
-                        particle['particle_mass_fg'][element_display] = 0
-                        particle['particle_moles_fmol'][element_display] = 0
-                        particle['element_diameter_nm'][element_display] = 0
-                        particle['particle_diameter_nm'][element_display] = 0
-                        particle['mass_fg'][element_display] = 0
-
-            particle['totals'] = {
-                'total_element_mass_fg': total_element_mass_fg,
-                'total_element_moles_fmol': total_element_moles_fmol,
-                'total_particle_mass_fg': total_particle_mass_fg,
-                'total_particle_moles_fmol': total_particle_moles_fmol
-            }
-
-            if total_element_mass_fg > 0:
-                particle['mass_percentages'] = {}
-                particle['mole_percentages'] = {}
-
-                for element_display in particle['elements'].keys():
-                    if element_display in particle['element_mass_fg']:
-                        element_mass = particle['element_mass_fg'][element_display]
-                        element_moles = particle['element_moles_fmol'][element_display]
-
-                        mass_percent = (element_mass / total_element_mass_fg * 100) if total_element_mass_fg > 0 else 0
-                        mole_percent = (
-                                element_moles / total_element_moles_fmol * 100) if total_element_moles_fmol > 0 else 0
-
-                        particle['mass_percentages'][element_display] = mass_percent
-                        particle['mole_percentages'][element_display] = mole_percent
-
-        if progress:
-            progress.setValue(len(particles))
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------progress and status--------------------------------------------
