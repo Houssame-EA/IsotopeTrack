@@ -81,7 +81,7 @@ Project
  └─ samples       {"2709a_1": Sample}
 
 Sample
- ├─ info          run info, method, tuning, analysis date, dwell time, dilution, source folder
+ ├─ info          run info, method, tuning, measured masses, blanking, analysis date, dwell time, dilution, source folder
  ├─ signals       time + {isotope → signal}, unselected isotopes kept in reserve
  ├─ detection     {isotope → parameters + peaks}
  └─ particles     ParticleTable: one row per particle, sparse per-isotope columns
@@ -97,6 +97,7 @@ Sample
 | Add a figure to the canvas | `results/`, as a subclass of the shared figure base |
 | Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly |
 | Change what is saved in a project | `core/io/project.py`, and keep old projects loading |
+| Keep one more thing about a sample | a field of `SampleInfo`; how to read it in `DETAIL_READERS` (`loading/sample_reader.py`), and its name in `SAVED_FIELDS` (`core/io/sample_info.py`). It is then read at import, saved, and read again for older projects |
 | Run something that takes time | wrap it in `busy(window, "…")` from `ui/busy_lock.py`: clicks are ignored meanwhile and the "please wait" card shows |
 | Read many files or samples | a generator without Qt, run by `each_in_background` from `ui/progress.py`; add `beside=WHILE_LOADING` to the `busy` job so that Sensitivity and Transport Rate can be used meanwhile |
 

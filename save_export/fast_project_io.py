@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QCoreApplication
 from calibration_methods import calibration_registry
+from core.io import sample_info
 from core.io.particles import pickled, to_project
 from core.model import ParticleTable
 from save_export.isotope_reserve import ReserveSource, write_sample_reserve, SOURCE_NONE
@@ -69,6 +70,7 @@ def build_metadata(mw: MainWindow):
         'sample_run_info': getattr(mw, 'sample_run_info', {}),
         'sample_method_info': getattr(mw, 'sample_method_info', {}),
         'sample_tuning_info': getattr(mw, 'sample_tuning_info', {}),
+        'sample_details': sample_info.to_project(mw.samples),
 
         'element_mass_fractions': mw.mass_fraction_service.element_mass_fractions,
         'element_densities': mw.mass_fraction_service.element_densities,
@@ -685,6 +687,7 @@ def _restore_metadata(mw: MainWindow, metadata):
 
     folder_map = metadata.get('sample_to_folder_map', {})
     mw.sample_to_folder_map = {k: Path(v) if v else v for k, v in folder_map.items()}
+    sample_info.from_project(mw.samples, metadata.get('sample_details'))
 
     mw._formatted_label_cache = {}
     mw._element_data_cache = {}

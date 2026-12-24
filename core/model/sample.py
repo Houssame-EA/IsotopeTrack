@@ -66,20 +66,28 @@ class SampleInfo:
         run_info: Run information from the instrument.
         method_info: Acquisition method.
         tuning: Instrument tuning registers at acquisition time.
+        masses: Every mass that was measured, selected or not.
+        blanking: Masses the instrument blanked, by the method or on its own.
+        acquisition: Dwell time, accumulations, cycles and length of the run.
         analysis_date: Date and time of the analysis.
         dwell_time_ms: Dwell time, in milliseconds.
         dilution: Dilution factor.
         status: Processing status shown for the sample.
+        source_checked: What the source tells was looked for in this session.
     """
 
     source: Any = UNSET
     run_info: Any = UNSET
     method_info: Any = UNSET
     tuning: Any = UNSET
+    masses: Any = UNSET
+    blanking: Any = UNSET
+    acquisition: Any = UNSET
     analysis_date: Any = UNSET
     dwell_time_ms: Any = UNSET
     dilution: Any = UNSET
     status: Any = UNSET
+    source_checked: bool = False
 
 
 @dataclass

@@ -294,6 +294,40 @@ def _fmt_value(value):
     return f"{value:.3g}" if abs(value) < 1 else f"{value:.2f}"
 
 
+METHOD_SECTIONS = (
+    ("Hexapole", "HexapoleConfig", (
+        ("Cell Entrance", "CellEntranceVoltage", "V"),
+        ("Entrance Aperture", "EntranceApertureVoltage", "V"),
+        ("Exit Aperture", "ExitApertureVoltage", "V"),
+        ("Cell Exit", "CellExitVoltage", "V"),
+        ("RF Reference", "RfReference", ""))),
+    ("Quadrupole", "QuadrupoleConfig", (
+        ("Bias Voltage", "BiasVoltage", "V"),
+        ("RF Reference", "RfReference", ""),
+        ("DC Reference", "DcReference", ""))),
+    ("Autoblanking", "AutoBlankingConfig", (
+        ("Blanker", "BlankerToUse", ""),
+        ("Combine Threshold", "CombineThreshold", ""),
+        ("Filter Threshold", "FilterThreshold", ""),
+        ("Min Blanking Width", "MinBlankingWidth", ""))),
+)
+"""Settings of a Nu method shown in its card: title, name in the method file,
+and ``(label, key, unit)`` of each row."""
+
+
+def _mass_range_text(limits):
+    """Mass range of a method, such as ``'20.0 – 239.0'``.
+
+    Args:
+        limits (dict): Holds ``StartMass`` and ``EndMass``.
+
+    Returns:
+        str: Text, empty when one of them is missing.
+    """
+    low, high = limits.get("StartMass"), limits.get("EndMass")
+    return "" if low is None or high is None else f"{low:.1f} – {high:.1f}"
+
+
 def attenuation_text(run_info):
     """The attenuation of a run as shown to the user.
 
@@ -578,9 +612,6 @@ class FileInfoDialog(QDialog):
                 stats.append(("Attenuation", attenuation, ""))
             self.layout().insertWidget(2, SummaryBar(stats))
 
-            if self.method_info:
-                self._build_method_card(self.method_info["Segments"][0])
-
             acq_card = Card("Acquisition Parameters")
             acq_card.add_row("Dwell Time",        f"{dwell*1000:.3f}", "ms")
             acq_card.add_row("Total Duration",    f"{total_s:.2f} s  /  {total_s/60:.1f} min")
@@ -601,6 +632,8 @@ class FileInfoDialog(QDialog):
             self._build_blanking_card()
             self._build_run_info_card()
 
+            if (self.method_info or {}).get("Segments"):
+                self._build_method_card(self.method_info["Segments"][0])
             if self.tuning_info:
                 self._build_tuning_cards()
 
@@ -613,42 +646,43 @@ class FileInfoDialog(QDialog):
             self._insert_card(err)
 
     def _build_method_card(self, segment):
-        hex_c  = segment["HexapoleConfig"]
-        quad_c = segment["QuadrupoleConfig"]
-        ab_c   = segment["AutoBlankingConfig"]
+        """What the method asked for, in a card that opens with a click.
 
-        card = Card("Method Configuration")
+        A setting that the method file does not have gets no row.
+
+        Args:
+            segment (dict): First segment of the method.
+        """
+        card = CollapsibleCard("Method Configuration")
 
         card.add_divider("Data Acquisition")
-        card.add_row("Mass Range",        f"{segment['StartMass']:.1f} – {segment['EndMass']:.1f}", "amu")
-        card.add_row("Acquisition Count", f"{segment['AcquisitionCount']:,}")
-        card.add_row("Acquisition Period",f"{segment['AcquisitionPeriod']}", "ns")
-        card.add_row("Tick Frequency",    f"{self.method_info['InstrumentTickFrequencyNs']}", "ns")
+        mass_range = _mass_range_text(segment)
+        if mass_range:
+            card.add_row("Mass Range", mass_range, "amu")
+        count, period = segment.get("AcquisitionCount"), segment.get("AcquisitionPeriod")
+        tick = self.method_info.get("InstrumentTickFrequencyNs")
+        if count is not None:
+            card.add_row("Acquisition Count", f"{count:,}")
+        if period and tick:
+            card.add_row("Acquisition Period", f"{period * tick / 1000:.2f}", "µs")
+            card.add_row("Clock Tick", f"{tick}", "ns")
 
-        card.add_divider("Hexapole")
-        card.add_row("Cell Entrance",     f"{hex_c['CellEntranceVoltage']:.1f}", "V")
-        card.add_row("Entrance Aperture", f"{hex_c['EntranceApertureVoltage']:.1f}", "V")
-        card.add_row("Exit Aperture",     f"{hex_c['ExitApertureVoltage']:.1f}", "V")
-        card.add_row("Cell Exit",         f"{hex_c['CellExitVoltage']:.1f}", "V")
-        card.add_row("RF Reference",      f"{hex_c['RfReference']:.1f}")
+        for title, name, rows in METHOD_SECTIONS:
+            settings = segment.get(name) or {}
+            if any(key in settings for _label, key, _unit in rows):
+                card.add_divider(title)
+            if "IsEnabled" in settings:
+                card.add_status_row("Status", settings["IsEnabled"])
+            for label, key, unit in rows:
+                if key in settings:
+                    value = settings[key]
+                    card.add_row(label, f"{value:.1f}" if isinstance(value, float) else f"{value}", unit)
 
-        card.add_divider("Quadrupole")
-        card.add_row("Bias Voltage",      f"{quad_c['BiasVoltage']:.1f}", "V")
-        card.add_row("RF Reference",      f"{quad_c['RfReference']:.1f}")
-        card.add_row("DC Reference",      f"{quad_c['DcReference']:.1f}")
-
-        card.add_divider("Autoblanking")
-        card.add_status_row("Status",     ab_c["IsEnabled"])
-        card.add_row("Blanker",           f"{ab_c['BlankerToUse']}")
-        card.add_row("Combine Threshold", f"{ab_c['CombineThreshold']}")
-        card.add_row("Filter Threshold",  f"{ab_c['FilterThreshold']}")
-        card.add_row("Min Blanking Width",f"{ab_c['MinBlankingWidth']}")
-
-        skip = segment.get("SkipMassRanges", [])
-        if skip:
+        skipped = [text for text in map(_mass_range_text, segment.get("SkipMassRanges") or []) if text]
+        if skipped:
             card.add_divider("Skip Mass Ranges")
-            for i, r in enumerate(skip):
-                card.add_row(f"Range {i+1}", f"{r['StartMass']:.1f} – {r['EndMass']:.1f}", "amu")
+            for i, text in enumerate(skipped, 1):
+                card.add_row(f"Range {i}", text, "amu")
 
         self._insert_card(card)
 
@@ -792,7 +826,7 @@ class FileInfoDialog(QDialog):
 
         card.add_divider("Autoblanking during the run")
         merged = {}
-        for lo, hi, n in self.blanking.get("auto", []):
+        for lo, hi, n in self.blanking.get("auto") or []:
             key = (round(lo, 1), round(hi, 1))
             merged[key] = merged.get(key, 0) + n
         total = self.blanking.get("total_acquisitions") or 0
@@ -800,6 +834,8 @@ class FileInfoDialog(QDialog):
             for (lo, hi), n in sorted(merged.items()):
                 pct = f" ({100 * n / total:.1f} % of run)" if total else ""
                 card.add_row(f"m/z {lo:.1f} – {hi:.1f}", f"{n:,} acquisitions{pct}")
+        elif self.blanking.get("auto") is None:
+            card.add_row("Events", "Not saved in this project")
         else:
             card.add_row("Events", "No autoblanking")
         self._insert_card(card)

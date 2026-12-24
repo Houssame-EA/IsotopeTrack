@@ -97,6 +97,25 @@ def expand_nu_run_folders(selected_paths) -> list[str]:
     return expanded
 
 
+def read_run_info(folder) -> dict | None:
+    """Read the ``run.info`` file of a Nu run folder.
+
+    Args:
+        folder (str | Path): Nu run folder.
+
+    Returns:
+        dict | None: The run information, None when it cannot be read.
+    """
+    path = Path(folder) / "run.info"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fp:
+            info = json.load(fp)
+    except (OSError, ValueError) as exc:
+        _itk_log.warning("Could not read %s: %s", path, exc)
+        return None
+    return info if isinstance(info, dict) else None
+
+
 def acquisition_summary(run_info: dict | None) -> dict | None:
     """Dwell time, accumulations, cycles and length of a run, from its run info.
 

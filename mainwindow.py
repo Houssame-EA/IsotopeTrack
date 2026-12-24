@@ -23,15 +23,12 @@ import tools.dilution_utils
 import utils.dilution
 import utils.signal_stats
 from utils.unit import units
-import json
 from calibration_methods.ionic_CAL import IonicCalibrationWindow
 from tools.periodic_table_utils.periodic_table_info import PeriodicTableInfo
 from widget.periodic_table_widget import PeriodicTableWidget
 from widget.custom_plot_widget import (EnhancedPlotWidget, MzBarPlotWidget, SpectrumPlotWidget,
                                        make_trace_pen)
 from calibration_methods.TE import TransportRateCalibrationWindow
-from loading.instrument_tuning import read_tuning
-from loading.tofwerk_tuning import notch_blanking
 from loading.spectrum import (
     read_sample_spectrum, can_have_spectrum, has_axis, entry_masses, entry_single_ion_area,
     entry_window)
@@ -51,10 +48,10 @@ from loading.sample_reader import (
     scan_samples,
     source_is_readable,
 )
-from loading import nu_blanking
 from processing.peak_detection import PeakDetection
 from tools.info_file import FileInfoMenu
 from core.model import ParticleTable, install_legacy_attributes
+from app import sample_info
 from app.amounts import update_amounts
 from app.saturation import SaturationFilter, install_window_attributes as install_saturation_attributes
 from ui.dialogs import saturation as saturation_ui
@@ -262,12 +259,7 @@ class MainWindow(QMainWindow):
         self.current_element = None
         self.element_mass_map = {}
         self.detected_peaks = {}
-        self.sample_status = {}
         self.saturation_filter = SaturationFilter(self)
-        self.saturation_filtered_peaks = {}
-        self.saturation_filtered_multi = {}
-        self.saturation_windows = {}
-        self.saturation_excluded_time_s = {}
         self.animation = None
         self.animation_group = None
         self.overlap_threshold_percentage = 75.0
@@ -285,50 +277,24 @@ class MainWindow(QMainWindow):
                                  min(self.sidebar_max_width, _saved_w))
         self.sidebar_visible = True
         self.multi_element_particles = []
-        self.sample_parameters = {}
-        self.sample_detected_peaks = {}
-        self.sample_dwell_times = {}
-        self.sample_results_data = {}
         self.isotope_method_preferences = {}
-        self.sample_particle_data = {}
-        self.sample_analysis_dates = {}
         self.csv_config = None
         self.pending_csv_processing = False
         self.current_data_source_type = None
         self._pending_csv_append_mode = False
-        self._isobaric_raw_backup = {}
         self.isobaric_corrector = IsobaricCorrector(self)
-        self.data_by_sample = {}
-        self._exclusion_regions_by_sample = {}
-        self.element_limits = {}
         self.sia_manager = SingleIonDistributionManager(self)
-        self.element_thresholds = {}
-        self.time_array_by_sample = {}
-        self.sample_dilutions = {}
         self.canvas_results_dialog = None
         self._current_plot_mode = 'time'
-        self.sample_run_info = {}
         self._display_label_to_element = {}
         self.element_parameter_hashes = {}
         self._formatted_label_cache = {}
         self._element_data_cache = {}
         self.project_manager = ProjectManager(self)
-        self.detection_states = {}
-        self.needs_initial_detection = set()
         self._results_attention = False
         self._results_changed_all = False
         self._results_changed_samples = set()
         self.peak_detector = PeakDetection()
-        self.sample_method_info = {}
-        self.sample_tuning_info = {}
-        self.sample_raw_spectrum = {}
-        self._raw_spectrum_missing = set()
-        self._raw_spectrum_on_request = set()
-        self._interference_by_sample = {}
-        self.sample_mean_signal = {}
-        self.session_reserve = {}
-        self._view_fitted_samples = set()
-        self.sample_to_folder_map = {}
         self.transport_rate_methods = calibration_registry.default_transport_labels()
 
         self.mass_fraction_service = MassFractionService(self.periodic_table_info)
@@ -361,8 +327,6 @@ class MainWindow(QMainWindow):
         if not hasattr(QApplication.instance(), 'main_windows'):
             QApplication.instance().main_windows = []
         self._project_filepath = None
-        self._sample_masses_cache = {}
-        self._acquisition_cache = {}
         QApplication.instance().main_windows.append(self)
         # If a .itproj was opened from Finder before any window existed, load it
         # now that this window is ready (see IsotopeTrackApplication in Run.py).
@@ -546,9 +510,7 @@ class MainWindow(QMainWindow):
     def reset_data_structures(self):
         """Reset all data structures before loading a saved project."""
         self.selected_isotopes = {}
-        self.data_by_sample = {}
-        self.sample_reserve_masses = {}
-        self.session_reserve = {}
+        self.samples.clear()
         self._ionic_saved_state = None
         self._ionic_saved_entries = {}
         self._ionic_saved_fingerprint = None
@@ -563,40 +525,10 @@ class MainWindow(QMainWindow):
             self.ionic_calibration_window.hide()
             self.ionic_calibration_window.deleteLater()
             self.ionic_calibration_window = None
-        self._exclusion_regions_by_sample = {}
-        self.time_array_by_sample = {}
-        self.sample_parameters = {}
-        self.sample_detected_peaks = {}
-        self.sample_dwell_times = {}
-        self.sample_results_data = {}
         self.isotope_method_preferences = {}
-        self.sample_particle_data = {}
-        self.sample_analysis_dates = {}
-        self.sample_to_folder_map = {}
-        self.element_thresholds = {}
-        self.element_limits = {}
-        self.sample_dilutions = {}
-        self.sample_run_info = {}
-        self.sample_method_info = {}
-        self.sample_tuning_info = {}
-        self.sample_raw_spectrum = {}
-        self._raw_spectrum_missing = set()
-        self._raw_spectrum_on_request = set()
-        self._interference_by_sample = {}
-        self.sample_mean_signal = {}
-        self.session_reserve = {}
-        self._view_fitted_samples = set()
-        self._isobaric_raw_backup = {}
         self.multi_element_particles = []
-        self.saturation_filtered_peaks = {}
-        self.saturation_filtered_multi = {}
-        self.saturation_windows = {}
-        self.saturation_excluded_time_s = {}
         self.saturation_limit_overrides = {}
         self.saturation_remove = True
-        self.detection_states = {}
-        self.sample_status = {}
-        self.needs_initial_detection = set()
         self.clear_element_caches()
         self._display_label_to_element.clear()
         from results.insights.engine import invalidate_context_cache
@@ -2277,18 +2209,15 @@ class MainWindow(QMainWindow):
             path = found["path"]
             if found["error"] is not None:
                 problems.append((path, found["error"]))
-            elif found["masses"] is not None:
+            elif found["details"] is not None:
                 name = self.get_unique_sample_name(found["name"])
-                masses.extend(found["masses"])
+                masses.extend(found["details"]["masses"])
                 if self.all_masses is None:
-                    self.all_masses = [float(m) for m in found["masses"]]
+                    self.all_masses = list(found["details"]["masses"])
                 self.folder_paths.append(path)
                 self.sample_to_folder_map[name] = path
+                sample_info.keep(self.samples[name], found["details"])
                 names.append(name)
-                self._sample_masses_cache[str(path)] = [float(m) for m in found["masses"]]
-                self.sample_tuning_info.pop(name, None)
-                if found["tuning"]:
-                    self.sample_tuning_info[name] = found["tuning"]
                 if found["spectrum"]:
                     self.sample_raw_spectrum[name] = found["spectrum"]
                 elif found["spectrum_read"]:
@@ -2938,79 +2867,6 @@ class MainWindow(QMainWindow):
     # ------------------------------------data processing and handling --------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
-    def handle_thread_finished(self, data, run_info, time_array, sample_name, analysis_datetime=None):
-        """Handle completion of data processing thread."""
-        try:
-            if sample_name not in self.data_by_sample:
-                self.data_by_sample[sample_name] = {}
-
-            self.data_by_sample[sample_name] = data.copy()
-            self.time_array_by_sample[sample_name] = time_array.copy()
-            self.needs_initial_detection.add(sample_name)
-
-            if run_info:
-                self.sample_run_info[sample_name] = run_info.copy()
-
-                folder_path = self.sample_to_folder_map.get(sample_name)
-                if folder_path:
-                    try:
-                        method_files = list(Path(folder_path).glob("*.method"))
-                        if method_files:
-                            with open(method_files[0], "r", encoding="utf-8", errors="replace") as fp:
-                                method_info = json.load(fp)
-                                self.sample_method_info[sample_name] = method_info
-                    except Exception as e:
-                        _itk_log.exception("Handled exception in handle_thread_finished")
-                        _itk_log.error(f"Could not load method info for {sample_name}: {e!s}")
-                    tuning = read_tuning(folder_path)
-                    if tuning:
-                        self.sample_tuning_info[sample_name] = tuning
-
-            if analysis_datetime:
-                try:
-                    from datetime import datetime
-                    datetime_obj = datetime.fromisoformat(analysis_datetime.replace('Z', '+00:00'))
-                    formatted_date = datetime_obj.strftime("%Y-%m-%d")
-                    formatted_time = datetime_obj.strftime("%H:%M:%S")
-                    self.sample_analysis_dates[sample_name] = {
-                        'date': formatted_date,
-                        'time': formatted_time,
-                        'raw': analysis_datetime
-                    }
-                except Exception as e:
-                    self.logger.error(f"Error parsing datetime: {e!s}")
-                    self.sample_analysis_dates[sample_name] = {
-                        'date': analysis_datetime,
-                        'time': '',
-                        'raw': analysis_datetime
-                    }
-
-            if sample_name == self.current_sample:
-                self.data = self.data_by_sample[sample_name]
-                self.time_array = self.time_array_by_sample[sample_name]
-
-                self.update_parameters_table(force=False)
-                current_row = self.parameters_table.currentRow()
-                if current_row >= 0:
-                    self.parameters_table_clicked(current_row, 0)
-
-            if run_info and "SegmentInfo" in run_info:
-                seg = run_info["SegmentInfo"][0]
-                acqtime = seg["AcquisitionPeriodNs"] * 1e-9
-                accumulations = run_info["NumAccumulations1"] * run_info["NumAccumulations2"]
-                dwell_time_ms = acqtime * accumulations * 1000
-            elif len(time_array) > 1:
-                dwell_time_ms = np.mean(np.diff(time_array)) * 1000
-            else:
-                dwell_time_ms = 0.0
-
-            self.sample_dwell_times[sample_name] = dwell_time_ms
-
-            self.status_label.setText(f"Processed data for {sample_name}")
-
-        except Exception as e:
-            self.logger.error(f"Error processing data for {sample_name}: {e!s}")
-
     def handle_csv_finished(self, data, run_info, time_array, sample_name, datetime_str):
         """Handle completion of CSV file processing."""
         try:
@@ -3072,7 +2928,6 @@ class MainWindow(QMainWindow):
 
             if sample_name not in self.sample_run_info and run_info:
                 self.sample_run_info[sample_name] = run_info.copy()
-                self._tuning_for(sample_name)
 
             if analysis_datetime and sample_name not in self.sample_analysis_dates:
                 try:
@@ -3121,29 +2976,6 @@ class MainWindow(QMainWindow):
         self.progress_bar.setVisible(False)
         self.detect_button.setEnabled(True)
         QMessageBox.critical(self, "Error", f"An error occurred: {error_message}")
-
-    def display_data(self, new_data, run_info, time_array, sample_name):
-        """Display processed data in UI."""
-        self.handle_thread_finished(new_data, run_info, time_array, sample_name)
-        self.progress_bar.setVisible(False)
-        self.status_label.setText("Data processed successfully!")
-        self.detect_button.setEnabled(True)
-
-        if sample_name not in self.data_by_sample:
-            self.data_by_sample[sample_name] = {}
-
-        self.data_by_sample[sample_name] = new_data.copy()
-        self.time_array_by_sample[sample_name] = time_array.copy()
-
-        if sample_name == self.current_sample:
-            self.data = self.data_by_sample[sample_name]
-            self.time_array = self.time_array_by_sample[sample_name]
-
-            self.update_parameters_table(force=False)
-
-            current_row = self.parameters_table.currentRow()
-            if current_row >= 0:
-                self.parameters_table_clicked(current_row, 0)
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------sample management--------------------------------------------
@@ -3265,17 +3097,7 @@ class MainWindow(QMainWindow):
 
             info_action = menu.addAction("Show Method Information")
             info_action.setIcon(qta.icon('fa6s.barcode', color=theme.palette.accent))
-            info_action.triggered.connect(lambda: FileInfoMenu.show_file_info(
-                sample_name,
-                self.sample_run_info.get(sample_name),
-                self.sample_method_info.get(sample_name),
-                self.time_array_by_sample.get(sample_name),
-                self._sample_masses_for(sample_name) or self.all_masses,
-                self,
-                self._tuning_for(sample_name),
-                self._sample_blanking_for(sample_name),
-                self.sample_analysis_dates.get(sample_name),
-            ))
+            info_action.triggered.connect(lambda: self.show_sample_info(sample_name))
 
             menu.addSeparator()
 
@@ -3314,24 +3136,26 @@ class MainWindow(QMainWindow):
 
             menu.exec(self.sample_table.viewport().mapToGlobal(position))
 
-    def _tuning_for(self, sample_name):
-        """Return the instrument tuning of a sample, reading it from its folder if needed.
-
-        Projects saved before tuning was stored get it from the sample folder
-        when that folder is still reachable.
+    def show_sample_info(self, sample_name):
+        """Show the method, the instrument settings and the run of a sample.
 
         Args:
             sample_name (str): Sample name.
-
-        Returns:
-            dict | None: Tuning registers, or None when not available.
         """
-        tuning = self.sample_tuning_info.get(sample_name)
-        if tuning is None:
-            tuning = read_tuning(self.sample_to_folder_map.get(sample_name))
-            if tuning:
-                self.sample_tuning_info[sample_name] = tuning
-        return tuning
+        sample = self.samples[sample_name]
+        sample_info.complete(sample, again=True)
+        info = sample.info
+        FileInfoMenu.show_file_info(
+            sample_name,
+            info.run_info or None,
+            info.method_info or None,
+            self.time_array_by_sample.get(sample_name),
+            sample_info.masses(sample) or self.all_masses,
+            self,
+            info.tuning or None,
+            sample_info.blanking(sample),
+            info.analysis_date or None,
+        )
 
     def remove_sample(self, sample_name):
         """Remove sample and all associated data."""
@@ -3456,54 +3280,6 @@ class MainWindow(QMainWindow):
     # ------------------------------------element isotope selection--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
-    def _sample_masses_for(self, sample_name):
-        """Masses measured in one loaded sample, read once per folder.
-
-        Args:
-            sample_name (str | None): Sample name.
-
-        Returns:
-            list | None: Masses, or None for CSV samples and when unknown.
-        """
-        folder = self.sample_to_folder_map.get(sample_name) if sample_name else None
-        if not folder or str(folder).lower().endswith('.csv'):
-            return None
-        cache = self._sample_masses_cache
-        key = str(folder)
-        if key not in cache:
-            try:
-                masses = SampleReader.get_masses_only(key)
-            except Exception:
-                self.logger.exception("Could not read the masses of %s", sample_name)
-                masses = None
-            cache[key] = None if masses is None else [float(m) for m in masses]
-        return cache[key]
-
-    def _sample_blanking_for(self, sample_name):
-        """Blanker windows of a Nu sample, or notch filter of a TOFWERK one, read once.
-
-        Args:
-            sample_name (str | None): Sample name.
-
-        Returns:
-            dict | None: See :func:`loading.nu_blanking.read_nu_blanking` and
-            :func:`loading.tofwerk_tuning.notch_blanking`.
-        """
-        folder = self.sample_to_folder_map.get(sample_name) if sample_name else None
-        if str(folder or '').lower().endswith('.h5'):
-            return notch_blanking(self._tuning_for(sample_name))
-        if not folder or not (Path(folder) / 'run.info').exists():
-            return None
-        cache = self.__dict__.setdefault('_sample_blanking_cache', {})
-        key = str(folder)
-        if key not in cache:
-            try:
-                cache[key] = nu_blanking.read_nu_blanking(key)
-            except Exception:
-                self.logger.exception("Could not read the blanking of %s", sample_name)
-                cache[key] = None
-        return cache[key]
-
     def _refresh_periodic_table_sample(self):
         """Point the periodic table at the sample that is open."""
         ptw = self.periodic_table_widget
@@ -3512,43 +3288,11 @@ class MainWindow(QMainWindow):
         name = self.current_sample
         if not name and self.sample_to_folder_map:
             name = next(iter(self.sample_to_folder_map))
-        ptw.set_sample_context(name, self._sample_masses_for(name), self._sample_blanking_for(name),
-                               acquisition=self._sample_acquisition_for(name))
-
-    def _sample_acquisition_for(self, name):
-        """Dwell time, accumulations, cycles and run length of one sample.
-
-        Uses the run information loaded with the sample, or reads the Nu
-        folder's run.info when the sample is not loaded yet (a small file).
-
-        Args:
-            name (str | None): Sample name.
-
-        Returns:
-            dict | None: Output of :func:`loading.vitesse_loading.acquisition_summary`.
-        """
-        if not name:
-            return None
-        import loading.vitesse_loading
-        folder = (self.sample_to_folder_map or {}).get(name)
-        if folder and str(folder).lower().endswith('.h5'):
-            import loading.tofwerk_loading
-            if str(folder) not in self._acquisition_cache:
-                self._acquisition_cache[str(folder)] = (
-                    loading.tofwerk_loading.tofwerk_acquisition_summary(folder))
-            return self._acquisition_cache[str(folder)]
-        info = (getattr(self, 'sample_run_info', None) or {}).get(name)
-        if not info:
-            folder = (self.sample_to_folder_map or {}).get(name)
-            run_info_path = Path(folder) / "run.info" if folder else None
-            if run_info_path is not None and run_info_path.is_file():
-                try:
-                    with open(run_info_path, "r", encoding="utf-8", errors="replace") as fp:
-                        info = json.load(fp)
-                except (OSError, ValueError):
-                    _itk_log.exception("Could not read %s", run_info_path)
-                    info = None
-        return loading.vitesse_loading.acquisition_summary(info)
+        sample = self.samples.get(name)
+        if sample is not None:
+            sample_info.complete(sample)
+        ptw.set_sample_context(name, sample_info.masses(sample), sample_info.blanking(sample),
+                               acquisition=sample_info.acquisition(sample))
 
     @log_user_action('DIALOG_OPEN', 'Opened periodic table')
     def show_periodic_table(self):

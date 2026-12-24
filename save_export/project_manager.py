@@ -18,6 +18,7 @@ from PySide6.QtCore import QPointF, QThread, Signal
 from save_export.fast_project_io import (
     particles_as_tables, save_project_v2, load_project_auto
 )
+from app import sample_info
 from core.model import ParticleTable
 from calibration_methods import calibration_registry
 from save_export.calibration_store import refresh_calibration_snapshot
@@ -123,6 +124,8 @@ class SaveProjectThread(QThread):
     def run(self) -> None:
         """Write the project, emitting progress and a final success/failure signal."""
         try:
+            if self._include_reserve:
+                sample_info.complete_all(self._main_window.samples)
             save_project_v2(
                 self._filepath,
                 self._main_window,
@@ -499,6 +502,7 @@ Terminal=false
             QApplication.processEvents()
 
         try:
+            sample_info.complete_all(self.main_window.samples)
             save_project_v2(filepath, self.main_window, progress_callback)
             self._finalize_save_success(filepath)
             if on_complete:
@@ -1274,81 +1278,6 @@ Terminal=false
                 snapshot['particle_data'] = ParticleTable.of(snapshot['particle_data'] or [])
             workflow_node._saved_output_snapshot = snapshot
 
-    def _reset_data_structures(self):
-        """Reset all data structures before loading a saved project.
-
-        Args:
-            None
-        """
-        data_structures = [
-            'selected_isotopes', 'data_by_sample', 'time_array_by_sample',
-            'sample_parameters', 'sample_detected_peaks', 'sample_dwell_times',
-            'sample_results_data', 'isotope_method_preferences', 'sample_particle_data',
-            'sample_analysis_dates', 'sample_to_folder_map', 'element_thresholds',
-            'element_limits', 'sample_run_info', 'sample_method_info', 'sample_tuning_info',
-            'sample_raw_spectrum', '_interference_by_sample',
-            'sample_dilutions'
-        ]
-        
-        for attr in data_structures:
-            setattr(self.main_window, attr, {})
-        self.main_window.mass_fraction_service.reset()
-
-
-        self.main_window.needs_initial_detection = set()
-        
-        self.main_window.multi_element_particles = []
-        self.main_window.saturation_filter_enabled = False
-        self.main_window.saturation_filtered_peaks = {}
-        self.main_window.saturation_filtered_multi = {}
-        self.main_window.saturation_windows = {}
-        self.main_window.saturation_excluded_time_s = {}
-        if hasattr(self.main_window, '_sync_saturation_filter_ui'):
-            self.main_window._sync_saturation_filter_ui()
-        self.main_window.folder_paths = []
-        
-        self.main_window._formatted_label_cache = {}
-        self.main_window._element_data_cache = {}
-        self.main_window._display_label_to_element = {}
-        
-        self.main_window.current_sample = None
-        self.main_window.data = {}
-        self.main_window.time_array = None
-        self.main_window.detected_peaks = {}
-        self.main_window.all_masses = None
-        self.main_window.sample_reserve_masses = {}
-        self.main_window.session_reserve = {}
-        
-        self.main_window.overlap_threshold_percentage = 50.0
-        self.main_window._global_sigma = 0.55
-        self.main_window._sigma_mode = 'global'
-        self.main_window._exclusion_regions_by_sample = {}
-        self.main_window.sample_status = {}
-        self.main_window.sidebar_width = 200
-        self.main_window.sidebar_visible = True
-        self.main_window.csv_config = None
-        self.main_window.pending_csv_processing = False
-        
-        self.main_window.calibration_results = {
-            "Liquid weight": {},
-            "Number based": {},
-            "Mass based": {},
-            "Ionic Calibration": {}
-        }
-        self.main_window.average_transport_rate = 0
-        self.main_window.selected_transport_rate_methods = []
-        self.main_window.transport_rate_methods = calibration_registry.default_transport_labels()
-        
-        self.main_window.sample_table.setRowCount(0)
-        self.main_window.parameters_table.setRowCount(0)
-        self.main_window.results_table.clear_rows()
-        self.main_window.multi_element_table.clear_rows()
-        
-        self.main_window.plot_widget.clear()
-        
-        if hasattr(self.main_window, 'summary_label'):
-            self.main_window.summary_label.setText("Select an element to view summary statistics")
-    
     def _update_ui_after_load(self):
         """Update UI components after loading project.
 

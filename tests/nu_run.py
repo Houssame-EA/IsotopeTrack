@@ -1,6 +1,8 @@
 """Writes small Nu Vitesse run folders for the tests."""
 
 import json
+import struct
+from pathlib import Path
 
 import numpy as np
 
@@ -53,3 +55,55 @@ def write_run(root, name, points=2000, files=4, masses=MASSES, seed=0):
         "SegmentInfo": [{"Num": 1, "AcquisitionTriggerDelayNs": 0.0,
                          "AcquisitionPeriodNs": 50000.0, "AcquisitionCount": points}]}))
     return str(folder)
+
+
+METHOD = {
+    "VersionNumber": 2, "InstrumentTickFrequencyNs": 1.25,
+    "Segments": [{
+        "SegmentNumber": 1, "Attenuation": 1, "StartMass": 20.0, "EndMass": 239.0,
+        "AcquisitionCount": 2400000, "AcquisitionPeriod": 20440,
+        "AutoBlankingConfig": {"IsEnabled": True, "BlankerToUse": 1, "CombineThreshold": 7,
+                               "FilterThreshold": 0, "MinBlankingWidth": 0},
+        "HexapoleConfig": {"CellEntranceVoltage": -30.000000000000156,
+                           "EntranceApertureVoltage": -8.0, "ExitApertureVoltage": -14.0,
+                           "CellExitVoltage": -7.0, "RfReference": 1.5},
+        "QuadrupoleConfig": {"BiasVoltage": -25.0, "RfReference": 0.0, "DcReference": 0.0},
+        "SkipMassRanges": [{"StartMass": 45.0, "EndMass": 50.0}]}],
+}
+"""A method file, with the settings that Method Information shows."""
+
+TUNING = """<?xml version="1.0" encoding="utf-8"?>
+<TuningSettings><RegisterValues>
+<Register AliasOrName="peripump_speed" Value="48" />
+<Register AliasOrName="peltier_targettemp" Value="4.9638671875" />
+<Register AliasOrName="peltier_regulate" Value="1" />
+<Register AliasOrName="attenuator_vlens3a1" Value="-1.13" />
+</RegisterValues></TuningSettings>"""
+"""A tuning snapshot with a few registers."""
+
+
+def add_settings(folder):
+    """Add what a real run folder holds besides the signals.
+
+    The method and the tuning, a window from m/z 45 to 50 that the method
+    blanks, and one autoblanking event that closes m/z 100 to 110 during 500
+    of the acquisitions.
+
+    Args:
+        folder (str | Path): Run folder made by :func:`write_run`.
+    """
+    folder = Path(folder)
+    edge = lambda mass: float(np.sqrt(mass)) / _SLOPE
+    (folder / "60s.method").write_text(json.dumps(METHOD))
+    (folder / "Snapshot.tuning").write_text(TUNING)
+    info = json.loads((folder / "run.info").read_text())
+    info["TotalAcquisitions"] = info["SegmentInfo"][0]["AcquisitionCount"]
+    info["SegmentInfo"][0]["Blanker1EdgeTimesNs"] = [edge(45.0), edge(50.0)]
+    (folder / "run.info").write_text(json.dumps(info))
+    ticks = [round(edge(mass) / 1.25) for mass in (100.0, 110.0)]
+    (folder / "1.autob").write_bytes(
+        struct.pack("<5IBi2I", 1, 1, 100, 0, 0, 0, 2, *ticks)
+        + struct.pack("<5IBi", 1, 1, 600, 0, 0, 1, 0))
+    (folder / "autob.index").write_text(json.dumps([
+        {"FileNum": 1, "RecordCount": 2, "FirstCycNum": 1, "FirstSegNum": 1,
+         "FirstAcqNum": 100}]))

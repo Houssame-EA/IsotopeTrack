@@ -21,10 +21,14 @@ from core.model.sample import is_flag_field
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_every_old_attribute_exists_in_the_main_window():
-    src = (ROOT / "mainwindow.py").read_text(encoding="utf-8")
-    missing = [n for n in LEGACY_FIELDS if not re.search(rf"self\.{re.escape(n)}\b", src)]
-    assert missing == []
+def test_every_old_attribute_is_still_used():
+    """One that no code uses any more can leave ``LEGACY_FIELDS``."""
+    files = [ROOT / "mainwindow.py"]
+    for folder in ("app", "ui", "save_export", "widget", "calibration_methods", "results"):
+        files += (ROOT / folder).rglob("*.py")
+    src = "\n".join(f.read_text(encoding="utf-8") for f in files)
+    unused = [n for n in LEGACY_FIELDS if not re.search(rf"\b{re.escape(n)}\b", src)]
+    assert unused == []
 
 
 def test_each_field_is_used_by_exactly_one_old_attribute():

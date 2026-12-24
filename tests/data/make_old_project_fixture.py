@@ -122,8 +122,9 @@ def build(w, run_root):
                                      "AcquisitionTriggerDelayNs": 0}],
                     "NumAccumulations1": 10, "NumAccumulations2": 1,
                     "AnalysisDateTime": stamp}
-        w.handle_thread_finished(_signals(rng), run_info,
-                                 np.arange(N_POINTS) * DWELL_S, name, stamp)
+        w.handle_new_elements_finished(_signals(rng), run_info,
+                                       np.arange(N_POINTS) * DWELL_S, name, stamp)
+        w.needs_initial_detection.add(name)
     w.update_sample_table()
     for k, name in enumerate(SAMPLES):
         w.set_sample_dilution(name, 10.0 * (k + 1))

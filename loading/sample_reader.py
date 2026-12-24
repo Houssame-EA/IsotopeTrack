@@ -13,9 +13,14 @@ import numpy as np
 import loading.tofwerk_loading
 import loading.vitesse_loading
 from loading.instrument_tuning import read_tuning
+from loading.nu_blanking import read_nu_blanking
+from loading.nu_method import read_nu_method
 from loading.spectrum import read_sample_spectrum
 
 _itk_log = logging.getLogger("IsotopeTrack.loading.sample_reader")
+
+DATA_FILE_SUFFIXES = ('.csv', '.txt', '.xls', '.xlsx', '.xlsm', '.xlsb')
+"""Endings of the data files that can be imported, whatever wrote them."""
 
 
 class SourceLostError(OSError):
@@ -54,6 +59,74 @@ def source_is_readable(path):
     return False
 
 
+def source_kind(path):
+    """What kind of sample a path is, told from the path alone.
+
+    Args:
+        path (str | Path): Run folder, TOFWERK file or data file.
+
+    Returns:
+        str: ``"nu"``, ``"tofwerk"`` or ``"data"``.
+    """
+    suffix = Path(path).suffix.lower()
+    if suffix == ".h5":
+        return "tofwerk"
+    return "data" if suffix in DATA_FILE_SUFFIXES else "nu"
+
+
+def _read_masses(path):
+    masses = SampleReader.get_masses_only(str(path))
+    return None if masses is None else [float(m) for m in masses]
+
+
+def _read_nu_acquisition(path):
+    return loading.vitesse_loading.acquisition_summary(
+        loading.vitesse_loading.read_run_info(path))
+
+
+DETAIL_READERS = {
+    "nu": {
+        "masses": _read_masses,
+        "method_info": read_nu_method,
+        "tuning": read_tuning,
+        "blanking": read_nu_blanking,
+        "acquisition": _read_nu_acquisition,
+    },
+    "tofwerk": {
+        "masses": _read_masses,
+        "tuning": read_tuning,
+        "acquisition": loading.tofwerk_loading.tofwerk_acquisition_summary,
+    },
+    "data": {},
+}
+"""How to read what each kind of sample tells besides its signals, by the
+field of :class:`core.model.sample.SampleInfo` it goes to."""
+
+
+def read_details(path, fields=None):
+    """Read what a run folder or file tells about its sample, without the signals.
+
+    Args:
+        path (str | Path): Run folder, TOFWERK file or data file.
+        fields (Iterable[str] | None): What to read, see
+            :data:`DETAIL_READERS`; None for everything.
+
+    Returns:
+        dict: ``{field: value}`` of what was found.
+    """
+    readers = DETAIL_READERS[source_kind(path)]
+    found = {}
+    for name in readers if fields is None else fields:
+        try:
+            value = readers[name](path)
+        except Exception:
+            _itk_log.exception("Could not read the %s of %s", name, path)
+            continue
+        if value:
+            found[name] = value
+    return found
+
+
 def scan_samples(paths, kind, report):
     """Read what an import needs to know about each new sample, without its signals.
 
@@ -63,13 +136,14 @@ def scan_samples(paths, kind, report):
         report (callable): Called with the index of the path that is read next.
 
     Yields:
-        dict: ``path``, ``name``, ``masses``, ``tuning``, ``spectrum``,
-        ``spectrum_read`` and ``error`` of one sample. A folder without ``run.info`` is no
-        sample, it has no ``masses`` and no ``error``.
+        dict: ``path``, ``name``, ``details`` (output of :func:`read_details`),
+        ``spectrum``, ``spectrum_read`` and ``error`` of one sample. A folder
+        without ``run.info`` is no sample, it has no ``details`` and no
+        ``error``.
     """
     for index, path in enumerate(paths):
         report(index)
-        found = dict(path=path, name=None, masses=None, tuning=None, spectrum=None,
+        found = dict(path=path, name=None, details=None, spectrum=None,
                      spectrum_read=False, error=None)
         try:
             if kind == "nu":
@@ -80,18 +154,14 @@ def scan_samples(paths, kind, report):
             else:
                 found["name"] = Path(path).stem
             if found["name"] is not None:
-                found["masses"] = SampleReader.get_masses_only(str(path))
-                if found["masses"] is None:
+                details = read_details(path)
+                if not details.get("masses"):
                     raise ValueError("Its masses could not be read.")
+                found["details"] = details
         except Exception as exc:
             _itk_log.exception("Could not read %s", path)
             found["error"] = exc
-        if found["masses"] is not None:
-            try:
-                found["tuning"] = read_tuning(path)
-            except Exception:
-                _itk_log.exception("Could not read the instrument settings of %s", path)
-        if kind == "nu" and found["masses"] is not None:
+        if kind == "nu" and found["details"] is not None:
             try:
                 found["spectrum"] = read_sample_spectrum(path)
                 found["spectrum_read"] = True

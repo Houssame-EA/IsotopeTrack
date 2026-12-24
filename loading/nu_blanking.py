@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from loading.tofwerk_tuning import near_notch
+from loading.vitesse_loading import collect_nu_autob_data, read_run_info
 
 _log = logging.getLogger("IsotopeTrack.loading.nu_blanking")
 
@@ -78,6 +79,28 @@ def _in_windows(mass, windows):
     return any(lo <= mass <= hi for lo, hi in windows)
 
 
+def method_blanking(run_info):
+    """Windows blanked by the method, from the run information alone.
+
+    Args:
+        run_info (dict | None): Content of ``run.info``.
+
+    Returns:
+        dict | None: As :func:`read_nu_blanking`, with ``auto`` None because
+        the run information does not hold what was autoblanked. None when it
+        does not hold the windows either.
+    """
+    try:
+        seg = run_info["SegmentInfo"][0]
+        sc, ec = run_info["BlMassCalStartCoef"], run_info["BlMassCalEndCoef"]
+        used = run_info.get("BlankerUsed", 1) or 1
+        edges = seg.get(f"Blanker{used}EdgeTimesNs") or seg.get("Blanker1EdgeTimesNs") or []
+        return {"fixed": edges_to_windows(edges, sc, ec), "auto": None,
+                "total_acquisitions": int(run_info.get("TotalAcquisitions") or 0)}
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
 def read_nu_blanking(folder):
     """Fixed and autoblank windows of one Nu Vitesse folder.
 
@@ -90,22 +113,16 @@ def read_nu_blanking(folder):
         when the folder has no usable ``run.info``.
     """
     root = Path(folder)
-    try:
-        with open(root / "run.info", encoding="utf-8", errors="replace") as fp:
-            info = json.load(fp)
-        seg = info["SegmentInfo"][0]
-        sc, ec = info["BlMassCalStartCoef"], info["BlMassCalEndCoef"]
-    except (OSError, ValueError, KeyError, IndexError, TypeError):
+    info = read_run_info(root)
+    blanking = method_blanking(info)
+    if blanking is None:
         return None
-    used = info.get("BlankerUsed", 1) or 1
-    edges = seg.get(f"Blanker{used}EdgeTimesNs") or seg.get("Blanker1EdgeTimesNs") or []
-    fixed = edges_to_windows(edges, sc, ec)
-    total = int(info.get("TotalAcquisitions") or 0)
+    fixed = blanking["fixed"]
+    sc, ec = info["BlMassCalStartCoef"], info["BlMassCalEndCoef"]
     acc = int(info.get("NumAccumulations1", 1) or 1) * int(info.get("NumAccumulations2", 1) or 1)
 
     auto = []
     try:
-        from loading.vitesse_loading import collect_nu_autob_data
         with open(root / "autob.index", encoding="utf-8", errors="replace") as fp:
             index = json.load(fp)
         events = collect_nu_autob_data(root, index)
@@ -125,7 +142,7 @@ def read_nu_blanking(folder):
             for lo, hi in subtract_windows(trip, fixed):
                 auto.append((lo, hi, max(0, a1 - a0)))
             start = None
-    return {"fixed": fixed, "auto": auto, "total_acquisitions": total}
+    return {**blanking, "auto": auto}
 
 
 def mass_flags(masses, blanking):
@@ -147,7 +164,7 @@ def mass_flags(masses, blanking):
     notches = blanking.get("notches") or []
     for m in masses:
         m = float(m)
-        n_auto = sum(n for lo, hi, n in blanking.get("auto", []) if lo <= m <= hi)
+        n_auto = sum(n for lo, hi, n in blanking.get("auto") or [] if lo <= m <= hi)
         out[m] = {
             "blanked": _in_windows(m, blanking.get("fixed", [])),
             "autoblank_fraction": (n_auto / total) if total else 0.0,

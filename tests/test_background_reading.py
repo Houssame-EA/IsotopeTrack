@@ -120,9 +120,10 @@ def test_reading_run_folders(tmp_path):
     (tmp_path / "foreign").mkdir()
     found = list(scan_samples([good, bad, str(tmp_path / "foreign")], "nu", lambda _: None))
     assert [f["name"] for f in found] == ["good", "bad", None]
-    assert len(found[0]["masses"]) == 4 and found[0]["error"] is None and found[0]["spectrum_read"]
-    assert found[1]["masses"] is None and found[1]["error"] is not None
-    assert found[2]["masses"] is None and found[2]["error"] is None
+    assert len(found[0]["details"]["masses"]) == 4
+    assert found[0]["error"] is None and found[0]["spectrum_read"]
+    assert found[1]["details"] is None and found[1]["error"] is not None
+    assert found[2]["details"] is None and found[2]["error"] is None
 
     steps = []
     jobs = [("good", good, [55.9349]), ("gone", str(tmp_path / "gone"), [55.9349]),

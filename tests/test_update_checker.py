@@ -24,7 +24,7 @@ from unittest import mock
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, QTimer
+from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, QTimer
 
 from tools import update_checker as uc
 
@@ -151,7 +151,7 @@ def test_download_is_complete_and_hashed(qapp, server, payload, tmp_path):
 def test_cancelled_download_leaves_nothing(qapp, server, tmp_path):
     dest = str(tmp_path / "IsotopeTrack_M.dmg")
     worker = uc._DownloadWorker(f"{server}/IsotopeTrack_M.dmg", dest)
-    worker.progress.connect(lambda done, total: worker.cancel())
+    worker.progress.connect(lambda done, total: worker.cancel(), Qt.ConnectionType.DirectConnection)
     out = _run(qapp, worker)
 
     assert out.get("error") == ""
