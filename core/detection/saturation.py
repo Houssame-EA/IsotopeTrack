@@ -417,20 +417,3 @@ def split_by_windows(particles, windows, time_arr):
         else:
             kept.append(p)
     return kept, removed
-
-
-def overlaps_windows(starts, ends, windows):
-    """Which time ranges overlap one of the windows.
-
-    Args:
-        starts (np.ndarray): Start of each range, in s.
-        ends (np.ndarray): End of each range, in s.
-        windows (list): ``(t0, t1)`` windows, in s.
-
-    Returns:
-        np.ndarray: One True or False per range.
-    """
-    hit = np.zeros(len(starts), dtype=bool)
-    for t0, t1 in windows:
-        hit |= (starts <= t1) & (ends >= t0)
-    return hit

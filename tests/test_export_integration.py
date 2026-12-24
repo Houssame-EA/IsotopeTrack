@@ -150,7 +150,7 @@ class _FakeMainWindow:
             ]
         }
 
-    def effective_volume_ml(self, sample_name):
+    def effective_volume_ml(self, sample_name, isotope):
         """Return the analysed volume in mL."""
         return 0.75
 

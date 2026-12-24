@@ -14,6 +14,7 @@ import weakref
 import numpy as np
 
 import utils.isobaric_correction as isobaric
+from app import detection
 from app.window_attributes import forward_attributes
 
 
@@ -134,15 +135,15 @@ class IsobaricCorrector:
                 when None. Only enabled ones are applied.
 
         Returns:
-            tuple[int, bool]: Channels changed, and whether earlier detection
-            results were cleared.
+            tuple[int, list[str]]: Channels changed, and the samples whose
+            earlier detection results were cleared.
         """
         w = self._window
         if corrections is None:
             corrections = self.corrections()
         corrections = [c for c in corrections if c.enabled]
         if not corrections:
-            return 0, False
+            return 0, []
         if sample_names is None:
             sample_names = list(w.data_by_sample.keys())
         changed = 0
@@ -162,10 +163,7 @@ class IsobaricCorrector:
                 changed += 1
             if sname == getattr(w, 'current_sample', None):
                 w.data = sample_data
-        cleared = False
-        if changed:
-            cleared = w._invalidate_particle_detection(sample_names)
-        return changed, cleared
+        return changed, detection.clear(w, sample_names) if changed else []
 
     def revert(self, sample_names=None):
         """Restore the raw signals of the samples where a correction was applied.
@@ -179,7 +177,7 @@ class IsobaricCorrector:
                 sample when None. Samples without a correction are skipped.
 
         Returns:
-            bool: Whether earlier detection results were cleared.
+            list[str]: The samples whose earlier detection results were cleared.
         """
         w = self._window
         backup = w._isobaric_raw_backup
@@ -195,7 +193,7 @@ class IsobaricCorrector:
                 sample_data[akey] = raw
             if sname == getattr(w, 'current_sample', None):
                 w.data = sample_data
-        return bool(reverted_samples) and w._invalidate_particle_detection(reverted_samples)
+        return detection.clear(w, reverted_samples)
 
 
 install_window_attributes = forward_attributes(

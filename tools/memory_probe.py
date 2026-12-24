@@ -268,9 +268,7 @@ _FIELD_CATEGORY = {
     ("signals", "isobaric_backup"): "signals",
     ("detection", "peaks"): "peaks",
     ("detection", "saturation_filtered_peaks"): "peaks",
-    ("detection", "saturation_filtered_multi"): "peaks",
     ("particles", "particles"): "particles",
-    ("particles", "results"): "particles",
 }
 
 SAMPLE_LIMIT = 200

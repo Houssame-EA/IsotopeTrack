@@ -18,7 +18,7 @@ import pytest
 DATA = Path(__file__).resolve().parent / "data"
 sys.path.insert(0, str(DATA))
 
-from make_old_project_fixture import snapshot
+from make_old_project_fixture import STATE_ATTRIBUTES, snapshot
 
 PROJECT = DATA / "old_project_v2.itproj"
 EXPECTED = DATA / "old_project_v2_expected.pkl"
@@ -73,10 +73,19 @@ def _by_name(value):
     return value
 
 
+class _Recorded(pickle.Unpickler):
+    """Reads the recorded state, written with Python 3.13, with an older Python too."""
+
+    def find_class(self, module, name):
+        return super().find_class("pathlib" if module == "pathlib._local" else module, name)
+
+
 @pytest.fixture(scope="module")
 def expected():
+    """What the app still keeps of the recorded state."""
     with open(EXPECTED, "rb") as f:
-        return _by_name(pickle.load(f))
+        recorded = _Recorded(f).load()
+    return _by_name({name: recorded[name] for name in STATE_ATTRIBUTES})
 
 
 def _load(w, path):
@@ -171,7 +180,7 @@ def test_saved_metadata_holds_only_plain_values(window, tmp_path):
     out = tmp_path / "out.itproj"
     assert fio.save_project_v2(out, window, include_reserve=False)
     metadata = _metadata(out)
-    per_sample = {k: v for k, v in metadata.items() if k in snapshot.__globals__["STATE_ATTRIBUTES"]}
+    per_sample = {k: v for k, v in metadata.items() if k in STATE_ATTRIBUTES}
     assert per_sample, "no per-sample entries found in metadata"
     assert _non_plain(per_sample) == []
 

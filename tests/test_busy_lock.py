@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from processing import peak_detection
 from ui import busy_lock
 from ui.busy_lock import (
     WaitCover,
@@ -336,25 +335,6 @@ def test_work_without_a_window_is_not_locked():
         assert not is_busy()
     with busy(object(), "Opening project") as job:
         assert job is None
-
-
-def test_waiting_for_the_detection_keeps_the_window_alive(window):
-    """Events are handled while the detection threads work."""
-    from concurrent.futures import ThreadPoolExecutor
-    ticks = []
-    from PySide6.QtCore import QTimer
-    timer = QTimer()
-    timer.setInterval(10)
-    timer.timeout.connect(lambda: ticks.append(1))
-    timer.start()
-    with ThreadPoolExecutor(2) as pool:
-        jobs = [pool.submit(lambda s=s: time.sleep(s) or s) for s in (0.3, 0.1)]
-        assert [f.result() for f in peak_detection._as_completed(jobs)] == [0.1, 0.3]
-        assert peak_detection._result_of(pool.submit(lambda: 7)) == 7
-        with pytest.raises(ZeroDivisionError):
-            peak_detection._result_of(pool.submit(lambda: 1 / 0))
-    timer.stop()
-    assert len(ticks) >= 3
 
 
 def test_windows_is_asked_not_to_ghost_the_window(monkeypatch):

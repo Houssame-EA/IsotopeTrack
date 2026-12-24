@@ -10,7 +10,7 @@ one place, in four parts:
   and the spectrum.
 - :class:`SampleDetection`: detection settings and results, exclusion
   regions, interferences, the non-linearity filter.
-- :class:`SampleParticles`: the particles and their results.
+- :class:`SampleParticles`: the particles.
 
 A :class:`SampleStore` holds the samples in the order they were first seen.
 
@@ -128,12 +128,13 @@ class SampleDetection:
         thresholds: Thresholds and background per isotope.
         limits: Detection limits per isotope.
         peaks: Detected peaks per isotope, such as ``{"56Fe": [...]}``.
-        states: Detection state per isotope.
+        states: Isotopes that wait for a detection although nothing changed.
+        hashes: For each isotope, the settings and exclusion regions of its
+            last detection, as a short text.
         exclusion_regions: Time ranges left out of the analysis.
         interferences: Interferences found in the spectrum.
         saturation_windows: Time windows removed by the non-linearity filter.
         saturation_filtered_peaks: Peaks removed by that filter.
-        saturation_filtered_multi: Particles removed by that filter.
         saturation_excluded_time_s: Time removed by that filter, in seconds.
         needs_initial_detection: The sample has not been detected yet.
     """
@@ -143,26 +144,24 @@ class SampleDetection:
     limits: Any = UNSET
     peaks: Any = UNSET
     states: Any = UNSET
+    hashes: Any = UNSET
     exclusion_regions: Any = UNSET
     interferences: Any = UNSET
     saturation_windows: Any = UNSET
     saturation_filtered_peaks: Any = UNSET
-    saturation_filtered_multi: Any = UNSET
     saturation_excluded_time_s: Any = UNSET
     needs_initial_detection: bool = False
 
 
 @dataclass
 class SampleParticles:
-    """A sample's particles and their results.
+    """A sample's particles.
 
     Attributes:
         particles: The particles found by detection.
-        results: Results computed from the particles.
     """
 
     particles: Any = UNSET
-    results: Any = UNSET
 
 
 @dataclass
@@ -174,7 +173,7 @@ class Sample:
         info: Source and acquisition information.
         signals: Signals and spectrum.
         detection: Detection settings and results.
-        particles: Particles and their results.
+        particles: The particles.
     """
 
     name: str
@@ -246,15 +245,14 @@ LEGACY_FIELDS = {
     "element_limits": ("detection", "limits"),
     "sample_detected_peaks": ("detection", "peaks"),
     "detection_states": ("detection", "states"),
+    "element_parameter_hashes": ("detection", "hashes"),
     "_exclusion_regions_by_sample": ("detection", "exclusion_regions"),
     "_interference_by_sample": ("detection", "interferences"),
     "saturation_windows": ("detection", "saturation_windows"),
     "saturation_filtered_peaks": ("detection", "saturation_filtered_peaks"),
-    "saturation_filtered_multi": ("detection", "saturation_filtered_multi"),
     "saturation_excluded_time_s": ("detection", "saturation_excluded_time_s"),
     "needs_initial_detection": ("detection", "needs_initial_detection"),
     "sample_particle_data": ("particles", "particles"),
-    "sample_results_data": ("particles", "results"),
 }
 """Each old per-sample attribute of the main window -> ``(part, field)``.
 

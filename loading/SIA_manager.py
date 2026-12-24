@@ -21,6 +21,8 @@ from loading import nu_blanking
 from processing.peak_detection import erfinv
 import csv
 
+from app import detection
+from core.detection.settings import DEFAULT_SIGMA, change
 from core.model import Isotope, element_data, isotopes_of
 from tools.theme import theme, dialog_qss
 from ui.busy_lock import busy_until_done
@@ -31,7 +33,6 @@ _itk_log = logging.getLogger("IsotopeTrack.loading.SIA_manager")
 
 # ─── Constants ────────────────────────────────────────────────────────────────
 
-DEFAULT_SIGMA    = 0.55
 POI2_LOW         = 1e-5
 POI2_HIGH        = 1e-3
 QUANTILE_TARGET  = 0.9999
@@ -544,7 +545,7 @@ class SingleIonDistributionManager(QObject):
         """Restyle owned widgets and any live dialogs when the theme changes."""
         if self.upload_sid_button is not None:
             self._style_upload_button(self.is_sia_loaded())
-        self._refresh_source_label()
+        self.refresh_source_label()
 
         alive = []
         for dlg in self._live_dialogs:
@@ -702,9 +703,6 @@ class SingleIonDistributionManager(QObject):
         self.sigma_source_label.setObjectName("sigmaSourceLabel")
         self.sigma_source_label.setVisible(False)
         parent_layout.addWidget(self.sigma_source_label)
-        sb = getattr(self.main_window, 'sigma_spinbox', None)
-        if sb is not None:
-            sb.valueChanged.connect(lambda _v: self._refresh_source_label())
 
     # ── sigma in use ──────────────────────────────────────────────────────────
 
@@ -733,25 +731,13 @@ class SingleIonDistributionManager(QObject):
     def _apply_sigma(self, value: float):
         """Put a sigma into the Sigma box and push it to every sample.
 
-        The box is set without signals and the main window's
-        ``on_sigma_changed`` is then called once, so samples are updated
-        even when the value shown does not change.
-
         Args:
             value (float): Sigma to apply.
         """
-        mw = self.main_window
-        sb = getattr(mw, 'sigma_spinbox', None)
-        if sb is None:
-            return
-        sb.blockSignals(True)
-        sb.setValue(float(value))
-        sb.blockSignals(False)
-        if hasattr(mw, 'on_sigma_changed') and hasattr(mw, 'parameters_table'):
-            mw.on_sigma_changed(sb.value())
+        self.main_window.detection_panel.use_sigma(float(value))
         if self._sigma_mode_is_per_isotope() and self.per_mass_distributions:
             self._assign_per_mass_sigma(quiet=True)
-        self._refresh_source_label()
+        self.refresh_source_label()
 
     def set_exclude_outliers(self, exclude: bool):
         """Exclude or include per-mass outliers and update the sigma in use.
@@ -783,13 +769,12 @@ class SingleIonDistributionManager(QObject):
             summary = sia_stats.summarize_per_mass(self.per_mass_distributions, True)
             n_out = summary['n_outliers'] if summary else 0
             parts.append(f"per-mass mean, {n_out} outlier{'s' if n_out != 1 else ''} excluded")
-        sb = getattr(self.main_window, 'sigma_spinbox', None)
-        if sb is not None and abs(sb.value() - round(sigma, sb.decimals())) > 10 ** -sb.decimals() / 2:
+        if abs(self.main_window._global_sigma - round(sigma, 3)) > 0.0005:
             return f"σ edited by hand (SIA σ = {sigma:.3f})"
         return " · ".join(parts)
 
-    def _refresh_source_label(self):
-        """Update the label next to the SIA buttons."""
+    def refresh_source_label(self):
+        """Update the label next to the SIA buttons that says where sigma comes from."""
         lbl = self.sigma_source_label
         if lbl is None:
             return
@@ -1195,7 +1180,7 @@ class SingleIonDistributionManager(QObject):
         self.info_sid_button.setEnabled(True)
         self.clear_sid_button.setEnabled(True)
         self._style_upload_button(True)
-        self._refresh_source_label()
+        self.refresh_source_label()
 
     def _apply_sia_to_all_samples(self):
         """Trigger a parameters-table refresh so all samples reflect the new SIA.
@@ -1203,8 +1188,7 @@ class SingleIonDistributionManager(QObject):
         Args:
             None
         """
-        if hasattr(self.main_window, 'parameters_table'):
-            self.main_window.update_parameters_table()
+        self.main_window.detection_panel.refresh()
 
     def _show_success_message(self, history=None):
         """Display a QMessageBox summarising the loaded SIA.
@@ -2440,16 +2424,14 @@ class SingleIonDistributionManager(QObject):
                     match = None
 
                 if match is None:
-                    el_params['sigma']           = global_sigma
-                    el_params['_sigma_from_sia'] = False
+                    change(el_params, {'sigma': global_sigma, '_sigma_from_sia': False})
                     fallback += 1
                 else:
-                    el_params['sigma']           = float(match[1]['sigma'])
-                    el_params['_sigma_from_sia'] = True
+                    change(el_params, {'sigma': float(match[1]['sigma']), '_sigma_from_sia': True})
                     assigned += 1
 
-        if hasattr(self.main_window, 'parameters_table'):
-            self.main_window.update_parameters_table()
+        self.main_window.unsaved_changes = True
+        self.main_window.detection_panel.refresh()
 
         if quiet:
             return
@@ -2527,15 +2509,8 @@ class SingleIonDistributionManager(QObject):
         self._overlay_per_mass          = {}
         self._overlay_distribution_data = None
 
-        for sample in getattr(self.main_window, 'sample_parameters', {}).values():
-            for el in sample.values():
-                el['sigma'] = DEFAULT_SIGMA
-                el['_sigma_from_sia'] = False
-
+        detection.use_sigma(self.main_window, DEFAULT_SIGMA)
         self._apply_sigma(DEFAULT_SIGMA)
-
-        if hasattr(self.main_window, 'parameters_table'):
-            self.main_window.update_parameters_table()
 
     def _update_ui_after_clear(self):
         """Disable info/clear buttons and reset the upload button style after clear.

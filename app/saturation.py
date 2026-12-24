@@ -22,14 +22,13 @@ from core.detection.saturation import (
     day_factor,
     isotope_pairs,
     linear_limit,
-    overlaps_windows,
     pair_limit,
     run_accumulations,
     run_period_ns,
     split_by_windows,
 )
 from app.window_attributes import forward_attributes
-from core.model import Isotope, ParticleTable, isotopes_by_name
+from core.model import Isotope, isotopes_by_name
 
 _itk_log = logging.getLogger("IsotopeTrack.app.saturation")
 
@@ -71,18 +70,11 @@ def _sort_by_left(particles):
     return particles
 
 
-def _in_time_order(*parts):
-    """Several groups of particles as one table, by their start time."""
-    table = ParticleTable.joined([ParticleTable.of(part) for part in parts])
-    return table.take(np.argsort(table.scalar('start_time'), kind='stable'))
-
-
 class SaturationFilter:
     """Settings and actions of the linear-range filter of one main window.
 
-    The filter works on the window's per-sample data (detected peaks, run
-    info, stored spectra, time arrays and the filter's own per-sample
-    stores) and on the current sample's multi-element particles.
+    The filter works on the window's per-sample data: detected peaks, run
+    info, stored spectra, time arrays and the filter's own per-sample stores.
 
     Attributes:
         enabled (bool): Whether the filter is on.
@@ -313,10 +305,6 @@ class SaturationFilter:
         for name, removed in old_store.items():
             if name in detected and removed:
                 detected[name] = _sort_by_left(list(detected[name]) + list(removed))
-        old_multi = w.saturation_filtered_multi.pop(sample_name, None)
-        if old_multi and sample_name == w.current_sample:
-            w.multi_element_particles = _in_time_order(
-                getattr(w, 'multi_element_particles', []), old_multi)
         w.saturation_windows.pop(sample_name, None)
         w.saturation_excluded_time_s.pop(sample_name, None)
 
@@ -327,12 +315,13 @@ class SaturationFilter:
         isotope is no longer selected are discarded). A time window is then
         flagged for every particle whose highest point is above its
         isotope's limit. When :attr:`remove` is True, every particle whose
-        apex falls inside a window, on all isotopes, plus every overlapping
-        multi-element particle of the current sample, is moved out of the
-        results, and the union duration of the windows is stored per sample
-        and subtracted from the analysis time used for particle number
+        apex falls inside a window, on all isotopes, is moved out of the
+        detected peaks, and the union duration of the windows is stored per
+        sample and subtracted from the analysis time used for particle number
         concentrations. When it is False, nothing is moved and no time is
-        taken out; the particles above the limit are only counted.
+        taken out; the particles above the limit are only counted. The
+        particles of several isotopes are built again by the caller, see
+        :func:`app.detection.build_particles`.
 
         Args:
             samples (list | None): Samples to evaluate; every sample with
@@ -372,14 +361,6 @@ class SaturationFilter:
                     detected[name] = kept
                     store.setdefault(name, []).extend(removed)
                     n_out += len(removed)
-            if sname == w.current_sample and getattr(w, 'multi_element_particles', None):
-                particles = ParticleTable.of(w.multi_element_particles)
-                out = overlaps_windows(
-                    particles.scalar('start_time'), particles.scalar('end_time'), windows)
-                if out.any():
-                    w.multi_element_particles = particles.take(~out)
-                    w.saturation_filtered_multi[sname] = particles.take(out)
-                    n_out += int(out.sum())
         self._sync_current_sample()
         return n_out
 
@@ -413,15 +394,6 @@ class SaturationFilter:
             w.saturation_filtered_peaks.pop(sname, None)
             w.saturation_windows.pop(sname, None)
             w.saturation_excluded_time_s.pop(sname, None)
-        for sname in (samples if samples is not None
-                      else list(w.saturation_filtered_multi.keys())):
-            removed = w.saturation_filtered_multi.pop(sname, None)
-            if not removed:
-                continue
-            n_restored += len(removed)
-            if sname == w.current_sample:
-                w.multi_element_particles = _in_time_order(
-                    getattr(w, 'multi_element_particles', []), removed)
         self._sync_current_sample()
         return n_restored
 

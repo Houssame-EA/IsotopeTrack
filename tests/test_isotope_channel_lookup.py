@@ -131,12 +131,11 @@ class TestSourceStaysInStep:
         assert "ISOTOPE_MATCH_TOLERANCE" in text
 
     def test_per_sample_callers_pass_their_sample(self):
-        """The detection paths look the isotope up in the sample they process."""
+        """The detection looks the isotope up in the sample it goes through."""
         import ast
         import pathlib
         root = pathlib.Path(__file__).resolve().parents[1]
-        peaks = (root / "processing" / "peak_detection.py").read_text(
-            encoding="utf-8")
-        calls = [node for node in ast.walk(ast.parse(peaks)) if isinstance(node, ast.Call)
+        detection = (root / "app" / "detection.py").read_text(encoding="utf-8")
+        calls = [node for node in ast.walk(ast.parse(detection)) if isinstance(node, ast.Call)
                  and getattr(node.func, "attr", "") == "find_closest_isotope"]
         assert calls and all(len(call.args) == 2 for call in calls)

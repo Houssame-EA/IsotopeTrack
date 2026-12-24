@@ -6,8 +6,6 @@ change the filter's state, and refresh the window afterwards.
 """
 from __future__ import annotations
 
-import logging
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QBrush, QColor, QFont
 from PySide6.QtWidgets import (
@@ -27,6 +25,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from app import detection
 from app.saturation import (
     SOURCE_EQUATION,
     SOURCE_NONE,
@@ -36,8 +35,6 @@ from core.detection.saturation import LIMIT_COEFF, LIMIT_MASS_EXP, REF_ACCUMULAT
 from core.model import Isotope
 from results.shared_plot_utils import release_window
 from tools.theme import theme
-
-_itk_log = logging.getLogger("IsotopeTrack.ui.dialogs.saturation")
 
 SOURCE_TEXT = {
     SOURCE_EQUATION: "equation",
@@ -109,7 +106,7 @@ def status_text(window, n):
 def refresh_all(window):
     """Bring every sample of the window up to date after the filter changed.
 
-    Each sample's multi-element particles are rebuilt from its detected
+    The particles of each sample are put together again from its detected
     peaks, so Results, exports and batch results that read this window see
     the change without detecting again; the Results button is flagged and
     the current view is redrawn.
@@ -117,15 +114,23 @@ def refresh_all(window):
     Args:
         window: The main window.
     """
-    for sname in list(window.sample_detected_peaks.keys()):
-        if sname == window.current_sample:
-            continue
-        try:
-            window.rebuild_particle_data(sname)
-        except Exception:
-            _itk_log.exception("Handled exception rebuilding the particles of %s", sname)
+    for sample in window.sample_detected_peaks:
+        detection.build_particles(window, sample)
     window._mark_results_changed()
-    window._refresh_after_saturation_change()
+    window.show_open_sample()
+
+
+def apply_again(window):
+    """Follow the filter's settings after they were changed elsewhere, such as by Undo.
+
+    Args:
+        window: The main window.
+    """
+    window.saturation_filter.restore()
+    if window.saturation_filter.enabled:
+        window.saturation_filter.apply()
+    sync_button(window)
+    refresh_all(window)
 
 
 def on_toggled(window, checked):
@@ -173,7 +178,7 @@ def show_menu(window, pos):
     def _set_highlight(state):
         f.highlight = bool(state)
         f.save_settings()
-        window._refresh_after_saturation_change()
+        window.show_open_sample()
 
     highlight_action.toggled.connect(_set_highlight)
     menu.addAction(highlight_action)
@@ -449,4 +454,4 @@ def configure(window):
     if f.enabled or changed:
         refresh_all(window)
     else:
-        window._refresh_after_saturation_change()
+        window.show_open_sample()

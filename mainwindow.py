@@ -4,20 +4,19 @@ import gc
 from pathlib import Path
 import shiboken6
 
-from PySide6.QtWidgets import (QApplication, QMainWindow, QPushButton, QVBoxLayout, QLineEdit, QScrollArea,
-                               QFileDialog, QProgressBar, QLabel, QHBoxLayout, QComboBox, QSizePolicy,
-                               QTableWidget, QDialog, QMessageBox, QCheckBox, QDoubleSpinBox, QTableWidgetItem,
+from PySide6.QtWidgets import (QApplication, QMainWindow, QPushButton, QVBoxLayout, QScrollArea,
+                               QFileDialog, QProgressBar, QLabel, QHBoxLayout, QSizePolicy,
+                               QTableWidget, QDialog, QMessageBox, QCheckBox, QTableWidgetItem,
                                QRadioButton, QGroupBox, QMenu, QHeaderView, QListView, QTreeView,
-                               QAbstractItemView, QSpinBox)
+                               QAbstractItemView)
 
 from tools.mass_fraction_utils import MassFractionService, CompoundDatabase
-from tools.parameters_table import (ParametersTableView, COL_SIGMA, COL_ALPHA)
 from PySide6.QtCore import (Qt, QTimer, QParallelAnimationGroup, QPropertyAnimation, QEasingCurve, QSize, QPoint,
                             QEvent, QSettings)
 from PySide6.QtGui import QGuiApplication
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtGui import QColor, QBrush, QAction, QKeySequence
+from PySide6.QtGui import QColor, QAction, QKeySequence
 from PySide6.QtWidgets import QWidget, QFrame, QStackedWidget
 import tools.dilution_utils
 import utils.dilution
@@ -54,8 +53,8 @@ from core.model import (
     isotopes_by_name,
     isotopes_of,
 )
-from core.io.isotopes import saved_name
-from app import sample_info
+from core.detection.settings import DEFAULT_SIGMA
+from app import detection, sample_info
 from app.amounts import update_amounts
 from app.calibration import (
     install_window_attributes as install_calibration_attributes,
@@ -78,8 +77,9 @@ from ui.busy_lock import (
     when_free,
 )
 from ui.native_picker import run_native_import
+from ui.panels import exclusion_regions
+from ui.panels.detection import DetectionPanel, install_window_attributes as install_detection_attributes
 from ui.progress import each_in_background, run_in_background
-from widget.batch_parameters import BatchElementParametersDialog
 from save_export.project_manager import ProjectManager
 from widget.canvas_widgets import CanvasResultsDialog
 from loading.SIA_manager import SingleIonDistributionManager
@@ -98,10 +98,7 @@ from tools.theme import (
     edge_strip_qss,
     sidebar_list_label_qss,
     sample_table_qss,
-    parameters_table_qss,
     sidebar_toggle_button_qss,
-    primary_button_qss,
-    secondary_action_button_qss,
     view_switch_qss,
     progress_bar_qss,
     groupbox_qss,
@@ -112,7 +109,6 @@ from tools.theme import (
     enhanced_checkbox_qss,
     results_table_qss,
     dialog_qss,
-    tier_colors,
     html_table_css,
 )
 
@@ -147,58 +143,6 @@ except ImportError:
     show_csv_structure_dialog = None
 
 
-class NoWheelSpinBox(QDoubleSpinBox):
-    """Custom QDoubleSpinBox that ignores mouse wheel events.
-
-    Args:
-        Inherits from QDoubleSpinBox
-    """
-
-    def wheelEvent(self, event):
-        """Ignore mouse wheel scroll events.
-
-        Args:
-            event: QWheelEvent object
-        """
-        event.ignore()
-
-
-class NoWheelIntSpinBox(QSpinBox):
-    """Custom QSpinBox that ignores mouse wheel events.
-
-    Args:
-        Inherits from QSpinBox
-    """
-
-    def wheelEvent(self, event):
-        """Ignore mouse wheel scroll events.
-
-        Args:
-            event: QWheelEvent object
-        """
-        event.ignore()
-
-
-class NoWheelComboBox(QComboBox):
-    """Custom QComboBox that ignores mouse wheel events.
-
-    Args:
-        Inherits from QComboBox
-    """
-
-    def wheelEvent(self, event):
-        """Ignore mouse wheel scroll events.
-
-        Args:
-            event: QWheelEvent object
-        """
-        event.ignore()
-
-    # ----------------------------------------------------------------------------------------------------
-    # ---------------------------------------Initialization & setup---------------------------------------
-    # ----------------------------------------------------------------------------------------------------
-
-
 _SUPERSCRIPT_DIGITS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 
 
@@ -231,6 +175,7 @@ class PlotStack(QStackedWidget):
 @install_saturation_attributes
 @install_isobaric_attributes
 @install_calibration_attributes
+@install_detection_attributes
 class MainWindow(QMainWindow):
     NO_SUMMARY = "Select an element to view summary statistics"
 
@@ -277,7 +222,7 @@ class MainWindow(QMainWindow):
         self.animation = None
         self.animation_group = None
         self.overlap_threshold_percentage = 75.0
-        self._global_sigma = 0.55
+        self._global_sigma = DEFAULT_SIGMA
         self._sigma_mode = 'global'
         self.sidebar_min_width = 150
         self.sidebar_max_width = 400
@@ -299,7 +244,6 @@ class MainWindow(QMainWindow):
         self.sia_manager = SingleIonDistributionManager(self)
         self.canvas_results_dialog = None
         self._current_plot_mode = 'time'
-        self.element_parameter_hashes = {}
         self.project_manager = ProjectManager(self)
         self._results_attention = False
         self._results_changed_all = False
@@ -359,11 +303,6 @@ class MainWindow(QMainWindow):
 
         if self.window_number == 1:
             QTimer.singleShot(1200, self._maybe_show_welcome)
-
-        self._detect_attention_timer = QTimer(self)
-        self._detect_attention_timer.setInterval(1500)
-        self._detect_attention_timer.timeout.connect(self._update_detect_attention)
-        self._detect_attention_timer.start()
 
     # ------------------------------------------------------------------ #
     # UI polish: toasts, home panel, welcome screen
@@ -647,7 +586,10 @@ class MainWindow(QMainWindow):
         self.summary_widget = self.create_summary_widget()
         page_layout.addWidget(self.summary_widget)
 
-        page_layout.addWidget(self.create_control_panel(), stretch=1)
+        self.detection_panel = DetectionPanel(self)
+        saturation_ui.update_button_text(self)
+        self.detection_panel.refresh()
+        page_layout.addWidget(self.detection_panel, stretch=1)
         results_container = self.create_results_container()
         page_layout.addWidget(results_container, stretch=1)
 
@@ -693,6 +635,7 @@ class MainWindow(QMainWindow):
         """
         changed, cleared = self.isobaric_corrector.apply(sample_names, corrections)
         if cleared:
+            self._show_cleared(cleared)
             self.status_label.setText(
                 "Isobaric correction applied — previous peak detection "
                 "results were cleared. Run Detect Peaks again.")
@@ -704,59 +647,21 @@ class MainWindow(QMainWindow):
         Args:
             sample_names (list | None): Samples to restore; every corrected sample when None.
         """
-        if self.isobaric_corrector.revert(sample_names):
+        cleared = self.isobaric_corrector.revert(sample_names)
+        if cleared:
+            self._show_cleared(cleared)
             self.status_label.setText(
                 "Isobaric correction reverted — previous peak detection "
                 "results were cleared. Run Detect Peaks again.")
 
-    def _invalidate_particle_detection(self, sample_names=None):
-        """Clear stale particle-detection results after the signal changed.
-
-        Applying or reverting an isobaric correction rewrites the working
-        signal, so particles detected on the previous signal (positions,
-        heights, integrated counts) no longer match what is plotted. This
-        clears every stored detection product for the affected samples and
-        refreshes the current display so no stale peaks remain visible.
+    def _show_cleared(self, samples):
+        """Show that nothing is detected any more in samples whose signals changed.
 
         Args:
-            sample_names: Samples whose results to clear. Defaults to all
-                loaded samples.
-
-        Returns:
-            bool: True when at least one sample actually had results.
+            samples (Iterable[str]): Their names.
         """
-        if sample_names is None:
-            sample_names = list(self.data_by_sample.keys())
-
-        had_results = False
-        for sname in sample_names:
-            if self.sample_detected_peaks.get(sname):
-                had_results = True
-            self.sample_detected_peaks.pop(sname, None)
-            self.sample_results_data.pop(sname, None)
-            self.sample_particle_data.pop(sname, None)
-            self.detection_states.pop(sname, None)
-            self.saturation_filtered_peaks.pop(sname, None)
-            self.saturation_filtered_multi.pop(sname, None)
-            self.saturation_windows.pop(sname, None)
-            self.saturation_excluded_time_s.pop(sname, None)
-            if hasattr(self, 'needs_initial_detection'):
-                self.needs_initial_detection.add(sname)
-
-        if getattr(self, 'current_sample', None) in sample_names:
-            self.detected_peaks = {}
-            self.multi_element_particles = []
-            try:
-                self.results_table.clear_rows()
-            except Exception:
-                _itk_log.exception("Handled exception in _invalidate_particle_detection")
-            try:
-                self.update_sample_table()
-            except Exception:
-                _itk_log.exception("Handled exception in _invalidate_particle_detection")
-        if had_results:
-            self._mark_results_changed(sample_names)
-        return had_results
+        self.show_open_sample()
+        self._mark_results_changed(samples)
 
     def _set_results_attention(self, on):
         """Highlight or un-highlight the sidebar Results button.
@@ -1202,23 +1107,7 @@ class MainWindow(QMainWindow):
         for gb in getattr(self, '_themed_groupboxes', []):
             gb.setStyleSheet(groupbox_qss(p))
 
-        if hasattr(self, 'parameters_table'):
-            self.parameters_table.setStyleSheet(parameters_table_qss(p))
-            try:
-                self.color_parameters_table_rows()
-            except Exception:
-                _itk_log.exception("Could not recolour parameter rows after theme change")
-
-        primary_style = primary_button_qss(p)
-        secondary_style = secondary_action_button_qss(p)
-        main_action = getattr(self, 'detect_button', None)
-        for btn, icon_name in getattr(self, '_primary_buttons', []):
-            if btn is main_action:
-                btn.setStyleSheet(primary_style)
-                btn.setIcon(qta.icon(icon_name, color=p.text_inverse))
-            else:
-                btn.setStyleSheet(secondary_style)
-                btn.setIcon(qta.icon(icon_name, color=p.text_primary))
+        self.detection_panel.apply_theme()
 
         if hasattr(self, 'summary_label'):
             self.summary_label.setStyleSheet(summary_label_qss(p))
@@ -1253,13 +1142,6 @@ class MainWindow(QMainWindow):
         if hasattr(self, 'element_picker'):
             self.element_picker.set_chip_style(element_chip_qss(p))
             self.element_picker.apply_button_style(p)
-
-        from tools.parameters_table import ParametersModel, _SIGMA_HIGHLIGHT_LIGHT, _SIGMA_HIGHLIGHT_DARK
-        ParametersModel.sigma_hl_color = (
-            _SIGMA_HIGHLIGHT_DARK if theme.is_dark else _SIGMA_HIGHLIGHT_LIGHT
-        )
-        if hasattr(self, 'parameters_table'):
-            self.parameters_table.viewport().update()
 
         if not _was_maximized:
             self.resize(_saved_size)
@@ -1341,11 +1223,7 @@ class MainWindow(QMainWindow):
         self.plot_widget.setSizePolicy(QSizePolicy.Policy.Expanding,
                                        QSizePolicy.Policy.Expanding)
         self.plot_widget.setMinimumHeight(400)
-        try:
-            self.plot_widget.exclusionRegionsChanged.connect(
-                self._on_exclusion_regions_changed)
-        except Exception as e:
-            self.logger.debug(f"Could not connect exclusionRegionsChanged: {e}")
+        self.plot_widget.exclusionRegionsChanged.connect(self._exclusion_regions_edited)
         self._plot_stack.addWidget(self.plot_widget)
 
         self._mz_pg_widget = MzBarPlotWidget(self)
@@ -1363,135 +1241,6 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._plot_stack)
         wrapper_layout.addWidget(group_box)
         return wrapper
-
-    def create_control_panel(self):
-        """Create control panel for particle detection parameters.
-
-        Returns:
-            QGroupBox: Control panel widget
-        """
-        group_box = QGroupBox("Particle peak detection parameters")
-        self._themed_groupboxes = getattr(self, '_themed_groupboxes', [])
-        self._themed_groupboxes.append(group_box)
-
-        main_layout = QVBoxLayout(group_box)
-        main_layout.setSpacing(10)
-        main_layout.setContentsMargins(10, 15, 10, 10)
-
-        from widget.wrap_row import WrapRow, EqualButtonRow
-
-        def _group():
-            w = QWidget()
-            w.setObjectName("paramToolbarGroup")
-            w.setStyleSheet("QWidget#paramToolbarGroup { background: transparent; }")
-            lay = QHBoxLayout(w)
-            lay.setContentsMargins(0, 0, 0, 0)
-            return w, lay
-
-        search_group, search_layout = _group()
-        sigma_group, first_row_layout = _group()
-        sid_group, sid_layout = _group()
-
-        search_label = QLabel("Search:")
-        self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("Filter elements...")
-        self.search_box.setMinimumWidth(160)
-        self.search_box.textChanged.connect(self.filter_table)
-        search_layout.addWidget(search_label)
-        search_layout.addWidget(self.search_box)
-
-        sigma_label = QLabel("Sigma:")
-        self.sigma_spinbox = NoWheelSpinBox()
-        self.sigma_spinbox.setRange(0.01, 2.0)
-        self.sigma_spinbox.setDecimals(3)
-        self.sigma_spinbox.setValue(0.55)
-        self.sigma_spinbox.setSingleStep(0.01)
-        self.sigma_spinbox.setToolTip(
-            "Global sigma value for the Compound Poisson LogNormal calculation.\n"
-            "In 'Global' mode this applies to every isotope.\n"
-            "In 'Per-Isotope' mode it is used as fallback for isotopes without SIA data."
-        )
-        self.sigma_spinbox.setFixedWidth(80)
-        self.sigma_spinbox.valueChanged.connect(self.on_sigma_changed)
-
-        self.sigma_global_radio = QRadioButton("Global")
-        self.sigma_per_isotope_radio = QRadioButton("Per-Isotope")
-        self.sigma_global_radio.setChecked(True)
-        self.sigma_global_radio.setToolTip(
-            "Apply one sigma value to every isotope."
-        )
-        self.sigma_per_isotope_radio.setToolTip(
-            "Use per-isotope sigma from the SIA (falls back to global for unmatched isotopes).\n"
-            "You can also edit each isotope's sigma directly in the table."
-        )
-        self.sigma_global_radio.toggled.connect(self._on_sigma_mode_changed)
-
-        first_row_layout.addWidget(sigma_label)
-        first_row_layout.addWidget(self.sigma_spinbox)
-        first_row_layout.addWidget(self.sigma_global_radio)
-        first_row_layout.addWidget(self.sigma_per_isotope_radio)
-
-        sid_label = QLabel("Single-Ion Distribution:")
-        sid_layout.addWidget(sid_label)
-
-        self.sia_manager.create_sia_buttons(sid_layout)
-
-        main_layout.addWidget(WrapRow([search_group, sigma_group, sid_group], spacing=20))
-        self.parameters_table = ParametersTableView()
-        self.parameters_table.setMinimumHeight(180)
-        self.parameters_table.cellClicked.connect(self.parameters_table_clicked)
-        self.parameters_table.installEventFilter(self)
-        self.parameters_table.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.parameters_table._model.cellChanged.connect(self._on_param_model_changed)
-        main_layout.addWidget(self.parameters_table)
-
-        self._primary_buttons = []
-
-        self.batch_edit_button = QPushButton("Batch Edit Parameters")
-        self._primary_buttons.append((self.batch_edit_button, 'fa6s.list-check'))
-        self.batch_edit_button.clicked.connect(self.open_batch_parameters_dialog)
-
-        self.show_all_signals_button = QPushButton("Multi-Signal View")
-        self._primary_buttons.append((self.show_all_signals_button, 'fa6s.chart-column'))
-        self.show_all_signals_button.setToolTip("Open multi-signal display with particle detection")
-        self.show_all_signals_button.clicked.connect(self.show_signal_selector)
-
-        self.detect_button = QPushButton("Detect Peaks")
-        self._primary_buttons.append((self.detect_button, 'fa6s.bolt'))
-        self.detect_button.clicked.connect(self.detect_particles)
-        self.detect_button.setToolTip(
-            "Left-click: detect the isotopes whose settings changed.\n"
-            "Right-click: detect the current sample or element again.")
-        self.detect_button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.detect_button.customContextMenuRequested.connect(self.show_detect_menu)
-
-        self.saturation_filter_button = QPushButton()
-        self._primary_buttons.append((self.saturation_filter_button, 'fa6s.filter'))
-        self.saturation_filter_button.setCheckable(True)
-        self.saturation_filter_button.setToolTip(
-            "Exclude particles above the detector's linear range.\n"
-            "When one point of a particle is higher than its isotope's limit\n"
-            "(counts per point, from the peak width in the spectrum), the\n"
-            "event is excluded for ALL isotopes (results, summary, exports),\n"
-            "and its time is subtracted from the analysis time used for\n"
-            "concentrations.\n\n"
-            "Left-click: toggle the filter on/off.\n"
-            "Right-click: limits per isotope and highlighting."
-        )
-        self.saturation_filter_button.toggled.connect(self.on_saturation_filter_toggled)
-        self.saturation_filter_button.setContextMenuPolicy(
-            Qt.ContextMenuPolicy.CustomContextMenu)
-        self.saturation_filter_button.customContextMenuRequested.connect(
-            self.show_saturation_filter_menu)
-        self._update_saturation_button_text()
-        main_layout.addWidget(EqualButtonRow([self.batch_edit_button, self.show_all_signals_button,
-                                               self.detect_button, self.saturation_filter_button]))
-
-        self.showing_all_signals = False
-
-        self.update_parameters_table()
-
-        return group_box
 
     def create_summary_widget(self):
         """Create widget for particle summary statistics display.
@@ -2276,7 +2025,6 @@ class MainWindow(QMainWindow):
         if not each_in_background(lambda report: read_samples(jobs, report), add, show):
             return False
         if problems:
-            self.detect_button.setEnabled(True)
             self._show_unread(problems)
         return self._progress_ui_alive()
 
@@ -2882,7 +2630,6 @@ class MainWindow(QMainWindow):
                 self.data = self.data_by_sample[sample_name]
                 self.time_array = self.time_array_by_sample[sample_name]
 
-                self.update_parameters_table(force=False)
                 if self.sample_table.rowCount() > 0:
                     self.sample_table.selectRow(0)
                     item = self.sample_table.item(0, 0)
@@ -2938,7 +2685,7 @@ class MainWindow(QMainWindow):
             if sample_name == self.current_sample:
                 self.data.update(new_data)
 
-                self.update_parameters_table(force=False)
+                self.detection_panel.refresh()
                 current_row = self.parameters_table.currentRow()
                 if current_row >= 0:
                     self.parameters_table_clicked(current_row, 0)
@@ -2961,7 +2708,6 @@ class MainWindow(QMainWindow):
         self.log_status(f"Error: {error_message}", 'error')
 
         self.progress_bar.setVisible(False)
-        self.detect_button.setEnabled(True)
         QMessageBox.critical(self, "Error", f"An error occurred: {error_message}")
 
     # ----------------------------------------------------------------------------------------------------------
@@ -2984,64 +2730,25 @@ class MainWindow(QMainWindow):
             }
         )
 
-        self.save_current_parameters()
-
-        shown = self.open_isotope
-
-        row = item.row()
-        sample_name = self.sample_table.item(row, 0).text()
-
         self.current_sample = sample_name
         self._refresh_periodic_table_sample()
-
-        self.load_or_initialize_parameters(sample_name)
-
-        if hasattr(self, 'sigma_spinbox'):
-            self.sigma_spinbox.blockSignals(True)
-            self.sigma_spinbox.setValue(getattr(self, '_global_sigma', 0.55))
-            self.sigma_spinbox.blockSignals(False)
+        self.detection_panel.refresh()
 
         if sample_name in self.data_by_sample:
             self.data = self.data_by_sample[sample_name]
             self.time_array = self.time_array_by_sample[sample_name]
 
-            try:
-                self._rebuild_plot_exclusion_regions()
-            except Exception as e:
-                self.logger.debug(f"Could not restore exclusion regions: {e}")
+            exclusion_regions.show(self)
 
-            if sample_name in self.sample_detected_peaks:
-                self.detected_peaks = self.sample_detected_peaks[sample_name]
-            else:
-                self.detected_peaks = {}
+            self.detected_peaks = self.sample_detected_peaks.get(sample_name, {})
+            self.multi_element_particles = self.sample_particle_data.get(sample_name, [])
+            self.update_multi_element_table()
 
-            self.update_parameters_table(force=False)
-
-            self.restore_results_tables(sample_name)
-
-            if hasattr(self, 'showing_all_signals') and self.showing_all_signals:
-                # Legacy inline multi-signal view was removed; the
-                # Multi-Signal View button now opens SignalSelectorDialog.
-                pass
-            else:
-                if shown is not None:
-                    found_row = -1
-                    for row in range(self.parameters_table.rowCount()):
-                        element_item = self.parameters_table.item(row, 0)
-                        if element_item and element_item.text() == shown.name:
-                            found_row = row
-                            break
-
-                    if found_row >= 0:
-                        self.parameters_table.selectRow(found_row)
-                        self.parameters_table_clicked(found_row, 0)
-                    else:
-                        self.parameters_table.selectRow(0)
-                        self.parameters_table_clicked(0, 0)
-                else:
-                    if self.parameters_table.rowCount() > 0:
-                        self.parameters_table.selectRow(0)
-                        self.parameters_table_clicked(0, 0)
+            if self.parameters_table.rowCount() > 0:
+                shown = self.open_isotope
+                row = self.parameters_table.row_of(shown.name) if shown is not None else 0
+                self.parameters_table.selectRow(max(row, 0))
+                self.parameters_table_clicked(max(row, 0), 0)
 
         self._refresh_spectrum_view()
 
@@ -3396,9 +3103,6 @@ class MainWindow(QMainWindow):
                         self.logger.exception(f"Could not read reserve isotopes for {sample_name}")
 
             if new_data:
-                for element, isotope in pairs:
-                    if isotope in new_data:
-                        self.mark_element_changed(sample_name, Isotope(isotope, element).name)
                 self.handle_new_elements_finished(new_data, None, None, sample_name)
 
             missing = [(element, isotope) for element, isotope in pairs if isotope not in new_data]
@@ -3483,7 +3187,7 @@ class MainWindow(QMainWindow):
         """
         self.selected_isotopes = old_isotopes.copy()
         self._set_progress(visible=False)
-        self.update_parameters_table()
+        self.detection_panel.refresh()
         if not from_calibration:
             if self.periodic_table_widget:
                 self._update_periodic_table_selections()
@@ -3534,7 +3238,6 @@ class MainWindow(QMainWindow):
                 self._set_status("Removing deselected elements...")
                 QApplication.processEvents()
 
-                removed_names = [Isotope(mass, element).name for element, mass in removed_isotopes]
                 for sample_name in self.data_by_sample:
                     sample_data = self.data_by_sample[sample_name]
                     kept = self.session_reserve.setdefault(sample_name, {})
@@ -3546,13 +3249,8 @@ class MainWindow(QMainWindow):
                                 break
                         if mass_to_remove is not None:
                             kept[mass_to_remove] = sample_data.pop(mass_to_remove)
-
-                    for store in (self.sample_detected_peaks, self.element_thresholds):
-                        for name in removed_names:
-                            store.get(sample_name, {}).pop(name, None)
-
-                self._on_isotopes_removed(removed_names)
-                self._rebuild_all_particle_data()
+                detection.drop_isotopes(
+                    self, [Isotope(mass, element).name for element, mass in removed_isotopes])
 
             raw_needed = {}
             if newly_added and not self.pending_csv_processing:
@@ -3586,10 +3284,6 @@ class MainWindow(QMainWindow):
                             self._set_progress(visible=True)
                             QApplication.processEvents()
                             break
-
-                for sample_name, pairs in raw_needed.items():
-                    for element, isotope in pairs:
-                        self.mark_element_changed(sample_name, Isotope(isotope, element).name)
 
                 self._set_progress(value=20)
                 self._set_status(f"Processing {len(newly_added)} new elements...")
@@ -3631,26 +3325,20 @@ class MainWindow(QMainWindow):
 
             QApplication.processEvents()
 
-            self.update_parameters_table()
-
             if not self.current_sample and self.data_by_sample:
                 first_sample = next(iter(self.data_by_sample.keys()))
                 self.current_sample = first_sample
                 self.data = self.data_by_sample[first_sample]
                 self.time_array = self.time_array_by_sample[first_sample]
 
-            if self.current_sample:
-                if self.sample_table.rowCount() > 0:
-                    self.sample_table.selectRow(0)
-                    item = self.sample_table.item(0, 0)
-                    if item:
-                        self.sample_table.itemClicked.disconnect()
-                        self.on_sample_selected(item)
-                        self.sample_table.itemClicked.connect(self.on_sample_selected)
-
+            if self.current_sample and self.sample_table.rowCount() > 0:
+                self.sample_table.selectRow(0)
+                self.on_sample_selected(self.sample_table.item(0, 0))
                 if self.parameters_table.rowCount() > 0:
                     self.parameters_table.selectRow(0)
                     self.parameters_table_clicked(0, 0)
+            else:
+                self.detection_panel.refresh()
 
         except Exception as e:
             self.logger.exception("Error while changing the isotopes")
@@ -3732,331 +3420,21 @@ class MainWindow(QMainWindow):
     # ------------------------------------detection parameters--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
-    def update_parameters_table(self, force=True):
-        """
-        Rebuild the detection-parameters table.
-
-        Wrapped so that painting is suppressed during the rebuild and so that
-        redundant rebuilds triggered by the same user action are skipped when
-        nothing relevant has changed. Pass force=False to allow skipping.
-        """
-        try:
-            signature = (
-                self.current_sample,
-                tuple(sorted(
-                    (element, float(isotope))
-                    for element, isotopes in self.selected_isotopes.items()
-                    for isotope in isotopes
-                )),
-                getattr(self, '_sigma_mode', 'global'),
-                len(getattr(self, 'detected_peaks', {}) or {}),
-            )
-        except Exception:
-            _itk_log.exception("Handled exception in update_parameters_table")
-            signature = None
-
-        if signature is not None:
-            if not force and signature == getattr(self, '_param_table_signature', None):
-                return
-            self._param_table_signature = signature
-
-        if hasattr(self, 'logger'):
-            self.logger.debug("update_parameters_table: rebuilding (force=%s)", force)
-
-        self.parameters_table.setUpdatesEnabled(False)
-        try:
-            self._populate_parameters_table()
-        finally:
-            self.parameters_table.setUpdatesEnabled(True)
-
-    def _apply_automatic_alpha(self, sample_name):
-        """Set alpha for elements on Automatic whose alpha the user has not set.
-
-        Elements whose background is Gaussian get
-        :data:`processing.detection_registry.AUTOMATIC_GAUSSIAN_ALPHA`, the
-        others :data:`processing.detection_registry.DEFAULT_ALPHA`.
-
-        Args:
-            sample_name (str | None): Sample whose parameters are updated.
-        """
-        params = self.sample_parameters.get(sample_name) if sample_name else None
-        data = self.data_by_sample.get(sample_name) if sample_name else None
-        if not params or not data:
-            return
-        for isotope in self.isotopes:
-            p = params.get(isotope.name)
-            if not p or p.get('method') != 'Automatic' or p.get('alpha_user_set', False):
-                continue
-            key = self.find_closest_isotope(isotope.mass, data)
-            if key is None or key not in data:
-                continue
-            p['alpha'] = detection_registry.automatic_alpha(data[key])
-
-    def _populate_parameters_table(self):
-        """
-        Populate detection parameters table with element-specific settings.
-        Uses model.populate() — no widgets are created, so no HWND/DWM cost.
-        """
-        self._apply_automatic_alpha(self.current_sample)
-        saved_params = self.sample_parameters.get(self.current_sample, {})
-
-        if self.current_sample and self.current_sample in self.data_by_sample:
-            current_sample_data = self.data_by_sample[self.current_sample]
-            filtered = {}
-            for element, isotopes in self.selected_isotopes.items():
-                with_data = [
-                    iso for iso in isotopes
-                    if any(abs(dm - iso) < 0.001 for dm in current_sample_data)
-                ]
-                if with_data:
-                    filtered[element] = with_data
-            isotopes_to_show = filtered
-        else:
-            isotopes_to_show = self.selected_isotopes
-
-        global_s = getattr(self, '_global_sigma', 0.55)
-
-        rows = []
-        for isotope in sorted(isotopes_of(isotopes_to_show)):
-            sp = saved_params.get(isotope.name, {})
-            sigma = sp.get('sigma', global_s)
-            rows.append({
-                'element_label': isotope.name,
-                'element_key': isotope.name,
-                'include': sp.get('include', True),
-                'method': sp.get('method', 'Automatic'),
-                'sigma': sigma,
-                '_sigma_highlighted': abs(sigma - global_s) > 1e-4,
-                'manual_threshold': sp.get('manual_threshold', 10.0),
-                'min_continuous': float(sp.get('min_continuous', 1)),
-                'alpha': sp.get('alpha', 0.000001),
-                'alpha_user_set': sp.get('alpha_user_set', False),
-                'iterative': sp.get('iterative', True),
-                'use_window_size': sp.get('use_window_size', False),
-                'window_size': int(sp.get('window_size', 5000)),
-                'integration_method': sp.get('integration_method', 'Background'),
-                'split_method': sp.get('split_method', '1D Watershed'),
-                'valley_ratio': sp.get('valley_ratio', 0.50),
-                'share_split_counts': sp.get('share_split_counts', True),
-            })
-
-        self.parameters_table.populate(rows)
-        self.color_parameters_table_rows()
-
-        if hasattr(self, 'element_picker'):
-            self.element_picker.set_elements(
-                [(row['element_key'], row['element_label']) for row in rows])
-            if self.open_isotope is not None:
-                self.element_picker.set_current_key(self.open_isotope.name, emit=False)
-
-    def color_parameters_table_rows(self):
-        """
-        Highlight parameter table rows red when >=90% of that element's
-        detected particles are in the critical SNR tier (SNR <= 1.1).
-        Requires at least 10 particles to trigger; fewer than 10 are ignored.
-        """
-        if not hasattr(self, 'detected_peaks') or not self.detected_peaks:
-            return
-
-        tiers = tier_colors(theme.palette)
-        red_bg = QBrush(QColor(tiers['critical']))
-        red_fg = QBrush(QColor(tiers['text']))
-
-        for row in range(self.parameters_table.rowCount()):
-            label_item = self.parameters_table.item(row, 0)
-            if not label_item:
-                continue
-            particles = self.detected_peaks.get(label_item.text())
-            total = len(particles) if particles else 0
-            highlight_red = (
-                    total >= 10 and
-                    sum(1 for p in particles if p.get('SNR', 0) <= 1.1) / total * 100 >= 90
-            )
-
-            if highlight_red:
-                self.parameters_table.set_row_colors(row, bg=red_bg, fg=red_fg)
-            else:
-                self.parameters_table.set_row_colors(row, bg=QBrush(), fg=QBrush())
-
-    @staticmethod
-    def _default_detection_parameters(sigma):
-        """Return the default detection parameters for one element.
-
-        Args:
-            sigma (float): Sigma value to use.
-
-        Returns:
-            dict: Detection parameters.
-        """
-        return {
-            'include': True,
-            'method': "Automatic",
-            'manual_threshold': 10.0,
-            'min_continuous': 1,
-            'alpha': 0.000001,
-            'integration_method': "Background",
-            'iterative': True,
-            'max_iterations': 4,
-            'sigma': sigma,
-            'use_window_size': False,
-            'window_size': 5000,
-            'split_method': "1D Watershed",
-            'valley_ratio': 0.50,
-            'share_split_counts': True,
-        }
-
-    def load_or_initialize_parameters(self, sample_name):
-        """Load or initialize detection parameters for sample.
-
-        Every selected element that has no parameters yet for this sample gets
-        the defaults, including elements added after the sample's parameters
-        were first created (for example after a project was opened). Existing
-        parameters are never changed.
-        """
-        is_new = sample_name not in self.sample_parameters
-        if is_new:
-            self.sample_parameters[sample_name] = {}
-
-        if hasattr(self, 'sigma_spinbox'):
-            current_sigma = self.sigma_spinbox.value()
-        elif hasattr(self, '_global_sigma'):
-            current_sigma = self._global_sigma
-        else:
-            current_sigma = 0.55
-
-        params = self.sample_parameters[sample_name]
-        for isotope in self.isotopes:
-            if isotope.name not in params:
-                params[isotope.name] = self._default_detection_parameters(current_sigma)
-
-        if not is_new and hasattr(self, 'sigma_spinbox'):
-            self.sigma_spinbox.blockSignals(True)
-            self.sigma_spinbox.setValue(getattr(self, '_global_sigma', 0.55))
-            self.sigma_spinbox.blockSignals(False)
-
-    def save_current_parameters(self):
-        """Save current table parameters back to sample_parameters dict."""
-        if not self.current_sample:
-            return
-
-        current_params = {}
-        for row in range(self.parameters_table.rowCount()):
-            d = self.parameters_table.get_row_params(row)
-            element_key = d.get('element_key', '')
-            if not element_key:
-                continue
-            current_params[element_key] = {
-                'include': d.get('include', True),
-                'method': d.get('method', 'Automatic'),
-                'manual_threshold': d.get('manual_threshold', 10.0),
-                'min_continuous': d.get('min_continuous', 1),
-                'alpha': d.get('alpha', 0.000001),
-                'alpha_user_set': d.get('alpha_user_set', False),
-                'iterative': d.get('iterative', True),
-                'max_iterations': 4,
-                'sigma': d.get('sigma', getattr(self, '_global_sigma', 0.55)),
-                'use_window_size': d.get('use_window_size', False),
-                'window_size': d.get('window_size', 5000),
-                'integration_method': d.get('integration_method', 'Background'),
-                'split_method': d.get('split_method', '1D Watershed'),
-                'valley_ratio': d.get('valley_ratio', 0.50),
-                'share_split_counts': d.get('share_split_counts', True),
-            }
-
-        self.sample_parameters[self.current_sample] = current_params
-
-    def update_parameter_ranges(self, row, method):
-        """No-op: enabled states are now derived by the delegate from model data."""
-
-    def get_element_parameters(self, row):
-        """Get detection parameters from model row (replaces cellWidget reads)."""
-        d = self.parameters_table.get_row_params(row)
-        return {
-            'element': d.get('element_label', ''),
-            'include': d.get('include', True),
-            'method': d.get('method', 'Automatic'),
-            'manual_threshold': d.get('manual_threshold', 10.0),
-            'min_continuous': d.get('min_continuous', 1),
-            'alpha': d.get('alpha', 0.000001),
-            'iterative': d.get('iterative', True),
-            'use_window_size': d.get('use_window_size', False),
-            'window_size': d.get('window_size', 5000),
-            'integration_method': d.get('integration_method', 'Background'),
-            'split_method': d.get('split_method', '1D Watershed'),
-            'valley_ratio': d.get('valley_ratio', 0.50),
-            'share_split_counts': d.get('share_split_counts', True),
-            'sigma': d.get('sigma', getattr(self, '_global_sigma', 0.55)),
-        }
-
-    def _on_param_model_changed(self, row: int, col: int):
-        """
-        Called when the user edits any cell in the parameters table.
-        Routes to the correct handler based on which column changed.
-        """
-        if getattr(self, '_suppress_model_callbacks', False):
-            return
-        if col == COL_ALPHA:
-            self.parameters_table.set_row_field(row, 'alpha_user_set', True)
-        if col == COL_SIGMA:
-            value = self.parameters_table.get_row_params(row).get(
-                'sigma', getattr(self, '_global_sigma', 0.55))
-            self._on_per_element_sigma_changed(row, value)
-        else:
-            self.on_parameter_changed(row)
-
-    def on_parameter_changed(self, row):
-        """Handle parameter change in table."""
-        if not self.current_sample:
-            return
-
-        element_item = self.parameters_table.item(row, 0)
-        if element_item:
-            element_name = element_item.text()
-            parameters = self.get_element_parameters(row)
-
-            self.user_action_logger.log_action(
-                'PARAMETER_CHANGE',
-                f"Changed parameters for {element_name}",
-                context={
-                    'element': element_name,
-                    'sample': self.current_sample,
-                    'new_parameters': parameters
-                }
-            )
-            return
-
-        if self.isotope_named(element_item.text()) is not None:
-            self.mark_element_changed(self.current_sample, element_item.text())
-
-        self.save_current_parameters()
-        self.unsaved_changes = True
-
     def _on_element_selector_activated(self, name):
         """Switch the plotted element when a chip in the quick-selector is
         activated (clicked or reached with the arrow keys).
 
-        Routes through the existing ``parameters_table_clicked`` logic by
-        finding the matching table row, so plotting, results and summary all
-        update exactly as they do on a table click.
-
         Args:
             name (str): The isotope of the chip, such as ``"56Fe"``.
         """
-        if getattr(self, 'showing_all_signals', False):
-            return
-        for row in range(self.parameters_table.rowCount()):
-            item = self.parameters_table.item(row, 0)
-            if item is not None and item.text() == name:
-                self.parameters_table.selectRow(row)
-                self.parameters_table_clicked(row, 0)
-                break
+        row = self.parameters_table.row_of(name)
+        if row >= 0:
+            self.parameters_table.selectRow(row)
+            self.parameters_table_clicked(row, 0)
 
     def parameters_table_clicked(self, row, column):
         """Handle click on parameters table row."""
         if row >= 0:
-            if hasattr(self, 'showing_all_signals') and self.showing_all_signals:
-                return
-
             current_x_range = None
             current_y_range = None
             if hasattr(self.plot_widget, 'viewRect'):
@@ -4089,8 +3467,6 @@ class MainWindow(QMainWindow):
                         self.results_table.clear_rows()
 
                         signal = self.data[isotope_key]
-
-                        params = self.get_element_parameters(row)
 
                         if name in self.detected_peaks:
                             detected_particles = self.detected_peaks[name]
@@ -4140,617 +3516,16 @@ class MainWindow(QMainWindow):
                             else:
                                 self._fit_plot_view()
 
-                            try:
-                                self._rebuild_plot_exclusion_regions()
-                            except Exception as e:
-                                self.logger.debug(f"Could not restore exclusion regions after raw plot: {e}")
+                            exclusion_regions.show(self)
                     return
 
-    def toggle_manual_threshold_input(self, row, method):
-        """No-op: threshold cell enabled state is derived by the delegate from method."""
+    def _exclusion_regions_edited(self):
+        """Store the exclusion regions after the user changed one on the plot."""
+        exclusion_regions.keep(self)
 
-    def toggle_window_size_parameters(self, row, state):
-        """No-op: window size enabled state is derived by the delegate from use_window_size."""
-
-    def open_batch_parameters_dialog(self):
-        """Open dialog for batch editing element parameters."""
-        self.user_action_logger.log_dialog_open('Batch Parameters', 'Batch Parameters Dialog')
-        if not self.selected_isotopes:
-            QMessageBox.warning(self, "No Elements", "Please select elements first.")
-            return
-
-        elements = {isotope.name: isotope.name for isotope in self.isotopes}
-
-        current_parameters = self.sample_parameters.get(self.current_sample, {})
-
-        all_samples = list(self.sample_to_folder_map.keys())
-
-        dialog = BatchElementParametersDialog(
-            self,
-            elements,
-            current_parameters,
-            all_samples
-        )
-
-        result = dialog.exec()
-        release_window(dialog)
-        if result == QDialog.DialogCode.Accepted:
-            selected_elements = dialog.selected_elements
-            parameters = dialog.get_parameters()
-            selected_samples = dialog.get_selected_samples()
-
-            if not selected_samples:
-                selected_samples = [self.current_sample]
-
-            self.user_action_logger.log_action(
-                'PARAMETER_CHANGE', 'Batch parameters applied',
-                {'elements': list(selected_elements),
-                 'sample_count': len(selected_samples),
-                 'method': parameters.get('method', 'unknown')})
-
-            for sample_name in selected_samples:
-                if sample_name not in self.sample_parameters:
-                    self.sample_parameters[sample_name] = {}
-
-                user_alpha = abs(parameters.get('alpha', detection_registry.DEFAULT_ALPHA)
-                                 - detection_registry.DEFAULT_ALPHA) > 1e-12
-                for element_key in selected_elements:
-                    self.sample_parameters[sample_name][element_key] = dict(
-                        parameters, alpha_user_set=user_alpha)
-
-            if self.current_sample in selected_samples:
-                self.update_parameters_table()
-
-            QMessageBox.information(
-                self,
-                "Parameters Updated",
-                f"Updated parameters for {len(selected_elements)} elements across {len(selected_samples)} samples."
-            )
-
-    def filter_table(self):
-        """Filter parameters table based on search text."""
-        search_text = self.search_box.text().lower()
-        for row in range(self.parameters_table.rowCount()):
-            match = False
-            for col in range(self.parameters_table.columnCount()):
-                item = self.parameters_table.item(row, col)
-                if item and search_text in item.text().lower():
-                    match = True
-                    break
-            self.parameters_table.setRowHidden(row, not match)
-
-    def on_sigma_changed(self, value):
-        """Update sigma value for all samples and elements (Global mode)."""
-        self._global_sigma = value
-        per_isotope_mode = getattr(self, '_sigma_mode', 'global') == 'per_isotope'
-
-        for sample_name in self.sample_parameters:
-            for element_key, el_params in self.sample_parameters[sample_name].items():
-                if per_isotope_mode:
-                    if not el_params.get('_sigma_from_sia', False):
-                        el_params['sigma'] = value
-                else:
-                    el_params['sigma'] = value
-                self.mark_element_changed(sample_name, element_key)
-
-        self._suppress_model_callbacks = True
-        try:
-            with self.parameters_table._model.bulk_update():
-                for row in range(self.parameters_table.rowCount()):
-                    d = self.parameters_table.get_row_params(row)
-                    if per_isotope_mode:
-                        el_params = self.sample_parameters.get(
-                            self.current_sample, {}).get(d.get('element_label', ''), {})
-                        if not el_params.get('_sigma_from_sia', False):
-                            self.parameters_table.set_row_field(row, 'sigma', value)
-                            self.parameters_table.set_row_field(row, '_sigma_highlighted', False)
-                    else:
-                        self.parameters_table.set_row_field(row, 'sigma', value)
-                        self.parameters_table.set_row_field(row, '_sigma_highlighted', False)
-        finally:
-            self._suppress_model_callbacks = False
-
-        self.save_current_parameters()
-        self.unsaved_changes = True
-        total_elements = sum(len(params) for params in self.sample_parameters.values())
-        total_samples = len(self.sample_parameters)
-        self.status_label.setText(
-            f"Updated sigma to {value:.3f} for {total_elements} elements across {total_samples} samples"
-        )
-
-    def _on_sigma_mode_changed(self, global_checked):
-        """Handle toggling between Global and Per-Isotope sigma modes."""
-        self._sigma_mode = 'global' if global_checked else 'per_isotope'
-        per_isotope_mode = not global_checked
-
-        if not per_isotope_mode:
-            self._suppress_model_callbacks = True
-            try:
-                with self.parameters_table._model.bulk_update():
-                    for row in range(self.parameters_table.rowCount()):
-                        self.parameters_table.set_row_field(row, 'sigma', self._global_sigma)
-                        self.parameters_table.set_row_field(row, '_sigma_highlighted', False)
-            finally:
-                self._suppress_model_callbacks = False
-
-            for sample_name in self.sample_parameters:
-                for element_key, el_params in self.sample_parameters[sample_name].items():
-                    el_params['sigma'] = self._global_sigma
-                    el_params['_sigma_from_sia'] = False
-                    self.mark_element_changed(sample_name, element_key)
-            self.save_current_parameters()
-            self.status_label.setText(
-                f"Sigma mode: Global ({self._global_sigma:.3f} applied to all isotopes)"
-            )
-        else:
-            if self.sia_manager.is_sia_loaded() and self.sia_manager.per_mass_distributions:
-                self.sia_manager._assign_per_mass_sigma()
-                self.update_parameters_table()
-                self.status_label.setText(
-                    "Sigma mode: Per-Isotope (SIA sigmas applied; edit cells to override)"
-                )
-            else:
-                self.status_label.setText(
-                    "Sigma mode: Per-Isotope (edit sigma cells directly; load SIA for auto-assignment)"
-                )
-
-        self.unsaved_changes = True
-
-    def _on_per_element_sigma_changed(self, row, value):
-        """Handle a per-element sigma edit — update model highlight and sample_parameters."""
-        if not self.current_sample:
-            return
-
-        d = self.parameters_table.get_row_params(row)
-        display_label = d.get('element_label', '')
-        if not display_label:
-            return
-
-        global_s = getattr(self, '_global_sigma', 0.55)
-        highlighted = abs(value - global_s) > 1e-4
-
-        self._suppress_model_callbacks = True
-        try:
-            self.parameters_table.set_row_field(row, '_sigma_highlighted', highlighted)
-        finally:
-            self._suppress_model_callbacks = False
-
-        if self.isotope_named(display_label) is None:
-            return
-        el_params = self.sample_parameters.get(self.current_sample, {}).get(display_label)
-        if el_params is not None:
-            el_params['sigma'] = value
-            el_params['_sigma_from_sia'] = highlighted
-            self.mark_element_changed(self.current_sample, display_label)
-
-        self.save_current_parameters()
-        self.unsaved_changes = True
-        self.status_label.setText(f"Sigma for {display_label} updated to {value:.3f}")
-
-    # ----------------------------------------------------------------------------------------------------------
-    # ------------------------------------peak detection and analysis--------------------------------------------
-    # ----------------------------------------------------------------------------------------------------------
-
-    def _visible_exclusion_entries_for(self, sample_name, element_key):
-        """Entries that should be drawn on the plot right now.
-
-        - 'sample'-scope regions are always shown (they apply to every element).
-        - 'element'-scope regions are only shown when element_key matches the
-          region's stored element_key, so each element's exclusion bands are
-          private to that element and don't appear while viewing other elements.
-        """
-        entries = self._exclusion_regions_by_sample.get(sample_name, [])
-        return [
-            e for e in entries
-            if e.get('scope') == 'sample'
-               or e.get('element_key') == element_key
-        ]
-
-    def _rebuild_plot_exclusion_regions(self):
-        """Redraw the plot's exclusion bands from the bookkeeping store.
-
-        Only needed on sample switch — element switches preserve bands
-        automatically via the plot widget's clear() override (which
-        detaches and re-attaches the same region objects instead of
-        destroying and recreating them). Safe to call with no current
-        sample (it just clears the plot's bands).
-        """
-        sample = getattr(self, 'current_sample', None)
-        element_key = self.open_isotope.name if self.open_isotope else None
-        visible = (self._visible_exclusion_entries_for(sample, element_key)
-                   if sample else [])
-
-        try:
-            self.plot_widget.exclusionRegionsChanged.disconnect(
-                self._on_exclusion_regions_changed)
-        except Exception:
-            _itk_log.exception("Handled exception in _rebuild_plot_exclusion_regions")
-        try:
-            self.plot_widget.set_exclusion_regions(visible)
-        finally:
-            try:
-                self.plot_widget.exclusionRegionsChanged.connect(
-                    self._on_exclusion_regions_changed)
-            except Exception:
-                _itk_log.exception("Handled exception in _rebuild_plot_exclusion_regions")
-
-    def _on_exclusion_regions_changed(self):
-        """Sync the plot's current bands back into the bookkeeping store.
-
-        The plot owns the authoritative geometry (drag / resize happens
-        there), but scope and element tagging live in MainWindow. Since
-        all regions are visible at all times, the plot's region list
-        maps 1-to-1 (positionally) onto the store. Dragged / resized
-        bands keep their existing element_key; new bands inherit the
-        current element context; bands whose scope was retagged via the
-        context menu update their element_key accordingly.
-        """
-        sample = getattr(self, 'current_sample', None)
-        if not sample:
-            return
-        try:
-            plot_regions = self.plot_widget.get_exclusion_regions()
-        except Exception as e:
-            self.logger.debug(f"get_exclusion_regions failed: {e}")
-            return
-
-        element_key = self.open_isotope.name if self.open_isotope else None
-        old_all = self._exclusion_regions_by_sample.get(sample, [])
-
-        new_store = []
-        for i, (lo, hi, scope) in enumerate(plot_regions):
-            if i < len(old_all):
-                prev = old_all[i]
-                new_store.append({
-                    'bounds': (float(lo), float(hi)),
-                    'scope': scope,
-                    'element_key': (None if scope == 'sample'
-                                    else (prev.get('element_key')
-                                          or element_key)),
-                })
-            else:
-                new_store.append({
-                    'bounds': (float(lo), float(hi)),
-                    'scope': scope,
-                    'element_key': (None if scope == 'sample'
-                                    else element_key),
-                })
-
-        self._exclusion_regions_by_sample[sample] = new_store
-
-    @log_user_action('CLICK', 'Clicked detect peaks button')
-    @busy_while("Detecting particles", delay=0.25)
     def detect_particles(self):
-        """Run particle detection, honouring per-sample / per-element
-        exclusion regions.
-
-        Masking strategy per sample:
-          - A 'sample'-scope band masks every isotope in the sample.
-          - An 'element'-scope band masks only the signal array of its
-            tagged element_key.
-        Excluded indices are filled with the median of the kept portion
-        of that signal — this keeps the iterative background estimator
-        in peak_detection.py unbiased, and guarantees no peak in the
-        band can cross the threshold. Originals are always restored,
-        even on exception. As a safety net, any detected peak whose
-        centre time still landed inside one of its applicable bands is
-        dropped from the results.
-        """
-        self.user_action_logger.log_analysis_step(
-            'Peak Detection Started',
-            parameters={
-                'sample': self.current_sample,
-                'elements': list(self.selected_isotopes.keys()) if self.selected_isotopes else []
-            }
-        )
-        self.save_current_parameters()
-        if hasattr(self, 'sigma_spinbox'):
-            current_sigma = self.sigma_spinbox.value()
-            for sample_name in self.sample_parameters:
-                for element_key in self.sample_parameters[sample_name]:
-                    existing_sigma = self.sample_parameters[sample_name][element_key].get('sigma')
-                    # Only fill missing sigmas as fallback — never override stored values
-                    if existing_sigma is None:
-                        self.sample_parameters[sample_name][element_key]['sigma'] = current_sigma
-
-        results_attention_before = getattr(self, '_results_attention', False)
-        changed_before = (self._results_changed_all, set(self._results_changed_samples))
-        detected_samples = set(self.pending_detection())
-        detects_something = bool(detected_samples)
-
-        if getattr(self, 'saturation_filter_enabled', False):
-            self.restore_saturation_filtered()
-
-        backups = {}
-        exclusion_map = getattr(self, '_exclusion_regions_by_sample', {}) or {}
-
-        def _channel_of(sample_name, name):
-            """Return the channel one isotope occupies in a given sample.
-
-            The sample matters: its channels are not necessarily the ones the
-            open sample has, and resolving against the wrong sample masks the
-            wrong signal.
-
-            Args:
-                sample_name (str): Sample the isotope belongs to.
-                name (str): Isotope such as ``"107Ag"``.
-
-            Returns:
-                float | None: The matching mass key, or None when the sample
-                does not have it or it is no longer selected.
-            """
-            isotope = self.isotope_named(name)
-            if isotope is None:
-                return None
-            return self.find_closest_isotope(isotope.mass, self.data_by_sample.get(sample_name))
-
-        for sname, entries in exclusion_map.items():
-            if not entries or sname not in self.data_by_sample:
-                continue
-            time_arr = self.time_array_by_sample.get(sname)
-            if time_arr is None:
-                continue
-            time_arr = np.asarray(time_arr)
-
-            sample_bands = [e['bounds'] for e in entries
-                            if e.get('scope') == 'sample']
-            per_isotope_extra = {}
-            for e in entries:
-                if e.get('scope') == 'sample':
-                    continue
-                ek = e.get('element_key')
-                if not ek:
-                    continue
-                ik = _channel_of(sname, ek)
-                if ik is None:
-                    continue
-                per_isotope_extra.setdefault(ik, []).append(e['bounds'])
-
-            if not sample_bands and not per_isotope_extra:
-                continue
-
-            original = self.data_by_sample[sname]
-            masked = {}
-            any_change = False
-            for isotope_key, sig in original.items():
-                arr = np.asarray(sig)
-                bands = list(sample_bands)
-                bands.extend(per_isotope_extra.get(isotope_key, []))
-                if not bands or len(arr) != len(time_arr):
-                    masked[isotope_key] = sig
-                    continue
-                mask = np.ones(len(time_arr), dtype=bool)
-                for x0, x1 in bands:
-                    mask &= ~((time_arr >= x0) & (time_arr <= x1))
-                if mask.all():
-                    masked[isotope_key] = sig
-                    continue
-                new_sig = arr.astype(float, copy=True)
-                kept = new_sig[mask]
-                fill = float(np.median(kept)) if kept.size else 0.0
-                new_sig[~mask] = fill
-                masked[isotope_key] = new_sig
-                any_change = True
-
-            if any_change:
-                backups[sname] = original
-                self.data_by_sample[sname] = masked
-                if sname == self.current_sample:
-                    self.data = masked
-
-        try:
-            with busy(self, "Detecting particles", delay=0 if detects_something else 0.25):
-                self.peak_detector.detect_particles_incremental(self)
-        finally:
-            for sname, original in backups.items():
-                self.data_by_sample[sname] = original
-                if sname == self.current_sample:
-                    self.data = original
-
-        for sname, entries in exclusion_map.items():
-            if not entries:
-                continue
-            time_arr = self.time_array_by_sample.get(sname)
-            detected = self.sample_detected_peaks.get(sname)
-            if time_arr is None or not detected:
-                continue
-            time_arr = np.asarray(time_arr)
-            n = len(time_arr)
-
-            sample_bands = [e['bounds'] for e in entries
-                            if e.get('scope') == 'sample']
-            per_ek_extra = {}
-            for e in entries:
-                if e.get('scope') == 'sample':
-                    continue
-                ek = e.get('element_key')
-                if ek:
-                    per_ek_extra.setdefault(ek, []).append(e['bounds'])
-
-            for name, particles in list(detected.items()):
-                if not particles:
-                    continue
-                bands = sample_bands + per_ek_extra.get(name, [])
-                if not bands:
-                    continue
-
-                kept = []
-                for p in particles:
-                    if p is None:
-                        continue
-                    left = int(p.get('left_idx', 0))
-                    right = int(min(p.get('right_idx', left), n - 1))
-                    if left < 0 or left >= n:
-                        kept.append(p)
-                        continue
-                    t_centre = 0.5 * (time_arr[left] + time_arr[right])
-                    if not any(x0 <= t_centre <= x1 for x0, x1 in bands):
-                        kept.append(p)
-                detected[name] = kept
-
-        if getattr(self, 'saturation_filter_enabled', False):
-            n_sat = self.apply_saturation_filter()
-            if n_sat:
-                self.status_label.setText(saturation_ui.status_text(self, n_sat))
-            self._update_saturation_button_text()
-            self._refresh_after_saturation_change()
-        else:
-            for sname in self._exclusion_regions_by_sample:
-                self.rebuild_particle_data(sname)
-
-        self._results_changed_all, self._results_changed_samples = changed_before
-        if detects_something:
-            self._mark_results_changed(detected_samples)
-        else:
-            self._set_results_attention(results_attention_before)
-        self._update_detect_attention()
-
-    def show_detect_menu(self, pos):
-        """Show the right-click menu of the Detect Peaks button.
-
-        Args:
-            pos (QPoint): Local position of the context menu request.
-        """
-        sample = self.current_sample
-        isotope = self.open_isotope
-        menu = QMenu(self)
-
-        sample_action = menu.addAction(
-            f"Detect this sample again: {sample}" if sample else "Detect this sample again")
-        sample_action.setEnabled(bool(sample) and sample in self.data_by_sample)
-        sample_action.triggered.connect(lambda: self.redetect(sample))
-
-        if sample and isotope is not None:
-            element_action = menu.addAction(f"Detect {isotope.name} again in this sample")
-            element_action.triggered.connect(lambda: self.redetect(sample, [isotope.name]))
-        else:
-            element_action = menu.addAction("Detect this element again in this sample")
-            element_action.setEnabled(False)
-
-        menu.exec(self.detect_button.mapToGlobal(pos))
-
-    def redetect(self, sample_name, isotopes=None):
-        """Detect isotopes of one sample again, even when their settings did not change.
-
-        Args:
-            sample_name (str): Sample to detect again.
-            isotopes (list[str] | None): Their names; every selected isotope
-                when None.
-        """
-        if not sample_name or sample_name not in self.data_by_sample:
-            return
-        if isotopes is None:
-            isotopes = [isotope.name for isotope in self.isotopes]
-        for name in isotopes:
-            self.mark_element_changed(sample_name, name)
-        self.user_action_logger.log_action(
-            'ANALYSIS', 'Detect again',
-            {'sample': sample_name, 'isotopes': len(isotopes)})
-        self.detect_particles()
-
-    def pending_detection(self):
-        """Sample isotopes that the next Detect Peaks would detect, per sample.
-
-        Mirrors the incremental detector's check without changing any state:
-        new samples, isotopes marked as changed, and isotopes whose settings
-        no longer match the ones of their last detection.
-
-        Returns:
-            dict: Sample name -> number of isotopes waiting for detection.
-        """
-        keys = [isotope.name for isotope in self.isotopes]
-        pending = {}
-        if not keys:
-            return pending
-        for sample_name in self.data_by_sample:
-            if sample_name in self.needs_initial_detection:
-                pending[sample_name] = len(keys)
-                continue
-            states = self.detection_states.get(sample_name, {})
-            stored = self.element_parameter_hashes.get(sample_name, {})
-            n = sum(1 for key in keys
-                    if states.get(key) == 'changed'
-                    or stored.get(key) != self.get_parameter_hash(sample_name, key))
-            if n:
-                pending[sample_name] = n
-        return pending
-
-    def pending_detection_count(self):
-        """Number of sample isotopes that the next Detect Peaks would detect.
-
-        Returns:
-            int: Sample isotopes waiting for detection.
-        """
-        return sum(self.pending_detection().values())
-
-    def _update_detect_attention(self):
-        """Pulse Detect Peaks while some isotopes are waiting for detection.
-
-        Skipped while the window is hidden or minimised, or while another
-        application is in front, since nobody can see the button then; the
-        timer catches up within one tick once IsotopeTrack is in front again.
-        """
-        if not hasattr(self, 'detect_button'):
-            return
-        if (not self.isVisible() or self.isMinimized()
-                or QGuiApplication.applicationState() != Qt.ApplicationActive):
-            return
-        try:
-            n = self.pending_detection_count()
-        except Exception:
-            _itk_log.exception("Could not count the isotopes waiting for detection")
-            return
-        set_attention(self.detect_button, n > 0)
-        tip = ("Left-click: detect the isotopes whose settings changed.\n"
-               "Right-click: detect the current sample or element again.")
-        if n:
-            tip = f"{n} isotope(s) waiting for detection.\n\n" + tip
-        if self.detect_button.toolTip() != tip:
-            self.detect_button.setToolTip(tip)
-
-    def mark_element_changed(self, sample_name, element_key):
-        """Mark element as having changed parameters."""
-        if sample_name not in self.detection_states:
-            self.detection_states[sample_name] = {}
-        self.detection_states[sample_name][element_key] = 'changed'
-
-    def get_parameter_hash(self, sample_name, element_key):
-        """Generate hash of current parameters for change detection.
-
-        It is saved in the project and compared when the project is opened
-        again, also by an older version of the app. The text that is hashed
-        must therefore stay the same, with the isotope of an exclusion region
-        under its name in project files.
-
-        The exclusion regions that apply to this element are part of the
-        hash: a sample-scope band affects every element of the sample,
-        an element-scope band only its own element. Adding, moving or
-        removing a region therefore marks the affected elements as
-        changed, so the next Detect Peaks re-runs for them instead of
-        being skipped by the incremental detector — newly excluded
-        particles are dropped and particles of removed regions come back.
-
-        Returns:
-            str: MD5 hash of parameters
-        """
-        import hashlib
-
-        params = self.sample_parameters.get(sample_name, {}).get(element_key, {})
-        regions = []
-        entries = self._exclusion_regions_by_sample.get(sample_name) or []
-        for e in entries:
-            scope = e.get('scope')
-            if scope == 'sample' or e.get('element_key') == element_key:
-                try:
-                    bounds = tuple(round(float(b), 6)
-                                   for b in e.get('bounds', ()))
-                except (TypeError, ValueError):
-                    _itk_log.exception("Handled exception in get_parameter_hash")
-                    bounds = tuple(e.get('bounds', ()))
-                regions.append((scope, saved_name(e.get('element_key')), bounds))
-        param_str = str(sorted(params.items())) + str(
-            sorted(regions, key=str))
-        return hashlib.md5(param_str.encode()).hexdigest()
+        """Detect the isotopes that wait, see :meth:`ui.panels.detection.DetectionPanel.detect`."""
+        self.detection_panel.detect()
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------results display--------------------------------------------
@@ -4791,13 +3566,9 @@ class MainWindow(QMainWindow):
         if not (hasattr(self, 'show_particle_results_checkbox') and self.show_particle_results_checkbox.isChecked()):
             return
 
-        included_elements = []
-        for row in range(self.parameters_table.rowCount()):
-            include_checkbox = self.parameters_table.cellWidget(row, 1)
-            if include_checkbox.isChecked():
-                element_item = self.parameters_table.item(row, 0)
-                if element_item:
-                    included_elements.append(element_item.text())
+        shown = [self.parameters_table.get_row_params(row)
+                 for row in range(self.parameters_table.rowCount())]
+        included_elements = [settings['element_key'] for settings in shown if settings['include']]
 
         headers = ['Particle #', 'Start Time (s)', 'End Time (s)'] + included_elements
         formats = ['d', '.6f', '.6f'] + ['.0f'] * len(included_elements)
@@ -4915,22 +3686,6 @@ class MainWindow(QMainWindow):
         if hasattr(self, '_results_info_label'):
             self._results_info_label.setText("  ·  ".join(parts))
 
-    def restore_results_tables(self, sample_name):
-        """Restore results tables for selected sample."""
-        if hasattr(self, 'show_element_results_checkbox') and self.show_element_results_checkbox.isChecked():
-            if sample_name in self.sample_results_data:
-                results_data = self.sample_results_data[sample_name]
-                self.results_table.set_table(self._RESULTS_HEADERS,
-                                             [list(r) for r in results_data],
-                                             self._RESULTS_FORMATS)
-                self.results_table.hideColumn(0)
-            else:
-                self.results_table.clear_rows()
-
-        self.multi_element_particles = self.sample_particle_data.get(sample_name, [])
-        if hasattr(self, 'show_particle_results_checkbox'):
-            self.update_multi_element_table()
-
     def update_element_summary(self, isotope, detected_particles):
         """Update summary statistics for selected element.
 
@@ -5036,85 +3791,12 @@ class MainWindow(QMainWindow):
         self._fit_summary_height()
 
     @log_user_action('CLICK', 'Opened results dialog')
-    def _rebuild_all_particle_data(self):
-        """Rebuild every sample's multi-element particles from its detected peaks.
-
-        Called after isotopes are removed from the selection: their peaks are
-        gone, but the multi-element particles were built while they were still
-        selected and would otherwise keep showing them, since detection skips
-        when no parameter changed.
-        """
-        self._set_status("Rebuilding particles...")
-        for sname in list(self.sample_detected_peaks.keys()):
-            self.rebuild_particle_data(sname)
-        try:
-            self.update_multi_element_table()
-        except Exception:
-            _itk_log.exception("Handled exception in _rebuild_all_particle_data")
-
-    def rebuild_particle_data(self, sample_name=None):
-        """Rebuild the multi-element particle list of a sample from the
-        current per-isotope detection results.
-
-        The multi-element particle data shown in the Results dialog is a
-        cache derived from sample_detected_peaks at detection time. When
-        the per-isotope peaks change (for example after the detector
-        linear-range filter excludes events), this cache becomes stale.
-        Calling this method regenerates it so the Results dialog and the
-        exports reflect the current, filtered particles.
-
-        Args:
-            sample_name (str): Sample to rebuild. Defaults to the
-                current sample.
-        """
-        sname = sample_name or self.current_sample
-        if not sname or sname not in self.sample_detected_peaks:
-            return
-        time_array = self.time_array_by_sample.get(sname)
-        if time_array is None:
-            return
-
-        all_particles = []
-        sample_data = self.data_by_sample.get(sname, {})
-        selected = isotopes_by_name(self.selected_isotopes)
-        for name, particles in self.sample_detected_peaks[sname].items():
-            if not particles or name not in selected:
-                continue
-            isotope_key = self.find_closest_isotope(selected[name].mass, sample_data)
-            if isotope_key and isotope_key in sample_data:
-                signal = sample_data[isotope_key]
-                all_particles.append({
-                    'isotope': name,
-                    'signal': signal,
-                    'clusters': [(p['left_idx'], p['right_idx'])
-                                 for p in particles if p],
-                })
-
-        try:
-            rebuilt = self.peak_detector.process_multi_element_particles(
-                all_particles, time_array,
-                {sname: self.sample_detected_peaks[sname]},
-                self.selected_isotopes, sname,
-                {sname: self.element_thresholds.get(sname, {})},
-                self.parameters_table,
-                min_overlap_percentage=self.overlap_threshold_percentage)
-            self.sample_particle_data[sname] = rebuilt
-            if sname == self.current_sample:
-                self.multi_element_particles = rebuilt
-            self._mark_results_changed([sname])
-        except Exception as e:
-            self.logger.debug(f"Particle data rebuild failed for {sname}: {e}")
-
     def show_results(self):
         """Display particle detection results in canvas dialog."""
         if not self.current_sample or not self.sample_particle_data.get(self.current_sample):
             self.user_action_logger.log_action('ERROR', 'Attempted to show results with no data')
             QMessageBox.warning(self, "No Data", "No particle data available. Please run particle detection first.")
             return
-
-        if getattr(self, 'saturation_filter_enabled', False):
-            for sample_name in list(self.sample_particle_data.keys()):
-                self.rebuild_particle_data(sample_name)
 
         for sample_name in list(self.sample_particle_data.keys()):
             if self.sample_particle_data[sample_name]:
@@ -5418,10 +4100,7 @@ class MainWindow(QMainWindow):
         else:
             self._fit_plot_view()
 
-        try:
-            self._rebuild_plot_exclusion_regions()
-        except Exception as e:
-            self.logger.debug(f"Could not restore exclusion regions after plot_results: {e}")
+        exclusion_regions.show(self)
 
         if getattr(self, '_current_plot_mode', 'time') == 'mz':
             try:
@@ -6268,19 +4947,6 @@ class MainWindow(QMainWindow):
         dialog.exec()
         release_window(dialog)
 
-    def toggle_all_signals(self):
-        """Toggle between single and multi-signal view."""
-        self.showing_all_signals = self.show_all_signals_button.isChecked()
-
-        if self.showing_all_signals:
-            self.show_signal_selector()
-            self.show_all_signals_button.setChecked(False)
-            self.showing_all_signals = False
-        else:
-            current_row = self.parameters_table.currentRow()
-            if current_row >= 0:
-                self.parameters_table_clicked(current_row, 0)
-
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------calibration--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
@@ -6560,55 +5226,6 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Detector linear-range (saturation) filter
     # ------------------------------------------------------------------
-    def _update_saturation_button_text(self):
-        """Show the linear-range filter's state on its button (see :mod:`ui.dialogs.saturation`)."""
-        saturation_ui.update_button_text(self)
-
-    def apply_saturation_filter(self, samples=None):
-        """Re-evaluate the linear-range filter; see :meth:`app.saturation.SaturationFilter.apply`.
-
-        Args:
-            samples (list | None): Samples to evaluate; all when None.
-
-        Returns:
-            int: Number of particle events excluded.
-        """
-        return self.saturation_filter.apply(samples)
-
-    def restore_saturation_filtered(self, samples=None):
-        """Bring filtered particles back; see :meth:`app.saturation.SaturationFilter.restore`.
-
-        Args:
-            samples (list | None): Samples to restore; all when None.
-
-        Returns:
-            int: Number of particle events restored.
-        """
-        return self.saturation_filter.restore(samples)
-
-    def get_saturation_excluded_time(self, sample_name=None):
-        """Analysis time removed by the linear-range filter, in seconds.
-
-        Args:
-            sample_name (str | None): Sample; the current one when None.
-
-        Returns:
-            float: Excluded time, 0.0 when the filter is off.
-        """
-        return self.saturation_filter.excluded_time(sample_name)
-
-    def _on_isotopes_removed(self, removed_isotopes):
-        """Keep the linear-range filter consistent after isotopes are removed.
-
-        Args:
-            removed_isotopes (list[str]): Their names.
-        """
-        n = self.saturation_filter.isotopes_removed(removed_isotopes)
-        if n is not None:
-            self.status_label.setText(
-                f"Linear-range filter re-evaluated: {n} particle event(s) excluded")
-            self._refresh_after_saturation_change()
-
     def _sync_saturation_filter_ui(self):
         """Match the linear-range filter button to its state, e.g. after loading a project."""
         saturation_ui.sync_button(self)
@@ -6621,61 +5238,17 @@ class MainWindow(QMainWindow):
         """
         saturation_ui.on_toggled(self, checked)
 
-    def show_saturation_filter_menu(self, pos):
-        """Show the right-click menu of the linear-range filter button.
-
-        Args:
-            pos (QPoint): Local position of the context menu request.
-        """
-        saturation_ui.show_menu(self, pos)
-
     def configure_saturation_filter(self):
         """Open the linear-range filter settings dialog."""
         saturation_ui.configure(self)
 
-    def _refresh_after_saturation_change(self):
-        """Refresh the plot, the results tables and the summary of the
-        currently displayed element after the linear-range filter
-        changed.
-        """
-        try:
-            isotope = self.open_isotope
-            if isotope is not None and isotope.name in self.detected_peaks:
-                isotope_key = self.find_closest_isotope(isotope.mass)
-                if isotope_key is not None and isotope_key in self.data:
-                    signal = self.data[isotope_key]
-                    particles = self.detected_peaks[isotope.name]
-                    try:
-                        stored = self.element_thresholds[self.current_sample][isotope.name]
-                        lambda_bkgd = stored.get('background', 0)
-                        threshold = stored.get('threshold', 0)
-                    except KeyError:
-                        _itk_log.exception("Handled exception in _refresh_after_saturation_change")
-                        lambda_bkgd = 0
-                        threshold = 0
-                    view = None
-                    try:
-                        vr = self.plot_widget.viewRect()
-                        view = ([vr.left(), vr.right()], [vr.top(), vr.bottom()])
-                    except Exception:
-                        _itk_log.exception("Handled exception in _refresh_after_saturation_change")
-                    self.plot_results(isotope.name, signal, particles,
-                                      lambda_bkgd, threshold,
-                                      preserve_view_range=view)
-                    self.update_results_table(particles, isotope.name)
-                    self.update_element_summary(isotope, particles)
-        except Exception as e:
-            self.logger.debug(f"Linear-range filter refresh (element view) failed: {e}")
-
-        try:
-            self.rebuild_particle_data(self.current_sample)
-        except Exception as e:
-            self.logger.debug(f"Linear-range filter refresh (particle data) failed: {e}")
-
-        try:
-            self.update_multi_element_table()
-        except Exception as e:
-            self.logger.debug(f"Linear-range filter refresh (multi-element) failed: {e}")
+    def show_open_sample(self):
+        """Show the open isotope and the particles again, after the peaks of the sample changed."""
+        self.detected_peaks = self.sample_detected_peaks.get(self.current_sample, {})
+        self.multi_element_particles = self.sample_particle_data.get(self.current_sample, [])
+        self.update_multi_element_table()
+        if self.open_isotope is not None:
+            self.parameters_table_clicked(self.parameters_table.row_of(self.open_isotope.name), 0)
 
     def export_data(self):
         """Export all data using external export utility."""
@@ -6902,10 +5475,6 @@ class MainWindow(QMainWindow):
                     return True
 
         return super().eventFilter(obj, event)
-
-    def get_snr_color(self, snr):
-        """Get color code based on signal-to-noise ratio."""
-        return self.peak_detector.get_snr_color(snr)
 
     def clear_all_displays(self):
         """Clear all display elements when no samples available."""

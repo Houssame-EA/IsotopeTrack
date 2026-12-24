@@ -5,11 +5,12 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
                                QGroupBox, QSpinBox, QMainWindow, QScrollArea,
                                QApplication, QCheckBox, QDialog, QFrame,
                                QListView, QTreeView, QAbstractItemView, QProgressDialog)
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor
 from widget.periodic_table_widget import PeriodicTableWidget
 import loading.vitesse_loading
 from calibration_methods import calibration_registry
+from core.detection.exclusions import excluded_ranges
 from core.model import Isotope
 from ui.busy_lock import busy_while
 from ui.progress import run_in_background
@@ -1465,14 +1466,6 @@ class NumberMethodWidget(QMainWindow):
 
     # ── Exclusion region helpers (mirrors MainWindow logic) ──────────────
 
-    def _visible_exclusion_entries_for(self, sample_name):
-        """Return the list of exclusion entries stored for *sample_name*.
-
-        Each entry is a dict ``{'bounds': (x0, x1), 'scope': 'sample',
-        'element_key': None}``.  Returns an empty list when there are none.
-        """
-        return self._exclusion_regions_by_sample.get(sample_name, [])
-
     def _on_exclusion_regions_changed(self):
         """Sync the plot's current exclusion bands into the bookkeeping store.
 
@@ -1501,29 +1494,12 @@ class NumberMethodWidget(QMainWindow):
         self._exclusion_regions_by_sample[sample_name] = new_store
 
     def _rebuild_plot_exclusion_regions(self):
-        """Redraw the plot's exclusion bands from the bookkeeping store.
-
-        Called after switching the displayed sample so that previously drawn
-        bands are restored on the plot.
-        """
+        """Draw the exclusion regions of the sample that is shown."""
         sample_name = self.sample_combo.currentText()
-        if not sample_name:
-            return
-        entries = self._exclusion_regions_by_sample.get(sample_name, [])
-        regions = [{'x0': e['bounds'][0], 'x1': e['bounds'][1]} for e in entries]
-        try:
-            try:
-                self.plot_widget.exclusionRegionsChanged.disconnect(
-                    self._on_exclusion_regions_changed)
-            except Exception:
-                _itk_log.exception("Handled exception in _rebuild_plot_exclusion_regions")
-            self.plot_widget.set_exclusion_regions(regions)
-        finally:
-            try:
-                self.plot_widget.exclusionRegionsChanged.connect(
-                    self._on_exclusion_regions_changed)
-            except Exception:
-                _itk_log.exception("Handled exception in _rebuild_plot_exclusion_regions")
+        if sample_name:
+            with QSignalBlocker(self.plot_widget):
+                self.plot_widget.set_exclusion_regions(
+                    self._exclusion_regions_by_sample.get(sample_name, []))
 
     def on_detection_params_selection_changed(self):
         """
@@ -1566,10 +1542,6 @@ class NumberMethodWidget(QMainWindow):
             else:
                 self.plot_raw_signal_preview(folder_path, sample_name)
                 self.visualization_status_label.setText(f"Showing raw signal preview for: {sample_name}")
-            try:
-                self._rebuild_plot_exclusion_regions()
-            except Exception:
-                _itk_log.exception("Handled exception in on_detection_params_selection_changed")
         else:
             self.visualization_status_label.setText(f"No signal data available for: {sample_name}")
             _itk_log.error(f"Debug: Could not find data for sample '{sample_name}'. Available samples: {list(self.sample_name_to_folder.keys())}")
@@ -1606,10 +1578,6 @@ class NumberMethodWidget(QMainWindow):
         sample_name = self.folder_data[folder_path].get('sample_name', Path(folder_path).name)
         self.plot_raw_signal_preview(folder_path, sample_name)
         self.visualization_status_label.setText(f"Showing raw signal preview for: {sample_name}")
-        try:
-            self._rebuild_plot_exclusion_regions()
-        except Exception:
-            _itk_log.exception("Handled exception in _show_raw_signal_for_new_element")
 
     def plot_raw_signal_preview(self, folder_path, sample_name):
         """
@@ -1631,6 +1599,7 @@ class NumberMethodWidget(QMainWindow):
         time_array = self.folder_data[folder_path]['time_array']
 
         plot_raw_signal(self.plot_widget, sample_name, signal, time_array)
+        self._rebuild_plot_exclusion_regions()
 
     def update_detection_parameters_table(self):
         """Update detection parameters table with all samples.
@@ -2074,6 +2043,7 @@ class NumberMethodWidget(QMainWindow):
             particles, lambda_bkgd, threshold, time_array,
             peak_detector=self.peak_detector
         )
+        self._rebuild_plot_exclusion_regions()
         
     def update_calibration_data_table(self):
         """
@@ -2172,14 +2142,10 @@ class NumberMethodWidget(QMainWindow):
                 acquisition_time_s = float(self.calibration_data_table.item(row, 4).text())
                 density_g_cm3 = float(self.calibration_data_table.item(row, 5).text())
 
-                effective_time = acquisition_time_s
-                for entry in self._visible_exclusion_entries_for(sample_name):
-                    x0, x1 = entry['bounds']
-                    x0 = max(x0, 0.0)
-                    x1 = min(x1, acquisition_time_s)
-                    if x1 > x0:
-                        effective_time -= (x1 - x0)
-                effective_time = max(effective_time, 0.0)
+                excluded = excluded_ranges(
+                    self._exclusion_regions_by_sample.get(sample_name, []),
+                    0.0, acquisition_time_s)
+                effective_time = acquisition_time_s - sum(end - start for start, end in excluded)
 
                 result = number_method_transport_rate(
                     particles_detected, diameter_nm, concentration_ng_l,

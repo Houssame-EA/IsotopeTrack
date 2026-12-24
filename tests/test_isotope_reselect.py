@@ -46,7 +46,6 @@ def fake_window(session_reserve):
         sample_reserve_masses={},
         _project_filepath=None,
         logger=logging.getLogger("test"),
-        mark_element_changed=lambda *a: None,
     )
     win.handle_new_elements_finished = lambda data, *a: added.update(data)
     return win, added

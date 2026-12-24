@@ -54,7 +54,6 @@ def build_metadata(mw: MainWindow):
         'sample_parameters': mw.sample_parameters,
         'sample_detected_peaks': mw.sample_detected_peaks,
         'sample_dwell_times': mw.sample_dwell_times,
-        'sample_results_data': mw.sample_results_data,
         'isotope_method_preferences': mw.isotope_method_preferences,
         'sample_analysis_dates': mw.sample_analysis_dates,
         'element_thresholds': mw.element_thresholds,
@@ -97,7 +96,6 @@ def build_metadata(mw: MainWindow):
         'saturation_remove': getattr(mw, 'saturation_remove', True),
         'saturation_limit_overrides': getattr(mw, 'saturation_limit_overrides', {}),
         'saturation_filtered_peaks': getattr(mw, 'saturation_filtered_peaks', {}),
-        'saturation_filtered_multi': getattr(mw, 'saturation_filtered_multi', {}),
         'saturation_windows': getattr(mw, 'saturation_windows', {}),
         'saturation_excluded_time_s': getattr(mw, 'saturation_excluded_time_s', {}),
         'sample_flow_rate_ul_s': getattr(mw, 'sample_flow_rate_ul_s', None),
@@ -603,16 +601,15 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
 def particles_as_tables(mw: MainWindow):
     """Turn particles kept as lists of dictionaries into tables.
 
-    Projects written before the tables, and the few particle lists kept with
-    the settings of every project, come back as lists.
+    Projects written before the tables, and the particles of the open sample
+    kept with the settings of every project, come back as lists.
 
     Args:
         mw: MainWindow instance that was just given its data.
     """
     mw.multi_element_particles = ParticleTable.of(mw.multi_element_particles)
-    for held in (mw.sample_particle_data, mw.saturation_filtered_multi):
-        for name, particles in list(held.items()):
-            held[name] = ParticleTable.of(particles)
+    for name, particles in list(mw.sample_particle_data.items()):
+        mw.sample_particle_data[name] = ParticleTable.of(particles)
 
 
 def _restore_metadata(mw: MainWindow, metadata):
@@ -626,7 +623,7 @@ def _restore_metadata(mw: MainWindow, metadata):
     metadata = isotope_names.from_project(metadata)
     simple_attrs = [
         'selected_isotopes', 'sample_parameters', 'sample_detected_peaks',
-        'sample_dwell_times', 'sample_results_data', 'isotope_method_preferences',
+        'sample_dwell_times', 'isotope_method_preferences',
         'sample_analysis_dates', 'element_thresholds', 'element_limits',
         'calibration_results', 'average_transport_rate',
         'selected_transport_rate_methods', 'current_sample',
@@ -643,8 +640,7 @@ def _restore_metadata(mw: MainWindow, metadata):
         'sidebar_width', 'sidebar_visible',
         'csv_config', 'pending_csv_processing',
         'saturation_filter_enabled', 'saturation_filtered_peaks',
-        'saturation_filtered_multi', 'saturation_windows',
-        'saturation_excluded_time_s',
+        'saturation_windows', 'saturation_excluded_time_s',
         'saturation_remove', 'saturation_limit_overrides',
         'sample_flow_rate_ul_s', 'sample_flow_rate_unit',
     ]

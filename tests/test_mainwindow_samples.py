@@ -1,6 +1,9 @@
 """The main window's old per-sample attributes are views on ``mw.samples``."""
+import pathlib
+
 import numpy as np
 import pytest
+from nu_run import write_run
 from PySide6.QtWidgets import QApplication
 
 from core.model import LEGACY_FIELDS, SampleFlagView, SampleStore, SampleView
@@ -81,7 +84,7 @@ def _fill_every_field(w, name):
             view[name] = {"value": legacy}
 
 
-def test_remove_sample_drops_all_32_fields_and_keeps_the_others(make_window, monkeypatch):
+def test_remove_sample_drops_all_its_fields_and_keeps_the_others(make_window, monkeypatch):
     import mainwindow
     w = make_window()
     _fill_every_field(w, "S1")
@@ -94,7 +97,7 @@ def test_remove_sample_drops_all_32_fields_and_keeps_the_others(make_window, mon
     assert left == []
     assert "S1" not in w.samples
     assert all("S2" in getattr(w, legacy) for legacy in LEGACY_FIELDS)
-    assert "32 data structures" in w.status_label.text()
+    assert "31 data structures" in w.status_label.text()
 
 
 def test_filled_count_counts_values_and_flags_that_are_on():
@@ -105,3 +108,27 @@ def test_filled_count_counts_values_and_flags_that_are_on():
     s.signals.view_fitted = True
     s.detection.needs_initial_detection = False
     assert s.filled_count() == 2
+
+
+def test_a_sample_that_cannot_be_read_is_named_and_the_others_are_loaded(
+        make_window, tmp_path, monkeypatch):
+    import mainwindow
+    shown = []
+    monkeypatch.setattr(mainwindow.QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: shown.append(a[2])))
+    w = make_window()
+    w.process_folders([write_run(tmp_path, name) for name in "ABC"])
+    for part in pathlib.Path(tmp_path, "B").glob("*.integ"):
+        part.unlink()
+    w.handle_isotopes_selected({"Fe": [55.93494], "Au": [196.96655]})
+    assert len(shown) == 1 and "B" in shown[0] and "A:" not in shown[0]
+    assert [len(w.data_by_sample.get(name) or ()) for name in "ABC"] == [2, 0, 2]
+
+
+def test_an_error_of_the_csv_import_is_shown(make_window, monkeypatch):
+    import mainwindow
+    shown = []
+    monkeypatch.setattr(mainwindow.QMessageBox, "critical",
+                        staticmethod(lambda *a, **k: shown.append(a[2])))
+    make_window().handle_error("no such column")
+    assert "no such column" in shown[0]

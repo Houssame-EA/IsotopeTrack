@@ -12,7 +12,8 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 
 | Folder | What is in it |
 |---|---|
-| `Run.py`, `mainwindow.py` | Start-up and the main window. `MainWindow` (≈6,900 lines) also holds much of the logic: detection, results and display. |
+| `Run.py`, `mainwindow.py` | Start-up and the main window. `MainWindow` (≈5,500 lines) also holds much of the logic: results and display. |
+| `core/`, `app/`, `ui/` | The structure of section 2, with the parts that have moved so far. |
 | `loading/` | Readers for Nu Vitesse and TOFWERK data, CSV import (`loading/csv/`), blanking, tuning, raw spectrum, single-ion distribution (SIA). |
 | `processing/` | Peak detection and the registry of detection methods. |
 | `calibration_methods/` | Transport efficiency (number, mass, input) and sensitivity (ionic) calibration windows and maths. |
@@ -21,7 +22,7 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 | `widget/` | Reusable widgets, and the canvas itself (`canvas_widgets.py`). |
 | `tools/` | A mix: theme, logging, help and tutorial, particle classifier, mass-fraction calculator, update checker, dialogs. |
 | `utils/` | Small helpers: units, dilution, interferences, isobaric correction, number formatting. |
-| `tests/` | pytest suite (≈2,800 tests). |
+| `tests/` | pytest suite (≈4,200 tests). |
 
 **What makes it hard to work on today**
 
@@ -36,8 +37,8 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
    an isotope by its name, `"56Fe"`. A project file keeps the names of version
    1.15 (`"Fe-55.9349"`): `core/io/isotopes.py` changes them when a project is
    saved or opened, and is the only place that knows them.
-4. **Interface, logic and data are mixed**: to change detection you must read
-   the main window, because its UI, logic and data live together there.
+4. **Interface, logic and data are mixed**: to change the results you must read
+   the main window, because their tables, logic and data live together there.
 
 ## 2. Where we are going
 
@@ -95,6 +96,9 @@ Sample
 |---|---|
 | Read a new instrument format | `core/io/` (reader) + register it in `app/samples.py` |
 | Add a detection method | `core/detection/`, registered in the detection registry |
+| Add a detection setting | its default in `core/detection/settings.py` and its column in `tools/parameters_table.py`. The settings belong to the sample and the table only shows them: change one only through `change_settings()` in `app/detection.py` |
+| Know or change what Detect Peaks goes through | `waiting()`, `mark()` and `detect()` in `app/detection.py`. An isotope waits when its settings or exclusion regions are not those of its last detection |
+| Leave out a time range of a sample | `core/detection/exclusions.py`, used by the detection, the analysis time and the signal statistics |
 | Add a calibration method | `core/calibration/` (maths) + `ui/dialogs/` (window). Counts become amounts only through `window.calibration.counts_per_fg(isotope)`, so that tables, figures and exports agree |
 | Work something out from the calibration | `update()` in `app/calibration.py`: it runs after every change of the calibration |
 | Name an isotope | `"56Fe"` everywhere. `isotopes_of(window.selected_isotopes)` gives `Isotope` objects with `.name`, `.mass` and `.element`; `Isotope.named("56Fe")` finds one from its name. Never build or cut such a text by hand |
@@ -130,7 +134,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 |---|---|---|
 | 0 | Safety net: test baseline, ruff baseline, memory and save-time logs | ✅ Done |
 | 1 | `Sample` object grouping today's per-sample dictionaries (first pointing at the existing data, nothing moves) | ✅ Done: `core/model/sample.py`; the old attributes of `MainWindow` are views on it |
-| 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ⏳ In progress. Out: saturation filter, isobaric correction, amounts, calibration, sample information, reading of samples (`loading/sample_reader.py`) and of projects (`save_export/project_reader.py`). Next: detection, then results |
+| 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ⏳ In progress. Out: saturation filter, isobaric correction, amounts, calibration, sample information, reading of samples (`loading/sample_reader.py`) and of projects (`save_export/project_reader.py`), detection (`app/detection.py`, `ui/panels/detection.py`). Next: results |
 | 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
 | 4 | One isotope key everywhere | ⏳ Nearly done: parameters, detected peaks, thresholds, limits, detection states, exclusion regions, linear range limits, calibration and exports use `"56Fe"`. Left: the signals (`data_by_sample`), which are found by mass |
 | 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | — |

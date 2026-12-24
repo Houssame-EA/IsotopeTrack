@@ -79,18 +79,3 @@ def test_the_spectrum_view_names_the_isotope(project_window, name):
     assert plot._info_rows[0] == ("Isotope", superscript_mass(name), False)
     assert plot._info_rows[1] == ("Peak in window", "yes", False)
     assert len(plot._info_rows) > 2
-
-
-def test_the_sigma_of_one_isotope(project_window):
-    """Only that isotope gets it, and waits for a new detection."""
-    window = project_window
-    sample = window.current_sample
-    names = [window.parameters_table.item(r, 0).text()
-             for r in range(window.parameters_table.rowCount())]
-    before = {key: values["sigma"] for key, values in window.sample_parameters[sample].items()}
-    states = dict(window.detection_states.get(sample, {}))
-    window.parameters_table.set_row_field(names.index("197Au"), "sigma", 0.71)
-    window._on_per_element_sigma_changed(names.index("197Au"), 0.71)
-    after = {key: values["sigma"] for key, values in window.sample_parameters[sample].items()}
-    assert after == {**before, "197Au": 0.71}
-    assert window.detection_states[sample] == {**states, "197Au": "changed"}

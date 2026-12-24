@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
                                QCheckBox, QDoubleSpinBox, QGroupBox, QDialog,
                                QMenu, QListView, QAbstractItemView, QTreeView, QSpinBox,
                                QApplication, QScrollArea, QListWidget, QMainWindow, QFrame, QProgressBar, QSplitter, QStackedWidget, QProgressDialog)
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 import loading.vitesse_loading
 from calibration_methods import calibration_registry
 from core.model import Isotope
@@ -1057,10 +1057,6 @@ class MassMethodWidget(QMainWindow):
 
     # ── Exclusion region helpers — particle detection plot ───────────────
 
-    def _visible_exclusion_entries_for(self, sample_name):
-        """Return stored exclusion entries for *sample_name* (empty list if none)."""
-        return self._exclusion_regions_by_sample.get(sample_name, [])
-
     def _on_exclusion_regions_changed(self):
         """Sync particle-detection plot bands into the bookkeeping store."""
         sample_name = self.sample_combo.currentText()
@@ -1078,25 +1074,12 @@ class MassMethodWidget(QMainWindow):
         ]
 
     def _rebuild_plot_exclusion_regions(self):
-        """Redraw particle-detection exclusion bands when switching sample."""
+        """Draw the exclusion regions of the sample that is shown."""
         sample_name = self.sample_combo.currentText()
-        if not sample_name:
-            return
-        entries = self._exclusion_regions_by_sample.get(sample_name, [])
-        regions = [{'x0': e['bounds'][0], 'x1': e['bounds'][1]} for e in entries]
-        try:
-            try:
-                self.plot_widget.exclusionRegionsChanged.disconnect(
-                    self._on_exclusion_regions_changed)
-            except Exception:
-                _itk_log.exception("Handled exception in _rebuild_plot_exclusion_regions")
-            self.plot_widget.set_exclusion_regions(regions)
-        finally:
-            try:
-                self.plot_widget.exclusionRegionsChanged.connect(
-                    self._on_exclusion_regions_changed)
-            except Exception:
-                _itk_log.exception("Handled exception in _rebuild_plot_exclusion_regions")
+        if sample_name:
+            with QSignalBlocker(self.plot_widget):
+                self.plot_widget.set_exclusion_regions(
+                    self._exclusion_regions_by_sample.get(sample_name, []))
 
     # ── Exclusion region helpers — ionic calibration plot ────────────────
 
@@ -1181,10 +1164,6 @@ class MassMethodWidget(QMainWindow):
             else:
                 self.plot_raw_signal_preview(folder_path, sample_name)
                 self.visualization_status_label.setText(f"Showing raw signal preview for: {sample_name}")
-            try:
-                self._rebuild_plot_exclusion_regions()
-            except Exception:
-                _itk_log.exception("Handled exception in on_detection_params_selection_changed")
         else:
             self.visualization_status_label.setText(f"No signal data available for: {sample_name}")
 
@@ -1222,10 +1201,6 @@ class MassMethodWidget(QMainWindow):
         sample_name = self.folder_data[folder_path].get('sample_name', Path(folder_path).name)
         self.plot_raw_signal_preview(folder_path, sample_name)
         self.visualization_status_label.setText(f"Showing raw signal preview for: {sample_name}")
-        try:
-            self._rebuild_plot_exclusion_regions()
-        except Exception:
-            _itk_log.exception("Handled exception in _show_raw_signal_for_new_element")
 
     def plot_raw_signal_preview(self, folder_path, sample_name):
         """
@@ -1245,6 +1220,7 @@ class MassMethodWidget(QMainWindow):
         time_array = self.folder_data[folder_path]['time_array']
 
         plot_raw_signal(self.plot_widget, sample_name, signal, time_array)
+        self._rebuild_plot_exclusion_regions()
 
     @busy_while("Detecting particles", own_progress=True, delay=0.4)
     def detect_particles_all_samples(self):
@@ -1708,6 +1684,7 @@ class MassMethodWidget(QMainWindow):
             particles, lambda_bkgd, threshold, time_array,
             peak_detector=self.peak_detector
         )
+        self._rebuild_plot_exclusion_regions()
 
     def update_file_info_table(self):
         """

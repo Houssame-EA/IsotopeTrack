@@ -92,6 +92,33 @@ def test_transport_rate_session(tmp_path, new_window):
     assert shown.isVisible() and shown.method_combo.currentText() == "Mass based"
 
 
+@pytest.mark.parametrize("method", ["Number based", "Mass based"])
+def test_a_region_left_out_stays_with_its_sample(tmp_path, new_window, method):
+    """It is drawn again when the sample is shown again, and not in another sample."""
+    runs = [write_run(tmp_path, name, points=3000, seed=n) for n, name in enumerate(("first", "second"))]
+    window = new_window()
+    window.open_transport_rate_calibration()
+    shown = window.transport_rate_window._method_widgets[method]
+    number = method == "Number based"
+    (shown.handle_folder_import if number else shown.process_folder_selection)(runs)
+    shown.show_periodic_table()
+    choose = shown.handle_isotopes_selected if number else shown._handle_selection_confirmed
+    choose({"Au": [196.9666]})
+    shown.detect_particles_all_samples()
+    plot, samples = shown.plot_widget, shown.sample_combo
+
+    samples.setCurrentText("first")
+    plot.add_exclusion_region(0.05, 0.10, scope="sample")
+    samples.setCurrentText("second")
+    assert plot.get_exclusion_regions() == []
+    plot.add_exclusion_region(0.20, 0.25, scope="sample")
+    samples.setCurrentText("first")
+    assert plot.get_exclusion_regions() == [(0.05, 0.10, "sample")]
+    assert {name: [region["bounds"] for region in regions]
+            for name, regions in shown._exclusion_regions_by_sample.items()} == {
+        "first": [(0.05, 0.10)], "second": [(0.20, 0.25)]}
+
+
 def test_sensitivity_session(tmp_path, new_window):
     """The standards with their signals, and results that the main window uses too."""
     runs = [write_run(tmp_path, name, points=3000, seed=n) for n, name in enumerate("SAB")]

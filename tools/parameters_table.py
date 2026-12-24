@@ -1,9 +1,9 @@
-"""
-Drop-in replacement for the QTableWidget used as the parameters table in
-IsotopeTrack.
-"""
+"""The table of the detection settings: one row per isotope of the open sample.
 
-from contextlib import contextmanager
+It only shows rows, dictionaries with the settings of an isotope. What the user
+changes is reported by ``cellChanged``; keeping it is up to
+:class:`ui.panels.detection.DetectionPanel`.
+"""
 
 from PySide6.QtCore import (Qt, QAbstractTableModel, QModelIndex, QRect,
                              QRectF, QEvent, Signal)
@@ -62,8 +62,8 @@ METHOD_OPTIONS = detection_registry.selectable_labels()
 INTEG_OPTIONS  = ["Background", "Threshold", "Midpoint"]
 SPLIT_OPTIONS  = ["No Splitting", "1D Watershed", "Auto Watershed (Dev new)"]
 
-_SIGMA_HIGHLIGHT_LIGHT = "#FFF3CD"
-_SIGMA_HIGHLIGHT_DARK  = "#3a3a1f"
+SIGMA_HIGHLIGHT_LIGHT = "#FFF3CD"
+SIGMA_HIGHLIGHT_DARK  = "#3a3a1f"
 
 _SUP = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
 
@@ -87,13 +87,13 @@ class ParametersModel(QAbstractTableModel):
     No Qt widgets are ever created here."""
 
     cellChanged = Signal(int, int)
+    """The user changed a cell: its row and its column."""
 
-    sigma_hl_color = _SIGMA_HIGHLIGHT_LIGHT
+    sigma_hl_color = SIGMA_HIGHLIGHT_LIGHT
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._rows = []
-        self._suppress = False
 
     def rowCount(self, parent=QModelIndex()):
         return len(self._rows)
@@ -163,15 +163,13 @@ class ParametersModel(QAbstractTableModel):
             else:
                 return False
             self.dataChanged.emit(index, index, [role, Qt.DisplayRole])
-            if not self._suppress:
-                self.cellChanged.emit(r, c)
+            self.cellChanged.emit(r, c)
             return True
 
         if role == Qt.EditRole:
             _apply_edit(d, c, value)
             self.dataChanged.emit(index, index, [role, Qt.DisplayRole])
-            if not self._suppress:
-                self.cellChanged.emit(r, c)
+            self.cellChanged.emit(r, c)
             return True
 
         if role == Qt.BackgroundRole:
@@ -191,29 +189,39 @@ class ParametersModel(QAbstractTableModel):
         br = self.index(row, NUM_COLUMNS - 1)
         self.dataChanged.emit(tl, br, roles)
 
-    def populate(self, rows):
-        self.beginResetModel()
-        self._rows = [dict(r) for r in rows]
-        self.endResetModel()
+    def names(self):
+        """The isotopes in the table.
 
-    def clear(self):
-        self.populate([])
+        Returns:
+            list[str]: Such as ``"56Fe"``, one per row.
+        """
+        return [row['element_key'] for row in self._rows]
+
+    def show_rows(self, rows):
+        """Show the settings of some isotopes.
+
+        When they are the isotopes that are shown already, only their cells are
+        drawn again, so the selected row stays selected.
+
+        Args:
+            rows (list[dict]): The settings of each isotope, with its name as
+                ``element_key`` and ``element_label``.
+        """
+        if [row['element_key'] for row in rows] != self.names():
+            self.beginResetModel()
+            self._rows = [dict(row) for row in rows]
+            self.endResetModel()
+            return
+        for number, row in enumerate(rows):
+            shown = self._rows[number]
+            if any(shown.get(name) != value for name, value in row.items()):
+                shown.update(row)
+                self._emit_row(number, [])
 
     def row_data(self, row):
         if 0 <= row < len(self._rows):
             return dict(self._rows[row])
         return {}
-
-    def set_field(self, row, field, value, emit_changed=False):
-        if not (0 <= row < len(self._rows)):
-            return
-        self._rows[row][field] = value
-        col = _FIELD_TO_COL.get(field, 0)
-        idx = self.index(row, col)
-        self.dataChanged.emit(idx, idx, [Qt.DisplayRole, Qt.EditRole,
-                                         Qt.BackgroundRole])
-        if emit_changed and not self._suppress:
-            self.cellChanged.emit(row, col)
 
     def set_row_colors(self, row, bg=None, fg=None):
         if not (0 <= row < len(self._rows)):
@@ -231,20 +239,11 @@ class ParametersModel(QAbstractTableModel):
                 d['_fg_color'] = fg
         self._emit_row(row, [Qt.BackgroundRole, Qt.ForegroundRole])
 
-    @contextmanager
-    def bulk_update(self):
-        self._suppress = True
-        try:
-            yield
-        finally:
-            self._suppress = False
 
-
-_FIELD_TO_COL = {
+COLUMN_OF = {
     'include': COL_INCLUDE,
     'method': COL_METHOD,
     'sigma': COL_SIGMA,
-    '_sigma_highlighted': COL_SIGMA,
     'manual_threshold': COL_THRESHOLD,
     'min_continuous': COL_MIN_CONT,
     'alpha': COL_ALPHA,
@@ -256,6 +255,7 @@ _FIELD_TO_COL = {
     'valley_ratio': COL_VALLEY,
     'share_split_counts': COL_SHARE,
 }
+"""The column in which each setting is shown."""
 
 
 def _display(d, col):
@@ -530,20 +530,23 @@ class ParametersDelegate(QStyledItemDelegate):
                 cb.setChecked(bool(use))
             if sp:
                 sp.setValue(int(size))
+        editor.value_shown = self._value_in(editor)
+
+    @staticmethod
+    def _value_in(editor):
+        """The value an editor shows, which can have fewer decimals than the setting."""
+        if isinstance(editor, QComboBox):
+            return editor.currentText()
+        if isinstance(editor, QDoubleSpinBox):
+            return editor.value()
+        return (editor.findChild(QCheckBox, '_use_win_cb').isChecked(),
+                editor.findChild(QSpinBox, '_win_size_sp').value())
 
     def setModelData(self, editor, model, index):
-        col = index.column()
-
-        if isinstance(editor, QComboBox):
-            model.setData(index, editor.currentText(), Qt.EditRole)
-        elif isinstance(editor, QDoubleSpinBox):
-            model.setData(index, editor.value(), Qt.EditRole)
-        elif col == COL_WINDOW:
-            cb   = editor.findChild(QCheckBox, '_use_win_cb')
-            sp   = editor.findChild(QSpinBox, '_win_size_sp')
-            use  = cb.isChecked() if cb else False
-            size = sp.value() if sp else 5000
-            model.setData(index, (use, size), Qt.EditRole)
+        """Take over what the user chose; an editor that was only opened changes nothing."""
+        value = self._value_in(editor)
+        if value != editor.value_shown:
+            model.setData(index, value, Qt.EditRole)
 
     def updateEditorGeometry(self, editor, option, index):
         if isinstance(option.rect, QRect):
@@ -572,6 +575,7 @@ _DEFAULT_COL_WIDTHS = {
 
 
 class ParametersTableView(QTableView):
+    """The table of the detection settings, see :class:`ParametersModel`."""
 
     cellClicked = Signal(int, int)
 
@@ -581,6 +585,7 @@ class ParametersTableView(QTableView):
         self._delegate = ParametersDelegate(self)
         self.setModel(self._model)
         self.setItemDelegate(self._delegate)
+        self.cellChanged = self._model.cellChanged
 
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setAlternatingRowColors(True)
@@ -592,20 +597,31 @@ class ParametersTableView(QTableView):
         self.horizontalHeader().setMinimumSectionSize(70)
         self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.verticalHeader().setDefaultSectionSize(45)
+        for col, w in _DEFAULT_COL_WIDTHS.items():
+            self.setColumnWidth(col, w)
 
         self.clicked.connect(
             lambda idx: self.cellClicked.emit(idx.row(), idx.column()))
 
-    def populate(self, rows):
-        self._model.populate(rows)
-        for col, w in _DEFAULT_COL_WIDTHS.items():
-            self.setColumnWidth(col, w)
+    def show_rows(self, rows):
+        """Show the settings of some isotopes, see :meth:`ParametersModel.show_rows`."""
+        self._model.show_rows(rows)
 
     def get_row_params(self, row):
+        """The settings in a row, as a new dictionary."""
         return self._model.row_data(row)
 
-    def set_row_field(self, row, field, value, emit_changed=False):
-        self._model.set_field(row, field, value, emit_changed=emit_changed)
+    def row_of(self, name):
+        """The row of an isotope.
+
+        Args:
+            name (str): Such as ``"56Fe"``.
+
+        Returns:
+            int: -1 when it is not in the table.
+        """
+        names = self._model.names()
+        return names.index(name) if name in names else -1
 
     def set_row_colors(self, row, bg=None, fg=None):
         self._model.set_row_colors(row, bg, fg)
@@ -627,40 +643,12 @@ class ParametersTableView(QTableView):
 
     def setRowCount(self, n):
         if n == 0:
-            self._model.clear()
-
-    def setColumnCount(self, n):
-        pass
-
-    def setHorizontalHeaderLabels(self, labels):
-        pass
-
-    def horizontalHeaderItem(self, col):
-        return None
-
-    def insertRow(self, row):
-        pass
-
-    def setItem(self, row, col, item):
-        pass
-
-    def setCellWidget(self, row, col, widget):
-        pass
-
-    def cellWidget(self, row, col):
-        return _CellProxy(self._model, row, col)
-
-    def setSelectionBehavior(self, behavior):
-        super().setSelectionBehavior(behavior)
-
-    def setEditTriggers(self, triggers):
-        super().setEditTriggers(triggers)
+            self.show_rows([])
 
 
-# ==============================================================================
-# Compatibility proxies
-# ==============================================================================
 class _ItemProxy:
+    """One cell, with the ``text()`` of the items of a QTableWidget."""
+
     def __init__(self, model, row, col):
         self._m   = model
         self._row = row
@@ -670,101 +658,5 @@ class _ItemProxy:
         idx = self._m.index(self._row, self._col)
         return self._m.data(idx, Qt.DisplayRole) or ''
 
-    def setBackground(self, brush):
-        self._m.set_row_colors(self._row, bg=brush)
-
-    def setForeground(self, brush):
-        self._m.set_row_colors(self._row, fg=brush)
-
-    def setFlags(self, flags):
-        pass
-
     def __bool__(self):
         return 0 <= self._row < self._m.rowCount()
-
-
-class _CellProxy:
-    def __init__(self, model, row, col):
-        self._m   = model
-        self._row = row
-        self._col = col
-
-    def _d(self):
-        return self._m.row_data(self._row)
-
-    def isChecked(self):
-        d = self._d()
-        if self._col == COL_INCLUDE:
-            return d.get('include', True)
-        if self._col == COL_ITERATIVE:
-            return d.get('iterative', True)
-        return False
-
-    def currentText(self):
-        d = self._d()
-        if self._col == COL_METHOD:
-            return d.get('method', '')
-        if self._col == COL_INTEG:
-            return d.get('integration_method', '')
-        if self._col == COL_SPLIT:
-            return d.get('split_method', '')
-        return ''
-
-    def value(self):
-        d = self._d()
-        if self._col == COL_SIGMA:     return d.get('sigma', 0.55)
-        if self._col == COL_THRESHOLD: return d.get('manual_threshold', 10.0)
-        if self._col == COL_MIN_CONT:  return d.get('min_continuous', 1)
-        if self._col == COL_ALPHA:     return d.get('alpha', 0.000001)
-        if self._col == COL_VALLEY:    return d.get('valley_ratio', 0.50)
-        return 0.0
-
-    def setValue(self, v):
-        field = {
-            COL_SIGMA:     'sigma',
-            COL_THRESHOLD: 'manual_threshold',
-            COL_MIN_CONT:  'min_continuous',
-            COL_ALPHA:     'alpha',
-            COL_VALLEY:    'valley_ratio',
-        }.get(self._col)
-        if field:
-            self._m.set_field(self._row, field, v, emit_changed=False)
-
-    def blockSignals(self, block):
-        pass
-
-    def setEnabled(self, enabled):
-        pass
-
-    def setStyleSheet(self, qss):
-        if self._col == COL_SIGMA:
-            self._m.set_field(self._row, '_sigma_highlighted', bool(qss))
-
-    def findChild(self, type_, name=''):
-        if self._col == COL_WINDOW:
-            is_cb = (type_ is QCheckBox
-                     or getattr(type_, '__name__', '') in ('QCheckBox',))
-            return _WindowChildProxy(self._m, self._row, is_checkbox=is_cb)
-        return None
-
-    def __bool__(self):
-        return 0 <= self._row < self._m.rowCount()
-
-
-class _WindowChildProxy:
-    def __init__(self, model, row, *, is_checkbox):
-        self._m           = model
-        self._row         = row
-        self._is_checkbox = is_checkbox
-
-    def isChecked(self):
-        return self._m.row_data(self._row).get('use_window_size', False)
-
-    def value(self):
-        return self._m.row_data(self._row).get('window_size', 5000)
-
-    def setEnabled(self, enabled):
-        pass
-
-    def __bool__(self):
-        return True

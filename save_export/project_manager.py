@@ -17,7 +17,7 @@ from PySide6.QtCore import QPointF, QThread, Signal
 from save_export.fast_project_io import (
     particles_as_tables, save_project_v2, load_project_auto
 )
-from app import sample_info
+from app import detection, sample_info
 from core.io import isotopes as isotope_names
 from core.model import Isotope, ParticleTable
 from calibration_methods import calibration_registry
@@ -379,7 +379,6 @@ Terminal=false
             # Silent save over the already-open project file.
             filepath = current
 
-        self.main_window.save_current_parameters()
         refresh_calibration_snapshot(self.main_window)
         self._ui_progress(pct=0, visible=True)
 
@@ -629,37 +628,17 @@ Terminal=false
             mw.periodic_table_widget.update_available_masses(mw.all_masses)
             mw._update_periodic_table_selections()
 
-        mw.update_parameters_table()
-
-        if hasattr(mw, '_global_sigma') and hasattr(mw, 'sigma_spinbox'):
-
-            mw.sigma_spinbox.blockSignals(True)
-            mw.sigma_spinbox.setValue(mw._global_sigma)
-            mw.sigma_spinbox.blockSignals(False)
-            sia_manager = getattr(mw, 'sia_manager', None)
-            if sia_manager is not None and hasattr(sia_manager, '_refresh_source_label'):
-                sia_manager._refresh_source_label()
-        sigma_mode = getattr(mw, '_sigma_mode', 'global')
-        if hasattr(mw, 'sigma_global_radio') and hasattr(mw, 'sigma_per_isotope_radio'):
-
-            mw.sigma_global_radio.blockSignals(True)
-            mw.sigma_per_isotope_radio.blockSignals(True)
-            if sigma_mode == 'per_isotope':
-                mw.sigma_per_isotope_radio.setChecked(True)
-            else:
-                mw.sigma_global_radio.setChecked(True)
-            mw.sigma_global_radio.blockSignals(False)
-            mw.sigma_per_isotope_radio.blockSignals(False)
-
         self._migrate_sample_parameters()
+        detection.update_opened_project(mw)
+        mw.detection_panel.show_sigma()
 
-        if mw.current_sample:
-            for row in range(mw.sample_table.rowCount()):
-                item = mw.sample_table.item(row, 0)
-                if item and item.text() == mw.current_sample:
-                    mw.sample_table.selectRow(row)
-                    mw.on_sample_selected(item)
-                    break
+        items = [mw.sample_table.item(row, 0) for row in range(mw.sample_table.rowCount())]
+        opened = next((item for item in items if item.text() == mw.current_sample), None)
+        if opened is None:
+            mw.detection_panel.refresh()
+        else:
+            mw.sample_table.selectRow(opened.row())
+            mw.on_sample_selected(opened)
 
         canvas_state = getattr(mw, '_pending_canvas_workflow', None)
         if canvas_state:
@@ -717,7 +696,6 @@ Terminal=false
         self.main_window.sample_parameters = project_data.get('sample_parameters', {})
         self.main_window.sample_detected_peaks = project_data.get('sample_detected_peaks', {})
         self.main_window.sample_dwell_times = project_data.get('sample_dwell_times', {})
-        self.main_window.sample_results_data = project_data.get('sample_results_data', {})
         self.main_window.isotope_method_preferences = project_data.get('isotope_method_preferences', {})
         self.main_window.sample_particle_data = project_data.get('sample_particle_data', {})
         self.main_window.sample_analysis_dates = project_data.get('sample_analysis_dates', {})
@@ -751,7 +729,6 @@ Terminal=false
         self.main_window.saturation_remove = project_data.get('saturation_remove', True)
         self.main_window.saturation_limit_overrides = project_data.get('saturation_limit_overrides', {})
         self.main_window.saturation_filtered_peaks = project_data.get('saturation_filtered_peaks', {})
-        self.main_window.saturation_filtered_multi = project_data.get('saturation_filtered_multi', {})
         particles_as_tables(self.main_window)
         self.main_window.saturation_windows = project_data.get('saturation_windows', {})
         self.main_window.saturation_excluded_time_s = project_data.get('saturation_excluded_time_s', {})
@@ -1201,11 +1178,8 @@ Terminal=false
         Args:
             None
         """
-        if hasattr(self.main_window, 'sigma_spinbox'):
-            self.main_window.sigma_spinbox.blockSignals(True)
-            self.main_window.sigma_spinbox.setValue(self.main_window._global_sigma)
-            self.main_window.sigma_spinbox.blockSignals(False)
-        
+        self.main_window.detection_panel.show_sigma()
+
         if (self.main_window.selected_isotopes and 
             self.main_window.all_masses and 
             not self.main_window.periodic_table_widget):

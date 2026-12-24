@@ -3,6 +3,7 @@ from PySide6.QtWidgets import (QPushButton, QVBoxLayout, QLineEdit, QScrollArea,
                               QWidget, QLabel, QHBoxLayout, QComboBox, QDialogButtonBox,
                               QDialog, QListWidget, QCheckBox, QDoubleSpinBox, QListWidgetItem,
                               QGroupBox, QGridLayout, QSpinBox, QToolButton)
+from core.detection.settings import alpha_is_automatic
 from tools.theme import theme, dialog_qss
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.widget.batch_parameters")
@@ -410,6 +411,8 @@ class BatchElementParametersDialog(QDialog):
 
     def initialize_controls_from_parameters(self):
         """Initialize UI controls with current parameter values from existing settings."""
+        self._alpha_shown = self.confidence_level.value()
+        self._alpha_is_typed = False
         if not self.current_parameters:
             self.toggle_manual_threshold(self.method_combo.currentText())
             self.toggle_window_size(self.use_window_size.checkState())
@@ -420,11 +423,13 @@ class BatchElementParametersDialog(QDialog):
         params = self.current_parameters[first_key]
 
         self.include_checkbox.setChecked(params.get('include', True))
-        method = params.get('Method', "Automatic")
+        method = params.get('method', "Automatic")
         self.method_combo.setCurrentText(method)
         self.manual_threshold.setValue(params.get('manual_threshold', 1000.0))
-        self.min_points.setValue(params.get('min_continuous', 1))
+        self.min_points.setValue(int(params.get('min_continuous', 1)))
         self.confidence_level.setValue(params.get('alpha', 0.000001))
+        self._alpha_shown = self.confidence_level.value()
+        self._alpha_is_typed = bool(params.get('alpha_user_set'))
         self.iterative_checkbox.setChecked(params.get('iterative', True))
 
         self.use_window_size.setChecked(params.get('use_window_size', False))
@@ -440,13 +445,21 @@ class BatchElementParametersDialog(QDialog):
         self.toggle_window_size(self.use_window_size.checkState())
 
     def get_parameters(self):
-        """Return the parameter values to apply to selected elements."""
-        return {
+        """The settings to give to the selected elements.
+
+        Returns:
+            dict: By name. Without ``alpha`` when the method is Automatic and
+            the user did not type one: the detection then chooses it for each
+            element.
+        """
+        typed = self._alpha_is_typed or self.confidence_level.value() != self._alpha_shown
+        values = {
             'include': self.include_checkbox.isChecked(),
             'method': self.method_combo.currentText(),
             'manual_threshold': self.manual_threshold.value(),
             'min_continuous': int(self.min_points.value()),
             'alpha': self.confidence_level.value(),
+            'alpha_user_set': typed,
             'iterative': self.iterative_checkbox.isChecked(),
             'use_window_size': self.use_window_size.isChecked(),
             'window_size': self.window_size.value(),
@@ -455,6 +468,9 @@ class BatchElementParametersDialog(QDialog):
             'valley_ratio': self.valley_ratio.value(),
             'share_split_counts': self.share_split_counts.isChecked(),
         }
+        if alpha_is_automatic(values):
+            del values['alpha']
+        return values
 
     def get_selected_samples(self):
         """Return names of all selected samples."""

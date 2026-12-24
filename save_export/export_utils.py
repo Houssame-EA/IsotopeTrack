@@ -706,8 +706,6 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
             threshold_data = main_window.element_thresholds.get(sample_name, {})
             dilution_factor = sample_dilutions.get(sample_name, 1.0)
 
-            total_volume_ml = main_window.effective_volume_ml(sample_name)
-
             sample_channels = getattr(main_window, 'data_by_sample', {}).get(sample_name, {}) or {}
             dwell_time_sec = main_window.sample_dwell_times.get(sample_name, 0) / 1000.0
 
@@ -716,7 +714,8 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                 name, element = isotope.name, isotope.element
                 particle_count = len(peaks.get(name) or ())
 
-                particles_per_ml = (particle_count / total_volume_ml) if total_volume_ml > 0 else 0
+                volume_ml = main_window.effective_volume_ml(sample_name, name)
+                particles_per_ml = (particle_count / volume_ml) if volume_ml > 0 else 0
                 corrected_particles_per_ml = particles_per_ml * dilution_factor
 
                 total_particles_row.append(str(particle_count))
@@ -1196,14 +1195,13 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
                             "Molecular Weight (g/mol)"]
         f.write(",".join(particle_headers) + "\n")
 
-        total_volume_ml = main_window.effective_volume_ml(sample_name)
-
         for isotope in isotopes:
             name, element = isotope.name, isotope.element
             particle_count = len(
                 (main_window.sample_detected_peaks.get(sample_name) or {}).get(name) or ())
 
-            particles_per_ml = (particle_count / total_volume_ml) if total_volume_ml > 0 else 0
+            volume_ml = main_window.effective_volume_ml(sample_name, name)
+            particles_per_ml = (particle_count / volume_ml) if volume_ml > 0 else 0
             corrected_particles_per_ml = particles_per_ml * dilution_factor
             mass_fraction = mf_service.get_mass_fraction(element, sample_name)
             molecular_weight = mf_service.get_molecular_weight(element, sample_name)

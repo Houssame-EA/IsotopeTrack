@@ -65,6 +65,7 @@ _FINGERPRINT_FIELDS = (
     '_global_sigma',
     '_sigma_mode',
     'detection_states',
+    '_exclusion_regions_by_sample',
     'saturation_filter_enabled',
     'saturation_remove',
     'saturation_limit_overrides',
@@ -178,19 +179,6 @@ class AutosaveManager(QObject):
         d = getattr(self.main_window, "data_by_sample", None) or {}
         return tuple(sorted(d.keys()))
 
-    def _flush_parameters(self):
-        """Commit any pending parameters-table edit into ``sample_parameters``.
-
-        The table only writes back to ``sample_parameters`` on certain events,
-        so flush first to be sure the snapshot reflects the visible edits.
-        """
-        flush = getattr(self.main_window, "save_current_parameters", None)
-        if callable(flush):
-            try:
-                flush()
-            except Exception:
-                _itk_log.debug("Parameter flush before autosave skipped")
-
     def _fingerprint(self) -> bytes:
         """Cheap signature of the editable inputs and result counts.
 
@@ -208,7 +196,7 @@ class AutosaveManager(QObject):
 
         mw.mass_fraction_service.add_fingerprint_to(h)
 
-        for attr in ('sample_particle_data', 'sample_detected_peaks', 'sample_results_data'):
+        for attr in ('sample_particle_data', 'sample_detected_peaks'):
             d = getattr(mw, attr, None) or {}
             try:
                 for k in sorted(d.keys()):
@@ -228,7 +216,6 @@ class AutosaveManager(QObject):
         """
         if self._writing or is_busy() or not self._has_data():
             return
-        self._flush_parameters()
         if not getattr(self.main_window, "unsaved_changes", False):
             return
         fp = self._fingerprint()

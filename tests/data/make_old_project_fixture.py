@@ -47,12 +47,12 @@ DWELL_S = 1e-4
 STATE_ATTRIBUTES = (
     "data_by_sample", "time_array_by_sample", "sample_particle_data",
     "sample_to_folder_map", "sample_parameters", "sample_detected_peaks",
-    "sample_dwell_times", "sample_results_data", "sample_analysis_dates",
+    "sample_dwell_times", "sample_analysis_dates",
     "element_thresholds", "element_limits", "sample_dilutions",
     "sample_run_info", "sample_method_info", "sample_tuning_info",
     "sample_status", "detection_states", "_exclusion_regions_by_sample",
     "saturation_filter_enabled", "saturation_filtered_peaks",
-    "saturation_filtered_multi", "saturation_windows",
+    "saturation_windows",
     "saturation_excluded_time_s", "needs_initial_detection",
     "selected_isotopes", "current_sample",
 )

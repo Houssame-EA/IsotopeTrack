@@ -13,7 +13,6 @@ from core.detection.saturation import (
     isotope_pairs,
     linear_limit,
     merge_time_windows,
-    overlaps_windows,
     pair_limit,
     particle_apex_time,
     run_accumulations,
@@ -142,14 +141,6 @@ def test_split_by_windows_uses_the_apex_and_drops_none():
     assert removed == [inside] and kept == [outside]
 
 
-def test_particles_touching_a_window_are_found():
-    starts, ends = np.array([5.0, 30.0, 12.0, 8.0]), np.array([11.0, 31.0, 13.0, 9.0])
-    assert overlaps_windows(starts, ends, [(10.0, 12.0)]).tolist() == [True, False, True, False]
-    assert overlaps_windows(starts, ends, [(10.0, 12.0), (0.0, 8.5)]).tolist() == [
-        True, False, True, True]
-    assert not overlaps_windows(starts, ends, []).any()
-
-
 @pytest.fixture
 def window():
     from PySide6.QtWidgets import QApplication
@@ -229,12 +220,12 @@ def test_no_run_info_means_no_limit(window):
 def test_filter_and_restore_round_trip_on_the_window(window):
     normal, big, cu = _load(window)
     window.saturation_filter_enabled = True
-    assert window.apply_saturation_filter() == 2
+    assert window.saturation_filter.apply() == 2
     assert window.sample_detected_peaks["S"]["208Pb"] == [normal]
     assert window.sample_detected_peaks["S"]["63Cu"] == []
-    assert window.get_saturation_excluded_time("S") > 0
+    assert window.saturation_filter.excluded_time("S") > 0
     assert window.saturation_filter.highlighted("S", "208Pb") == [big]
-    assert window.restore_saturation_filtered() == 2
+    assert window.saturation_filter.restore() == 2
     assert window.sample_detected_peaks["S"]["208Pb"] == [normal, big]
     assert "S" not in window.saturation_windows
 
@@ -243,9 +234,9 @@ def test_highlight_only_keeps_particles_and_time(window):
     normal, big, cu = _load(window)
     window.saturation_filter_enabled = True
     window.saturation_remove = False
-    assert window.apply_saturation_filter() == 1
+    assert window.saturation_filter.apply() == 1
     assert window.sample_detected_peaks["S"]["208Pb"] == [normal, big]
-    assert window.get_saturation_excluded_time("S") == 0.0
+    assert window.saturation_filter.excluded_time("S") == 0.0
     assert window.saturation_windows.get("S", []) == []
     assert window.saturation_filter.highlighted("S", "208Pb") == [big]
     assert window.saturation_filter.highlighted("S", "63Cu") == []
@@ -262,7 +253,7 @@ def test_filter_holds_its_window_weakly(window):
 def test_markers_separate_own_limit_from_another_isotope(window):
     normal, big, cu = _load(window)
     window.saturation_filter_enabled = True
-    window.apply_saturation_filter()
+    window.saturation_filter.apply()
     own, others = window.saturation_filter.highlight_groups("S", "208Pb")
     assert [p for p, _ in own] == [big] and others == []
     assert own[0][1].startswith("208Pb: 2,600 > ")
@@ -275,21 +266,29 @@ def test_highlight_only_has_no_removed_with_another_isotope(window):
     normal, big, cu = _load(window)
     window.saturation_filter_enabled = True
     window.saturation_remove = False
-    window.apply_saturation_filter()
+    window.saturation_filter.apply()
     own, others = window.saturation_filter.highlight_groups("S", "63Cu")
     assert own == [] and others == []
 
 
-def test_toggling_rebuilds_every_sample_and_flags_results(window, monkeypatch):
+def test_toggling_puts_the_particles_of_every_sample_together_again(window):
+    """Also of the one that is not open, and Results shows that something changed."""
     import ui.dialogs.saturation as sui
     _load(window)
-    window.sample_detected_peaks["T"] = {}
-    rebuilt = []
-    monkeypatch.setattr(window, "rebuild_particle_data", lambda s=None: rebuilt.append(s))
-    flagged = []
-    monkeypatch.setattr(window, "_mark_results_changed", lambda: flagged.append(True))
+    peaks = {name: [{**peak, "total_counts": 100.0} for peak in mine]
+             for name, mine in window.sample_detected_peaks["S"].items()}
+    for sample in ("S", "T"):
+        window.time_array_by_sample[sample] = window.time_array_by_sample["S"]
+        window.sample_run_info[sample] = dict(RUN_INFO)
+        window.sample_detected_peaks[sample] = {name: list(mine) for name, mine in peaks.items()}
+
+    def particles(sample):
+        return [particle["elements"] for particle in window.sample_particle_data[sample].to_dicts()]
+
     sui.on_toggled(window, True)
-    assert "T" in rebuilt and flagged
-    rebuilt.clear(); flagged.clear()
+    assert particles("S") == particles("T") == [{"208Pb": 100.0}]
+    assert window.take_changed_samples() is None
+    window._set_results_attention(False)
     sui.on_toggled(window, False)
-    assert "T" in rebuilt and flagged
+    assert particles("S") == particles("T") == [{"208Pb": 100.0}, {"208Pb": 100.0, "63Cu": 100.0}]
+    assert window._results_attention
