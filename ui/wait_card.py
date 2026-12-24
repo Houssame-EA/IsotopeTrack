@@ -56,12 +56,18 @@ def _bar():
 class WaitCover(QWidget):
     """Dims one window and shows the "please wait" card in the middle of it.
 
+    The card is filled before it shows, and then painted as a whole. A bar
+    paints itself at once when its value changes, so on a card that still
+    waits to be painted the title and the bar would show up alone for a
+    moment, without the card around them.
+
     Args:
         window (QWidget): Window to cover.
+        state (tuple): Title, text and percent, see :meth:`set_state`.
         beside (tuple[Beside]): Windows the user may open from the card.
     """
 
-    def __init__(self, window, beside=()):
+    def __init__(self, window, state, beside=()):
         super().__init__(window)
         p = theme.palette
         self._shade = QColor(0, 0, 0, 110 if theme.is_dark else 80)
@@ -106,10 +112,13 @@ class WaitCover(QWidget):
             rows.addLayout(side_by_side)
         rows.addWidget(note)
 
+        self.ensurePolished()
         self._place()
+        self.set_state(*state)
         window.installEventFilter(self)
         self.show()
         self.raise_()
+        self.update()
 
     def _button(self, entry):
         """A button that opens one of the windows that stay free."""
@@ -137,9 +146,9 @@ class WaitCover(QWidget):
 
     def set_percent(self, percent):
         """Move only the bar; see :meth:`set_state`."""
-        self.bar.setVisible(percent is not None)
         if percent is not None:
             self.bar.setValue(percent)
+        self.bar.setVisible(percent is not None)
 
     def remove(self):
         """Take the cover off its window."""

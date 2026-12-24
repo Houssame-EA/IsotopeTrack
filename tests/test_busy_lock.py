@@ -5,8 +5,8 @@ from __future__ import annotations
 import time
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF, Qt, QThread
-from PySide6.QtGui import QAction, QMouseEvent
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QThread
+from PySide6.QtGui import QAction, QMouseEvent, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -170,6 +170,44 @@ def test_the_card_follows_the_window(window):
         assert card.size() == window.size()
         assert card.geometry().contains(card.card.geometry())
     assert cards(window) == []
+
+
+class _FirstPaint(QObject):
+    """Notes which part of each widget is painted the first time."""
+
+    def __init__(self):
+        super().__init__()
+        self.regions = {}
+        QApplication.instance().installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        """Look at the paint events."""
+        if event.type() == QEvent.Type.Paint:
+            self.regions.setdefault(obj, event.region())
+        return False
+
+
+@pytest.mark.parametrize("delay", [0, 0.05])
+def test_the_card_is_painted_as_a_whole(window, delay):
+    """The title and the bar never show up alone, without the card around them."""
+    first = _FirstPaint()
+    with busy(window, "Detecting particles", delay=delay):
+        time.sleep(delay)
+        busy_lock.busy_lock()._refresh()
+        window.progress_bar.setValue(30)
+        QApplication.processEvents()
+        cover, = cards(window)
+        for part in (cover, cover.card, cover.title, cover.bar):
+            assert first.regions[part] == QRegion(part.rect())
+
+
+def test_the_first_text_of_a_job(window):
+    """The card says what the job does from the start, until the window says more."""
+    with busy(window, "Detecting particles", text="Processing 3 elements"):
+        card, = cards(window)
+        assert card.detail.text() == "Processing 3 elements"
+        window.status_label.setText("Processed 1 of 3 elements")
+        wait_until(lambda: card.detail.text() == "Processed 1 of 3 elements")
 
 
 def test_both_bars_always_show_the_same(window):

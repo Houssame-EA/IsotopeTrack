@@ -433,10 +433,10 @@ class DetectionPanel(QGroupBox):
             window._set_status(f"Processed {done} of {total} elements")
             QApplication.processEvents()
 
-        with busy(window, "Detecting particles"):
+        text = f"Processing {total} changed elements across {len(jobs)} samples"
+        with busy(window, "Detecting particles", text=text):
             window._set_progress(value=0, visible=True)
-            window._set_status(
-                f"Processing {total} changed elements across {len(jobs)} samples")
+            window._set_status(text)
             QApplication.processEvents()
             changed, removed = detection.detect(window, jobs, show_progress)
             window.unsaved_changes = True

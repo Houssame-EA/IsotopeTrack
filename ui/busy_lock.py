@@ -110,12 +110,14 @@ class Job:
             the other windows get a card.
         thread (QThread | None): The job ends by itself when this thread does.
         beside (tuple[Beside]): Windows the user may use meanwhile.
+        text (str): What the card says until *window* shows a text of this job.
     """
 
     def __init__(self, window, title, can_close=False, delay=0.0,
-                 own_progress=False, thread=None, beside=()):
+                 own_progress=False, thread=None, beside=(), text=""):
         self.window = window
         self.title = title
+        self.text = text
         self.can_close = can_close
         self.own_progress = own_progress
         self.thread = thread
@@ -142,7 +144,7 @@ class Job:
         """How far the job is.
 
         The text the window still shows from the work before this job is left
-        out.
+        out, the card shows the first text of the job until then.
 
         Returns:
             tuple[str, int | None]: Text, and percent or None when unknown.
@@ -151,7 +153,7 @@ class Job:
         if self.own_progress or self._left_over is None:
             return text, percent
         if text == self._left_over:
-            return "", percent
+            return self.text, percent
         self._left_over = None
         return text, percent
 
@@ -377,13 +379,13 @@ class BusyLock(QObject):
         if not shown:
             return
         job = shown[0]
-        if not self._covers:
-            self._covers = [WaitCover(w, job.beside if w is job.window else ())
-                            for w in self._windows_to_cover()]
         state = (job.title, *job.progress())
         for cover in self._covers:
             if _alive(cover):
                 cover.set_state(*state)
+        if not self._covers:
+            self._covers = [WaitCover(w, state, job.beside if w is job.window else ())
+                            for w in self._windows_to_cover()]
         self._update_strips(job, state)
 
     def _follow_bar(self, _value):
