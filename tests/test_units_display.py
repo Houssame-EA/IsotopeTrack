@@ -4,7 +4,7 @@ Values are still computed in fg and nm; only what is shown changes, and it
 changes again as soon as the user picks other units.
 """
 
-import types
+from typing import ClassVar
 
 import pytest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -26,59 +26,47 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-class Label:
-    """Stands in for the summary label and keeps the last text."""
-
-    text = ""
-
-    def setText(self, text):
-        self.text = text
-
-
-def summary_window():
-    """The parts of the main window the element summary reads.
+class Window:
+    """The parts of the main window that the summary reads.
 
     One Fe particle of 2000 counts, with a slope of 2 and a transport rate
     of 1 µL/s, is 1000 fg of iron.
     """
-    win = types.SimpleNamespace(
-        current_sample="S",
-        data={},
-        element_thresholds={},
-        calibration=Calibration(
-            {"Ionic Calibration": {"56Fe": {"zero": {"slope": 2000.0}}}}, transport_rate=1.0),
-        detected_peaks={},
-        summary_label=Label(),
-        find_closest_isotope=lambda iso: None,
-        particles_per_ml=lambda *a: 0.0,
-        _fit_summary_height=lambda: None,
-    )
-    return win
+
+    current_sample = "S"
+    open_isotope = Isotope(55.9349, "Fe")
+    data_by_sample: ClassVar = {"S": {}}
+    sample_detected_peaks: ClassVar = {"S": {"56Fe": [{"total_counts": 2000.0}]}}
+    element_thresholds: ClassVar = {}
+    calibration = Calibration(
+        {"Ionic Calibration": {"56Fe": {"zero": {"slope": 2000.0}}}}, transport_rate=1.0)
+
+    def find_closest_isotope(self, mass, channels):
+        """There is no signal."""
+
+    def particles_per_ml(self, sample, count, isotope):
+        """The volume is not known."""
+        return 0.0
 
 
-def test_element_summary_shows_the_chosen_mass_unit(qapp, app_units):
-    """The summary's masses read 1000 fg by default and 1 pg in picograms."""
-    import mainwindow
-    win = summary_window()
-    particles = [{"total_counts": 2000.0}]
-    mainwindow.MainWindow.update_element_summary(win, Isotope(55.9349, "Fe"), particles)
-    assert "Total Mass (fg)" in win.summary_label.text
-    assert "1000.00000" in win.summary_label.text
+def test_the_summary_shows_the_chosen_mass_unit(qapp, app_units):
+    """Its masses read 1000 fg by default and 1 pg in picograms."""
+    from ui.panels.summary import SummaryPanel
+    window = Window()
+    panel = SummaryPanel(window)
+    panel.refresh()
+    assert "Total Mass (fg)" in panel.label.text() and "1000.00000" in panel.label.text()
     app_units.set(ExportUnits(mass_unit="pg"))
-    mainwindow.MainWindow.update_element_summary(win, Isotope(55.9349, "Fe"), particles)
-    assert "Mean Mass (pg)" in win.summary_label.text
-    assert "1.00000" in win.summary_label.text
-    assert "(fg)" not in win.summary_label.text
+    panel.refresh()
+    assert "Mean Mass (pg)" in panel.label.text() and "1.00000" in panel.label.text()
+    assert "(fg)" not in panel.label.text()
 
 
-def test_main_window_redraws_the_summary_when_units_change(qapp, app_units):
-    """Picking other units shows the last summary again."""
-    import mainwindow
-    seen = []
-    win = types.SimpleNamespace(_last_summary_args=(Isotope(55.9349, "Fe"), []),
-                                update_element_summary=lambda *a: seen.append(a))
-    mainwindow.MainWindow._refresh_element_summary(win, ExportUnits(mass_unit="ng"))
-    assert seen == [(Isotope(55.9349, "Fe"), [])]
+def test_the_main_window_shows_the_summary_again_when_the_units_change(project_window, app_units):
+    label = project_window.summary_panel.label
+    assert "Mean Mass (fg)" in label.text()
+    app_units.set(ExportUnits(mass_unit="ng"))
+    assert "Mean Mass (ng)" in label.text()
 
 
 class Owner(QWidget):

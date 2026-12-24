@@ -161,8 +161,6 @@ class IsobaricCorrector:
                     backup[akey] = np.asarray(sample_data[akey], dtype=float).copy()
                 sample_data[akey] = corrected
                 changed += 1
-            if sname == getattr(w, 'current_sample', None):
-                w.data = sample_data
         return changed, detection.clear(w, sample_names) if changed else []
 
     def revert(self, sample_names=None):
@@ -191,8 +189,6 @@ class IsobaricCorrector:
                 continue
             for akey, raw in channels.items():
                 sample_data[akey] = raw
-            if sname == getattr(w, 'current_sample', None):
-                w.data = sample_data
         return detection.clear(w, reverted_samples)
 
 

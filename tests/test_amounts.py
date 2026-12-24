@@ -150,7 +150,6 @@ class Window:
             "56Fe": {"zero": {"slope": 10.0}, "weighted": {"slope": np.array([20.0])}},
             "48Ti": {"zero": {}, "simple": {"slope": 5.0}}}}
         self.sample_particle_data = {s: ParticleTable.from_dicts(particles()) for s in "AB"}
-        self.multi_element_particles = self.sample_particle_data["A"]
 
 
 def test_factors_of_a_sample():
@@ -170,7 +169,6 @@ def test_updating_a_sample():
     other = window.sample_particle_data["B"]
     update_amounts(window, "A")
     held = window.sample_particle_data["A"]
-    assert window.multi_element_particles is held
     assert held.to_dicts()[0]["element_mass_fg"] == {"56Fe": 40.0, "48Ti": 20.0}
     assert window.sample_particle_data["B"] is other
 

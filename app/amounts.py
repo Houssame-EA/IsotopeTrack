@@ -49,5 +49,3 @@ def update_amounts(window, sample_name):
     if updated.same_as(particles):
         return
     window.sample_particle_data[sample_name] = updated
-    if window.multi_element_particles is particles:
-        window.multi_element_particles = updated

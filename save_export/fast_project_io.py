@@ -599,15 +599,11 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
 
 
 def particles_as_tables(mw: MainWindow):
-    """Turn particles kept as lists of dictionaries into tables.
-
-    Projects written before the tables, and the particles of the open sample
-    kept with the settings of every project, come back as lists.
+    """Turn the particles of a project written before the tables into tables.
 
     Args:
         mw: MainWindow instance that was just given its data.
     """
-    mw.multi_element_particles = ParticleTable.of(mw.multi_element_particles)
     for name, particles in list(mw.sample_particle_data.items()):
         mw.sample_particle_data[name] = ParticleTable.of(particles)
 
@@ -636,7 +632,6 @@ def _restore_metadata(mw: MainWindow, metadata):
         'all_masses',
         'folder_paths',
         'element_parameter_hashes',
-        'multi_element_particles',
         'sidebar_width', 'sidebar_visible',
         'csv_config', 'pending_csv_processing',
         'saturation_filter_enabled', 'saturation_filtered_peaks',

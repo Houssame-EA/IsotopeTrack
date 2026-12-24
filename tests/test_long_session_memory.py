@@ -86,12 +86,12 @@ def mw(app, monkeypatch):
 def test_reset_lets_go_of_isobaric_backups_and_detections(mw):
     """Removing all samples, or loading a project, drops what belonged to the old samples."""
     mw._isobaric_raw_backup = {"S1": {"56Fe": [1.0] * 1000}}
-    mw.multi_element_particles = [{"elements": {"56Fe": 1.0}}]
+    mw.sample_particle_data = {"S1": [{"elements": {"56Fe": 1.0}}]}
     mw.saturation_filtered_peaks = {"S1": {}}
     mw.detection_states = {"S1": {}}
     mw.reset_data_structures()
     assert mw._isobaric_raw_backup == {}
-    assert mw.multi_element_particles == []
+    assert mw.sample_particle_data == {}
     assert mw.saturation_filtered_peaks == {}
     assert mw.detection_states == {}
 

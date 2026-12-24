@@ -12,6 +12,7 @@ from calibration_methods import calibration_registry
 from core.calibration.limits import detection_limits
 from core.calibration.sensitivity import SENSITIVITY, counts_per_fg, fit_in_use
 from core.model import Calibration
+from ui.panels.summary import NO_SAMPLES
 
 FE, AU = "56Fe", "197Au"
 FITS = {"zero": {"slope": 2000.0, "r_squared": 0.99}, "weighted": {"slope": 4000.0, "r_squared": 0.98}}
@@ -153,12 +154,12 @@ def test_figures_draw_the_limits_of_every_sample(window):
 
 def test_the_summary_shows_the_new_masses(window):
     """Without clicking on the isotope again."""
-    before = window.summary_label.text()
+    before = window.summary_panel.label.text()
     calibrate(window)
-    assert window.summary_label.text() != before
+    assert window.summary_panel.label.text() != before
     counts = [p["total_counts"] for p in
               window.detected_peaks[window.open_isotope.name]]
-    assert f"{np.mean(counts) / 400:.5f}" in window.summary_label.text()
+    assert f"{np.mean(counts) / 400:.5f}" in window.summary_panel.label.text()
 
 
 @pytest.mark.parametrize("ticked, changed", [(["Weight Method", "Mass Method"], False),
@@ -231,4 +232,4 @@ def test_removing_all_samples_keeps_the_whole_calibration(window):
     assert window.average_transport_rate == 0.01
     assert not window.element_limits
     window.handle_calibration_result("Weight Method", 0.02)
-    assert window.summary_label.text() == window.NO_SUMMARY
+    assert window.summary_panel.label.text() == NO_SAMPLES

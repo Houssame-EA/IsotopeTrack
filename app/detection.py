@@ -73,6 +73,36 @@ def choose_alphas(window, sample, isotopes):
                 change(settings, {"alpha": automatic_alpha(signal)})
 
 
+def measured(window, sample):
+    """The selected isotopes that a sample was measured with.
+
+    Args:
+        window (MainWindow): Window holding the project.
+        sample (str | None): Its name.
+
+    Returns:
+        list[Isotope]: By mass; all of them while the sample has no signals.
+    """
+    channels = window.data_by_sample.get(sample)
+    return [isotope for isotope in sorted(window.isotopes) if channels is None
+            or any(abs(mass - isotope.mass) < 0.001 for mass in channels)]
+
+
+def included(window, sample):
+    """The isotopes of a sample that the user does not leave out.
+
+    Args:
+        window (MainWindow): Window holding the project.
+        sample (str | None): Its name.
+
+    Returns:
+        list[Isotope]: Those of :func:`measured` with "Include" ticked.
+    """
+    settings = window.sample_parameters.get(sample) or {}
+    return [isotope for isotope in measured(window, sample)
+            if (settings.get(isotope.name) or {}).get("include", True)]
+
+
 def change_settings(window, sample, isotope, values):
     """Change detection settings of an isotope in a sample.
 

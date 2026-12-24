@@ -239,11 +239,8 @@ class DetectionPanel(QGroupBox):
         """Show the settings as they are stored."""
         window = self._window()
         stored = window.sample_parameters.get(window.current_sample) or {}
-        channels = window.data_by_sample.get(window.current_sample)
         rows = []
-        for isotope in sorted(window.isotopes):
-            if channels is not None and all(abs(mass - isotope.mass) >= 0.001 for mass in channels):
-                continue
+        for isotope in detection.measured(window, window.current_sample):
             row = {**default_settings(window._global_sigma), **OFTEN_MISSING,
                    **stored.get(isotope.name, {})}
             rows.append({**row, "element_key": isotope.name, "element_label": isotope.name,

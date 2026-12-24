@@ -1103,16 +1103,6 @@ def results_container_qss(p: Palette) -> str:
     """
 
 
-def results_header_qss(p: Palette) -> str:
-    return f"""
-        QWidget {{
-            background-color: {p.bg_secondary};
-            border-radius: 6px;
-            border: 1px solid {p.border_subtle};
-        }}
-    """
-
-
 def results_tabs_qss(p: Palette) -> str:
     """Underline tabs that switch between the Single Element and Multi-Element tables."""
     return f"""
@@ -1175,77 +1165,6 @@ def perf_tip_qss(p: Palette) -> str:
     """
 
 
-def enhanced_checkbox_qss(p: Palette) -> str:
-    check_svg_b64 = (
-        "PHN2ZyB3aWR0aD0iMTIiIGhlaWdodD0iOSIgdmlld0JveD0iMCAwIDEyIDkiIGZpbGw9"
-        "Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9"
-        "Ik0xIDQuNUw0LjUgOEwxMSAxIiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjIi"
-        "IHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgo8"
-        "L3N2Zz4K"
-    )
-    return f"""
-        QCheckBox {{
-            font-size: 14px;
-            font-weight: 500;
-            padding: 8px 12px;
-            color: {p.text_primary};
-            background-color: {p.bg_secondary};
-            border: 2px solid {p.border_subtle};
-            border-radius: 8px;
-            spacing: 8px;
-        }}
-        QCheckBox:hover {{
-            background-color: {p.bg_hover};
-            border: 2px solid {p.accent};
-            color: {p.text_primary};
-        }}
-        QCheckBox:checked {{
-            background-color: {p.accent_soft};
-            border: 2px solid {p.accent};
-            color: {p.text_primary};
-        }}
-        QCheckBox::indicator {{
-            width: 20px;
-            height: 20px;
-            border-radius: 4px;
-        }}
-        QCheckBox::indicator:unchecked {{
-            border: 2px solid {p.border};
-            background-color: {p.bg_secondary};
-        }}
-        QCheckBox::indicator:unchecked:hover {{
-            border: 2px solid {p.accent};
-            background-color: {p.bg_hover};
-        }}
-        QCheckBox::indicator:checked {{
-            border: 2px solid {p.accent};
-            background-color: {p.accent};
-            image: url(data:image/svg+xml;base64,{check_svg_b64});
-        }}
-        QCheckBox::indicator:checked:hover {{
-            background-color: {p.accent_hover};
-            border: 2px solid {p.accent_hover};
-        }}
-    """
-
-
-def table_header_label_qss(p: Palette, bg_color: str, text_color: str) -> str:
-    """The create_table_header helper takes explicit colors; this keeps that API
-    but funnels through the theme-aware border.
-    """
-    return f"""
-        QLabel {{
-            font-size: 16px;
-            font-weight: bold;
-            color: {text_color};
-            padding: 12px 15px;
-            background-color: {bg_color};
-            border-radius: 6px;
-            border: 1px solid {p.border_subtle};
-        }}
-    """
-
-
 def context_menu_qss(p: Palette) -> str:
     return f"""
         QMenu {{
@@ -1271,9 +1190,7 @@ def context_menu_qss(p: Palette) -> str:
 
 
 def results_table_qss(p: Palette) -> str:
-    """Styling for results_table and multi_element_table (data tables under
-    the Results Display section).
-    """
+    """Styling for the tables of the results panel."""
     return f"""
         QTableWidget, QTableView {{
             gridline-color: {p.border};

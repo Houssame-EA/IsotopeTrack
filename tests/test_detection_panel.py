@@ -11,6 +11,8 @@ from core.model import isotopes_by_name
 from tools.parameters_table import COL_ALPHA, COL_INCLUDE, COL_METHOD, COL_MIN_CONT, COL_SIGMA
 from ui.panels import detection as panel_module
 
+pytestmark = pytest.mark.usefixtures("no_errors")
+
 
 @pytest.fixture
 def window(project_window):

@@ -68,6 +68,14 @@ def project_window(monkeypatch):
     window.close()
 
 
+@pytest.fixture
+def no_errors(caplog):
+    """Fails a test in which the app logged an error, such as one it caught itself."""
+    yield
+    errors = [record for record in caplog.get_records("call") if record.levelname in ("ERROR", "CRITICAL")]
+    assert not errors, errors[0].exc_text or errors[0].getMessage()
+
+
 _SESSION_EXIT_STATUS = [0]
 
 

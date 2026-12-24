@@ -35,13 +35,13 @@ def test_a_click_opens_the_isotope(project_window):
 def test_a_chosen_particle_is_highlighted(project_window):
     """The part of the signal between its start and its end."""
     window = project_window
-    window.show_element_results_checkbox.setChecked(True)
+    table = window.results_panel.peaks_table
     window.parameters_table_clicked(window.parameters_table.currentRow(), 0)
-    window.results_table.selectRow(2)
+    table.selectRow(2)
     window.highlight_selected_particle()
     curve = next(item for item in window.plot_widget.getPlotItem().listDataItems()
                  if item.name() == "Highlighted Peak")
-    start, end = (float(window.results_table.cell_value(2, col)) for col in (1, 2))
+    start, end = (float(table.cell_value(2, column)) for column in (0, 1))
     times, _ = curve.getData()
     step = window.time_array[1] - window.time_array[0]
     assert abs(times[0] - start) <= step and abs(times[-1] - end) <= step
@@ -50,13 +50,11 @@ def test_a_chosen_particle_is_highlighted(project_window):
 def test_a_particle_of_several_isotopes_shows_them_all(project_window):
     """One curve for each isotope that it has, with its counts."""
     window = project_window
-    window.multi_element_particles = ParticleTable.from_dicts([
+    window.sample_particle_data[window.current_sample] = ParticleTable.from_dicts([
         {"start_time": 0.1, "end_time": 0.102, "elements": {"48Ti": 30.0}},
         {"start_time": 0.2, "end_time": 0.203, "elements": {"56Fe": 80.0, "197Au": 41.0}}])
-    window.show_particle_results_checkbox.setChecked(True)
-    window.update_multi_element_table()
-    window.multi_element_table.selectRow(1)
-    window.highlight_multi_element_particle()
+    window.results_panel.particles_tab.setChecked(True)
+    window.results_panel.particles_table.selectRow(1)
     assert shown(window) == ["⁵⁶Fe (80 counts)", "¹⁹⁷Au (41 counts)"]
 
 

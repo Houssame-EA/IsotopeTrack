@@ -608,12 +608,6 @@ Terminal=false
         mw.calculate_mass_limits()
         mw.update_sample_table()
 
-        if mw.current_sample and mw.current_sample in mw.data_by_sample:
-            mw.data = mw.data_by_sample[mw.current_sample].copy()
-            mw.time_array = mw.time_array_by_sample[mw.current_sample].copy()
-            if mw.current_sample in mw.sample_detected_peaks:
-                mw.detected_peaks = mw.sample_detected_peaks[mw.current_sample].copy()
-
         if mw.selected_isotopes:
             mw.all_masses = merged_instrument_masses(
                 mw.all_masses, mw.selected_isotopes,
@@ -724,7 +718,6 @@ Terminal=false
         self.main_window._sigma_mode = project_data.get('_sigma_mode', 'global')
         self.main_window._exclusion_regions_by_sample = project_data.get('_exclusion_regions_by_sample', {})
         self.main_window.sample_status = project_data.get('sample_status', {})
-        self.main_window.multi_element_particles = project_data.get('multi_element_particles', [])
         self.main_window.saturation_filter_enabled = project_data.get('saturation_filter_enabled', False)
         self.main_window.saturation_remove = project_data.get('saturation_remove', True)
         self.main_window.saturation_limit_overrides = project_data.get('saturation_limit_overrides', {})
@@ -752,20 +745,6 @@ Terminal=false
         
         self.main_window.all_masses = project_data.get('all_masses', None)
         self.main_window.folder_paths = project_data.get('folder_paths', [])
-        
-        if self.main_window.current_sample:
-            if self.main_window.current_sample in self.main_window.data_by_sample:
-                self.main_window.data = self.main_window.data_by_sample[self.main_window.current_sample].copy()
-            if self.main_window.current_sample in self.main_window.time_array_by_sample:
-                self.main_window.time_array = self.main_window.time_array_by_sample[self.main_window.current_sample].copy()
-            if self.main_window.current_sample in self.main_window.sample_detected_peaks:
-                self.main_window.detected_peaks = self.main_window.sample_detected_peaks[self.main_window.current_sample].copy()
-            else:
-                self.main_window.detected_peaks = {}
-        else:
-            self.main_window.data = {}
-            self.main_window.time_array = None
-            self.main_window.detected_peaks = {}
         
         canvas_state = project_data.get('canvas_state', None)
         if canvas_state:

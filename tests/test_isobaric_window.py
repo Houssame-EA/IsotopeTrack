@@ -21,7 +21,6 @@ def window():
         w.data_by_sample[name] = {CD: rng.poisson(5.0, 2000).astype(np.float32) + 50,
                                   SN: rng.poisson(5.0, 2000).astype(np.float32) + 100}
     w.current_sample = "A"
-    w.data = w.data_by_sample["A"]
     yield w
     w.unsaved_changes = False
     w.close()

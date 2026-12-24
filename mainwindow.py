@@ -6,7 +6,7 @@ import shiboken6
 
 from PySide6.QtWidgets import (QApplication, QMainWindow, QPushButton, QVBoxLayout, QScrollArea,
                                QFileDialog, QProgressBar, QLabel, QHBoxLayout, QSizePolicy,
-                               QTableWidget, QDialog, QMessageBox, QCheckBox, QTableWidgetItem,
+                               QTableWidget, QDialog, QMessageBox, QTableWidgetItem,
                                QRadioButton, QGroupBox, QMenu, QHeaderView, QListView, QTreeView,
                                QAbstractItemView)
 
@@ -31,9 +31,7 @@ from loading.spectrum import (
     entry_window)
 from loading.nu_raw_spectrum import peak_check
 from utils import interference_detection
-from processing import detection_registry
 from calibration_methods import calibration_registry
-from widget.results_table_view import ResultsTableView
 from loading.sample_reader import (
     SampleReader,
     SourceLostError,
@@ -47,7 +45,6 @@ from core.calibration.amounts import sphere_diameter
 from core.model import (
     Calibration,
     Isotope,
-    ParticleTable,
     element_data,
     install_legacy_attributes,
     isotopes_by_name,
@@ -56,6 +53,7 @@ from core.model import (
 from core.detection.settings import DEFAULT_SIGMA
 from app import detection, sample_info
 from app.amounts import update_amounts
+from app.results import mean_signals
 from app.calibration import (
     install_window_attributes as install_calibration_attributes,
     take_compounds,
@@ -79,6 +77,8 @@ from ui.busy_lock import (
 from ui.native_picker import run_native_import
 from ui.panels import exclusion_regions
 from ui.panels.detection import DetectionPanel, install_window_attributes as install_detection_attributes
+from ui.panels.results import ResultsPanel
+from ui.panels.summary import SummaryPanel
 from ui.progress import each_in_background, run_in_background
 from save_export.project_manager import ProjectManager
 from widget.canvas_widgets import CanvasResultsDialog
@@ -102,14 +102,8 @@ from tools.theme import (
     view_switch_qss,
     progress_bar_qss,
     groupbox_qss,
-    summary_label_qss,
-    results_container_qss,
-    results_tabs_qss,
-    results_title_qss,
-    enhanced_checkbox_qss,
     results_table_qss,
     dialog_qss,
-    html_table_css,
 )
 
 _itk_log = logging.getLogger("IsotopeTrack.mainwindow")
@@ -177,11 +171,9 @@ class PlotStack(QStackedWidget):
 @install_calibration_attributes
 @install_detection_attributes
 class MainWindow(QMainWindow):
-    NO_SUMMARY = "Select an element to view summary statistics"
-
     _periodic_table_waiting = False
     _isotopes_waiting = None
-    _last_summary_args = None
+    _plot_shows_multi_particle = False
 
     def __init__(self):
         """Initialize the MainWindow for IsotopeTrack application."""
@@ -208,15 +200,12 @@ class MainWindow(QMainWindow):
         self.unsaved_changes = False
         self.folder_paths = []
         self.current_sample = None
-        self.data = {}
         self.all_masses = None
-        self.time_array = None
         self.average_counts = {}
         self.periodic_table_widget = None
         self.selected_isotopes = {}
         self.open_isotope = None
         self.element_mass_map = {}
-        self.detected_peaks = {}
         self.calibration = Calibration()
         self.saturation_filter = SaturationFilter(self)
         self.animation = None
@@ -235,7 +224,6 @@ class MainWindow(QMainWindow):
         self.sidebar_width = max(self.sidebar_min_width,
                                  min(self.sidebar_max_width, _saved_w))
         self.sidebar_visible = True
-        self.multi_element_particles = []
         self.csv_config = None
         self.pending_csv_processing = False
         self.current_data_source_type = None
@@ -261,7 +249,7 @@ class MainWindow(QMainWindow):
         self.create_status_bar()
         theme.themeChanged.connect(self.apply_theme)
         self.apply_theme()
-        units.unitsChanged.connect(self._refresh_element_summary)
+        units.unitsChanged.connect(self._units_changed)
 
         self._init_ui_enhancements()
 
@@ -465,7 +453,6 @@ class MainWindow(QMainWindow):
             self.ionic_calibration_window.hide()
             self.ionic_calibration_window.deleteLater()
             self.ionic_calibration_window = None
-        self.multi_element_particles = []
         self.saturation_limit_overrides = {}
         self.saturation_remove = True
         from results.insights.engine import invalidate_context_cache
@@ -474,17 +461,10 @@ class MainWindow(QMainWindow):
         self.mass_fraction_service.reset()
 
         self.current_sample = None
-        self.data = {}
-        self.time_array = None
-        self.detected_peaks = {}
 
         self.sample_table.setRowCount(0)
         self.parameters_table.setRowCount(0)
-        self.results_table.clear_rows()
-        self.multi_element_table.clear_rows()
-        self._last_summary_args = None
-        self.summary_label.setText(self.NO_SUMMARY)
-
+        self._show_results()
         self.plot_widget.clear()
 
     # ----------------------------------------------------------------------------------------------------------
@@ -583,15 +563,15 @@ class MainWindow(QMainWindow):
         page_layout = QVBoxLayout(page_content)
         page_layout.addWidget(plot_container, stretch=3)
 
-        self.summary_widget = self.create_summary_widget()
-        page_layout.addWidget(self.summary_widget)
+        self.summary_panel = SummaryPanel(self)
+        page_layout.addWidget(self.summary_panel)
 
         self.detection_panel = DetectionPanel(self)
         saturation_ui.update_button_text(self)
         self.detection_panel.refresh()
         page_layout.addWidget(self.detection_panel, stretch=1)
-        results_container = self.create_results_container()
-        page_layout.addWidget(results_container, stretch=1)
+        self.results_panel = ResultsPanel(self)
+        page_layout.addWidget(self.results_panel, stretch=1)
 
         scroll_area.setWidget(page_content)
         content_layout.addWidget(scroll_area)
@@ -1107,32 +1087,8 @@ class MainWindow(QMainWindow):
         for gb in getattr(self, '_themed_groupboxes', []):
             gb.setStyleSheet(groupbox_qss(p))
 
-        self.detection_panel.apply_theme()
-
-        if hasattr(self, 'summary_label'):
-            self.summary_label.setStyleSheet(summary_label_qss(p))
-
-        if hasattr(self, '_results_container'):
-            self._results_container.setStyleSheet(results_container_qss(p))
-        if hasattr(self, '_results_header_widget'):
-            tabs_style = results_tabs_qss(p)
-            self._results_header_widget.setStyleSheet(tabs_style)
-            for btn in (self.show_element_results_checkbox, self.show_particle_results_checkbox):
-                btn.setStyleSheet(tabs_style)
-            self._results_info_label.setStyleSheet(tabs_style)
-        if hasattr(self, '_results_title_label'):
-            self._results_title_label.setStyleSheet(results_title_qss(p))
-
-        rt_style = results_table_qss(p)
-        if hasattr(self, 'results_table'):
-            self.results_table.setStyleSheet(rt_style)
-            self.results_table.setAlternatingRowColors(True)
-        if hasattr(self, 'multi_element_table'):
-            self.multi_element_table.setStyleSheet(rt_style)
-            self.multi_element_table.setAlternatingRowColors(True)
-
-
-        self._refresh_element_summary()
+        for panel in (self.summary_panel, self.detection_panel, self.results_panel):
+            panel.apply_theme()
 
         if hasattr(self, '_dataviz_title'):
             self._dataviz_title.setStyleSheet(
@@ -1242,123 +1198,9 @@ class MainWindow(QMainWindow):
         wrapper_layout.addWidget(group_box)
         return wrapper
 
-    def create_summary_widget(self):
-        """Create widget for particle summary statistics display.
-
-        Returns:
-            QGroupBox: Summary statistics widget
-        """
-        group_box = QGroupBox("Particle summary statistics")
-        self._themed_groupboxes.append(group_box)
-
-        layout = QVBoxLayout(group_box)
-
-        self.summary_label = QLabel(self.NO_SUMMARY)
-        self.summary_label.setTextFormat(Qt.TextFormat.RichText)
-        self.summary_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.summary_label.setWordWrap(True)
-        self.summary_label.setMinimumHeight(70)
-
-        from PySide6.QtWidgets import QFrame
-        scroll = QScrollArea()
-        scroll.setObjectName("summaryScroll")
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setStyleSheet("QScrollArea#summaryScroll, QScrollArea#summaryScroll > QWidget > QWidget"
-                             " { background: transparent; }")
-        scroll.setWidget(self.summary_label)
-        self._summary_scroll = scroll
-        layout.addWidget(scroll)
-        self._fit_summary_height()
-
-        return group_box
-
-    def _fit_summary_height(self):
-        """Size the summary strip to its table, plus room for its own scroll bar.
-
-        The summary table scrolls sideways on its own, so a narrow window or a
-        wide sidebar no longer makes the whole page scroll sideways.
-        """
-        scroll = getattr(self, '_summary_scroll', None)
-        if scroll is None:
-            return
-        bar = scroll.horizontalScrollBar().sizeHint().height()
-        scroll.setFixedHeight(max(70, self.summary_label.sizeHint().height()) + bar)
-
     # ----------------------------------------------------------------------------------------------------------
-    # ------------------------------------UI creation - Tables and results --------------------------------------------
+    # ------------------------------------UI creation - Tables --------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
-
-    def create_results_container(self):
-        """Create container for results display with element and particle tables.
-
-        Returns:
-            QWidget: Container widget with results display elements
-        """
-        container = QWidget()
-        self._results_container = container
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(15, 10, 15, 10)
-        layout.setSpacing(8)
-        header_widget = QWidget()
-        header_widget.setObjectName("resultsTabBar")
-        self._results_header_widget = header_widget
-        header_layout = QHBoxLayout(header_widget)
-        header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(4)
-
-        title_label = QLabel("Results")
-        self._results_title_label = title_label
-        header_layout.addWidget(title_label)
-        header_layout.addSpacing(14)
-
-        self.show_element_results_checkbox = QPushButton("Single Element")
-        self.show_particle_results_checkbox = QPushButton("Multi-Element Particles")
-        self.show_element_results_checkbox.setToolTip(
-            "Detected peaks of the selected element in the selected sample")
-        self.show_particle_results_checkbox.setToolTip(
-            "Particles containing several elements in the selected sample")
-        from PySide6.QtWidgets import QButtonGroup
-        self._results_tab_group = QButtonGroup(self)
-        self._results_tab_group.setExclusive(True)
-        for btn in (self.show_element_results_checkbox, self.show_particle_results_checkbox):
-            btn.setObjectName("resultsTab")
-            btn.setCheckable(True)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self._results_tab_group.addButton(btn)
-            header_layout.addWidget(btn)
-        header_layout.addStretch()
-
-        self._results_info_label = QLabel("")
-        self._results_info_label.setObjectName("resultsInfo")
-        header_layout.addWidget(self._results_info_label)
-
-        layout.addWidget(header_widget)
-
-        self.element_results_container = QWidget()
-        element_layout = QVBoxLayout(self.element_results_container)
-        element_layout.setContentsMargins(0, 0, 0, 0)
-        element_layout.addWidget(self.create_results_table())
-
-        self.particle_results_container = QWidget()
-        particle_layout = QVBoxLayout(self.particle_results_container)
-        particle_layout.setContentsMargins(0, 0, 0, 0)
-        particle_layout.addWidget(self.create_multi_element_table())
-
-        self.show_element_results_checkbox.setChecked(True)
-        self.element_results_container.setVisible(True)
-        self.particle_results_container.setVisible(False)
-
-        layout.addWidget(self.element_results_container)
-        layout.addWidget(self.particle_results_container)
-
-        self.show_element_results_checkbox.toggled.connect(self.toggle_element_results)
-        self.show_particle_results_checkbox.toggled.connect(self.toggle_particle_results)
-        self._update_results_tabs()
-
-        return container
 
     def create_sample_table(self):
         """Create sample list table widget.
@@ -1380,76 +1222,6 @@ class MainWindow(QMainWindow):
         self.sample_table.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         return self.sample_table
-
-    _RESULTS_HEADERS = [
-        'Element', 'Peak Start (s)', 'Peak End (s)', 'Total Counts',
-        'Peak Height (counts)', 'Height/Threshold'
-    ]
-    _RESULTS_FORMATS = [None, '.4f', '.4f', '.0f', '.0f', '.2f']
-
-    def create_results_table(self):
-        """Create table for single element detection results.
-
-        Returns:
-            ResultsTableView: Configured results table
-        """
-        self.results_table = ResultsTableView()
-        self.results_table.set_table(self._RESULTS_HEADERS, [])
-        self.results_table.hideColumn(0)
-
-        self.results_table.horizontalHeader().setStretchLastSection(True)
-        self.results_table.setMinimumHeight(200)
-        self.results_table.selectionModel().selectionChanged.connect(
-            lambda *_: self.highlight_selected_particle())
-        return self.results_table
-
-    def create_multi_element_table(self):
-        """Create table for multi-element particle results.
-
-        Returns:
-            ResultsTableView: Configured multi-element table
-        """
-        self.multi_element_table = ResultsTableView()
-        self.multi_element_table.setMinimumHeight(200)
-        self.multi_element_table.selectionModel().selectionChanged.connect(
-            lambda *_: self.highlight_multi_element_particle())
-        return self.multi_element_table
-
-    def create_table_header(self, title, bg_color, text_color):
-        """Create styled header label for tables.
-
-        Returns:
-            QLabel: Styled header label
-        """
-        header = QLabel(title)
-        header.setStyleSheet(f"""
-            QLabel {{
-                font-size: 16px;
-                font-weight: bold;
-                color: {text_color};
-                padding: 12px 15px;
-                background-color: {bg_color};
-                border-radius: 6px;
-                border: #FFFFFF;
-            }}
-        """)
-        return header
-
-    def create_enhanced_checkbox(self, text, tooltip):
-        """Create styled checkbox with custom appearance.
-
-        Returns:
-            QCheckBox: Configured checkbox widget
-        """
-        checkbox = QCheckBox(text)
-        if not hasattr(self, '_enhanced_checkboxes'):
-            self._enhanced_checkboxes = []
-        self._enhanced_checkboxes.append(checkbox)
-        checkbox.setStyleSheet(enhanced_checkbox_qss(theme.palette))
-        checkbox.setToolTip(tooltip)
-        checkbox.setChecked(False)
-
-        return checkbox
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------UI interations --------------------------------------------
@@ -2627,8 +2399,6 @@ class MainWindow(QMainWindow):
 
             if self.current_sample is None and sample_name in self.data_by_sample:
                 self.current_sample = sample_name
-                self.data = self.data_by_sample[sample_name]
-                self.time_array = self.time_array_by_sample[sample_name]
 
                 if self.sample_table.rowCount() > 0:
                     self.sample_table.selectRow(0)
@@ -2683,8 +2453,6 @@ class MainWindow(QMainWindow):
                     }
 
             if sample_name == self.current_sample:
-                self.data.update(new_data)
-
                 self.detection_panel.refresh()
                 current_row = self.parameters_table.currentRow()
                 if current_row >= 0:
@@ -2733,23 +2501,14 @@ class MainWindow(QMainWindow):
         self.current_sample = sample_name
         self._refresh_periodic_table_sample()
         self.detection_panel.refresh()
+        exclusion_regions.show(self)
 
-        if sample_name in self.data_by_sample:
-            self.data = self.data_by_sample[sample_name]
-            self.time_array = self.time_array_by_sample[sample_name]
-
-            exclusion_regions.show(self)
-
-            self.detected_peaks = self.sample_detected_peaks.get(sample_name, {})
-            self.multi_element_particles = self.sample_particle_data.get(sample_name, [])
-            self.update_multi_element_table()
-
-            if self.parameters_table.rowCount() > 0:
-                shown = self.open_isotope
-                row = self.parameters_table.row_of(shown.name) if shown is not None else 0
-                self.parameters_table.selectRow(max(row, 0))
-                self.parameters_table_clicked(max(row, 0), 0)
-
+        row = -1
+        if sample_name in self.data_by_sample and self.parameters_table.rowCount() > 0:
+            shown = self.open_isotope
+            row = max(self.parameters_table.row_of(shown.name), 0) if shown is not None else 0
+            self.parameters_table.selectRow(row)
+        self._show_results(row)
         self._refresh_spectrum_view()
 
     def update_sample_table(self):
@@ -2878,9 +2637,6 @@ class MainWindow(QMainWindow):
 
             if was_current_sample:
                 self.current_sample = None
-                self.data = {}
-                self.time_array = None
-                self.detected_peaks = {}
 
                 if self.sample_table.rowCount() > 0:
                     first_item = self.sample_table.item(0, 0)
@@ -3328,8 +3084,6 @@ class MainWindow(QMainWindow):
             if not self.current_sample and self.data_by_sample:
                 first_sample = next(iter(self.data_by_sample.keys()))
                 self.current_sample = first_sample
-                self.data = self.data_by_sample[first_sample]
-                self.time_array = self.time_array_by_sample[first_sample]
 
             if self.current_sample and self.sample_table.rowCount() > 0:
                 self.sample_table.selectRow(0)
@@ -3379,6 +3133,26 @@ class MainWindow(QMainWindow):
         if abs(closest - target_mass) > limit:
             return None
         return closest
+
+    @property
+    def data(self):
+        """The signals of the open sample, by mass."""
+        return self.data_by_sample.get(self.current_sample) or {}
+
+    @property
+    def time_array(self):
+        """The time of each point of the open sample in seconds, or None."""
+        return self.time_array_by_sample.get(self.current_sample)
+
+    @property
+    def detected_peaks(self):
+        """The detected peaks of the open sample, by isotope."""
+        return self.sample_detected_peaks.get(self.current_sample) or {}
+
+    @property
+    def multi_element_particles(self):
+        """The particles of the open sample."""
+        return self.sample_particle_data.get(self.current_sample) or []
 
     @property
     def isotopes(self):
@@ -3460,11 +3234,13 @@ class MainWindow(QMainWindow):
                         self.element_picker.set_current_key(name, emit=False)
                     self._refresh_spectrum_view()
 
+                    self.results_panel.show_peaks()
+                    self.summary_panel.refresh()
+
                     isotope_key = self.find_closest_isotope(chosen.mass)
                     if isotope_key is not None and isotope_key in self.data:
                         if self.current_sample:
                             self._view_fitted_samples.add(self.current_sample)
-                        self.results_table.clear_rows()
 
                         signal = self.data[isotope_key]
 
@@ -3488,9 +3264,6 @@ class MainWindow(QMainWindow):
                                 threshold,
                                 preserve_view_range=(current_x_range, current_y_range)
                             )
-
-                            self.update_results_table(detected_particles, name)
-                            self.update_element_summary(chosen, detected_particles)
                         else:
                             self.plot_widget.clear()
                             time_axis = self._time_axis_for(signal)
@@ -3531,54 +3304,19 @@ class MainWindow(QMainWindow):
     # ------------------------------------results display--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
-    def update_results_table(self, detected_particles, name):
-        """Update single element results table with detection results.
+    def _show_results(self, row=-1):
+        """Show the particles of the open sample and one of its isotopes.
 
         Args:
-            detected_particles (list[dict]): Peaks of the isotope.
-            name (str): The isotope, such as ``"56Fe"``.
+            row (int): Row of the isotope in the detection settings, -1 when
+                there is none to plot.
         """
-        self._update_results_tabs()
-        if not (hasattr(self, 'show_element_results_checkbox') and self.show_element_results_checkbox.isChecked()):
-            return
-
-        rows = []
-        for particle in detected_particles:
-            if particle is None:
-                continue
-            snr = particle.get('SNR', particle['max_height'] / particle.get('threshold', 1))
-            rows.append([
-                name,
-                float(self.time_array[particle['left_idx']]),
-                float(self.time_array[particle['right_idx']]),
-                float(particle['total_counts']),
-                float(particle['max_height']),
-                float(snr),
-            ])
-
-        self.results_table.set_table(self._RESULTS_HEADERS, rows, self._RESULTS_FORMATS)
-        self.results_table.hideColumn(0)
-        self.results_table.resizeColumnsToContents()
-
-    def update_multi_element_table(self):
-        """Update multi-element particle results table."""
-        self._update_results_tabs()
-        if not (hasattr(self, 'show_particle_results_checkbox') and self.show_particle_results_checkbox.isChecked()):
-            return
-
-        shown = [self.parameters_table.get_row_params(row)
-                 for row in range(self.parameters_table.rowCount())]
-        included_elements = [settings['element_key'] for settings in shown if settings['include']]
-
-        headers = ['Particle #', 'Start Time (s)', 'End Time (s)'] + included_elements
-        formats = ['d', '.6f', '.6f'] + ['.0f'] * len(included_elements)
-        particles = ParticleTable.of(self.multi_element_particles)
-        values = np.column_stack([particles.scalar('start_time'), particles.scalar('end_time'),
-                                  particles.matrix('elements', included_elements)])
-        rows = [[number, *row] for number, row in enumerate(values.tolist(), 1)]
-
-        self.multi_element_table.set_table(headers, rows, formats)
-        self.multi_element_table.resizeColumnsToContents()
+        self.results_panel.show_particles()
+        if row >= 0:
+            self.parameters_table_clicked(row, 0)
+        else:
+            self.results_panel.show_peaks()
+            self.summary_panel.refresh()
 
     def _redraw_plot_for_theme(self):
         """Redraw the time plot so every line, marker and label uses the new theme.
@@ -3590,8 +3328,8 @@ class MainWindow(QMainWindow):
         try:
             if getattr(self, '_current_plot_mode', 'time') != 'time':
                 return
-            if getattr(self, '_plot_shows_multi_particle', False):
-                if self.multi_element_table.selected_row() is not None:
+            if self._plot_shows_multi_particle:
+                if self.results_panel.particles_table.selected_row() is not None:
                     self.highlight_multi_element_particle()
                 return
             view = None
@@ -3601,8 +3339,8 @@ class MainWindow(QMainWindow):
             except Exception:
                 view = None
             if self._replot_current_element(preserve_view_range=view):
-                if (self.show_element_results_checkbox.isChecked()
-                        and self.results_table.selected_row() is not None):
+                if (self.results_panel.peaks_tab.isChecked()
+                        and self.results_panel.peaks_table.selected_row() is not None):
                     self.highlight_selected_particle()
                     if view is not None:
                         self.plot_widget.setXRange(view[0][0], view[0][1], padding=0)
@@ -3643,152 +3381,10 @@ class MainWindow(QMainWindow):
                           preserve_view_range=preserve_view_range)
         return True
 
-    def toggle_element_results(self, checked):
-        """Show or hide single element results table."""
-        self.element_results_container.setVisible(checked)
-        if checked and getattr(self, '_plot_shows_multi_particle', False):
+    def leave_particle_view(self):
+        """Show the open isotope again when the plot shows a multi-element particle."""
+        if self._plot_shows_multi_particle:
             self._replot_current_element()
-
-        isotope = self.open_isotope
-        if checked and isotope is not None and isotope.name in self.detected_peaks:
-            if self.find_closest_isotope(isotope.mass) in self.data:
-                self.update_results_table(self.detected_peaks[isotope.name], isotope.name)
-
-        self._update_results_tabs()
-
-    def toggle_particle_results(self, checked):
-        """Show or hide multi-element particle results table."""
-        self.particle_results_container.setVisible(checked)
-
-        if checked:
-            self.update_multi_element_table()
-
-        self._update_results_tabs()
-
-    def _update_results_tabs(self):
-        """Refresh the result counts in the tab names and the element/sample caption."""
-        if not hasattr(self, 'show_element_results_checkbox'):
-            return
-        peaks = getattr(self, 'detected_peaks', {}) or {}
-        single = None
-        label = ""
-        if self.open_isotope is not None:
-            label = self.open_isotope.name
-            found = peaks.get(label)
-            single = len(found) if found is not None else None
-        multi = len(getattr(self, 'multi_element_particles', None) or [])
-        self.show_element_results_checkbox.setText(
-            "Single Element" if single is None else f"Single Element  ·  {single}")
-        self.show_particle_results_checkbox.setText(
-            f"Multi-Element Particles  ·  {multi}" if multi else "Multi-Element Particles")
-        sample = getattr(self, 'current_sample', None)
-        parts = [t for t in (label, f"sample {sample}" if sample else "") if t]
-        if hasattr(self, '_results_info_label'):
-            self._results_info_label.setText("  ·  ".join(parts))
-
-    def update_element_summary(self, isotope, detected_particles):
-        """Update summary statistics for selected element.
-
-        Args:
-            isotope (Isotope): The isotope shown.
-            detected_particles (list[dict]): Its peaks in the open sample.
-        """
-        self._last_summary_args = (isotope, detected_particles)
-        name = isotope.name
-        particle_count = len(detected_particles) if detected_particles else 0
-
-        if detected_particles and particle_count > 0:
-            valid_particles = [p for p in detected_particles if p is not None]
-            total_counts = sum(p.get('total_counts', 0) for p in valid_particles)
-            mean_counts = total_counts / len(valid_particles) if valid_particles else 0
-
-            sorted_counts = sorted([p.get('total_counts', 0) for p in valid_particles])
-            median_counts = sorted_counts[len(sorted_counts) // 2] if sorted_counts else 0
-        else:
-            total_counts = 0.00000
-            mean_counts = 0.00000
-            median_counts = 0.00000
-
-        total_mass_fg = 0.00000
-        mean_mass_fg = 0.00000
-        median_mass_fg = 0.00000
-
-        isotope_key = self.find_closest_isotope(isotope.mass)
-        overall_mean_signal = 0.00000
-        background_signal = 0.00000
-        threshold_counts = 0.00000
-        method_text = "—"
-
-        if isotope_key and isotope_key in self.data:
-            overall_mean_signal = utils.signal_stats.mean_signal(
-                self, self.current_sample, name, self.data[isotope_key])
-
-        if (self.current_sample in self.element_thresholds and
-                name in self.element_thresholds[self.current_sample]):
-            threshold_data = self.element_thresholds[self.current_sample][name]
-            background_signal = threshold_data.get('background', 0.00000)
-            threshold_counts = threshold_data.get('threshold', 0.00000)
-            background_signal = float(np.mean(background_signal))
-            threshold_counts = float(np.mean(threshold_counts))
-            method_text = detection_registry.method_text(threshold_data)
-        per_fg = self.calibration.counts_per_fg(name)
-        if per_fg and per_fg > 0 and total_counts:
-            masses = [p.get('total_counts', 0) / per_fg for p in valid_particles]
-            total_mass_fg = sum(masses)
-            mean_mass_fg = total_mass_fg / len(masses)
-            median_mass_fg = sorted(masses)[len(masses) // 2]
-
-        sample = getattr(self, 'current_sample', None)
-        particles_per_ml = self.particles_per_ml(sample, particle_count, name) if sample else 0.00000
-
-        total_particles_all_elements = 0
-        if hasattr(self, 'detected_peaks') and self.detected_peaks:
-            for particles in self.detected_peaks.values():
-                total_particles_all_elements += len([p for p in particles if p is not None])
-
-        percentage_of_all = (
-                particle_count / total_particles_all_elements * 100) if total_particles_all_elements > 0 else 0.00000
-
-        mass_unit = units.unit('mass')
-        summary_html = f"""
-        <style>{html_table_css(theme.palette)}</style>
-        <table>
-            <tr>
-                <th>Element</th>
-                <th>Total Particles</th>
-                <th>Particles/mL</th>
-                <th>Total Counts</th>
-                <th>Mean Counts</th>
-                <th>Median Counts</th>
-                <th>Total Mass ({mass_unit})</th>
-                <th>Mean Mass ({mass_unit})</th>
-                <th>Median Mass ({mass_unit})</th>
-                <th>Mean Signal (counts)</th>
-                <th>Background (counts)</th>
-                <th>Threshold (counts)</th>
-                <th>Detection Method</th>
-                <th>% of All Elements</th>
-            </tr>
-            <tr{' class="no-particles"' if particle_count == 0 else ''}>
-                <td>{name}</td>
-                <td>{particle_count}</td>
-                <td>{particles_per_ml:.5f}</td>
-                <td>{total_counts:.5f}</td>
-                <td>{mean_counts:.5f}</td>
-                <td>{median_counts:.5f}</td>
-                <td>{units.convert(total_mass_fg, 'mass'):.5f}</td>
-                <td>{units.convert(mean_mass_fg, 'mass'):.5f}</td>
-                <td>{units.convert(median_mass_fg, 'mass'):.5f}</td>
-                <td>{overall_mean_signal:.5f}</td>
-                <td>{background_signal:.5f}</td>
-                <td>{threshold_counts:.5f}</td>
-                <td>{method_text}</td>
-                <td>{percentage_of_all:.5f}%</td>
-            </tr>
-        </table>
-        """
-        self.summary_label.setText(summary_html)
-        self._fit_summary_height()
 
     @log_user_action('CLICK', 'Opened results dialog')
     def show_results(self):
@@ -3802,7 +3398,7 @@ class MainWindow(QMainWindow):
             if self.sample_particle_data[sample_name]:
                 update_amounts(self, sample_name)
 
-        self.update_sample_mean_signal()
+        self.sample_mean_signal = mean_signals(self)
 
         if self.canvas_results_dialog is None:
             self.canvas_results_dialog = CanvasResultsDialog(self)
@@ -3814,27 +3410,6 @@ class MainWindow(QMainWindow):
         self.canvas_results_dialog.activateWindow()
         self.maybe_prompt_dilution()
         self._set_results_attention(False)
-
-    def update_sample_mean_signal(self):
-        """Store the mean signal of every selected isotope of every sample.
-
-        Uses the same mean as the element summary (exclusion regions and
-        blanked points left out) and keeps it in ``sample_mean_signal``,
-        ``{sample: {isotope label: mean counts}}``, for the results canvas.
-        """
-        means_by_sample = {}
-        for sample_name, data in self.data_by_sample.items():
-            means = {}
-            for isotope in self.isotopes:
-                channel = self.find_closest_isotope(isotope.mass, data)
-                if channel is None:
-                    continue
-                value = utils.signal_stats.mean_signal(
-                    self, sample_name, isotope.name, data[channel], default=float('nan'))
-                if np.isfinite(value):
-                    means[isotope.name] = float(value)
-            means_by_sample[sample_name] = means
-        self.sample_mean_signal = means_by_sample
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------visualization--------------------------------------------
@@ -4600,26 +4175,21 @@ class MainWindow(QMainWindow):
         pw.enableAutoRange()
 
     def highlight_selected_particle(self):
-        """Highlight selected particle from single element results table."""
-        row = self.results_table.selected_row()
+        """Highlight the peak that is chosen in the results."""
+        table = self.results_panel.peaks_table
+        row = table.selected_row()
         if row is None:
             return
-        if getattr(self, '_plot_shows_multi_particle', False):
-            self._replot_current_element()
+        self.leave_particle_view()
 
-        display_label = self.results_table.cell_text(row, 0)
-        start_time = float(self.results_table.cell_value(row, 1))
-        end_time = float(self.results_table.cell_value(row, 2))
+        start_time = float(table.cell_value(row, 0))
+        end_time = float(table.cell_value(row, 1))
 
         for item in self.plot_widget.items():
             if isinstance(item, pg.PlotDataItem) and item.name() in ['Highlighted Peak']:
                 self.plot_widget.removeItem(item)
 
-        if self.open_isotope is not None and self.open_isotope.name in self.detected_peaks:
-            self.update_element_summary(
-                self.open_isotope, self.detected_peaks[self.open_isotope.name])
-
-        chosen = self.isotope_named(display_label)
+        chosen = self.open_isotope
         closest_mass = self.find_closest_isotope(chosen.mass) if chosen else None
         if closest_mass is not None and closest_mass in self.data:
             signal = self.data[closest_mass]
@@ -4644,17 +4214,17 @@ class MainWindow(QMainWindow):
             self.plot_widget.setYRange(y_min - 0.1 * y_range, y_max + 0.1 * y_range)
 
     def highlight_multi_element_particle(self):
-        """Highlight and display selected multi-element particle."""
-        row = self.multi_element_table.selected_row()
+        """Show the particle that is chosen in the results."""
+        table = self.results_panel.particles_table
+        row = table.selected_row()
         if row is None:
             return
 
         self.plot_widget.clear()
         self._plot_shows_multi_particle = True
 
-        start_time = float(self.multi_element_table.cell_value(row, 1))
-        end_time = float(self.multi_element_table.cell_value(row, 2))
-        particle_number = self.multi_element_table.cell_text(row, 0)
+        start_time = float(table.cell_value(row, 1))
+        end_time = float(table.cell_value(row, 2))
 
         particle_duration = end_time - start_time
         padding = max(0.3 * particle_duration, 0.05)
@@ -4700,12 +4270,12 @@ class MainWindow(QMainWindow):
         color_index = 0
         hover_tooltips = []
 
-        for col in range(3, self.multi_element_table.columnCount()):
-            display_label = self.multi_element_table.header_text(col)
+        for col in range(3, table.columnCount()):
+            display_label = table.header_text(col)
             if not display_label:
                 continue
 
-            value = self.multi_element_table.cell_value(row, col)
+            value = table.cell_value(row, col)
             try:
                 counts = float(value)
             except (TypeError, ValueError):
@@ -4971,7 +4541,7 @@ class MainWindow(QMainWindow):
 
     def _calibration_changed(self):
         """Show what depends on the calibration again, and ask to save it."""
-        self._refresh_element_summary()
+        self.summary_panel.refresh()
         self._mark_results_changed()
         self.unsaved_changes = True
 
@@ -5066,14 +4636,9 @@ class MainWindow(QMainWindow):
         """Open the per sample dilution factor editor dialog."""
         tools.dilution_utils.open_dilution_factor_dialog(self)
 
-    def _refresh_element_summary(self, *_):
-        """Show the summary again, after a change of theme, units or calibration."""
-        if self._last_summary_args is None:
-            return
-        try:
-            self.update_element_summary(*self._last_summary_args)
-        except Exception:
-            _itk_log.exception("Could not refresh the summary")
+    def _units_changed(self, *_):
+        """Show the summary in the units that were chosen."""
+        self.summary_panel.refresh()
 
     def open_settings(self):
         """Open the Settings window (theme, units, auto save, updates and privacy)."""
@@ -5244,11 +4809,8 @@ class MainWindow(QMainWindow):
 
     def show_open_sample(self):
         """Show the open isotope and the particles again, after the peaks of the sample changed."""
-        self.detected_peaks = self.sample_detected_peaks.get(self.current_sample, {})
-        self.multi_element_particles = self.sample_particle_data.get(self.current_sample, [])
-        self.update_multi_element_table()
-        if self.open_isotope is not None:
-            self.parameters_table_clicked(self.parameters_table.row_of(self.open_isotope.name), 0)
+        shown = self.open_isotope
+        self._show_results(self.parameters_table.row_of(shown.name) if shown is not None else -1)
 
     def export_data(self):
         """Export all data using external export utility."""
@@ -5337,7 +4899,7 @@ class MainWindow(QMainWindow):
         except (RuntimeError, TypeError):
             _itk_log.exception("Handled exception in closeEvent")
         try:
-            units.unitsChanged.disconnect(self._refresh_element_summary)
+            units.unitsChanged.disconnect(self._units_changed)
         except (RuntimeError, TypeError):
             _itk_log.exception("Handled exception in closeEvent")
 
@@ -5479,14 +5041,8 @@ class MainWindow(QMainWindow):
     def clear_all_displays(self):
         """Clear all display elements when no samples available."""
         self.parameters_table.setRowCount(0)
-        self.results_table.clear_rows()
-        self.multi_element_table.clear_rows()
-
+        self._show_results()
         self.plot_widget.clear()
-
-        self._last_summary_args = None
-        self.summary_label.setText("No samples loaded. Please import data to begin analysis.")
-
         self.status_label.setText("No samples available. Please load data to continue.")
 
 
