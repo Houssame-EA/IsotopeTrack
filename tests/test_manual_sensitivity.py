@@ -122,22 +122,35 @@ def test_inline_slope_and_tab_stay_in_sync(window):
     assert spinbox.value() == pytest.approx(999.0)
 
 
-def test_the_main_window_hears_of_every_manual_slope(window):
+def test_the_main_window_gets_every_manual_slope(window):
     """Ticking, typing and unticking, in the tab, for all isotopes and next to the plot."""
-    heard = []
-    window.method_preference_changed.connect(lambda chosen: heard.append(chosen[FE]))
+    got = []
+    window.calibration_completed.connect(lambda _, found: got.append(
+        (found["method_preferences"][FE], found["results"][FE].get("manual", {}).get("slope"))))
     checkbox, spinbox = _row_widgets(window, FE)
     checkbox.setChecked(True)
     spinbox.setValue(1500.0)
-    assert heard == ["Manual", "Manual"]
+    assert got == [("Manual", pytest.approx(1200.0)), ("Manual", 1500.0)]
     checkbox.setChecked(False)
-    assert len(heard) == 3 and heard[-1] != "Manual"
+    assert len(got) == 3 and got[-1][0] != "Manual" and got[-1][1] is None
+    window.global_manual_slope_input.setValue(42.0)
     window.apply_global_slope_to_all()
-    assert len(heard) == 4 and heard[-1] == "Manual"
+    assert len(got) == 4 and got[-1] == ("Manual", 42.0)
     window.element_isotope_combo.setCurrentIndex(window.element_isotope_combo.findData(FE))
     window.manual_slope_input.setValue(1600.0)
     window.manual_slope_input.editingFinished.emit()
-    assert len(heard) == 5 and window.calibration_results[FE]["manual"]["slope"] == 1600.0
+    assert len(got) == 5 and got[-1] == ("Manual", 1600.0)
+
+
+def test_a_manual_slope_stays_when_a_standard_is_left_out(window):
+    """Its LOD follows the lowest standard that is left."""
+    window.apply_manual_slope(FE, 1500.0)
+    window.element_isotope_combo.setCurrentIndex(window.element_isotope_combo.findData(FE))
+    window.on_calibration_point_exclusion_toggled(0)
+    found = window.calibration_results[FE]
+    assert found["excluded_folders"] == ["s0"] and window.isotope_method_preferences[FE] == "Manual"
+    assert found["manual"]["slope"] == 1500.0
+    assert found["manual"]["lod"] == pytest.approx(3.0 * 60.0 / 1500.0)
 
 
 def test_non_positive_slope_is_rejected(window):

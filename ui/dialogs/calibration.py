@@ -128,7 +128,6 @@ def open_sensitivity(window):
     if window.ionic_calibration_window is None:
         window.ionic_calibration_window = IonicCalibrationWindow(window)
         window.ionic_calibration_window.calibration_completed.connect(window.handle_calibration_result)
-        window.ionic_calibration_window.method_preference_changed.connect(window.update_method_preferences)
         window.ionic_calibration_window.isotopes_selection_changed.connect(
             window._isotopes_chosen_in_calibration)
         _restore_sensitivity(window)
@@ -143,6 +142,7 @@ def open_sensitivity(window):
     dialog.update_plot_isotope_combo()
     if SENSITIVITY in window.calibration.results:
         dialog.calibration_results = window.calibration.results[SENSITIVITY]
+        dialog.isotope_method_preferences = window.calibration.chosen_fits
         dialog.update_element_isotope_combo()
         if dialog.element_isotope_combo.count() > 0:
             dialog.element_isotope_combo.setCurrentIndex(0)

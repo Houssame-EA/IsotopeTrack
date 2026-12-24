@@ -132,7 +132,8 @@ def test_the_limits_follow_the_chosen_fit(window):
     name = window.current_sample
     before = window.element_limits[name][FE]["MDL"]
     window.unsaved_changes = False
-    window.update_method_preferences({FE: "Force through zero"})
+    window.handle_calibration_result(SENSITIVITY, {"results": window.calibration.sensitivity,
+                                                   "method_preferences": {FE: "Force through zero"}})
     assert window.element_limits[name][FE]["MDL"] == pytest.approx(2 * before)
     assert window.unsaved_changes
     window.handle_calibration_result(SENSITIVITY, {"results": {}, "method_preferences": {}})

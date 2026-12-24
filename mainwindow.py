@@ -61,7 +61,6 @@ from app.calibration import (
     install_window_attributes as install_calibration_attributes,
     take_compounds,
     take_result,
-    update as update_calibration,
     update_limits,
 )
 from app.saturation import SaturationFilter, install_window_attributes as install_saturation_attributes
@@ -6302,16 +6301,6 @@ class MainWindow(QMainWindow):
     def handle_calibration_result(self, method, calibration_data):
         """Use the result of a calibration window (see :func:`app.calibration.take_result`)."""
         take_result(self, method, calibration_data)
-        self._calibration_changed()
-
-    def update_method_preferences(self, preferences):
-        """Use the fits chosen in the sensitivity window.
-
-        Args:
-            preferences (dict[str, str]): Name of the fit of each isotope.
-        """
-        self.calibration.chosen_fits = preferences
-        update_calibration(self)
         self._calibration_changed()
 
     def _calibration_changed(self):

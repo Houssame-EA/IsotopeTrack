@@ -28,6 +28,7 @@ from calibration_methods.te_common import (
 
 from tools.theme import theme
 from calibration_methods import sensitivity_checks
+from core.calibration.sensitivity import SENSITIVITY
 from core.io.isotopes import session_from_file, session_to_file
 from core.model import Isotope, isotopes_of
 from results.shared_plot_utils import release_window
@@ -90,7 +91,6 @@ def _build_ionic_status_colors(p) -> dict:
 
 class IonicCalibrationWindow(QMainWindow):
     calibration_completed = Signal(str, dict)
-    method_preference_changed = Signal(dict)
     isotopes_selection_changed = Signal(dict)
     
     def __init__(self, parent=None):
@@ -924,7 +924,19 @@ class IonicCalibrationWindow(QMainWindow):
             self.update_results_table()
             if self.element_isotope_combo.currentText():
                 self.display_selected_calibration(self.element_isotope_combo.currentText())
-            self.method_preference_changed.emit(self.isotope_method_preferences)
+            self._share_results()
+
+    def _share_results(self):
+        """Give the results and the chosen fits to the main window.
+
+        The main window works with its own copy of them, so this follows every
+        change: a calculation, a standard left out, a slope typed by hand or
+        another fit.
+        """
+        self.calibration_completed.emit(SENSITIVITY, {
+            "results": self.calibration_results,
+            "method_preferences": self.isotope_method_preferences,
+        })
 
     def _sensitivity_row(self, isotope_key):
         """Row of *isotope_key* in the sensitivity table, or -1."""
@@ -1059,7 +1071,7 @@ class IonicCalibrationWindow(QMainWindow):
             self.update_results_table()
             if self.element_isotope_combo.currentText():
                 self.display_selected_calibration(self.element_isotope_combo.currentText())
-            self.method_preference_changed.emit(self.isotope_method_preferences)
+            self._share_results()
         return global_slope
 
     def _all_isotope_keys(self):
@@ -1200,7 +1212,7 @@ class IonicCalibrationWindow(QMainWindow):
         if self.element_isotope_combo.currentText():
             self.display_selected_calibration(self.element_isotope_combo.currentText())
         
-        self.method_preference_changed.emit(self.isotope_method_preferences)
+        self._share_results()
         
         ual = _ual()
         if ual:
@@ -2320,10 +2332,7 @@ class IonicCalibrationWindow(QMainWindow):
                 if self.element_isotope_combo.count() > 0:
                     self.display_selected_calibration(self.element_isotope_combo.currentText())
                     
-                self.calibration_completed.emit("Ionic Calibration", {
-                    "results": self.calibration_results,
-                    "method_preferences": self.isotope_method_preferences
-                })
+                self._share_results()
                 
             progress.setValue(100)
             ual = _ual()
@@ -3053,10 +3062,7 @@ class IonicCalibrationWindow(QMainWindow):
         self.data_modified = True
         self.save_action.setEnabled(True)
         
-        self.calibration_completed.emit("Ionic Calibration", {
-            "results": self.calibration_results,
-            "method_preferences": self.isotope_method_preferences
-        })
+        self._share_results()
 
         ual = _ual()
         if ual:
@@ -3187,7 +3193,8 @@ class IonicCalibrationWindow(QMainWindow):
                         internal_key, self._seed_slope(internal_key), refresh=False)
                     self._sync_sensitivity_row(internal_key)
 
-                self.method_preference_changed.emit(self.isotope_method_preferences)
+                if self.calibration_results:
+                    self._share_results()
 
                 self.display_calibration(internal_key)
 
@@ -3435,7 +3442,8 @@ class IonicCalibrationWindow(QMainWindow):
 
     def refit_isotope(self, isotope_key):
         """Re-run the three fits for a single isotope using the current
-        exclusion set. Called after every exclusion toggle.
+        exclusion set. Called after every exclusion toggle. A slope typed by
+        hand stays as it is.
 
         Returns True on success, False if the fit couldn't be performed
         (e.g. fewer than 2 points would remain included).
@@ -3466,6 +3474,8 @@ class IonicCalibrationWindow(QMainWindow):
         new_result['folders'] = list(folders)
         new_result['excluded_folders'] = sorted(excluded_folders)
         self.calibration_results[isotope_key] = new_result
+        if data.get('manual'):
+            new_result['manual'] = self._manual_record(isotope_key, float(data['manual']['slope']))
         self.data_modified = True
         if hasattr(self, 'save_action'):
             self.save_action.setEnabled(True)
@@ -3518,6 +3528,7 @@ class IonicCalibrationWindow(QMainWindow):
 
         self.display_calibration(isotope_key)
         self.update_results_table()
+        self._share_results()
 
     # ------------------------------------------------------------------ #
     # Toolbar handlers — reset exclusions
@@ -3538,6 +3549,7 @@ class IonicCalibrationWindow(QMainWindow):
         if self.refit_isotope(isotope_key):
             self.display_calibration(isotope_key)
             self.update_results_table()
+            self._share_results()
             self.statusBar.showMessage(
                 f"Reset exclusions for {isotope_key}",
                 3000)
@@ -3640,7 +3652,7 @@ class IonicCalibrationWindow(QMainWindow):
             self._sync_sensitivity_row(isotope_key)
             self.display_calibration(isotope_key)
             self.update_results_table()
-            self.method_preference_changed.emit(self.isotope_method_preferences)
+            self._share_results()
 
     # ------------------------------------------------------------------ #
     # Isotope navigation (Ctrl+Left / Ctrl+Right)
