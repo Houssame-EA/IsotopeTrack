@@ -9,6 +9,7 @@ from tools.theme import theme
 from utils.unit import units
 from calibration_methods import calibration_registry
 from core.calibration.sensitivity import fit_in_use
+from core.model import Isotope
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.widget.calibration_info")
 
@@ -287,72 +288,6 @@ class CalibrationInfoDialog(QDialog):
         return QColor(theme.palette.text_muted)
 
     # ------------------------------------------------------------------ #
-    # isotope key helpers (unchanged logic)
-    # ------------------------------------------------------------------ #
-
-    def format_isotope_label(self, element_key):
-        try:
-            if '-' in element_key:
-                element, mass_str = element_key.split('-')
-                mass = float(mass_str)
-                rounded_mass = int(round(mass))
-                return f"{rounded_mass}{element}"
-            return element_key
-        except (ValueError, TypeError):
-            _itk_log.exception("Handled exception in format_isotope_label")
-            return element_key
-
-    def get_mass_number_for_sorting(self, formatted_label):
-        try:
-            import re
-            match = re.match(r'^(\d+)', formatted_label)
-            if match:
-                return int(match.group(1))
-            return 999
-        except Exception:
-            _itk_log.exception("Handled exception in get_mass_number_for_sorting")
-            return 999
-
-    def find_matching_threshold_key(self, formatted_isotope, element_thresholds):
-        try:
-            import re
-            match = re.match(r'^(\d+)([A-Za-z]+)', formatted_isotope)
-            if match:
-                mass_num, element = match.groups()
-                for key in element_thresholds.keys():
-                    if '-' in key:
-                        key_element, key_mass = key.split('-')
-                        if key_element == element:
-                            key_mass_rounded = int(round(float(key_mass)))
-                            if key_mass_rounded == int(mass_num):
-                                return key
-        except Exception:
-            _itk_log.exception("Handled exception in find_matching_threshold_key")
-        return None
-
-    def find_matching_limit_key(self, formatted_isotope, element_limits):
-        if formatted_isotope in element_limits:
-            return formatted_isotope
-        try:
-            import re
-            match = re.match(r'^(\d+)([A-Za-z]+)', formatted_isotope)
-            if match:
-                mass_num, element = match.groups()
-                standardized_key = f"{element}-{float(mass_num):.4f}"
-                if standardized_key in element_limits:
-                    return standardized_key
-                for key in element_limits.keys():
-                    if '-' in key:
-                        key_element, key_mass = key.split('-')
-                        if key_element == element:
-                            key_mass_rounded = int(round(float(key_mass)))
-                            if key_mass_rounded == int(mass_num):
-                                return key
-        except Exception:
-            _itk_log.exception("Handled exception in find_matching_limit_key")
-        return None
-
-    # ------------------------------------------------------------------ #
     # UI layout
     # ------------------------------------------------------------------ #
 
@@ -585,29 +520,20 @@ class CalibrationInfoDialog(QDialog):
             if hasattr(parent, 'element_limits') and current_sample in parent.element_limits:
                 element_limits = parent.element_limits[current_sample]
 
-        isotope_mapping = {}
-        all_isotopes = []
-        for key in ionic_data.keys():
-            if '-' in key:
-                formatted_label = self.format_isotope_label(key)
-                isotope_mapping[key] = formatted_label
-                all_isotopes.append(formatted_label)
+        isotopes = sorted((Isotope.of_key(key) for key in ionic_data), key=lambda i: round(i.mass))
 
-        all_isotopes.sort(key=self.get_mass_number_for_sorting)
-
-        self.ionic_calibration_table.setRowCount(len(all_isotopes))
+        self.ionic_calibration_table.setRowCount(len(isotopes))
         self.ionic_calibration_table.setSortingEnabled(False)
 
         self._row_tint_meta = []
 
-        for row, formatted_isotope in enumerate(all_isotopes):
-            ionic_key = next((k for k, v in isotope_mapping.items() if v == formatted_isotope), None)
-            cal_data = ionic_data.get(ionic_key, {}) if ionic_key else {}
-            preferred_method, method_data = fit_in_use(cal_data, self.method_preferences.get(ionic_key))
+        for row, isotope in enumerate(isotopes):
+            cal_data = ionic_data[isotope.key]
+            preferred_method, method_data = fit_in_use(cal_data, self.method_preferences.get(isotope.key))
             r_squared = method_data.get('r_squared', 0)
 
             items = [
-                self.create_item(formatted_isotope, editable=False),
+                self.create_item(isotope.name, editable=False),
                 self.create_item(preferred_method, editable=False),
                 self.create_scientific_item(method_data.get('slope')),
                 self.create_scientific_item(method_data.get('bec')),
@@ -618,14 +544,12 @@ class CalibrationInfoDialog(QDialog):
                 self.create_decimal_item(cal_data.get('density'), 4),
             ]
 
-            threshold_key = self.find_matching_threshold_key(formatted_isotope, element_thresholds)
-            threshold_data = element_thresholds.get(threshold_key, {}) if threshold_key else {}
+            threshold_data = element_thresholds.get(isotope.key, {})
             items.append(self.create_decimal_item(threshold_data.get('LOD_counts'), 2))
             items.append(self.create_decimal_item(threshold_data.get('LOD_MDL'), 2))
 
             size_dec = 1 if units.unit('diameter') == 'nm' else 4
-            limit_key = self.find_matching_limit_key(formatted_isotope, element_limits)
-            limit_data = element_limits.get(limit_key, {}) if limit_key else {}
+            limit_data = element_limits.get(isotope.key, {})
             items.extend([
                 self.create_scientific_item(self._in_units(limit_data.get('MDL'), 'mass')),
                 self.create_scientific_item(self._in_units(limit_data.get('MQL'), 'mass')),

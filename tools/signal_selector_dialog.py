@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor
 import pyqtgraph as pg
 import numpy as np
 
+from core.model import Isotope
 from tools.theme import theme
 
 
@@ -621,8 +622,8 @@ class SignalSelectorDialog(QDialog):
         )
 
         for idx, (element, isotope) in enumerate(pairs):
-            element_key = f"{element}-{isotope:.4f}"
-            display_label = self.main_window.get_formatted_label(element_key)
+            element_key = Isotope(isotope, element).key
+            display_label = Isotope(isotope, element).name
 
             row, checkbox, color_btn = self._build_row(
                 label_text=display_label,

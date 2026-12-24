@@ -29,7 +29,7 @@ from core.detection.saturation import (
     split_by_windows,
 )
 from app.window_attributes import forward_attributes
-from core.model import ParticleTable
+from core.model import Isotope, ParticleTable
 
 _itk_log = logging.getLogger("IsotopeTrack.app.saturation")
 
@@ -49,32 +49,6 @@ WINDOW_ATTRIBUTES = {
 SOURCE_EQUATION = "equation"
 SOURCE_TYPED = "typed"
 SOURCE_NONE = "none"
-
-
-def isotope_label(key):
-    """Name under which an isotope's typed limit is saved, e.g. ``'Pb-207.9767'``.
-
-    Args:
-        key (tuple): ``(element, mass)``.
-
-    Returns:
-        str: Label.
-    """
-    element, mass = key
-    return f"{element}-{float(mass):.4f}"
-
-
-def isotope_text(key):
-    """Short isotope name, e.g. ``'208Pb'``.
-
-    Args:
-        key (tuple): ``(element, mass)``.
-
-    Returns:
-        str: Name.
-    """
-    element, mass = key
-    return f"{round(float(mass))}{element}"
 
 
 CHANNEL_MATCH_DA = 0.3
@@ -115,7 +89,7 @@ class SaturationFilter:
         highlight (bool): Whether particles above the limit are highlighted in the plot.
         remove (bool): True to remove events above the limit on all isotopes
             and take their time out; False to keep them and only highlight them.
-        overrides (dict): Typed limits, ``{isotope label: counts per point}``.
+        overrides (dict): Typed limits, ``{isotope key: counts per point}``.
     """
 
     def __init__(self, window):
@@ -275,7 +249,7 @@ class SaturationFilter:
         factor = None
         out = {}
         for key in keys:
-            typed = self.overrides.get(isotope_label(key))
+            typed = self.overrides.get(Isotope.of_pair(key).key)
             if typed is not None:
                 limit, source = float(typed), SOURCE_TYPED
             elif nu:
@@ -554,7 +528,7 @@ class SaturationFilter:
             names = []
             for t0, t1, k, height, limit in events:
                 if t0 <= t <= t1 and not (only_other and k == key):
-                    text = f"{isotope_text(k)}: {height:,.0f} > {limit:,.0f}"
+                    text = f"{Isotope.of_pair(k).name}: {height:,.0f} > {limit:,.0f}"
                     if text not in names:
                         names.append(text)
             return "; ".join(names)

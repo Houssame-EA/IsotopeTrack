@@ -11,8 +11,10 @@ import pyqtgraph as pg
 import numpy as np
 import math
 import re
+from collections.abc import Mapping
 import pandas as pd
 
+from core.model import isotopes_of
 from results.utils_sort import extract_mass_and_element, sort_isotopes_by_mass
 
 from results.particle_reader import isotope_values, sample_names, split_by_sample
@@ -193,21 +195,22 @@ class InsetColorBarItem(pg.GraphicsWidget):
                        Qt.AlignRight | Qt.AlignTop, self._value_text(self.vmax))
 
 
+def _selected_mass(parent_window, name: str) -> float | None:
+    """Mass of a selected isotope, from its name such as ``"206Pb"``; None when it is not selected."""
+    return next((isotope.mass for isotope in isotopes_of(parent_window.selected_isotopes)
+                 if isotope.name == name), None)
+
+
 def get_overall_mean_signal(parent_window, formatted_label: str) -> float | None:
     if not parent_window or not hasattr(parent_window, 'data'):
         return None
     if not hasattr(parent_window, 'selected_isotopes'):
         return None
 
-    for el, isos in parent_window.selected_isotopes.items():
-        for iso in isos:
-            ek = f"{el}-{iso:.4f}"
-            if hasattr(parent_window, 'get_formatted_label'):
-                if parent_window.get_formatted_label(ek) == formatted_label:
-                    if hasattr(parent_window, 'find_closest_isotope'):
-                        isotope_key = parent_window.find_closest_isotope(iso)
-                        if isotope_key and isotope_key in parent_window.data:
-                            return float(np.mean(parent_window.data[isotope_key]))
+    mass = _selected_mass(parent_window, formatted_label)
+    channel = parent_window.find_closest_isotope(mass) if mass else None
+    if channel and channel in parent_window.data:
+        return float(np.mean(parent_window.data[channel]))
     return None
 
 
@@ -234,15 +237,7 @@ def compute_ratio_from_mean_signals(
 def get_all_isotope_labels(parent_window) -> list:
     if not parent_window or not hasattr(parent_window, 'selected_isotopes'):
         return []
-    labels = []
-    for el, isos in parent_window.selected_isotopes.items():
-        for iso in isos:
-            ek = f"{el}-{iso:.4f}"
-            if hasattr(parent_window, 'get_formatted_label'):
-                labels.append(parent_window.get_formatted_label(ek))
-            else:
-                labels.append(f"{round(iso)}{el}")
-    return sort_isotopes_by_mass(labels)
+    return sort_isotopes_by_mass([i.name for i in isotopes_of(parent_window.selected_isotopes)])
 
 
 def compute_exponential_correction(
@@ -1156,17 +1151,8 @@ class IsotopicRatioDisplayDialog(QDialog):
             if not pw.calibration.sensitivity:
                 return
 
-            def _find_key(label):
-                if not hasattr(pw, 'selected_isotopes'):
-                    return None
-                for el, isos in pw.selected_isotopes.items():
-                    for iso in isos:
-                        k = f"{el}-{iso:.4f}"
-                        if hasattr(pw, 'get_formatted_label') and pw.get_formatted_label(k) == label:
-                            return k
-                return None
-
-            k1, k2 = _find_key(e1), _find_key(e2)
+            keys = {i.name: i.key for i in isotopes_of(pw.selected_isotopes)}
+            k1, k2 = keys.get(e1), keys.get(e2)
             if not k1 or not k2:
                 return
             s1, s2 = (pw.calibration.fit(key)[1].get('slope') for key in (k1, k2))
@@ -2046,7 +2032,7 @@ class IsotopicRatioDisplayDialog(QDialog):
                 continue
             for data_attr in ('data_by_sample', 'sample_data'):
                 data_dict = getattr(w, data_attr, None)
-                if not isinstance(data_dict, dict):
+                if not isinstance(data_dict, Mapping):
                     continue
                 for try_name in names_to_try:
                     sample_ts = data_dict.get(try_name)
@@ -2059,26 +2045,25 @@ class IsotopicRatioDisplayDialog(QDialog):
         return None
 
     def _ratio_from_time_series(self, pw, sample_ts, ref_num_label, ref_den_label):
-        if not hasattr(pw, 'selected_isotopes'):
-            return None
-        num_key = den_key = None
-        for el, isos in pw.selected_isotopes.items():
-            for iso in isos:
-                ek = f"{el}-{iso:.4f}"
-                lbl = (pw.get_formatted_label(ek)
-                       if hasattr(pw, 'get_formatted_label') else f"{round(iso)}{el}")
-                if lbl == ref_num_label:
-                    if hasattr(pw, 'find_closest_isotope'):
-                        num_key = pw.find_closest_isotope(iso)
-                if lbl == ref_den_label:
-                    if hasattr(pw, 'find_closest_isotope'):
-                        den_key = pw.find_closest_isotope(iso)
-        if num_key and den_key and num_key in sample_ts and den_key in sample_ts:
-            mn = float(np.mean(sample_ts[num_key]))
-            md = float(np.mean(sample_ts[den_key]))
-            if md > 0:
-                return mn / md
-        return None
+        """Ratio of the mean signals of two isotopes in one sample.
+
+        Args:
+            pw (MainWindow): Window the sample is loaded in.
+            sample_ts (dict[float, np.ndarray]): Signals of the sample, by mass.
+            ref_num_label (str): Name of the first isotope, such as ``"206Pb"``.
+            ref_den_label (str): Name of the second one.
+
+        Returns:
+            float | None: None when the sample does not have both.
+        """
+        means = []
+        for name in (ref_num_label, ref_den_label):
+            mass = _selected_mass(pw, name)
+            channel = pw.find_closest_isotope(mass, sample_ts) if mass else None
+            if channel is None:
+                return None
+            means.append(float(np.mean(sample_ts[channel])))
+        return means[0] / means[1] if means[1] > 0 else None
 
     def _build_labels(self, cfg, sample_name=None):
         e1 = cfg.get('element1', '')

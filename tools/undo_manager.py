@@ -188,8 +188,6 @@ class UndoManager(QObject):
                 mw.sigma_spinbox.blockSignals(True)
                 mw.sigma_spinbox.setValue(getattr(mw, '_global_sigma', 0.55))
                 mw.sigma_spinbox.blockSignals(False)
-            if hasattr(mw, '_build_element_lookup_cache'):
-                mw._build_element_lookup_cache()
             if getattr(mw, 'periodic_table_widget', None) and getattr(mw, 'selected_isotopes', None):
                 mw._update_periodic_table_selections()
             if hasattr(mw, 'update_sample_table'):

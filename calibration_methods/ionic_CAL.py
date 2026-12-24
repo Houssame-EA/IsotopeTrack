@@ -28,6 +28,7 @@ from calibration_methods.te_common import (
 
 from tools.theme import theme
 from calibration_methods import sensitivity_checks
+from core.model import Isotope, isotopes_of
 from results.shared_plot_utils import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.ionic_CAL")
@@ -829,7 +830,7 @@ class IonicCalibrationWindow(QMainWindow):
         Returns:
             dict with slope, intercept, r_squared, y_fit, density, lod, loq, bec.
         """
-        element = isotope_key.split('-')[0]
+        element = Isotope.of_key(isotope_key).element
         data = self.calibration_results.get(isotope_key, {})
         x = np.asarray(data.get('x', []), dtype=float)
         y_std = np.asarray(data.get('y_std', []), dtype=float)
@@ -968,16 +969,8 @@ class IonicCalibrationWindow(QMainWindow):
             "Isotope", "Override", f"Manual Slope (cps/{unit})", "Density (g/cm³)"
         ])
 
-        isotope_items = []
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                element_key = f"{element}-{isotope:.4f}"
-                label = self.get_isotope_label(element, isotope)
-                isotope_items.append((label, element_key, isotope, element))
-
-        isotope_items.sort(key=lambda x: x[2])
-
-        for label, element_key, isotope, element in isotope_items:
+        for isotope in sorted(isotopes_of(self.selected_isotopes)):
+            label, element_key, element = isotope.name, isotope.key, isotope.element
             row = self.sensitivity_table.rowCount()
             self.sensitivity_table.insertRow(row)
 
@@ -1068,8 +1061,7 @@ class IonicCalibrationWindow(QMainWindow):
         return global_slope
 
     def _all_isotope_keys(self):
-        return [f"{element}-{isotope:.4f}"
-                for element, isotopes in self.selected_isotopes.items() for isotope in isotopes]
+        return [isotope.key for isotope in isotopes_of(self.selected_isotopes)]
 
     def apply_global_slope_to_all(self):
         """Override every isotope with the global manual slope."""
@@ -1243,8 +1235,8 @@ class IonicCalibrationWindow(QMainWindow):
         history = self._history()
         rows, abundance_inputs = [], {}
         for key, data in sorted(self.calibration_results.items(),
-                                key=lambda kv: float(kv[0].split('-')[1])):
-            element, mass = key.split('-')
+                                key=lambda kv: Isotope.of_key(kv[0]).mass):
+            isotope = Isotope.of_key(key)
             excluded = self.excluded_points.get(key, set())
             folders = data.get('folders', [])
             x = np.asarray(data.get('x', []), float)
@@ -1258,11 +1250,11 @@ class IonicCalibrationWindow(QMainWindow):
                 unc = {'se': float('nan'), 'ci95': float('nan')}
             else:
                 unc = sensitivity_checks.slope_uncertainty(xi, yi, si, method)
-            abundance = self._abundance_of(element, float(mass))
-            abundance_inputs[key] = (element, slope, abundance)
+            abundance = self._abundance_of(isotope.element, isotope.mass)
+            abundance_inputs[key] = (isotope.element, slope, abundance)
             rows.append({
                 'key': key,
-                'label': self.get_isotope_label(element, float(mass)),
+                'label': isotope.name,
                 'method': method,
                 'slope': slope,
                 'ci95': unc['ci95'],
@@ -1482,8 +1474,7 @@ class IonicCalibrationWindow(QMainWindow):
             
             self.isotope_method_preferences[isotope_key] = best_method_display
             
-            element, mass = isotope_key.split('-')
-            isotope_label = self.get_isotope_label(element, float(mass))
+            isotope_label = Isotope.of_key(isotope_key).name
             best_r2 = r_squared_values[best_method_key]
             _itk_log.debug(f"Auto-selected {best_method_display} for {isotope_label} (R² = {best_r2:.4f})")
 
@@ -1529,7 +1520,7 @@ class IonicCalibrationWindow(QMainWindow):
             header = self.table.horizontalHeaderItem(col)
             key = header.data(Qt.ItemDataRole.UserRole) if header else None
             if key:
-                column_elements[col] = str(key).split('-')[0]
+                column_elements[col] = Isotope.of_key(str(key)).element
 
         try:
             for row in range(self.table.rowCount()):
@@ -1659,8 +1650,7 @@ class IonicCalibrationWindow(QMainWindow):
             }.get(best_method, best_method)
             
             self.results_table.insertRow(row)
-            element, mass = isotope_key.split('-')
-            isotope_label = self.get_isotope_label(element, float(mass))
+            isotope_label = Isotope.of_key(isotope_key).name
             
             isotope_item = QTableWidgetItem(isotope_label)
             method_item = QTableWidgetItem(method_display)
@@ -1797,8 +1787,7 @@ class IonicCalibrationWindow(QMainWindow):
                 }
                 
                 for isotope_key, data in self.calibration_results.items():
-                    element, mass = isotope_key.split('-')
-                    isotope_label = self.get_isotope_label(element, float(mass))
+                    isotope_label = Isotope.of_key(isotope_key).name
                     
                     for method_key, method_name in method_display.items():
                         if method_key in data:
@@ -1967,10 +1956,8 @@ class IonicCalibrationWindow(QMainWindow):
             if not isotope_key:
                 return
                 
-            element, mass = isotope_key.split('-')
-            mass_float = float(mass)
-            
-            mass_index = np.argmin(np.abs(data['masses'] - mass_float))
+            isotope = Isotope.of_key(isotope_key)
+            mass_index = np.argmin(np.abs(data['masses'] - isotope.mass))
             
             run_info = data['run_info']
             seg = run_info["SegmentInfo"][0]
@@ -1985,7 +1972,7 @@ class IonicCalibrationWindow(QMainWindow):
             
             font = QFont('Arial',50)
             
-            isotope_label = self.get_isotope_label(element, mass_float)
+            isotope_label = isotope.name
             if self.normalize_check.currentText() == "Normalized (CPS)":
                 y_data = counts / dwell_time
                 y_label = "Count Rate [cps]"
@@ -2121,17 +2108,8 @@ class IonicCalibrationWindow(QMainWindow):
         """
         self.plot_isotope_combo.clear()
         
-        combo_items = []
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                label = self.get_isotope_label(element, isotope)
-                internal_key = f"{element}-{isotope:.4f}"
-                combo_items.append((label, internal_key, isotope))
-        
-        combo_items.sort(key=lambda x: x[2])
-        
-        for label, internal_key, _ in combo_items:
-            self.plot_isotope_combo.addItem(label, internal_key)
+        for isotope in sorted(isotopes_of(self.selected_isotopes)):
+            self.plot_isotope_combo.addItem(isotope.name, isotope.key)
             
         if self.plot_isotope_combo.count() > 0:
             self.update_time_plot()
@@ -2378,17 +2356,8 @@ class IonicCalibrationWindow(QMainWindow):
         """
         self.element_isotope_combo.clear()
         
-        combo_items = []
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                label = self.get_isotope_label(element, isotope)
-                internal_key = f"{element}-{isotope:.4f}"
-                combo_items.append((label, internal_key, isotope))
-        
-        combo_items.sort(key=lambda x: x[2])
-        
-        for label, internal_key, _ in combo_items:
-            self.element_isotope_combo.addItem(label, internal_key)
+        for isotope in sorted(isotopes_of(self.selected_isotopes)):
+            self.element_isotope_combo.addItem(isotope.name, isotope.key)
 
     def update_ui_from_compressed_data(self):
         """
@@ -2758,22 +2727,14 @@ class IonicCalibrationWindow(QMainWindow):
         while self.table.columnCount() > 1:
             self.table.removeColumn(1)
         
-        all_isotopes = []
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                label = self.get_isotope_label(element, isotope)
-                all_isotopes.append((element, isotope, label))
-        
-        all_isotopes.sort(key=lambda x: x[1])
-        
-        for element, isotope, label in all_isotopes:
+        for isotope in sorted(isotopes_of(self.selected_isotopes)):
             col = self.table.columnCount()
             self.table.insertColumn(col)
             unit = self.unit_combo.currentText()
-            header = f"{label} [{unit}]"
+            header = f"{isotope.name} [{unit}]"
             self.table.setHorizontalHeaderItem(col, QTableWidgetItem(header))
             header_item = self.table.horizontalHeaderItem(col)
-            isotope_key = f"{element}-{isotope:.4f}"
+            isotope_key = isotope.key
             header_item.setData(Qt.ItemDataRole.UserRole, isotope_key)
 
             self.table.setItemDelegateForColumn(col, NumericDelegate(self.table))
@@ -2879,8 +2840,9 @@ class IonicCalibrationWindow(QMainWindow):
                 if element_mass_info:
                     element, mass, _ = element_mass_info
                     mass_index = np.argmin(np.abs(data['masses'] - float(mass)))
-                    isotope_label = self.get_isotope_label(element, float(mass))
-                    
+                    isotope_label = Isotope(float(mass), element).name
+                    isotope_key = Isotope(float(mass), element).key
+
                     counts = signals[:, mass_index]
                     
                     if self.normalize_check.currentText() == "Normalized (CPS)":
@@ -2894,8 +2856,7 @@ class IonicCalibrationWindow(QMainWindow):
                     self.count_vs_time_widget.setLabel('bottom', "Time [s]")
                     self.count_vs_time_widget.setLabel('left', y_label)
                     self.count_vs_time_widget.setTitle(f"{isotope_label} - {sample_name}")
-                    isotope_key_ctx = f"{element}-{mass:.4f}"
-                    self._restore_time_exclusions(folder, isotope_key_ctx)
+                    self._restore_time_exclusions(folder, isotope_key)
                     
                     for i in range(self.sample_combo.count()):
                         if self.sample_combo.itemData(i) == folder:
@@ -2904,7 +2865,6 @@ class IonicCalibrationWindow(QMainWindow):
                             self.sample_combo.blockSignals(False)
                             break
                     
-                    isotope_key = f"{element}-{mass:.4f}"
                     for i in range(self.plot_isotope_combo.count()):
                         if self.plot_isotope_combo.itemData(i) == isotope_key:
                             self.plot_isotope_combo.blockSignals(True)
@@ -3011,18 +2971,9 @@ class IonicCalibrationWindow(QMainWindow):
         QApplication.processEvents()
 
         # ── Single-point calibration check ────────────────────────────────────
-        single_point_labels = []
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                isotope_key = f"{element}-{isotope:.4f}"
-                n_valid = sum(
-                    1 for folder in self.folder_paths
-                    if isotope_key in concentrations.get(folder, {})
-                )
-                if n_valid == 1:
-                    single_point_labels.append(
-                        self.get_isotope_label(element, isotope)
-                    )
+        single_point_labels = [
+            isotope.name for isotope in isotopes_of(self.selected_isotopes)
+            if sum(isotope.key in concentrations.get(folder, {}) for folder in self.folder_paths) == 1]
 
         if single_point_labels:
             progress.close()
@@ -3225,8 +3176,7 @@ class IonicCalibrationWindow(QMainWindow):
                     self.calibration_method_combo.setCurrentText(self.isotope_method_preferences[internal_key])
                     self.calibration_method_combo.blockSignals(False)
                 
-                element, mass = internal_key.split('-')
-                self.display_calibration(element, float(mass))
+                self.display_calibration(*Isotope.of_key(internal_key).pair)
             
     def update_calibration_display(self):
         """
@@ -3251,8 +3201,7 @@ class IonicCalibrationWindow(QMainWindow):
 
                 self.method_preference_changed.emit(self.isotope_method_preferences)
 
-                element, mass = internal_key.split('-')
-                self.display_calibration(element, float(mass))
+                self.display_calibration(*Isotope.of_key(internal_key).pair)
 
     def display_calibration(self, element, isotope):
         """
@@ -3266,7 +3215,7 @@ class IonicCalibrationWindow(QMainWindow):
             return
 
         current_unit = self.unit_combo.currentText()
-        isotope_key = f"{element}-{isotope:.4f}"
+        isotope_key = Isotope(isotope, element).key
         data = self.calibration_results.get(isotope_key)
 
         if data:
@@ -3285,7 +3234,7 @@ class IonicCalibrationWindow(QMainWindow):
 
             x_values = [self.convert_concentration(x, self.base_unit, current_unit) for x in data.get('x', [])]
             
-            isotope_label = self.get_isotope_label(element, isotope)
+            isotope_label = Isotope(isotope, element).name
 
             folders_for_isotope = data.get('folders', [])
             excluded_folders = self.excluded_points.get(isotope_key, set())
@@ -3420,8 +3369,7 @@ class IonicCalibrationWindow(QMainWindow):
         }
         
         for isotope_key, data in self.calibration_results.items():
-            element, mass = isotope_key.split('-')
-            isotope_label = self.get_isotope_label(element, float(mass))
+            isotope_label = Isotope.of_key(isotope_key).name
             
             for method_key, method_name in method_display.items():
                 if method_key in data:
@@ -3480,8 +3428,7 @@ class IonicCalibrationWindow(QMainWindow):
 
         self.results_table.setRowCount(1)
         
-        element, mass = isotope_key.split('-')
-        isotope_label = self.get_isotope_label(element, float(mass))
+        isotope_label = Isotope.of_key(isotope_key).name
         
         self.results_table.setItem(0, 0, QTableWidgetItem(isotope_label))
         self.results_table.setItem(0, 1, QTableWidgetItem(self.calibration_method_combo.currentText()))
@@ -3492,27 +3439,6 @@ class IonicCalibrationWindow(QMainWindow):
         self.results_table.setItem(0, 6, QTableWidgetItem(f"{data.get('density', 'N/A'):.4f}" if isinstance(data.get('density'), (int, float)) else str(data.get('density', 'N/A'))))
         self.results_table.setItem(0, 7, QTableWidgetItem(f"{method_data.get('lod', 0):.6e} {unit}"))
         self.results_table.setItem(0, 8, QTableWidgetItem(f"{method_data.get('loq', 0):.6e} {unit}"))
-
-    def get_isotope_label(self, element, mass):
-        """
-        Get the isotope label directly from the isotope data.
-        
-        Args:
-            element: Element symbol
-            mass: Isotope mass value
-            
-        Returns:
-            Isotope label string (e.g., "65Cu")
-        """
-        element_data = next((e for e in self.periodic_table.get_elements() 
-                            if e['symbol'] == element), None)
-        if element_data:
-            isotope_data = next((iso for iso in element_data['isotopes'] 
-                            if isinstance(iso, dict) and 
-                            abs(iso['mass'] - float(mass)) < 0.001), None)
-            if isotope_data and 'label' in isotope_data:
-                return isotope_data['label']
-        return f"{element}-{mass:.4f}" 
 
     def element_selected(self, element):
         """
@@ -3605,8 +3531,7 @@ class IonicCalibrationWindow(QMainWindow):
                                        4000)
             return
 
-        element, mass = isotope_key.split('-')
-        self.display_calibration(element, float(mass))
+        self.display_calibration(*Isotope.of_key(isotope_key).pair)
         self.update_results_table()
 
     # ------------------------------------------------------------------ #
@@ -3626,11 +3551,10 @@ class IonicCalibrationWindow(QMainWindow):
 
         self.excluded_points[isotope_key] = set()
         if self.refit_isotope(isotope_key):
-            element, mass = isotope_key.split('-')
-            self.display_calibration(element, float(mass))
+            self.display_calibration(*Isotope.of_key(isotope_key).pair)
             self.update_results_table()
             self.statusBar.showMessage(
-                f"Reset exclusions for {self.get_isotope_label(element, float(mass))}",
+                f"Reset exclusions for {Isotope.of_key(isotope_key).name}",
                 3000)
 
     def _update_exclusion_status_label(self, isotope_key, total_points):
@@ -3729,8 +3653,7 @@ class IonicCalibrationWindow(QMainWindow):
 
         if self.apply_manual_slope(isotope_key, float(self.manual_slope_input.value()), refresh=False):
             self._sync_sensitivity_row(isotope_key)
-            element, mass = isotope_key.split('-')
-            self.display_calibration(element, float(mass))
+            self.display_calibration(*Isotope.of_key(isotope_key).pair)
             self.update_results_table()
             self.method_preference_changed.emit(self.isotope_method_preferences)
 
@@ -3793,18 +3716,16 @@ class IonicCalibrationWindow(QMainWindow):
         first_folder_data = next(iter(self.data.values()))
         reference_masses  = first_folder_data['masses']
     
-        isotope_indices = {}
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                key = f"{element}-{isotope:.4f}"
-                isotope_indices[key] = int(np.argmin(np.abs(reference_masses - isotope)))
+        isotope_indices = {
+            isotope.key: int(np.argmin(np.abs(reference_masses - isotope.mass)))
+            for isotope in isotopes_of(self.selected_isotopes)}
     
         total_isotopes  = sum(len(v) for v in self.selected_isotopes.values())
         isotope_count   = 0
     
         for element, isotopes in self.selected_isotopes.items():
             for isotope in isotopes:
-                isotope_key = f"{element}-{isotope:.4f}"
+                isotope_key = Isotope(isotope, element).key
                 with log_context(isotope=isotope_key):
                     mass_index  = isotope_indices[isotope_key]
     
@@ -3813,7 +3734,7 @@ class IonicCalibrationWindow(QMainWindow):
                         isotope_count += 1
                         progress.setValue(30 + int(60 * isotope_count / total_isotopes))
                         progress.setLabelText(
-                            f"Calculating: {self.get_isotope_label(element, isotope)}"
+                            f"Calculating: {Isotope(isotope, element).name}"
                         )
                         QApplication.processEvents()
     

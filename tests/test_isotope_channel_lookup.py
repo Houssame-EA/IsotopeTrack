@@ -132,9 +132,11 @@ class TestSourceStaysInStep:
 
     def test_per_sample_callers_pass_their_sample(self):
         """The detection paths look the isotope up in the sample they process."""
+        import ast
         import pathlib
         root = pathlib.Path(__file__).resolve().parents[1]
         peaks = (root / "processing" / "peak_detection.py").read_text(
             encoding="utf-8")
-        assert "find_closest_isotope(\n                            isotope, local_data)" in peaks
-        assert "find_closest_isotope(\n                    isotope, local_data)" in peaks
+        calls = [node for node in ast.walk(ast.parse(peaks)) if isinstance(node, ast.Call)
+                 and getattr(node.func, "attr", "") == "find_closest_isotope"]
+        assert calls and all(len(call.args) == 2 for call in calls)

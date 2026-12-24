@@ -24,7 +24,7 @@ from collections import Counter, deque
 from contextlib import contextmanager
 from pathlib import Path
 
-from core.model import ParticleTable
+from core.model import Isotope, ParticleTable
 from utils.garbage import no_garbage_collection
 from results.results_pie_charts import (
     PieChartDisplayDialog, PieChartPlotNode,
@@ -1630,9 +1630,8 @@ class SampleSelectorDialog(ShowsDilutions, RowHighlight, QDialog):
         raw_iso = self._chip_selector.get_selected()
         isotopes = []
         for sym, mass in raw_iso:
-            key = f"{sym}-{mass:.4f}"
-            lbl = self.parent_window.get_formatted_label(key) if self.parent_window else key
-            isotopes.append({'symbol': sym, 'mass': mass, 'key': key, 'label': lbl})
+            isotope = Isotope(mass, sym)
+            isotopes.append({'symbol': sym, 'mass': mass, 'key': isotope.key, 'label': isotope.name})
         if not selected:
             return None, isotopes, False
         elif len(selected) == 1:
@@ -2113,9 +2112,8 @@ class MultipleSampleSelectorDialog(ShowsDilutions, RowHighlight, QDialog):
         raw_iso = self._chip_selector.get_selected()
         isotopes = []
         for sym, mass in raw_iso:
-            key = f"{sym}-{mass:.4f}"
-            lbl = self.parent_window.get_formatted_label(key) if self.parent_window else key
-            isotopes.append({'symbol': sym, 'mass': mass, 'key': key, 'label': lbl})
+            isotope = Isotope(mass, sym)
+            isotopes.append({'symbol': sym, 'mass': mass, 'key': isotope.key, 'label': isotope.name})
         return sel, isotopes, self.current_sample_config
 
 

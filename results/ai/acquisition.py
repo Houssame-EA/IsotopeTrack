@@ -21,6 +21,8 @@ import threading
 import numpy as np
 import pandas as pd
 
+from core.model import isotopes_of
+
 _itk_log = logging.getLogger("IsotopeTrack.results.ai.acquisition")
 
 SUMMARY_COLUMNS = [
@@ -269,21 +271,8 @@ class WindowAcquisition(Acquisition):
 
     def _elements(self):
         """Return ``(element_key, label, symbol, mass)`` of the selected isotopes, by mass."""
-        out = []
-        for symbol, masses in (getattr(self._w, 'selected_isotopes', None) or {}).items():
-            for mass in masses or []:
-                try:
-                    mass = float(mass)
-                except (TypeError, ValueError):
-                    continue
-                key = f"{symbol}-{mass:.4f}"
-                try:
-                    label = self._w.get_formatted_label(key)
-                except Exception:
-                    label = f"{round(mass)}{symbol}"
-                out.append((key, label, symbol, mass))
-        out.sort(key=lambda e: e[3])
-        return out
+        return [(isotope.key, isotope.name, isotope.element, isotope.mass)
+                for isotope in sorted(isotopes_of(getattr(self._w, 'selected_isotopes', None)))]
 
     def _channels(self, run):
         """Return the ``{mass: array}`` channels of a run."""
@@ -346,7 +335,7 @@ class WindowAcquisition(Acquisition):
         except Exception:
             return float('nan')
 
-    def _compound(self, key, run, symbol):
+    def _compound(self, run, symbol):
         """Return ``(mass fraction, density)`` of the compound set for an element.
 
         A pure element has a fraction of 1 and its own density, as in the
@@ -356,11 +345,11 @@ class WindowAcquisition(Acquisition):
         fraction, density = 1.0, float('nan')
         if service is not None:
             try:
-                fraction = _num(service.get_mass_fraction(key, run))
+                fraction = _num(service.get_mass_fraction(symbol, run))
             except Exception:
                 fraction = 1.0
             try:
-                density = _num(service.get_element_density(key, run))
+                density = _num(service.get_element_density(symbol, run))
             except Exception:
                 density = float('nan')
         if not fraction > 0:
@@ -431,7 +420,7 @@ class WindowAcquisition(Acquisition):
                     if factor > 0 else np.array([], dtype=float)
                 masses = masses[np.isfinite(masses) & (masses > 0)]
                 total = float(masses.sum()) if masses.size else (0.0 if factor > 0 else float('nan'))
-                fraction, compound_rho = self._compound(key, run, symbol)
+                fraction, compound_rho = self._compound(run, symbol)
                 pmasses = masses / fraction
                 ptotal = total / fraction
                 kept = self._analyzed(run, key, y)

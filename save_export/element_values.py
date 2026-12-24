@@ -66,10 +66,10 @@ class ElementValues:
         if not (counts_per_fg and counts_per_fg > 0 and atomic_mass > 0):
             return None
         service = main_window.mass_fraction_service
-        fraction = service.get_mass_fraction(element_key, sample_name)
+        fraction = service.get_mass_fraction(element, sample_name)
         if data_type == 'particle' and not is_pure_element(fraction):
-            weight = as_scalar(service.get_molecular_weight(element_key, sample_name))
-            density = as_scalar(service.get_element_density(element_key, sample_name))
+            weight = as_scalar(service.get_molecular_weight(element, sample_name))
+            density = as_scalar(service.get_element_density(element, sample_name))
             fraction = as_scalar(fraction)
         else:
             fraction = weight = None

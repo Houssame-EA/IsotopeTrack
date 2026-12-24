@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QSplitter, QToolButton, QVBoxLayout, QWidget,
 )
 
+from core.model import isotopes_of
 from results.figure_builder.core.limits import detection_limits
 from results.insights import discovery as _disc
 from results.insights import evidence as _evidence
@@ -258,8 +259,7 @@ def _isotope_entries(parent_window, scene, labels) -> list[dict]:
     record missing them would open blank.
 
     Args:
-        parent_window: Main window exposing ``selected_isotopes`` and
-            ``get_formatted_label``.
+        parent_window: Main window exposing ``selected_isotopes``.
         scene: The canvas scene, checked for a batch node whose isotope list
             takes precedence.
         labels: Element labels to resolve, e.g. ``("56Fe", "55Mn")``.
@@ -279,25 +279,10 @@ def _isotope_entries(parent_window, scene, labels) -> list[dict]:
     if not isinstance(available, dict) or not available:
         return []
 
-    formatter = getattr(parent_window, "get_formatted_label", None)
     by_label: dict[str, dict] = {}
-    for symbol, masses in available.items():
-        for mass in masses or ():
-            try:
-                key = f"{symbol}-{float(mass):.4f}"
-            except (TypeError, ValueError):
-                continue
-            label = key
-            if callable(formatter):
-                try:
-                    label = formatter(key) or key
-                except Exception:
-                    _itk_log.exception("[Insights] label lookup failed")
-            by_label.setdefault(
-                label,
-                {"symbol": symbol, "mass": mass, "key": key, "label": label},
-            )
-
+    for isotope in isotopes_of(available):
+        by_label.setdefault(isotope.name, {"symbol": isotope.element, "mass": isotope.mass,
+                                           "key": isotope.key, "label": isotope.name})
     return [by_label[l] for l in labels if l in by_label]
 
 

@@ -11,6 +11,7 @@ from app.window_attributes import forward_attributes
 from calibration_methods import calibration_registry
 from core.calibration.limits import detection_limits
 from core.calibration.sensitivity import SENSITIVITY
+from core.model import Isotope
 
 install_window_attributes = forward_attributes("calibration", {
     "calibration_results": "results",
@@ -60,7 +61,7 @@ def take_compounds(window, found):
     if found["apply_to_all"]:
         service.set_element_infos(fractions, densities, weights)
         for isotope, results in window.calibration.sensitivity.items():
-            element = isotope.split("-")[0]
+            element = Isotope.of_key(isotope).element
             if element in densities:
                 results["density"] = densities[element]
                 if weights.get(element):

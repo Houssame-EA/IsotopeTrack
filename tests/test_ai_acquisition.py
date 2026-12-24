@@ -34,13 +34,13 @@ class _Table:
 class _Compounds:
     """Mass fraction service stand-in: Fe is set as Fe2O3 in Lake_A only."""
 
-    def get_mass_fraction(self, element_key, sample_name=None):
+    def get_mass_fraction(self, element, sample_name=None):
         """Return 0.699 for Fe in Lake_A and 1 otherwise."""
-        return 0.699 if element_key.startswith('Fe') and sample_name == 'Lake_A' else 1.0
+        return 0.699 if element == 'Fe' and sample_name == 'Lake_A' else 1.0
 
-    def get_element_density(self, element_key, sample_name=None):
+    def get_element_density(self, element, sample_name=None):
         """Return the Fe2O3 density for Fe in Lake_A, else nothing."""
-        return 5.24 if element_key.startswith('Fe') and sample_name == 'Lake_A' else None
+        return 5.24 if element == 'Fe' and sample_name == 'Lake_A' else None
 
 
 @install_window_attributes

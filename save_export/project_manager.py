@@ -19,7 +19,8 @@ from save_export.fast_project_io import (
     particles_as_tables, save_project_v2, load_project_auto
 )
 from app import sample_info
-from core.model import ParticleTable
+from core.io.isotopes import lookup_for_older_versions
+from core.model import Isotope, ParticleTable
 from calibration_methods import calibration_registry
 from save_export.calibration_store import refresh_calibration_snapshot
 from ui.busy_lock import busy, busy_until_done, finished
@@ -671,8 +672,6 @@ Terminal=false
             finally:
                 mw._pending_canvas_workflow = None
 
-        mw._build_element_lookup_cache()
-            
     def _migrate_sample_parameters(self):
         """
         Ensure all per-element parameter dicts contain every field that the
@@ -772,7 +771,7 @@ Terminal=false
             'pending_csv_processing': getattr(self.main_window, 'pending_csv_processing', False),
             
             'element_parameter_hashes': getattr(self.main_window, 'element_parameter_hashes', {}),
-            '_display_label_to_element': getattr(self.main_window, '_display_label_to_element', {}),
+            '_display_label_to_element': lookup_for_older_versions(self.main_window.selected_isotopes),
             
             'all_masses': self.main_window.all_masses,
             'folder_paths': getattr(self.main_window, 'folder_paths', []),
@@ -851,10 +850,6 @@ Terminal=false
         self.main_window.pending_csv_processing = project_data.get('pending_csv_processing', False)
         
         self.main_window.element_parameter_hashes = project_data.get('element_parameter_hashes', {})
-        self.main_window._display_label_to_element = project_data.get('_display_label_to_element', {})
-        
-        self.main_window._formatted_label_cache = {}
-        self.main_window._element_data_cache = {}
         
         self.main_window.all_masses = project_data.get('all_masses', None)
         self.main_window.folder_paths = project_data.get('folder_paths', [])
@@ -1083,8 +1078,7 @@ Terminal=false
                 values = np.asarray(arrays[key], dtype=float)
                 values = values[np.isfinite(values)]
                 if values.size:
-                    label = self.main_window.get_formatted_label(f"{element}-{mass:.4f}")
-                    means[label] = float(np.mean(values))
+                    means[Isotope(mass, element).name] = float(np.mean(values))
         return means
 
     def _deserialize_canvas_state(self, canvas_state):
@@ -1289,8 +1283,6 @@ Terminal=false
             self.main_window.sigma_spinbox.blockSignals(True)
             self.main_window.sigma_spinbox.setValue(self.main_window._global_sigma)
             self.main_window.sigma_spinbox.blockSignals(False)
-        
-        self.main_window._build_element_lookup_cache()
         
         if (self.main_window.selected_isotopes and 
             self.main_window.all_masses and 

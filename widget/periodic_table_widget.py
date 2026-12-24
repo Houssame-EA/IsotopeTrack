@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QGridLayout, QPushButton, QVBoxLayout,
 
 from tools.theme import theme, glass_rgba
 from tools import window_glass
+from core.model import Isotope
 from loading import nu_blanking
 from utils.qt_layouts import remove_widgets
 import logging
@@ -256,9 +257,7 @@ class AnimatedButton(QPushButton):
                     for isotope in self._element_data['isotopes']:
                         mass = isotope['mass'] if isinstance(isotope, dict) else isotope
                         abundance = isotope.get('abundance', 0) if isinstance(isotope, dict) else 0
-                        mass_number = str(round(mass))
-                        current_isotope = f"{mass_number}{self._element_data['symbol']}"
-                        if current_isotope == preferred_isotope:
+                        if Isotope(mass, self._element_data['symbol']).name == preferred_isotope:
                             self.isotope_display.select_preferred_isotope(mass)
                             periodic_table = self.parent()
                             periodic_table.isotope_selected.emit(self._element_data['symbol'], mass, abundance)
@@ -506,8 +505,7 @@ class IsotopeDisplay(QFrame):
                 abundance = isotope.get('abundance', 0)
             else:
                 mass = isotope
-                mass_number = round(mass)
-                label = f"{element['symbol']}-{mass_number}"
+                label = Isotope(mass, element['symbol']).name
                 abundance = 0
                 
             if not self.is_isotope_available(mass):
@@ -2013,10 +2011,7 @@ class PeriodicTableWidget(QDialog):
                                         continue
                                         
                                     abundance = isotope.get('abundance', 0) if isinstance(isotope, dict) else 0
-                                    mass_number = str(round(mass))
-                                    current_isotope = f"{mass_number}{symbol}"
-                                    
-                                    if current_isotope == preferred_isotope:
+                                    if Isotope(mass, symbol).name == preferred_isotope:
                                         identifier = (symbol, mass)
                                         if identifier in button.isotope_display.selected_isotopes:
                                             button.isotope_display.selected_isotopes.remove(identifier)
@@ -2046,9 +2041,7 @@ class PeriodicTableWidget(QDialog):
                                         continue
                                         
                                     abundance = isotope.get('abundance', 0) if isinstance(isotope, dict) else 0
-                                    mass_number = str(round(mass))
-                                    current_isotope = f"{mass_number}{symbol}"
-                                    if current_isotope == preferred_isotope:
+                                    if Isotope(mass, symbol).name == preferred_isotope:
                                         if (symbol, mass) not in button.isotope_display.selected_isotopes:
                                             button.isotope_display.select_preferred_isotope(mass)
                                             self.isotope_selected.emit(symbol, mass, abundance)
@@ -2282,7 +2275,7 @@ class PeriodicTableWidget(QDialog):
             return None, notes, ""
         blanking = getattr(self, "_sample_blanking", None) or {}
         if any(f['notched'] for f in states):
-            lost = ", ".join(f"{round(m)}{symbol}" for m, n in notes.items() if n == "notch filter")
+            lost = ", ".join(Isotope(m, symbol).name for m, n in notes.items() if n == "notch filter")
             where = ", ".join(f"{n:g}" for n in blanking['notches'])
             mark = "notched" if all(f['notched'] for f in states) else "part_notched"
             return mark, notes, (f"Attenuated by the notch filter in {self._sample_name}: {lost}"
@@ -2296,7 +2289,7 @@ class PeriodicTableWidget(QDialog):
                                    f"those points are excluded")
         if notes:
             return None, notes, "Some isotopes blanked by the method: " + ", ".join(
-                f"{round(m)}{symbol}" for m, n in notes.items() if n == "blanked")
+                Isotope(m, symbol).name for m, n in notes.items() if n == "blanked")
         return None, notes, ""
 
     _LEGEND_ITEMS = (

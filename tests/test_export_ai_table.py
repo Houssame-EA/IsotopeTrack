@@ -73,7 +73,8 @@ def test_values_follow_the_calibration():
     fg, fmol = values("element").mass_and_moles(np.array([5.0]))
     assert fg[0] == pytest.approx(5.0 / (1000.0 / (10.0 * 1000)))
     assert fmol[0] == pytest.approx(fg[0] / mass)
-    fraction = float(np.ravel(w.mass_fraction_service.get_mass_fraction(key))[0])
+    fraction = w.mass_fraction_service.get_mass_fraction(element)
+    assert fraction < 1
     assert values("particle").mass_and_moles(np.array([5.0]))[0][0] == \
         pytest.approx(fg[0] / fraction)
     w.average_transport_rate = 0

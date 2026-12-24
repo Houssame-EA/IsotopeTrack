@@ -20,6 +20,7 @@ import numpy as np
 from PySide6.QtCore import QCoreApplication
 from calibration_methods import calibration_registry
 from core.io import sample_info
+from core.io.isotopes import lookup_for_older_versions
 from core.io.particles import pickled, to_project
 from core.model import ParticleTable
 from save_export.isotope_reserve import ReserveSource, write_sample_reserve, SOURCE_NONE
@@ -85,7 +86,7 @@ def build_metadata(mw: MainWindow):
         'transport_rate_methods': getattr(mw, 'transport_rate_methods', calibration_registry.default_transport_labels()),
         'all_masses': getattr(mw, 'all_masses', None),
         'folder_paths': getattr(mw, 'folder_paths', []),
-        '_display_label_to_element': getattr(mw, '_display_label_to_element', {}),
+        '_display_label_to_element': lookup_for_older_versions(mw.selected_isotopes),
         'element_parameter_hashes': getattr(mw, 'element_parameter_hashes', {}),
         'multi_element_particles': getattr(mw, 'multi_element_particles', []),
         'needs_initial_detection': list(getattr(mw, 'needs_initial_detection', set())),
@@ -637,7 +638,6 @@ def _restore_metadata(mw: MainWindow, metadata):
         'transport_rate_methods',
         'all_masses',
         'folder_paths',
-        '_display_label_to_element',
         'element_parameter_hashes',
         'multi_element_particles',
         'sidebar_width', 'sidebar_visible',
@@ -688,9 +688,6 @@ def _restore_metadata(mw: MainWindow, metadata):
     folder_map = metadata.get('sample_to_folder_map', {})
     mw.sample_to_folder_map = {k: Path(v) if v else v for k, v in folder_map.items()}
     sample_info.from_project(mw.samples, metadata.get('sample_details'))
-
-    mw._formatted_label_cache = {}
-    mw._element_data_cache = {}
 
     if metadata.get('canvas_workflow'):
         mw._pending_canvas_workflow = metadata['canvas_workflow']

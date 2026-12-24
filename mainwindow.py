@@ -45,7 +45,7 @@ from loading.sample_reader import (
 from processing.peak_detection import PeakDetection
 from tools.info_file import FileInfoMenu
 from core.calibration.amounts import sphere_diameter
-from core.model import Calibration, ParticleTable, install_legacy_attributes
+from core.model import Calibration, Isotope, ParticleTable, install_legacy_attributes, isotopes_of
 from app import sample_info
 from app.amounts import update_amounts
 from app.calibration import (
@@ -291,10 +291,7 @@ class MainWindow(QMainWindow):
         self.sia_manager = SingleIonDistributionManager(self)
         self.canvas_results_dialog = None
         self._current_plot_mode = 'time'
-        self._display_label_to_element = {}
         self.element_parameter_hashes = {}
-        self._formatted_label_cache = {}
-        self._element_data_cache = {}
         self.project_manager = ProjectManager(self)
         self._results_attention = False
         self._results_changed_all = False
@@ -524,8 +521,6 @@ class MainWindow(QMainWindow):
         self.multi_element_particles = []
         self.saturation_limit_overrides = {}
         self.saturation_remove = True
-        self.clear_element_caches()
-        self._display_label_to_element.clear()
         from results.insights.engine import invalidate_context_cache
         invalidate_context_cache()
 
@@ -3026,15 +3021,13 @@ class MainWindow(QMainWindow):
                 pass
             else:
                 if currently_selected_element and currently_selected_isotope:
+                    shown = Isotope(currently_selected_isotope, currently_selected_element).name
                     found_row = -1
                     for row in range(self.parameters_table.rowCount()):
                         element_item = self.parameters_table.item(row, 0)
-                        if element_item:
-                            display_label = element_item.text()
-                            element_key = f"{currently_selected_element}-{currently_selected_isotope:.4f}"
-                            if self.get_formatted_label(element_key) == display_label:
-                                found_row = row
-                                break
+                        if element_item and element_item.text() == shown:
+                            found_row = row
+                            break
 
                     if found_row >= 0:
                         self.parameters_table.selectRow(found_row)
@@ -3170,7 +3163,6 @@ class MainWindow(QMainWindow):
 
             removed = self.samples.remove(sample_name)
             removed_count = removed.filled_count() if removed is not None else 0
-            self.clear_element_caches()
 
             self.update_sample_table()
 
@@ -3403,7 +3395,7 @@ class MainWindow(QMainWindow):
             if new_data:
                 for element, isotope in pairs:
                     if isotope in new_data:
-                        self.mark_element_changed(sample_name, f"{element}-{isotope:.4f}")
+                        self.mark_element_changed(sample_name, Isotope(isotope, element).key)
                 self.handle_new_elements_finished(new_data, None, None, sample_name)
 
             missing = [(element, isotope) for element, isotope in pairs if isotope not in new_data]
@@ -3504,9 +3496,6 @@ class MainWindow(QMainWindow):
             from_calibration (bool): They were chosen in the sensitivity window.
         """
         try:
-            self.clear_element_caches()
-            self._display_label_to_element.clear()
-
             is_project_loading = (
                     hasattr(self, '_loading_project') and
                     getattr(self, '_loading_project', False)
@@ -3562,7 +3551,7 @@ class MainWindow(QMainWindow):
                             del self.sample_detected_peaks[sample_name][peak_key]
 
                     if sample_name in self.element_thresholds:
-                        thresholds_to_remove = [f"{e}-{i:.4f}" for e, i in removed_isotopes]
+                        thresholds_to_remove = [Isotope(i, e).key for e, i in removed_isotopes]
                         for threshold_key in thresholds_to_remove:
                             if threshold_key in self.element_thresholds[sample_name]:
                                 del self.element_thresholds[sample_name][threshold_key]
@@ -3605,8 +3594,7 @@ class MainWindow(QMainWindow):
 
                 for sample_name, pairs in raw_needed.items():
                     for element, isotope in pairs:
-                        element_key = f"{element}-{isotope:.4f}"
-                        self.mark_element_changed(sample_name, element_key)
+                        self.mark_element_changed(sample_name, Isotope(isotope, element).key)
 
                 self._set_progress(value=20)
                 self._set_status(f"Processing {len(newly_added)} new elements...")
@@ -3669,8 +3657,6 @@ class MainWindow(QMainWindow):
                     self.parameters_table.selectRow(0)
                     self.parameters_table_clicked(0, 0)
 
-            self._build_element_lookup_cache()
-
         except Exception as e:
             self.logger.exception("Error while changing the isotopes")
             self._set_progress(visible=False)
@@ -3711,55 +3697,36 @@ class MainWindow(QMainWindow):
             return None
         return closest
 
-    def get_formatted_label(self, element_key):
-        """Get proper isotope label from periodic table data with caching.
+    @property
+    def isotopes(self):
+        """list[Isotope]: The selected isotopes, in the order of the selection."""
+        return isotopes_of(self.selected_isotopes)
+
+    def isotope_named(self, name):
+        """The selected isotope with a name.
+
+        Args:
+            name (str): Such as ``"56Fe"``.
 
         Returns:
-            str: Formatted isotope label (e.g., "197Au")
+            Isotope | None: None when no selected isotope has this name.
         """
-        if element_key in self._formatted_label_cache:
-            return self._formatted_label_cache[element_key]
+        return next((isotope for isotope in self.isotopes if isotope.name == name), None)
 
+    def get_formatted_label(self, element_key):
+        """Name of an isotope, from its key in the parameters and thresholds.
+
+        Args:
+            element_key (str): Such as ``"Au-196.9666"``.
+
+        Returns:
+            str: Such as ``"197Au"``; the text itself when it is no such key.
+        """
         try:
-            element, mass = element_key.split('-')
-            mass = float(mass)
-
-            if element not in self._element_data_cache:
-                self._element_data_cache[element] = self.periodic_table_info.get_element_by_symbol(element)
-
-            element_data = self._element_data_cache[element]
-
-            if element_data:
-                isotope = next((iso
-                                for iso in element_data['isotopes']
-                                if isinstance(iso, dict) and abs(iso['mass'] - mass) < 0.001), None)
-                if isotope and 'label' in isotope:
-                    formatted_label = isotope['label']
-
-                    self._formatted_label_cache[element_key] = formatted_label
-                    return formatted_label
-
-            formatted_label = f"{round(mass)}{element}"
-            self._formatted_label_cache[element_key] = formatted_label
-            return formatted_label
-
-        except Exception as e:
-            self.logger.warning(f"Error formatting element label for {element_key}: {e!s}")
+            return Isotope.of_key(element_key).name
+        except ValueError:
+            self.logger.warning("%r is not the key of an isotope", element_key)
             return element_key
-
-    def clear_element_caches(self):
-        """Clear element-related caches when data changes."""
-        self._formatted_label_cache.clear()
-        self._element_data_cache.clear()
-
-    def _build_element_lookup_cache(self):
-        """Build fast lookup cache for element display labels."""
-        self._display_label_to_element.clear()
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                element_key = f"{element}-{isotope:.4f}"
-                display_label = self.get_formatted_label(element_key)
-                self._display_label_to_element[display_label] = (element, isotope, element_key)
 
     def _update_periodic_table_selections(self):
         """Update periodic table with current isotope selections.
@@ -3840,7 +3807,7 @@ class MainWindow(QMainWindow):
             if p.get('method') != 'Automatic' or p.get('alpha_user_set', False):
                 continue
             try:
-                isotope = float(element_key.rsplit('-', 1)[1])
+                isotope = Isotope.of_key(element_key).mass
             except (IndexError, ValueError):
                 continue
             key = self.find_closest_isotope(isotope, data)
@@ -3870,14 +3837,8 @@ class MainWindow(QMainWindow):
         else:
             isotopes_to_show = self.selected_isotopes
 
-        element_items = sorted(
-            [
-                (f"{element}-{isotope:.4f}", float(isotope))
-                for element, isotopes in isotopes_to_show.items()
-                for isotope in isotopes
-            ],
-            key=lambda x: x[1],
-        )
+        element_items = [(isotope.key, float(isotope.mass))
+                         for isotope in sorted(isotopes_of(isotopes_to_show), key=lambda i: i.mass)]
 
         global_s = getattr(self, '_global_sigma', 0.55)
 
@@ -3906,8 +3867,6 @@ class MainWindow(QMainWindow):
             })
 
         self.parameters_table.populate(rows)
-
-        self._build_element_lookup_cache()
         self.color_parameters_table_rows()
 
         if hasattr(self, 'element_picker'):
@@ -3935,17 +3894,8 @@ class MainWindow(QMainWindow):
             label_item = self.parameters_table.item(row, 0)
             if not label_item:
                 continue
-            display_label = label_item.text()
-
-            particles = None
-            for element, isotopes in self.selected_isotopes.items():
-                for isotope in isotopes:
-                    element_key = f"{element}-{isotope:.4f}"
-                    if self.get_formatted_label(element_key) == display_label:
-                        particles = self.detected_peaks.get((element, isotope))
-                        break
-                if particles is not None:
-                    break
+            isotope = self.isotope_named(label_item.text())
+            particles = self.detected_peaks.get(isotope.pair) if isotope else None
 
             total = len(particles) if particles else 0
             highlight_red = (
@@ -4005,11 +3955,9 @@ class MainWindow(QMainWindow):
             current_sigma = 0.55
 
         params = self.sample_parameters[sample_name]
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                element_key = f"{element}-{isotope:.4f}"
-                if element_key not in params:
-                    params[element_key] = self._default_detection_parameters(current_sigma)
+        for isotope in self.isotopes:
+            if isotope.key not in params:
+                params[isotope.key] = self._default_detection_parameters(current_sigma)
 
         if not is_new and hasattr(self, 'sigma_spinbox'):
             self.sigma_spinbox.blockSignals(True)
@@ -4107,14 +4055,9 @@ class MainWindow(QMainWindow):
             )
             return
 
-        display_label = element_item.text()
-
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                element_key = f"{element}-{isotope:.4f}"
-                if self.get_formatted_label(element_key) == display_label:
-                    self.mark_element_changed(self.current_sample, element_key)
-                    break
+        isotope = self.isotope_named(element_item.text())
+        if isotope is not None:
+            self.mark_element_changed(self.current_sample, isotope.key)
 
         self.save_current_parameters()
         self.unsaved_changes = True
@@ -4158,10 +4101,10 @@ class MainWindow(QMainWindow):
 
             element_item = self.parameters_table.item(row, 0)
             if element_item:
-                display_label = element_item.text()
+                chosen = self.isotope_named(element_item.text())
 
-                if display_label in self._display_label_to_element:
-                    element, isotope, element_key = self._display_label_to_element[display_label]
+                if chosen is not None:
+                    (element, isotope), element_key = chosen.pair, chosen.key
                     self.current_element = element
                     self.current_isotope = isotope
 
@@ -4218,7 +4161,7 @@ class MainWindow(QMainWindow):
                                 time_axis,
                                 signal,
                                 pen='b',
-                                name=f'Raw Signal {superscript_mass(display_label)}',
+                                name=f'Raw Signal {superscript_mass(chosen.name)}',
                                 antialias=False
                             )
 
@@ -4251,12 +4194,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "No Elements", "Please select elements first.")
             return
 
-        elements = {}
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                element_key = f"{element}-{isotope:.4f}"
-                display_label = self.get_formatted_label(element_key)
-                elements[element_key] = display_label
+        elements = {isotope.key: isotope.name for isotope in self.isotopes}
 
         current_parameters = self.sample_parameters.get(self.current_sample, {})
 
@@ -4336,17 +4274,13 @@ class MainWindow(QMainWindow):
                 for row in range(self.parameters_table.rowCount()):
                     d = self.parameters_table.get_row_params(row)
                     if per_isotope_mode:
-                        display_label = d.get('element_label', '')
-                        for element, isotopes in self.selected_isotopes.items():
-                            for isotope in isotopes:
-                                element_key = f"{element}-{isotope:.4f}"
-                                if self.get_formatted_label(element_key) == display_label:
-                                    el_params = self.sample_parameters.get(
-                                        self.current_sample, {}).get(element_key, {})
-                                    if not el_params.get('_sigma_from_sia', False):
-                                        self.parameters_table.set_row_field(row, 'sigma', value)
-                                        self.parameters_table.set_row_field(row, '_sigma_highlighted', False)
-                                    break
+                        isotope = self.isotope_named(d.get('element_label', ''))
+                        if isotope is not None:
+                            el_params = self.sample_parameters.get(
+                                self.current_sample, {}).get(isotope.key, {})
+                            if not el_params.get('_sigma_from_sia', False):
+                                self.parameters_table.set_row_field(row, 'sigma', value)
+                                self.parameters_table.set_row_field(row, '_sigma_highlighted', False)
                     else:
                         self.parameters_table.set_row_field(row, 'sigma', value)
                         self.parameters_table.set_row_field(row, '_sigma_highlighted', False)
@@ -4418,23 +4352,18 @@ class MainWindow(QMainWindow):
         finally:
             self._suppress_model_callbacks = False
 
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                element_key = f"{element}-{isotope:.4f}"
-                if self.get_formatted_label(element_key) == display_label:
-                    el_params = self.sample_parameters.get(
-                        self.current_sample, {}).get(element_key)
-                    if el_params is not None:
-                        el_params['sigma'] = value
-                        el_params['_sigma_from_sia'] = highlighted
-                        self.mark_element_changed(self.current_sample, element_key)
+        isotope = self.isotope_named(display_label)
+        if isotope is None:
+            return
+        el_params = self.sample_parameters.get(self.current_sample, {}).get(isotope.key)
+        if el_params is not None:
+            el_params['sigma'] = value
+            el_params['_sigma_from_sia'] = highlighted
+            self.mark_element_changed(self.current_sample, isotope.key)
 
-                    self.save_current_parameters()
-                    self.unsaved_changes = True
-                    self.status_label.setText(
-                        f"Sigma for {display_label} updated to {value:.3f}"
-                    )
-                    return
+        self.save_current_parameters()
+        self.unsaved_changes = True
+        self.status_label.setText(f"Sigma for {display_label} updated to {value:.3f}")
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------peak detection and analysis--------------------------------------------
@@ -4446,11 +4375,7 @@ class MainWindow(QMainWindow):
         iso = getattr(self, 'current_isotope', None)
         if el is None or iso is None:
             return None
-        try:
-            return f"{el}-{iso:.4f}"
-        except Exception:
-            _itk_log.exception("Handled exception in _current_element_key")
-            return None
+        return Isotope(iso, el).key
 
     def _visible_exclusion_entries_for(self, sample_name, element_key):
         """Entries that should be drawn on the plot right now.
@@ -4602,13 +4527,12 @@ class MainWindow(QMainWindow):
                 float | None: The matching mass key, or None when absent.
             """
             try:
-                _el, iso_str = element_key.rsplit('-', 1)
-                iso = float(iso_str)
-            except Exception:
+                isotope = Isotope.of_key(element_key)
+            except ValueError:
                 _itk_log.exception("Handled exception in _element_key_to_isotope_key")
                 return None
             return self.find_closest_isotope(
-                iso, self.data_by_sample.get(sample_name))
+                isotope.mass, self.data_by_sample.get(sample_name))
 
         for sname, entries in exclusion_map.items():
             if not entries or sname not in self.data_by_sample:
@@ -4699,15 +4623,8 @@ class MainWindow(QMainWindow):
             for key, particles in list(detected.items()):
                 if not particles:
                     continue
-                try:
-                    el, iso = key
-                    ek_here = f"{el}-{iso:.4f}"
-                except Exception:
-                    _itk_log.exception("Handled exception in detect_particles")
-                    ek_here = None
-                bands = list(sample_bands)
-                if ek_here:
-                    bands.extend(per_ek_extra.get(ek_here, []))
+                el, iso = key
+                bands = sample_bands + per_ek_extra.get(Isotope(iso, el).key, [])
                 if not bands:
                     continue
 
@@ -4776,8 +4693,8 @@ class MainWindow(QMainWindow):
         """Process and identify multi-element particles."""
         self.multi_element_particles = self.peak_detector.process_multi_element_particles(
             all_particles, self.time_array, self.sample_detected_peaks,
-            self.selected_isotopes, self.get_formatted_label,
-            self.current_sample, self.element_thresholds, self.parameters_table,
+            self.selected_isotopes, self.current_sample, self.element_thresholds,
+            self.parameters_table,
             min_overlap_percentage=self.overlap_threshold_percentage
         )
 
@@ -4798,7 +4715,7 @@ class MainWindow(QMainWindow):
         sample_action.triggered.connect(lambda: self.redetect(sample))
 
         if sample and element is not None and isotope is not None:
-            label = self.get_formatted_label(f"{element}-{isotope:.4f}")
+            label = Isotope(isotope, element).name
             element_action = menu.addAction(f"Detect {label} again in this sample")
             element_action.triggered.connect(
                 lambda: self.redetect(sample, [(element, isotope)]))
@@ -4819,9 +4736,9 @@ class MainWindow(QMainWindow):
         if not sample_name or sample_name not in self.data_by_sample:
             return
         if isotopes is None:
-            isotopes = [(el, iso) for el, isos in self.selected_isotopes.items() for iso in isos]
+            isotopes = [isotope.pair for isotope in self.isotopes]
         for el, iso in isotopes:
-            self.mark_element_changed(sample_name, f"{el}-{iso:.4f}")
+            self.mark_element_changed(sample_name, Isotope(iso, el).key)
         self.user_action_logger.log_action(
             'ANALYSIS', 'Detect again',
             {'sample': sample_name, 'isotopes': len(isotopes)})
@@ -4837,8 +4754,7 @@ class MainWindow(QMainWindow):
         Returns:
             dict: Sample name -> number of isotopes waiting for detection.
         """
-        keys = [f"{el}-{iso:.4f}" for el, isos in (self.selected_isotopes or {}).items()
-                for iso in isos]
+        keys = [isotope.key for isotope in self.isotopes]
         pending = {}
         if not keys:
             return pending
@@ -4937,8 +4853,7 @@ class MainWindow(QMainWindow):
         if not (hasattr(self, 'show_element_results_checkbox') and self.show_element_results_checkbox.isChecked()):
             return
 
-        element_key = f"{element}-{isotope:.4f}"
-        display_label = self.get_formatted_label(element_key)
+        display_label = Isotope(isotope, element).name
 
         rows = []
         for particle in detected_particles:
@@ -5030,7 +4945,7 @@ class MainWindow(QMainWindow):
         isotope = getattr(self, 'current_isotope', None)
         if element is None or isotope is None or (element, isotope) not in self.detected_peaks:
             return False
-        element_key = f"{element}-{isotope:.4f}"
+        element_key = Isotope(isotope, element).key
         isotope_key = self.find_closest_isotope(isotope)
         if isotope_key is None or isotope_key not in self.data:
             return False
@@ -5087,10 +5002,7 @@ class MainWindow(QMainWindow):
         if element is not None and isotope is not None:
             found = peaks.get((element, isotope))
             single = len(found) if found is not None else None
-            try:
-                label = self.get_formatted_label(f"{element}-{isotope:.4f}")
-            except Exception:
-                label = str(element)
+            label = Isotope(isotope, element).name
         multi = len(getattr(self, 'multi_element_particles', None) or [])
         self.show_element_results_checkbox.setText(
             "Single Element" if single is None else f"Single Element  ·  {single}")
@@ -5121,8 +5033,8 @@ class MainWindow(QMainWindow):
         """Update summary statistics for selected element."""
         self._last_summary_args = (element, isotope, detected_particles)
 
-        element_key = f"{element}-{isotope:.4f}"
-        display_label = self.get_formatted_label(element_key)
+        element_key = Isotope(isotope, element).key
+        display_label = Isotope(isotope, element).name
         particle_count = len(detected_particles) if detected_particles else 0
 
         if detected_particles and particle_count > 0:
@@ -5277,8 +5189,8 @@ class MainWindow(QMainWindow):
             rebuilt = self.peak_detector.process_multi_element_particles(
                 all_particles, time_array,
                 {sname: self.sample_detected_peaks[sname]},
-                self.selected_isotopes, self.get_formatted_label,
-                sname, {sname: self.element_thresholds.get(sname, {})},
+                self.selected_isotopes, sname,
+                {sname: self.element_thresholds.get(sname, {})},
                 self.parameters_table,
                 min_overlap_percentage=self.overlap_threshold_percentage)
             self.sample_particle_data[sname] = rebuilt
@@ -5326,16 +5238,14 @@ class MainWindow(QMainWindow):
         means_by_sample = {}
         for sample_name, data in self.data_by_sample.items():
             means = {}
-            for element, isotopes in (self.selected_isotopes or {}).items():
-                for isotope in isotopes:
-                    key = self.find_closest_isotope(isotope, data)
-                    if key is None:
-                        continue
-                    element_key = f"{element}-{isotope:.4f}"
-                    value = utils.signal_stats.mean_signal(
-                        self, sample_name, element_key, data[key], default=float('nan'))
-                    if np.isfinite(value):
-                        means[self.get_formatted_label(element_key)] = float(value)
+            for isotope in self.isotopes:
+                channel = self.find_closest_isotope(isotope.mass, data)
+                if channel is None:
+                    continue
+                value = utils.signal_stats.mean_signal(
+                    self, sample_name, isotope.key, data[channel], default=float('nan'))
+                if np.isfinite(value):
+                    means[isotope.name] = float(value)
             means_by_sample[sample_name] = means
         self.sample_mean_signal = means_by_sample
 
@@ -5365,7 +5275,7 @@ class MainWindow(QMainWindow):
                 return candidate
         return None
 
-    def plot_results(self, mass, signal, particles, lambda_bkgd, threshold, preserve_view_range=None):
+    def plot_results(self, element_key, signal, particles, lambda_bkgd, threshold, preserve_view_range=None):
         """Plot detection results with peaks and thresholds.
 
         Uses collinear point removal for fast rendering of large signals.
@@ -5377,7 +5287,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText("No time axis is loaded for this sample yet; select the sample again to plot it.")
             return
 
-        display_label = self.get_formatted_label(mass)
+        display_label = self.get_formatted_label(element_key)
 
         STYLES = {
             'raw_signal': pg.mkPen(color=(30, 144, 255),
@@ -5737,15 +5647,14 @@ class MainWindow(QMainWindow):
             intensity = spectrum
         plot.set_spectrum(sample, masses, intensity)
 
-        isotopes = [(el, iso) for el, isos in (self.selected_isotopes or {}).items() for iso in isos]
+        isotopes = self.isotopes
         target = getattr(self, 'current_isotope', None)
-        if target is None or all(abs(iso - target) > 0.5 for _el, iso in isotopes):
-            target = isotopes[0][1] if isotopes else None
+        if target is None or all(abs(isotope.mass - target) > 0.5 for isotope in isotopes):
+            target = isotopes[0].mass if isotopes else None
         if target is None:
             plot.set_isotope(None, [], [])
             return
-        label = next((self.get_formatted_label(f"{el}-{iso:.4f}")
-                      for el, iso in isotopes if abs(iso - target) < 1e-6), None)
+        shown = next((isotope for isotope in isotopes if abs(isotope.mass - target) < 1e-6), None)
 
         window = entry_window(entry, run_info, target)
         regions = []
@@ -5755,7 +5664,7 @@ class MainWindow(QMainWindow):
         check = peak_check(masses, spectrum, target, window['window'] if window else None,
                            single_ion_area=single_ion_area)
 
-        rows = [("Isotope", superscript_mass(label) if label else f"m/z {target:.3f}", False)]
+        rows = [("Isotope", superscript_mass(shown.name) if shown else f"m/z {target:.3f}", False)]
         if check is None:
             rows.append(("Peak centre", "no peak in the snapshots", True))
         elif check['inside'] is True:
@@ -5763,13 +5672,12 @@ class MainWindow(QMainWindow):
         elif check['inside'] is False:
             rows.append(("Peak in window", "NO — check the window", True))
         markers = []
-        symbol = next((el for el, iso in isotopes if abs(iso - target) < 1e-6), None)
-        if symbol:
+        if shown:
             try:
                 ident, blank = self._interference_identification(
                     sample, masses, spectrum, run_info, single_ion_area)
                 result = interference_detection.check_isotope(
-                    symbol, target, ident, self._interference_elements(),
+                    shown.element, target, ident, self._interference_elements(),
                     raw=(masses, spectrum, single_ion_area))
                 rows.extend(row for row in result['rows']
                             if row[2] or row[0].startswith(self._PEAK_CHECK_ROWS))
@@ -5847,20 +5755,18 @@ class MainWindow(QMainWindow):
 
         masses, mean_cts, std_cts, labels, element_keys = [], [], [], [], []
 
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                closest = self.find_closest_isotope(isotope)
-                if closest is None or closest not in self.data:
-                    continue
-                sig = np.asarray(self.data[closest], dtype=float)
-                ek = f"{element}-{isotope:.4f}"
-                mean_sig, std_sig = utils.signal_stats.mean_std_signal(
-                    self, self.current_sample, ek, sig)
-                masses.append(float(isotope))
-                mean_cts.append(mean_sig)
-                std_cts.append(std_sig)
-                labels.append(self.get_formatted_label(ek))
-                element_keys.append(ek)
+        for isotope in self.isotopes:
+            closest = self.find_closest_isotope(isotope.mass)
+            if closest is None or closest not in self.data:
+                continue
+            sig = np.asarray(self.data[closest], dtype=float)
+            mean_sig, std_sig = utils.signal_stats.mean_std_signal(
+                self, self.current_sample, isotope.key, sig)
+            masses.append(float(isotope.mass))
+            mean_cts.append(mean_sig)
+            std_cts.append(std_sig)
+            labels.append(isotope.name)
+            element_keys.append(isotope.key)
 
         if not masses:
             QMessageBox.information(
@@ -6025,19 +5931,17 @@ class MainWindow(QMainWindow):
 
         masses, mean_cts, std_cts, labels = [], [], [], []
 
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                closest = self.find_closest_isotope(isotope)
-                if closest is None or closest not in self.data:
-                    continue
-                sig = np.asarray(self.data[closest], dtype=float)
-                ek = f"{element}-{isotope:.4f}"
-                mean_sig, std_sig = utils.signal_stats.mean_std_signal(
-                    self, self.current_sample, ek, sig)
-                masses.append(float(isotope))
-                mean_cts.append(mean_sig)
-                std_cts.append(std_sig)
-                labels.append(self.get_formatted_label(ek))
+        for isotope in self.isotopes:
+            closest = self.find_closest_isotope(isotope.mass)
+            if closest is None or closest not in self.data:
+                continue
+            sig = np.asarray(self.data[closest], dtype=float)
+            mean_sig, std_sig = utils.signal_stats.mean_std_signal(
+                self, self.current_sample, isotope.key, sig)
+            masses.append(float(isotope.mass))
+            mean_cts.append(mean_sig)
+            std_cts.append(std_sig)
+            labels.append(isotope.name)
 
         if not masses:
             pw.set_bar_meta([])
@@ -6134,33 +6038,29 @@ class MainWindow(QMainWindow):
                     self.detected_peaks[(self.current_element, self.current_isotope)]
                 )
 
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                element_key = f"{element}-{isotope:.4f}"
-                if self.get_formatted_label(element_key) == display_label:
-                    closest_mass = self.find_closest_isotope(isotope)
-                    if closest_mass is not None and closest_mass in self.data:
-                        signal = self.data[closest_mass]
-                        start_index = np.argmin(np.abs(self.time_array - start_time))
-                        end_index = np.argmin(np.abs(self.time_array - end_time))
+        chosen = self.isotope_named(display_label)
+        closest_mass = self.find_closest_isotope(chosen.mass) if chosen else None
+        if closest_mass is not None and closest_mass in self.data:
+            signal = self.data[closest_mass]
+            start_index = np.argmin(np.abs(self.time_array - start_time))
+            end_index = np.argmin(np.abs(self.time_array - end_time))
 
-                        self.plot_widget.plot(
-                            self.time_array[start_index:end_index + 1],
-                            signal[start_index:end_index + 1],
-                            pen=pg.mkPen('r', width=1),
-                            name='Highlighted Peak',
-                            antialias=False
-                        )
+            self.plot_widget.plot(
+                self.time_array[start_index:end_index + 1],
+                signal[start_index:end_index + 1],
+                pen=pg.mkPen('r', width=1),
+                name='Highlighted Peak',
+                antialias=False
+            )
 
-                        particle_duration = end_time - start_time
-                        padding = 0.5 * particle_duration
-                        self.plot_widget.setXRange(start_time - padding, end_time + padding)
+            particle_duration = end_time - start_time
+            padding = 0.5 * particle_duration
+            self.plot_widget.setXRange(start_time - padding, end_time + padding)
 
-                        y_min = np.min(signal[start_index:end_index + 1])
-                        y_max = np.max(signal[start_index:end_index + 1])
-                        y_range = y_max - y_min
-                        self.plot_widget.setYRange(y_min - 0.1 * y_range, y_max + 0.1 * y_range)
-                        return
+            y_min = np.min(signal[start_index:end_index + 1])
+            y_max = np.max(signal[start_index:end_index + 1])
+            y_range = y_max - y_min
+            self.plot_widget.setYRange(y_min - 0.1 * y_range, y_max + 0.1 * y_range)
 
     def highlight_multi_element_particle(self):
         """Highlight and display selected multi-element particle."""
@@ -6233,218 +6133,212 @@ class MainWindow(QMainWindow):
             if counts <= 0:
                 continue
 
-            found = False
-            for element, isotopes in self.selected_isotopes.items():
-                if found:
-                    break
-                for isotope in isotopes:
-                    element_key = f"{element}-{isotope:.4f}"
-                    if self.get_formatted_label(element_key) == display_label:
-                        color_info = element_colors.get(color_index % len(element_colors),
-                                                        ('#2E86AB', '#87CEEB', 'Steel Blue'))
-                        primary_color, light_color, color_name = color_info
-                        color_index += 1
+            chosen = self.isotope_named(display_label)
+            if chosen is None:
+                continue
+            (element, isotope), element_key = chosen.pair, chosen.key
+            color_info = element_colors.get(color_index % len(element_colors),
+                                            ('#2E86AB', '#87CEEB', 'Steel Blue'))
+            primary_color, light_color, color_name = color_info
+            color_index += 1
 
-                        closest_mass = self.find_closest_isotope(isotope)
+            closest_mass = self.find_closest_isotope(isotope)
 
-                        if closest_mass in self.data:
-                            signal = self.data[closest_mass]
+            if closest_mass in self.data:
+                signal = self.data[closest_mass]
 
-                            view_section = signal[start_index:end_index + 1]
-                            time_section = self.time_array[start_index:end_index + 1]
+                view_section = signal[start_index:end_index + 1]
+                time_section = self.time_array[start_index:end_index + 1]
 
-                            section_max = np.max(view_section)
-                            section_min = np.min(view_section)
-                            max_signal = max(max_signal, section_max)
-                            min_signal = min(min_signal, section_min)
+                section_max = np.max(view_section)
+                section_min = np.min(view_section)
+                max_signal = max(max_signal, section_max)
+                min_signal = min(min_signal, section_min)
 
-                            background_val = 0
-                            threshold_val = 0
-                            try:
-                                if (self.current_sample in self.element_thresholds and
-                                        element_key in self.element_thresholds[self.current_sample]):
-                                    thresholds = self.element_thresholds[self.current_sample][element_key]
-                                    background_val = thresholds.get('background', 0)
-                                    threshold_val = thresholds.get('threshold', 0)
-                            except Exception:
-                                _itk_log.exception("Handled exception in highlight_multi_element_particle")
+                background_val = 0
+                threshold_val = 0
+                try:
+                    if (self.current_sample in self.element_thresholds and
+                            element_key in self.element_thresholds[self.current_sample]):
+                        thresholds = self.element_thresholds[self.current_sample][element_key]
+                        background_val = thresholds.get('background', 0)
+                        threshold_val = thresholds.get('threshold', 0)
+                except Exception:
+                    _itk_log.exception("Handled exception in highlight_multi_element_particle")
 
-                            element_data[display_label] = {
-                                'signal': view_section,
-                                'color': primary_color,
-                                'light_color': light_color,
-                                'max': section_max,
-                                'counts': counts,
-                                'element': element,
-                                'isotope': isotope,
-                                'background': background_val,
-                                'threshold': threshold_val
-                            }
+                element_data[display_label] = {
+                    'signal': view_section,
+                    'color': primary_color,
+                    'light_color': light_color,
+                    'max': section_max,
+                    'counts': counts,
+                    'element': element,
+                    'isotope': isotope,
+                    'background': background_val,
+                    'threshold': threshold_val
+                }
 
-                            plot_curve = self.plot_widget.plot(
-                                time_section,
-                                view_section,
-                                pen=pg.mkPen(primary_color, width=1),
-                                name=f"{superscript_mass(display_label)} ({counts:.0f} counts)",
+                plot_curve = self.plot_widget.plot(
+                    time_section,
+                    view_section,
+                    pen=pg.mkPen(primary_color, width=1),
+                    name=f"{superscript_mass(display_label)} ({counts:.0f} counts)",
+                    antialias=False
+                )
+
+                if (element, isotope) in self.detected_peaks:
+                    peak_data = {'x': [], 'y': [], 'info': []}
+                    integ_data = {'x': [], 'y': []}
+
+                    for particle in self.detected_peaks[(element, isotope)]:
+                        if particle is None:
+                            continue
+
+                        particle_start = self.time_array[particle['left_idx']]
+                        particle_end = self.time_array[particle['right_idx']]
+
+                        if (particle_start <= end_time
+                                and particle_end >= start_time):
+                            peak_idx = particle['left_idx'] + np.argmax(
+                                signal[particle['left_idx']:particle['right_idx'] + 1])
+                            peak_x = self.time_array[peak_idx]
+                            peak_y = signal[peak_idx]
+
+                            peak_data['x'].append(peak_x)
+                            peak_data['y'].append(peak_y)
+
+                            # ── Collect integrated points for this particle ──
+                            p_left = particle['left_idx']
+                            p_right = particle['right_idx']
+                            p_method = particle.get('integration_method', 'Background')
+                            end_i = min(p_right + 1, len(signal), len(self.time_array))
+                            start_i = min(p_left, end_i)
+                            if start_i < end_i:
+                                if p_method == 'Threshold':
+                                    integ_level = threshold_val
+                                elif p_method == 'Midpoint':
+                                    integ_level = (background_val + threshold_val) / 2.0
+                                else:
+                                    integ_level = background_val
+                                s_region = signal[start_i:end_i]
+                                above = s_region > integ_level
+                                valid = np.arange(start_i, end_i)[above]
+                                integ_data['x'].extend(self.time_array[valid].tolist())
+                                integ_data['y'].extend(signal[valid].tolist())
+
+                            snr = particle.get('SNR', peak_y / particle.get('threshold', 1))
+                            hover_info = (
+                                f"Element: {superscript_mass(display_label)}\n"
+                                f"Peak Height: {peak_y:.0f} counts\n"
+                                f"SNR: {snr:.2f}\n"
+                                f"Background: {background_val:.1f} counts\n"
+                                f"Threshold: {threshold_val:.1f} counts"
+                            )
+                            peak_data['info'].append(hover_info)
+
+                    # ── Integrated points (element colour, small, under peak markers) ──
+                    if integ_data['x']:
+                        _qc = QColor(light_color)
+                        scatter_integ = pg.ScatterPlotItem(
+                            x=np.array(integ_data['x']),
+                            y=np.array(integ_data['y']),
+                            symbol='o',
+                            size=5,
+                            brush=pg.mkBrush(_qc.red(), _qc.green(), _qc.blue(), 180),
+                            pen=pg.mkPen(None),
+                        )
+                        self.plot_widget.addItem(scatter_integ)
+
+                    if peak_data['x']:
+                        class HoverScatter(pg.ScatterPlotItem):
+                            def __init__(self, parent_widget, hover_texts, border_color, *args, **kwargs):
+                                super().__init__(*args, **kwargs)
+                                self.parent_widget = parent_widget
+                                self.hover_texts = hover_texts
+                                self.border_color = border_color
+                                self.hover_label = None
+
+                            def hoverEvent(self, ev):
+                                if ev.isExit():
+                                    if self.hover_label:
+                                        self.parent_widget.removeItem(self.hover_label)
+                                        self.hover_label = None
+                                    return
+
+                                pos = ev.pos()
+                                pts = self.pointsAt(pos)
+
+                                if len(pts) > 0:
+                                    point_index = 0
+                                    for i, point in enumerate(self.data):
+                                        if point in pts:
+                                            point_index = i
+                                            break
+
+                                    if point_index < len(self.hover_texts):
+                                        if self.hover_label:
+                                            self.parent_widget.removeItem(self.hover_label)
+
+                                        _tp = theme.palette
+                                        self.hover_label = pg.TextItem(
+                                            html=f"""
+                                            <div style='
+                                                background: {_tp.bg_secondary};
+                                                padding: 8px 12px;
+                                                border: 2px solid {self.border_color};
+                                                border-radius: 6px;
+                                                font-family: "Segoe UI", Arial, sans-serif;
+                                                font-size: 10px;
+                                                color: {_tp.text_primary};
+                                                box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+                                            '>
+                                                {self.hover_texts[point_index].replace(chr(10), '<br>')}
+                                            </div>
+                                            """,
+                                            anchor=(0, 1)
+                                        )
+
+                                        point_pos = pts[0].pos()
+                                        self.hover_label.setPos(point_pos.x(), point_pos.y() + 50)
+                                        self.parent_widget.addItem(self.hover_label)
+
+                        scatter = HoverScatter(
+                            self.plot_widget,
+                            peak_data['info'],
+                            primary_color,
+                            x=peak_data['x'],
+                            y=peak_data['y'],
+                            symbol='o',
+                            size=12,
+                            brush=pg.mkBrush(primary_color),
+                            pen=pg.mkPen(255, 255, 255, 200, width=1),
+                            hoverable=True,
+                            hoverPen=pg.mkPen(255, 255, 255, 255, width=3),
+                            hoverBrush=pg.mkBrush(primary_color)
+                        )
+                        self.plot_widget.addItem(scatter)
+
+                try:
+                    if ((element, isotope) in self.detected_peaks
+                            and self.current_sample in self.element_thresholds
+                            and element_key in self.element_thresholds[self.current_sample]):
+
+                        thresholds = self.element_thresholds[self.current_sample][element_key]
+                        threshold = thresholds.get('threshold', 0)
+
+                        if threshold > 0:
+                            self.plot_widget.plot(
+                                [view_start, view_end],
+                                [threshold, threshold],
+                                pen=pg.mkPen(
+                                    primary_color,
+                                    width=1,
+                                    style=Qt.PenStyle.DotLine),
+                                alpha=0.6,
                                 antialias=False
                             )
-
-                            if (element, isotope) in self.detected_peaks:
-                                peak_data = {'x': [], 'y': [], 'info': []}
-                                integ_data = {'x': [], 'y': []}
-
-                                for particle in self.detected_peaks[(element, isotope)]:
-                                    if particle is None:
-                                        continue
-
-                                    particle_start = self.time_array[particle['left_idx']]
-                                    particle_end = self.time_array[particle['right_idx']]
-
-                                    if (particle_start <= end_time
-                                            and particle_end >= start_time):
-                                        peak_idx = particle['left_idx'] + np.argmax(
-                                            signal[particle['left_idx']:particle['right_idx'] + 1])
-                                        peak_x = self.time_array[peak_idx]
-                                        peak_y = signal[peak_idx]
-
-                                        peak_data['x'].append(peak_x)
-                                        peak_data['y'].append(peak_y)
-
-                                        # ── Collect integrated points for this particle ──
-                                        p_left = particle['left_idx']
-                                        p_right = particle['right_idx']
-                                        p_method = particle.get('integration_method', 'Background')
-                                        end_i = min(p_right + 1, len(signal), len(self.time_array))
-                                        start_i = min(p_left, end_i)
-                                        if start_i < end_i:
-                                            if p_method == 'Threshold':
-                                                integ_level = threshold_val
-                                            elif p_method == 'Midpoint':
-                                                integ_level = (background_val + threshold_val) / 2.0
-                                            else:
-                                                integ_level = background_val
-                                            s_region = signal[start_i:end_i]
-                                            above = s_region > integ_level
-                                            valid = np.arange(start_i, end_i)[above]
-                                            integ_data['x'].extend(self.time_array[valid].tolist())
-                                            integ_data['y'].extend(signal[valid].tolist())
-
-                                        snr = particle.get('SNR', peak_y / particle.get('threshold', 1))
-                                        hover_info = (
-                                            f"Element: {superscript_mass(display_label)}\n"
-                                            f"Peak Height: {peak_y:.0f} counts\n"
-                                            f"SNR: {snr:.2f}\n"
-                                            f"Background: {background_val:.1f} counts\n"
-                                            f"Threshold: {threshold_val:.1f} counts"
-                                        )
-                                        peak_data['info'].append(hover_info)
-
-                                # ── Integrated points (element colour, small, under peak markers) ──
-                                if integ_data['x']:
-                                    _qc = QColor(light_color)
-                                    scatter_integ = pg.ScatterPlotItem(
-                                        x=np.array(integ_data['x']),
-                                        y=np.array(integ_data['y']),
-                                        symbol='o',
-                                        size=5,
-                                        brush=pg.mkBrush(_qc.red(), _qc.green(), _qc.blue(), 180),
-                                        pen=pg.mkPen(None),
-                                    )
-                                    self.plot_widget.addItem(scatter_integ)
-
-                                if peak_data['x']:
-                                    class HoverScatter(pg.ScatterPlotItem):
-                                        def __init__(self, parent_widget, hover_texts, border_color, *args, **kwargs):
-                                            super().__init__(*args, **kwargs)
-                                            self.parent_widget = parent_widget
-                                            self.hover_texts = hover_texts
-                                            self.border_color = border_color
-                                            self.hover_label = None
-
-                                        def hoverEvent(self, ev):
-                                            if ev.isExit():
-                                                if self.hover_label:
-                                                    self.parent_widget.removeItem(self.hover_label)
-                                                    self.hover_label = None
-                                                return
-
-                                            pos = ev.pos()
-                                            pts = self.pointsAt(pos)
-
-                                            if len(pts) > 0:
-                                                point_index = 0
-                                                for i, point in enumerate(self.data):
-                                                    if point in pts:
-                                                        point_index = i
-                                                        break
-
-                                                if point_index < len(self.hover_texts):
-                                                    if self.hover_label:
-                                                        self.parent_widget.removeItem(self.hover_label)
-
-                                                    _tp = theme.palette
-                                                    self.hover_label = pg.TextItem(
-                                                        html=f"""
-                                                        <div style='
-                                                            background: {_tp.bg_secondary};
-                                                            padding: 8px 12px;
-                                                            border: 2px solid {self.border_color};
-                                                            border-radius: 6px;
-                                                            font-family: "Segoe UI", Arial, sans-serif;
-                                                            font-size: 10px;
-                                                            color: {_tp.text_primary};
-                                                            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-                                                        '>
-                                                            {self.hover_texts[point_index].replace(chr(10), '<br>')}
-                                                        </div>
-                                                        """,
-                                                        anchor=(0, 1)
-                                                    )
-
-                                                    point_pos = pts[0].pos()
-                                                    self.hover_label.setPos(point_pos.x(), point_pos.y() + 50)
-                                                    self.parent_widget.addItem(self.hover_label)
-
-                                    scatter = HoverScatter(
-                                        self.plot_widget,
-                                        peak_data['info'],
-                                        primary_color,
-                                        x=peak_data['x'],
-                                        y=peak_data['y'],
-                                        symbol='o',
-                                        size=12,
-                                        brush=pg.mkBrush(primary_color),
-                                        pen=pg.mkPen(255, 255, 255, 200, width=1),
-                                        hoverable=True,
-                                        hoverPen=pg.mkPen(255, 255, 255, 255, width=3),
-                                        hoverBrush=pg.mkBrush(primary_color)
-                                    )
-                                    self.plot_widget.addItem(scatter)
-
-                            try:
-                                if ((element, isotope) in self.detected_peaks
-                                        and self.current_sample in self.element_thresholds
-                                        and element_key in self.element_thresholds[self.current_sample]):
-
-                                    thresholds = self.element_thresholds[self.current_sample][element_key]
-                                    threshold = thresholds.get('threshold', 0)
-
-                                    if threshold > 0:
-                                        self.plot_widget.plot(
-                                            [view_start, view_end],
-                                            [threshold, threshold],
-                                            pen=pg.mkPen(
-                                                primary_color,
-                                                width=1,
-                                                style=Qt.PenStyle.DotLine),
-                                            alpha=0.6,
-                                            antialias=False
-                                        )
-                            except Exception as e:
-                                _itk_log.exception("Handled exception in highlight_multi_element_particle")
-
-                        found = True
-                        break
+                except Exception as e:
+                    _itk_log.exception("Handled exception in highlight_multi_element_particle")
 
         self.plot_widget.setXRange(view_start, view_end, padding=0)
 
@@ -6877,7 +6771,7 @@ class MainWindow(QMainWindow):
             if (self.current_element is not None and
                     getattr(self, 'current_isotope', None) is not None and
                     (self.current_element, self.current_isotope) in self.detected_peaks):
-                element_key = f"{self.current_element}-{self.current_isotope:.4f}"
+                element_key = self._current_element_key()
                 isotope_key = self.find_closest_isotope(self.current_isotope)
                 if isotope_key is not None and isotope_key in self.data:
                     signal = self.data[isotope_key]

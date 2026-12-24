@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
 from PySide6.QtCore import Qt, Signal
 import loading.vitesse_loading
 from calibration_methods import calibration_registry
+from core.model import Isotope
 from ui.busy_lock import busy_until_done, busy_while
 from ui.progress import run_in_background
 from ui.native_picker import run_native_import
@@ -796,7 +797,7 @@ class MassMethodWidget(QMainWindow):
             abundance = isotope_data.get('abundance', 0) if isotope_data else 0
             
             self.element_selection_label.setText(
-                f"Selected Element: {element['symbol']} - {int(round(selected_mass))}{element['symbol']} ({abundance:.1f}%)"
+                f"Selected Element: {element['symbol']} - {Isotope(selected_mass, element['symbol']).name} ({abundance:.1f}%)"
             )
             self.element_selection_label.setObjectName("statusOk")
             self.element_selection_label.setProperty("statusOk", True)
@@ -984,7 +985,7 @@ class MassMethodWidget(QMainWindow):
         
         element = self.selected_element
         isotope = self.selected_element['selected_isotope']
-        display_label = f"{int(round(isotope))}{element['symbol']}"
+        display_label = Isotope(isotope, element['symbol']).name
         
         for i, folder_path in enumerate(valid_samples):
             sample_name = self.folder_data[folder_path].get('sample_name', Path(folder_path).name)
@@ -2974,7 +2975,7 @@ class MassMethodWidget(QMainWindow):
                 name='Raw Signal'
             )
             
-            isotope_label = f"{int(round(element_mass))}{element_symbol}"
+            isotope_label = Isotope(element_mass, element_symbol).name
             self.calibration_raw_plot.setLabel('left', 'Counts')
             self.calibration_raw_plot.setLabel('bottom', 'Time (s)')
             

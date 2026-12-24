@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from core.model import Isotope
 from widget.periodic_table_widget import PeriodicTableWidget
 from tools.theme import theme, dialog_qss
 from loading.csv.preview_model import (
@@ -504,16 +505,12 @@ class IsotopePickerDialog(QDialog):
             symbol = element['symbol']
             for isotope in element['isotopes']:
                 if isinstance(isotope, dict):
-                    mass = isotope['mass']
-                    abundance = isotope.get('abundance', 0)
-                    label = isotope.get('label', f"{round(mass)}{symbol}")
+                    mass, abundance = isotope['mass'], isotope.get('abundance', 0)
                 else:
-                    mass = isotope
-                    abundance = 0
-                    label = f"{round(mass)}{symbol}"
+                    mass, abundance = isotope, 0
                 isotopes.append({
                     'symbol': symbol, 'mass': mass, 'abundance': abundance,
-                    'label': label, 'element_name': element['name'],
+                    'label': Isotope(mass, symbol).name, 'element_name': element['name'],
                 })
         isotopes.sort(key=lambda x: x['mass'])
 
@@ -2524,16 +2521,14 @@ class FileStructureDialog(QDialog):
             for iso in el_data['isotopes']:
                 if isinstance(iso, dict):
                     iso_mass, abundance = iso['mass'], iso.get('abundance', 0)
-                    label = iso.get('label', f"{round(iso_mass)}{element}")
                 else:
                     iso_mass, abundance = iso, 0
-                    label = f"{round(iso_mass)}{element}"
                 if abs(iso_mass - mass) < 1.0:
                     return {
                         'symbol': element,
                         'mass': iso_mass,
                         'abundance': abundance,
-                        'label': label,
+                        'label': Isotope(iso_mass, element).name,
                         'element_name': el_data['name'],
                     }
         return None

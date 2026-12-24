@@ -4,6 +4,9 @@ import numpy as np
 from typing import Dict, Any
 from pathlib import Path
 import logging
+
+from core.model import Isotope
+
 _itk_log = logging.getLogger("IsotopeTrack.save_export.ionic_session")
 
 class NumpyEncoder(json.JSONEncoder):
@@ -145,9 +148,9 @@ def extract_5sec_summary_stats(ionic_window) -> dict[str, Any]:
                     mass_index = np.argmin(np.abs(masses - isotope_mass))
                     actual_mass = float(masses[mass_index])
                     
-                    isotope_key = f"{element}-{isotope_mass:.4f}"
-                    isotope_label = ionic_window.get_isotope_label(element, isotope_mass)
-                    
+                    isotope_key = Isotope(isotope_mass, element).key
+                    isotope_label = Isotope(isotope_mass, element).name
+
                     counts_5sec = signals[five_sec_mask, mass_index]
                     cps_5sec = counts_5sec / dwell_time
                     

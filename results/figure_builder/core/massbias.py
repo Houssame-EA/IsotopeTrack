@@ -45,6 +45,7 @@ import re
 
 import numpy as np
 
+from core.model import isotopes_of
 from utils.signal_stats import mean_signal_ratio
 
 METHODS = {"none": "None", "exponential": "Exponential law"}
@@ -107,16 +108,8 @@ def node_reference(scene) -> dict | None:
 
 def _label_keys(window) -> dict[str, float]:
     """Isotope label to its mass key in the window's time series, e.g. ``205Tl`` → 204.97."""
-    out = {}
-    for el, isos in (getattr(window, "selected_isotopes", None) or {}).items():
-        for iso in isos:
-            key = f"{el}-{iso:.4f}"
-            try:
-                label = window.get_formatted_label(key)
-            except Exception:
-                label = f"{round(iso)}{el}"
-            out[str(label)] = iso
-    return out
+    return {isotope.name: isotope.mass
+            for isotope in isotopes_of(getattr(window, "selected_isotopes", None))}
 
 
 def ionic_ratio(window, sample: str, num: str, den: str) -> float | None:

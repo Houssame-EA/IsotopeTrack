@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QGroupBox,
                                QSizePolicy)
 from PySide6.QtCore import Qt, QThread, Signal
 from calibration_methods import calibration_registry
+from core.model import Isotope, isotopes_of
 import numpy as np
 import time
 
@@ -443,15 +444,8 @@ def export_data(main_window: MainWindow):
     if not export_dir:
         return False
 
-    all_elements = []
-    for element, isotopes in main_window.selected_isotopes.items():
-        for isotope in isotopes:
-            element_key = f"{element}-{isotope:.4f}"
-            display_label = main_window.get_formatted_label(element_key)
-            atomic_mass = isotope
-            all_elements.append((element_key, display_label, element, isotope, atomic_mass))
-
-    all_elements.sort(key=lambda x: x[3])
+    all_elements = [(isotope.key, isotope.name, isotope.element, isotope.mass, isotope.mass)
+                    for isotope in sorted(isotopes_of(main_window.selected_isotopes))]
     element_labels = [display_label for _, display_label, _, _, _ in all_elements]
 
     def _on_progress(pct, message):
@@ -551,10 +545,10 @@ def export_saturation_filter_info(main_window, summary_file, selected_samples):
             except Exception:
                 _itk_log.exception("Could not compute the linear-range limits of %s", sample_name)
                 continue
-            for (element, mass), item in sorted(info.items(), key=lambda kv: float(kv[0][1])):
+            for pair, item in sorted(info.items(), key=lambda kv: float(kv[0][1])):
                 limit = item['limit']
                 summary_file.write(
-                    f"{sample_name},{round(float(mass))}{element},"
+                    f"{sample_name},{Isotope.of_pair(pair).name},"
                     f"{'' if limit is None else _fmt(limit, '.0f')},{item['source']}\n")
         if f.remove:
             summary_file.write(
@@ -741,10 +735,10 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                 particles_per_ml_row.append(_fmt(particles_per_ml, ".2f"))
                 corrected_particles_per_ml_row.append(_fmt(corrected_particles_per_ml, ".2f"))
 
-                mass_fraction = mf_service.get_mass_fraction(element_key, sample_name)
+                mass_fraction = mf_service.get_mass_fraction(element, sample_name)
                 mass_fraction_row.append(_fmt(mass_fraction, ".6f"))
 
-                molecular_weight = mf_service.get_molecular_weight(element_key, sample_name)
+                molecular_weight = mf_service.get_molecular_weight(element, sample_name)
                 molecular_weight_row.append(_fmt(molecular_weight, ".6f") if molecular_weight else _fmt(atomic_mass, ".6f"))
 
                 if (sample_name in main_window.sample_detected_peaks
@@ -1150,8 +1144,8 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
         f.write(",".join(headers) + "\n")
 
         for element_key, display_label, element, isotope, atomic_mass in all_elements:
-            mass_fraction = mf_service.get_mass_fraction(element_key, sample_name)
-            molecular_weight = mf_service.get_molecular_weight(element_key, sample_name)
+            mass_fraction = mf_service.get_mass_fraction(element, sample_name)
+            molecular_weight = mf_service.get_molecular_weight(element, sample_name)
             is_pure = is_pure_element(mass_fraction)
 
             element_density = (_fmt(periodic_table.get_density_by_element(element), ".3f", "")
@@ -1160,7 +1154,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
 
             use_particle_calc = (data_type == "particle" and not is_pure)
             if use_particle_calc:
-                compound_density = mf_service.get_element_density(element_key, sample_name)
+                compound_density = mf_service.get_element_density(element, sample_name)
                 density_used = _fmt(compound_density, ".3f") if compound_density else element_density
             else:
                 density_used = element_density
@@ -1201,15 +1195,15 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
             thresholds = threshold_data.get(element_key, {})
             limits = main_window.element_limits.get(sample_name, {}).get(element_key, {})
 
-            mass_fraction = mf_service.get_mass_fraction(element_key, sample_name)
-            molecular_weight = mf_service.get_molecular_weight(element_key, sample_name)
+            mass_fraction = mf_service.get_mass_fraction(element, sample_name)
+            molecular_weight = mf_service.get_molecular_weight(element, sample_name)
             is_pure = is_pure_element(mass_fraction)
 
             element_density = periodic_table.get_density_by_element(element)
 
             use_particle_calc = (data_type == "particle" and not is_pure)
             if use_particle_calc:
-                compound_density = mf_service.get_element_density(element_key, sample_name)
+                compound_density = mf_service.get_element_density(element, sample_name)
                 working_density = compound_density if compound_density else element_density
                 density_label = _fmt(compound_density, ".3f") if compound_density else _fmt(element_density, ".3f") if element_density else "N/A"
             else:
@@ -1314,8 +1308,8 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
 
             particles_per_ml = (particle_count / total_volume_ml) if total_volume_ml > 0 else 0
             corrected_particles_per_ml = particles_per_ml * dilution_factor
-            mass_fraction = mf_service.get_mass_fraction(element_key, sample_name)
-            molecular_weight = mf_service.get_molecular_weight(element_key, sample_name)
+            mass_fraction = mf_service.get_mass_fraction(element, sample_name)
+            molecular_weight = mf_service.get_molecular_weight(element, sample_name)
             mw_display = _fmt(molecular_weight, ".6f") if molecular_weight else _fmt(atomic_mass, ".6f")
 
             row_data = [

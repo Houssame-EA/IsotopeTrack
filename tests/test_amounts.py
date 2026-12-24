@@ -119,11 +119,11 @@ class Window:
     class Service:
         """Mass fractions that differ in one sample."""
 
-        def get_mass_fraction(self, key, sample):
+        def get_mass_fraction(self, element, sample):
             """0.5 in sample B."""
-            return 0.5 if sample == "B" else 1.0
+            return 0.5 if element == "Fe" and sample == "B" else 1.0
 
-        def get_molecular_weight(self, key, sample):
+        def get_molecular_weight(self, element, sample):
             """No compound."""
             return None
 

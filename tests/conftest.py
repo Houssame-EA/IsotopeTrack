@@ -42,6 +42,32 @@ def _base_units(monkeypatch):
     monkeypatch.setattr(unit_mod.units, "_current", unit_mod.ExportUnits())
 
 
+@pytest.fixture
+def project_window(monkeypatch):
+    """A main window with two detected samples, on the iron of the first one.
+
+    A message box fails the test.
+    """
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    app = QApplication.instance() or QApplication([])
+    from mainwindow import MainWindow
+    for kind in ("critical", "warning", "question", "information"):
+        monkeypatch.setattr(QMessageBox, kind, lambda *a: pytest.fail(str(a[2:])))
+    window = MainWindow()
+    assert window.project_manager.load_project(
+        str(REPO_ROOT / "tests" / "data" / "old_project_v2.itproj"))
+    window.on_sample_selected(window.sample_table.item(0, 0))
+    names = [window.parameters_table.item(r, 0).text()
+             for r in range(window.parameters_table.rowCount())]
+    window.parameters_table_clicked(names.index("56Fe"), 0)
+    app.processEvents()
+    window.unsaved_changes = False
+    window._set_results_attention(False)
+    yield window
+    window.unsaved_changes = False
+    window.close()
+
+
 _SESSION_EXIT_STATUS = [0]
 
 

@@ -10,43 +10,26 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 
+from core.model import Isotope, isotopes_of
 from results.particle_reader import particle_values
 
 _log = logging.getLogger(__name__)
 
 
-def isotope_keys(parent_window, labels) -> dict[str, str]:
-    """Map isotope labels such as ``"56Fe"`` to the main window's keys such as ``"Fe-55.9349"``.
+def isotopes_named(parent_window, labels) -> dict[str, Isotope]:
+    """The selected isotopes that have one of these names.
 
     Args:
-        parent_window: Main window exposing ``selected_isotopes`` and
-            ``get_formatted_label``.
-        labels: Labels to resolve.
+        parent_window: Main window exposing ``selected_isotopes``.
+        labels: Names, such as ``"56Fe"``.
 
     Returns:
-        The labels that could be matched, with their keys.
+        The isotopes by name; a name that is not selected is left out.
     """
-    available = getattr(parent_window, "selected_isotopes", None)
-    if not isinstance(available, dict):
-        return {}
-    formatter = getattr(parent_window, "get_formatted_label", None)
     wanted = set(labels or ())
-    out: dict[str, str] = {}
-    for symbol, masses in available.items():
-        for mass in masses or ():
-            try:
-                key = f"{symbol}-{float(mass):.4f}"
-            except (TypeError, ValueError):
-                continue
-            label = key
-            if callable(formatter):
-                try:
-                    label = formatter(key) or key
-                except Exception:
-                    _log.debug("Label lookup failed for %s", key)
-            if label in wanted:
-                out[label] = key
-    return out
+    return {isotope.name: isotope
+            for isotope in isotopes_of(getattr(parent_window, "selected_isotopes", None))
+            if isotope.name in wanted}
 
 
 def _mean_value(value) -> float | None:
@@ -91,17 +74,17 @@ def detection_limits(parent_window, samples, labels) -> dict[str, dict[str, dict
     if not isinstance(thresholds, Mapping) or not labels:
         return {}
     stored_limits = stored_limits if isinstance(stored_limits, Mapping) else {}
-    keys = isotope_keys(parent_window, labels)
     calibration = getattr(parent_window, "calibration", None)
     table = getattr(parent_window, "periodic_table_info", None)
     to_diameter = getattr(parent_window, "mass_to_diameter", None)
     out: dict[str, dict[str, dict[str, float]]] = {}
-    for label, key in keys.items():
+    for label, isotope in isotopes_named(parent_window, labels).items():
+        key = isotope.key
         found: dict[str, dict[str, float]] = {}
         density = None
         if table is not None and hasattr(table, "get_density_by_element"):
             try:
-                density = table.get_density_by_element(str(key).split("-")[0])
+                density = table.get_density_by_element(isotope.element)
             except Exception:
                 density = None
         for sample in samples:

@@ -31,10 +31,9 @@ from app.saturation import (
     SOURCE_EQUATION,
     SOURCE_NONE,
     SOURCE_TYPED,
-    isotope_label,
-    isotope_text,
 )
 from core.detection.saturation import LIMIT_COEFF, LIMIT_MASS_EXP, REF_ACCUMULATIONS
+from core.model import Isotope
 from results.shared_plot_utils import release_window
 from tools.theme import theme
 
@@ -262,7 +261,7 @@ def _pair_table(factor_info):
         element = pair['element']
         values = [
             pair['sample'],
-            f"{round(pair['major'])}{element} / {round(pair['reference'])}{element}",
+            f"{Isotope(pair['major'], element).name} / {Isotope(pair['reference'], element).name}",
             f"{pair['measured']:,.0f}",
             f"{pair['equation']:,.0f}",
             f"{pair['measured'] / pair['equation']:.2f}",
@@ -280,12 +279,13 @@ def _fill_table(table, window, sample, info, typed):
     table.blockSignals(True)
     table.setRowCount(len(info))
     for row, (key, item) in enumerate(info.items()):
-        label = isotope_label(key)
+        isotope = Isotope.of_pair(key)
+        label = isotope.key
         limit = typed.get(label, item['auto'])
         source = SOURCE_TYPED if label in typed else item['auto_source']
         n_above = len(f.particles_above(sample, key, limit)) if limit is not None else 0
         values = [
-            isotope_text(key),
+            isotope.name,
             _limit_text(limit),
             SOURCE_TEXT[source],
             f"{n_above:,}",
@@ -369,7 +369,7 @@ def configure(window):
         if cell.column() != LIMIT_COLUMN:
             return
         key = cell.data(Qt.UserRole)
-        label = isotope_label(key)
+        label = Isotope.of_pair(key).key
         value = _parse_limit(cell.text())
         auto_limit = info[key]['auto']
         if value is None or (auto_limit is not None and round(value) == round(auto_limit)):

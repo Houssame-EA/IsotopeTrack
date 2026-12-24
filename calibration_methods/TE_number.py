@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor
 from widget.periodic_table_widget import PeriodicTableWidget
 import loading.vitesse_loading
 from calibration_methods import calibration_registry
+from core.model import Isotope
 from ui.busy_lock import busy_while
 from ui.progress import run_in_background
 from ui.native_picker import run_native_import
@@ -1256,7 +1257,7 @@ class NumberMethodWidget(QMainWindow):
                         abundance = isotope_data.get('abundance', 0) if isotope_data else 0
                         
                         self.element_selection_label.setText(
-                            f"Selected Element: {first_element_symbol} - {int(round(first_isotope_mass))}{first_element_symbol} ({abundance:.1f}%)"
+                            f"Selected Element: {first_element_symbol} - {Isotope(first_isotope_mass, first_element_symbol).name} ({abundance:.1f}%)"
                         )
                         self.element_selection_label.setObjectName("statusOk")
                         self.element_selection_label.setProperty("statusOk", True)
@@ -1271,7 +1272,7 @@ class NumberMethodWidget(QMainWindow):
                         if hasattr(self, 'element_section'):
                             self.element_section.collapse(
                                 f"{first_element_symbol}  —  "
-                                f"{int(round(first_isotope_mass))}{first_element_symbol}"
+                                f"{Isotope(first_isotope_mass, first_element_symbol).name}"
                                 f"  ({abundance:.1f}%)"
                             )
             else:
@@ -1645,7 +1646,7 @@ class NumberMethodWidget(QMainWindow):
         
         element = self.selected_element
         isotope = self.selected_element['selected_isotope']
-        display_label = f"{int(round(isotope))}{element['symbol']}"
+        display_label = Isotope(isotope, element['symbol']).name
         
         for i, folder_path in enumerate(valid_samples):
             sample_name = self.folder_data[folder_path].get('sample_name', Path(folder_path).name)
@@ -2444,14 +2445,14 @@ class NumberMethodWidget(QMainWindow):
                              if isinstance(iso, dict) and iso.get('mass') == mass), None)
         abundance = isotope_data.get('abundance', 0) if isotope_data else 0
         self.element_selection_label.setText(
-            f"Selected Element: {symbol} - {int(round(mass))}{symbol} ({abundance:.1f}%)")
+            f"Selected Element: {symbol} - {Isotope(mass, symbol).name} ({abundance:.1f}%)")
         self.element_selection_label.setObjectName("statusOk")
         self.element_selection_label.setProperty("statusOk", True)
         self.element_selection_label.style().unpolish(self.element_selection_label)
         self.element_selection_label.style().polish(self.element_selection_label)
         if hasattr(self, 'element_section'):
             self.element_section.collapse(
-                f"{symbol}  —  {int(round(mass))}{symbol}  ({abundance:.1f}%)")
+                f"{symbol}  —  {Isotope(mass, symbol).name}  ({abundance:.1f}%)")
 
     def _set_sample_detection_parameters(self, row, params):
         """Write saved detection parameters into one row of the parameters table.

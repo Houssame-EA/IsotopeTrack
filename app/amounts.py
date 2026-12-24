@@ -7,6 +7,7 @@ the periodic table say about each isotope of a sample; the maths is in
 from __future__ import annotations
 
 from core.calibration.amounts import IsotopeFactors, with_amounts
+from core.model import isotopes_of
 
 
 def isotope_factors(window, sample_name):
@@ -17,20 +18,19 @@ def isotope_factors(window, sample_name):
         sample_name (str): Sample; mass fractions can differ between samples.
 
     Returns:
-        dict[str, IsotopeFactors]: By isotope label.
+        dict[str, IsotopeFactors]: By name of the isotope.
     """
     service, table = window.mass_fraction_service, window.periodic_table_info
     factors = {}
-    for element, isotopes in window.selected_isotopes.items():
-        for isotope in isotopes:
-            key = f"{element}-{isotope:.4f}"
-            factors[window.get_formatted_label(key)] = IsotopeFactors(
-                window.calibration.counts_per_fg(key),
-                table.get_mass_by_element(element) or float(isotope),
-                service.get_mass_fraction(key, sample_name),
-                service.get_molecular_weight(key, sample_name),
-                table.get_density_by_element(element),
-                service.get_element_density(key, sample_name))
+    for isotope in isotopes_of(window.selected_isotopes):
+        element = isotope.element
+        factors[isotope.name] = IsotopeFactors(
+            window.calibration.counts_per_fg(isotope.key),
+            table.get_mass_by_element(element) or float(isotope.mass),
+            service.get_mass_fraction(element, sample_name),
+            service.get_molecular_weight(element, sample_name),
+            table.get_density_by_element(element),
+            service.get_element_density(element, sample_name))
     return factors
 
 

@@ -33,7 +33,9 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
    particles built from them, filtered copies, mass fields stored inside each
    particle, copies made by the canvas.
 3. **An isotope has several names**: `55.934942` (mass) in signals,
-   `"Fe-55.9349"` in parameters, `"56Fe"` in particles, plus display labels.
+   `"Fe-55.9349"` in parameters, `("Fe", 55.934942)` in the detected peaks,
+   `"56Fe"` in particles and on screen. `Isotope` (`core/model/isotope.py`) is
+   the only place where one name is turned into another.
 4. **Interface, logic and data are mixed**: to change detection you must read
    the main window, because its UI, logic and data live together there.
 
@@ -95,6 +97,7 @@ Sample
 | Add a detection method | `core/detection/`, registered in the detection registry |
 | Add a calibration method | `core/calibration/` (maths) + `ui/dialogs/` (window). Counts become amounts only through `window.calibration.counts_per_fg(isotope)`, so that tables, figures and exports agree |
 | Work something out from the calibration | `update()` in `app/calibration.py`: it runs after every change of the calibration |
+| Name an isotope | `Isotope`: `isotopes_of(window.selected_isotopes)` or `Isotope.of_key(key)`, then `.name` (`"56Fe"`), `.key` (`"Fe-55.9349"`), `.mass` or `.element`. Never build or cut such a text by hand |
 | Add a figure to the canvas | `results/`, as a subclass of the shared figure base |
 | Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly |
 | Change what is saved in a project | `core/io/project.py`, and keep old projects loading |
@@ -127,7 +130,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 | 1 | `Sample` object grouping today's per-sample dictionaries (first pointing at the existing data, nothing moves) | ✅ Done: `core/model/sample.py`; the old attributes of `MainWindow` are views on it |
 | 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ⏳ In progress. Out: saturation filter, isobaric correction, amounts, calibration, sample information, reading of samples (`loading/sample_reader.py`) and of projects (`save_export/project_reader.py`). Next: detection, then results |
 | 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
-| 4 | One isotope key everywhere | — |
+| 4 | One isotope key everywhere | ⏳ In progress. Every name comes from `Isotope`. Next: the stores use `"56Fe"`, one after the other: detected peaks; then parameters, thresholds, limits and detection states; then the calibration; then the signals. Project files keep the old names, so that older versions still open them |
 | 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | — |
 | 6 | Remove the old dictionaries and the compatibility layer | — |
 

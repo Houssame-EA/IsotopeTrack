@@ -49,17 +49,17 @@ class _FakeMassFractionService:
         self.sample_densities = {SAMPLE: {"Ag": 5.6}}
         self.sample_molecular_weights = {SAMPLE: {"Ag": 187.77}}
 
-    def get_mass_fraction(self, element_key, sample_name=None):
-        """Return the mass fraction for an element key."""
-        return 0.87
+    def get_mass_fraction(self, element, sample_name=None):
+        """Return the mass fraction of an element."""
+        return self.element_mass_fractions[element]
 
-    def get_molecular_weight(self, element_key, sample_name=None):
+    def get_molecular_weight(self, element, sample_name=None):
         """Return the compound molecular weight in g/mol."""
-        return 187.77
+        return self.element_molecular_weights[element]
 
-    def get_element_density(self, element_key, sample_name=None):
+    def get_element_density(self, element, sample_name=None):
         """Return the compound density in g/cm³."""
-        return 5.6
+        return self.element_densities[element]
 
 
 class _FakePeriodicTable:

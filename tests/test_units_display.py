@@ -89,8 +89,8 @@ class Owner(QWidget):
         super().__init__()
         self.current_sample = "S"
         self.element_thresholds = {"S": {}}
-        self.element_limits = {"S": {"56Fe": {"MDL": 2000.0, "MQL": 4000.0,
-                                              "SDL": 45.0, "SQL": 60.0}}}
+        self.element_limits = {"S": {"Fe-55.9349": {"MDL": 2000.0, "MQL": 4000.0,
+                                                    "SDL": 45.0, "SQL": 60.0}}}
 
     def calculate_mass_limits(self):
         """Keep the limits as they are."""

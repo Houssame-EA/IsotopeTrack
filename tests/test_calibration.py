@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import math
-import pathlib
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import QDialog
 
 from calibration_methods import calibration_registry
 from core.calibration.limits import detection_limits
 from core.calibration.sensitivity import SENSITIVITY, counts_per_fg, fit_in_use
 from core.model import Calibration
 
-PROJECT = pathlib.Path(__file__).parent / "data" / "old_project_v2.itproj"
 FE, AU = "Fe-55.9349", "Au-196.9666"
 FITS = {"zero": {"slope": 2000.0, "r_squared": 0.99}, "weighted": {"slope": 4000.0, "r_squared": 0.98}}
 
@@ -96,23 +94,9 @@ def test_the_average_transport_rate():
 
 
 @pytest.fixture
-def window(monkeypatch):
-    """A main window with two detected samples; a message box fails the test."""
-    from mainwindow import MainWindow
-    app = QApplication.instance() or QApplication([])
-    for kind in ("critical", "warning", "question", "information"):
-        monkeypatch.setattr(QMessageBox, kind, lambda *a: pytest.fail(str(a[2:])))
-    win = MainWindow()
-    assert win.project_manager.load_project(str(PROJECT))
-    win.on_sample_selected(win.sample_table.item(0, 0))
-    rows = [win.parameters_table.item(r, 0).text() for r in range(win.parameters_table.rowCount())]
-    win.parameters_table_clicked(rows.index("56Fe"), 0)
-    app.processEvents()
-    win.unsaved_changes = False
-    win._set_results_attention(False)
-    yield win
-    win.unsaved_changes = False
-    win.close()
+def window(project_window):
+    """A main window with two detected samples."""
+    return project_window
 
 
 def calibrate(window, rate=0.01):
@@ -212,10 +196,11 @@ def test_compounds_for_all_or_some_samples(window):
     first, second = window.samples.names()
     window.handle_mass_fractions_updated({**given, "apply_to_all": False, "selected_samples": [first]})
     service = window.mass_fraction_service
-    assert service.get_mass_fraction(AU, first) == 0.5 and service.get_mass_fraction(AU, second) == 1.0
+    assert service.get_mass_fraction("Au", first) == 0.5
+    assert service.get_mass_fraction("Au", second) == 1.0
     assert math.isnan(window.element_limits[first][AU]["SDL"])
     window.handle_mass_fractions_updated({**given, "apply_to_all": True})
-    assert service.get_mass_fraction(AU, second) == 0.5
+    assert service.get_mass_fraction("Au", second) == 0.5
     assert window.calibration.sensitivity[AU]["density"] == 10.0
     assert window.element_limits[second][AU]["SDL"] > 0
 

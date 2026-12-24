@@ -21,6 +21,7 @@ from loading import nu_blanking
 from processing.peak_detection import erfinv
 import csv
 
+from core.model import Isotope, isotopes_of
 from tools.theme import theme, dialog_qss
 from ui.busy_lock import busy_until_done
 from results.shared_plot_utils import release_window
@@ -821,14 +822,7 @@ class SingleIonDistributionManager(QObject):
 
     def _selected_labels(self):
         """Labels such as ``'56Fe'`` for the isotopes selected for analysis."""
-        out = []
-        for el, masses in (getattr(self.main_window, 'selected_isotopes', {}) or {}).items():
-            for m in masses:
-                try:
-                    out.append(f"{int(round(float(m)))}{el}")
-                except (TypeError, ValueError):
-                    continue
-        return out
+        return [i.name for i in isotopes_of(getattr(self.main_window, 'selected_isotopes', None))]
 
     def mass_label(self, mass: float) -> str:
         """Label an m/z value with its isotopes, analysed isotopes first.
@@ -2435,8 +2429,8 @@ class SingleIonDistributionManager(QObject):
         for sample in self.main_window.sample_parameters.values():
             for el_name, el_params in sample.items():
                 try:
-                    target_mass = float(el_name.split('-')[1])
-                except (ValueError, IndexError):
+                    target_mass = Isotope.of_key(el_name).mass
+                except ValueError:
                     _itk_log.exception("Handled exception in _assign_per_mass_sigma")
                     target_mass = None
 
