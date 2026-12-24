@@ -5,6 +5,7 @@ from typing import Dict, Any
 from pathlib import Path
 import logging
 
+from core.io.isotopes import old_name
 from core.model import Isotope
 
 _itk_log = logging.getLogger("IsotopeTrack.save_export.ionic_session")
@@ -148,7 +149,7 @@ def extract_5sec_summary_stats(ionic_window) -> dict[str, Any]:
                     mass_index = np.argmin(np.abs(masses - isotope_mass))
                     actual_mass = float(masses[mass_index])
                     
-                    isotope_key = Isotope(isotope_mass, element).key
+                    isotope_key = old_name(Isotope(isotope_mass, element))
                     isotope_label = Isotope(isotope_mass, element).name
 
                     counts_5sec = signals[five_sec_mask, mass_index]

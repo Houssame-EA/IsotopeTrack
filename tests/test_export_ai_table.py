@@ -14,7 +14,7 @@ from save_export.export_utils import (
 )
 from tests.test_classifier_table import LABELS, classifier, expected, particles
 from tests.test_export_integration import (
-    ALL_ELEMENTS, DISPLAY_LABEL, ELEMENT_KEY, SAMPLE, _FakeMainWindow,
+    ISOTOPES, NAME, SAMPLE, _FakeMainWindow,
 )
 from tools.particle_classifier_relabel import BUCKET_KEY
 from utils.unit import ExportUnits
@@ -31,7 +31,7 @@ def window(store):
     """A project with plain numbers and some unusual particles."""
     w = _FakeMainWindow()
     held = [{"start_time": i / 100, "end_time": i / 100 + 0.001,
-             "elements": {DISPLAY_LABEL: c, "56Fe": 3.0}} for i, c in
+             "elements": {NAME: c, "56Fe": 3.0}} for i, c in
             enumerate((420.0, 610.5, 0.0, -2.0))]
     held.append({"start_time": 0.9, "end_time": 0.91, "elements": {"56Fe": 5.0}})
     w.sample_particle_data = {SAMPLE: store(held)}
@@ -41,7 +41,7 @@ def window(store):
 def exported(w, path, data_type, units):
     """The text of a sample file, without the lines that hold the time."""
     export_sample_file_with_mass_fractions(
-        w, SAMPLE, str(path), ALL_ELEMENTS, w.element_thresholds[SAMPLE], 2.0, data_type, units)
+        w, SAMPLE, str(path), ISOTOPES, w.element_thresholds[SAMPLE], 2.0, data_type, units)
     return [line for line in path.read_text(encoding="utf-8").splitlines()
             if "Time:" not in line]
 
@@ -62,18 +62,18 @@ def test_sample_file(tmp_path, data_type, units):
 
 def test_values_follow_the_calibration():
     w = window(list)
-    w.calibration_results["Ionic Calibration"][ELEMENT_KEY] = {
+    w.calibration_results["Ionic Calibration"][NAME] = {
         "zero": {"slope": 1000.0}, "weighted": {"slope": 500.0}}
     w.average_transport_rate = 10.0
-    key, _, element, _, mass = ALL_ELEMENTS[0]
+    isotope = ISOTOPES[0]
 
     def values(data_type):
-        return ElementValues.of(w, SAMPLE, key, element, mass, data_type)
+        return ElementValues.of(w, SAMPLE, isotope, data_type)
 
     fg, fmol = values("element").mass_and_moles(np.array([5.0]))
     assert fg[0] == pytest.approx(5.0 / (1000.0 / (10.0 * 1000)))
-    assert fmol[0] == pytest.approx(fg[0] / mass)
-    fraction = w.mass_fraction_service.get_mass_fraction(element)
+    assert fmol[0] == pytest.approx(fg[0] / isotope.mass)
+    fraction = w.mass_fraction_service.get_mass_fraction(isotope.element)
     assert fraction < 1
     assert values("particle").mass_and_moles(np.array([5.0]))[0][0] == \
         pytest.approx(fg[0] / fraction)
@@ -88,7 +88,7 @@ def test_summary_uses_every_signal(tmp_path, caplog):
     w.time_array_by_sample = {SAMPLE: np.linspace(0, 1, 10)}
     with open(tmp_path / "s.csv", "w", encoding="utf-8") as f:
         export_summary_file_with_mass_fractions(
-            w, f, [SAMPLE], ALL_ELEMENTS, [DISPLAY_LABEL], {}, "element", ExportUnits())
+            w, f, [SAMPLE], ISOTOPES, {}, "element", ExportUnits())
     text = (tmp_path / "s.csv").read_text(encoding="utf-8")
     assert not [r for r in caplog.records if r.levelname == "ERROR"]
     slope, rate = 1234.5, 12.5

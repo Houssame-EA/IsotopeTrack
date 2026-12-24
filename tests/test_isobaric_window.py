@@ -43,7 +43,7 @@ def test_preview_changes_nothing(window):
 
 def test_apply_then_revert_restores_the_raw_signal(window):
     raw = {s: np.array(window.data_by_sample[s][CD], dtype=float) for s in ("A", "B")}
-    window.sample_detected_peaks["A"] = {("Cd", CD): [{"left_idx": 1, "right_idx": 2}]}
+    window.sample_detected_peaks["A"] = {"114Cd": [{"left_idx": 1, "right_idx": 2}]}
     assert window.apply_isobaric_correction() == 2
     assert window.isobaric_applied and window.isobaric_corrector.applied
     for s in ("A", "B"):
@@ -80,7 +80,7 @@ def _raw(window):
 
 def test_apply_to_one_sample_leaves_the_others_raw(window):
     raw = _raw(window)
-    window.sample_detected_peaks["B"] = {("Cd", CD): [{"left_idx": 1, "right_idx": 2}]}
+    window.sample_detected_peaks["B"] = {"114Cd": [{"left_idx": 1, "right_idx": 2}]}
     assert window.apply_isobaric_correction(sample_names=["A"]) == 1
     assert np.all(window.data_by_sample["A"][CD] < raw["A"])
     assert np.array_equal(window.data_by_sample["B"][CD], raw["B"])
@@ -104,7 +104,7 @@ def test_revert_one_sample_keeps_the_other_corrected(window):
 
 def test_reverting_an_uncorrected_sample_does_nothing(window):
     window.apply_isobaric_correction(sample_names=["A"])
-    window.sample_detected_peaks["B"] = {("Cd", CD): []}
+    window.sample_detected_peaks["B"] = {"114Cd": []}
     window.revert_isobaric_correction(["B"])
     assert window.isobaric_corrector.applied_samples() == ["A"]
     assert "B" in window.sample_detected_peaks

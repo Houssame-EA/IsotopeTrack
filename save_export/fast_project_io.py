@@ -19,8 +19,8 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QCoreApplication
 from calibration_methods import calibration_registry
+from core.io import isotopes as isotope_names
 from core.io import sample_info
-from core.io.isotopes import lookup_for_older_versions
 from core.io.particles import pickled, to_project
 from core.model import ParticleTable
 from save_export.isotope_reserve import ReserveSource, write_sample_reserve, SOURCE_NONE
@@ -86,7 +86,6 @@ def build_metadata(mw: MainWindow):
         'transport_rate_methods': getattr(mw, 'transport_rate_methods', calibration_registry.default_transport_labels()),
         'all_masses': getattr(mw, 'all_masses', None),
         'folder_paths': getattr(mw, 'folder_paths', []),
-        '_display_label_to_element': lookup_for_older_versions(mw.selected_isotopes),
         'element_parameter_hashes': getattr(mw, 'element_parameter_hashes', {}),
         'multi_element_particles': getattr(mw, 'multi_element_particles', []),
         'needs_initial_detection': list(getattr(mw, 'needs_initial_detection', set())),
@@ -127,7 +126,7 @@ def build_metadata(mw: MainWindow):
         except Exception as e:
             logger.warning(f"Could not serialize canvas workflow: {e}")
 
-    return metadata
+    return isotope_names.to_project(metadata, mw.selected_isotopes)
 
 
 def _read_spectrum(folder_path):
@@ -624,6 +623,7 @@ def _restore_metadata(mw: MainWindow, metadata):
         mw: MainWindow instance
         metadata (dict): Metadata dictionary from save
     """
+    metadata = isotope_names.from_project(metadata)
     simple_attrs = [
         'selected_isotopes', 'sample_parameters', 'sample_detected_peaks',
         'sample_dwell_times', 'sample_results_data', 'isotope_method_preferences',

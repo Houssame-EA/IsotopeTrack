@@ -61,7 +61,7 @@ def take_compounds(window, found):
     if found["apply_to_all"]:
         service.set_element_infos(fractions, densities, weights)
         for isotope, results in window.calibration.sensitivity.items():
-            element = Isotope.of_key(isotope).element
+            element = Isotope.named(isotope).element
             if element in densities:
                 results["density"] = densities[element]
                 if weights.get(element):

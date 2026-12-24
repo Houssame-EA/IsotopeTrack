@@ -207,10 +207,19 @@ def _parse_limit(text):
     return value if value > 0 else None
 
 
-def _sample_keys(window, sample):
-    keys = set((window.sample_detected_peaks.get(sample) or {}).keys())
-    keys |= set((window.saturation_filtered_peaks.get(sample) or {}).keys())
-    return sorted(keys, key=lambda k: (float(k[1]), str(k[0])))
+def _isotopes_in(window, sample):
+    """The isotopes detected in a sample, by mass.
+
+    Args:
+        window (MainWindow): The main window.
+        sample (str): The sample.
+
+    Returns:
+        list[str]: Their names.
+    """
+    names = set(window.sample_detected_peaks.get(sample) or {})
+    names |= set(window.saturation_filtered_peaks.get(sample) or {})
+    return sorted(names, key=Isotope.named)
 
 
 def _info_text(window, sample, info):
@@ -278,21 +287,19 @@ def _fill_table(table, window, sample, info, typed):
     p = theme.palette
     table.blockSignals(True)
     table.setRowCount(len(info))
-    for row, (key, item) in enumerate(info.items()):
-        isotope = Isotope.of_pair(key)
-        label = isotope.key
-        limit = typed.get(label, item['auto'])
-        source = SOURCE_TYPED if label in typed else item['auto_source']
-        n_above = len(f.particles_above(sample, key, limit)) if limit is not None else 0
+    for row, (name, item) in enumerate(info.items()):
+        limit = typed.get(name, item['auto'])
+        source = SOURCE_TYPED if name in typed else item['auto_source']
+        n_above = len(f.particles_above(sample, name, limit)) if limit is not None else 0
         values = [
-            isotope.name,
+            name,
             _limit_text(limit),
             SOURCE_TEXT[source],
             f"{n_above:,}",
         ]
         for col, value in enumerate(values):
             cell = QTableWidgetItem(value)
-            cell.setData(Qt.UserRole, key)
+            cell.setData(Qt.UserRole, name)
             cell.setTextAlignment(Qt.AlignCenter if col else Qt.AlignLeft | Qt.AlignVCenter)
             if col != LIMIT_COLUMN:
                 cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
@@ -321,10 +328,10 @@ def configure(window):
     """
     f = window.saturation_filter
     sample = window.current_sample
-    keys = _sample_keys(window, sample) if sample else []
+    names = _isotopes_in(window, sample) if sample else []
     saved = dict(f.overrides)
     f.overrides = {}
-    auto = f.limit_info(sample, keys) if keys else {}
+    auto = f.limit_info(sample, names) if names else {}
     f.overrides = saved
     info = {k: {'auto': v['limit'], 'auto_source': v['source'],
                 'accumulations': v['accumulations']} for k, v in auto.items()}
@@ -368,14 +375,13 @@ def configure(window):
     def _edited(cell):
         if cell.column() != LIMIT_COLUMN:
             return
-        key = cell.data(Qt.UserRole)
-        label = Isotope.of_pair(key).key
+        name = cell.data(Qt.UserRole)
         value = _parse_limit(cell.text())
-        auto_limit = info[key]['auto']
+        auto_limit = info[name]['auto']
         if value is None or (auto_limit is not None and round(value) == round(auto_limit)):
-            typed.pop(label, None)
+            typed.pop(name, None)
         else:
-            typed[label] = value
+            typed[name] = value
         _fill_table(table, window, sample, info, typed)
 
     table.itemChanged.connect(_edited)

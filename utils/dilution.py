@@ -177,7 +177,7 @@ def effective_acquisition_time(window, sample_name, element_key=None):
     Args:
         window (Any): Owning window exposing time arrays and exclusion regions.
         sample_name (str): Sample identifier.
-        element_key (str): Optional element key for element scope exclusions.
+        element_key (str): Optional isotope, such as ``"56Fe"``, for element scope exclusions.
 
     Returns:
         float: Effective acquisition time in seconds, never negative.
@@ -227,7 +227,7 @@ def effective_volume_ml(window, sample_name, element_key=None):
     Args:
         window (Any): Owning window exposing the transport rate.
         sample_name (str): Sample identifier.
-        element_key (str): Optional element key for element scope exclusions.
+        element_key (str): Optional isotope, such as ``"56Fe"``, for element scope exclusions.
 
     Returns:
         float: Effective analyzed volume in millilitres, 0.0 when no transport
@@ -249,7 +249,7 @@ def particles_per_ml(window, sample_name, particle_count, element_key=None,
         window (Any): Owning window exposing volume and dilution helpers.
         sample_name (str): Sample identifier.
         particle_count (int): Number of particles for the quantity of interest.
-        element_key (str): Optional element key for element scope exclusions.
+        element_key (str): Optional isotope, such as ``"56Fe"``, for element scope exclusions.
         apply_dilution (bool): Multiply by the sample dilution factor when True.
 
     Returns:

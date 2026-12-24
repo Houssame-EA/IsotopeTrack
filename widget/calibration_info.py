@@ -520,20 +520,20 @@ class CalibrationInfoDialog(QDialog):
             if hasattr(parent, 'element_limits') and current_sample in parent.element_limits:
                 element_limits = parent.element_limits[current_sample]
 
-        isotopes = sorted((Isotope.of_key(key) for key in ionic_data), key=lambda i: round(i.mass))
+        names = sorted(ionic_data, key=lambda name: round(Isotope.named(name).mass))
 
-        self.ionic_calibration_table.setRowCount(len(isotopes))
+        self.ionic_calibration_table.setRowCount(len(names))
         self.ionic_calibration_table.setSortingEnabled(False)
 
         self._row_tint_meta = []
 
-        for row, isotope in enumerate(isotopes):
-            cal_data = ionic_data[isotope.key]
-            preferred_method, method_data = fit_in_use(cal_data, self.method_preferences.get(isotope.key))
+        for row, name in enumerate(names):
+            cal_data = ionic_data[name]
+            preferred_method, method_data = fit_in_use(cal_data, self.method_preferences.get(name))
             r_squared = method_data.get('r_squared', 0)
 
             items = [
-                self.create_item(isotope.name, editable=False),
+                self.create_item(name, editable=False),
                 self.create_item(preferred_method, editable=False),
                 self.create_scientific_item(method_data.get('slope')),
                 self.create_scientific_item(method_data.get('bec')),
@@ -544,12 +544,12 @@ class CalibrationInfoDialog(QDialog):
                 self.create_decimal_item(cal_data.get('density'), 4),
             ]
 
-            threshold_data = element_thresholds.get(isotope.key, {})
+            threshold_data = element_thresholds.get(name, {})
             items.append(self.create_decimal_item(threshold_data.get('LOD_counts'), 2))
             items.append(self.create_decimal_item(threshold_data.get('LOD_MDL'), 2))
 
             size_dec = 1 if units.unit('diameter') == 'nm' else 4
-            limit_data = element_limits.get(isotope.key, {})
+            limit_data = element_limits.get(name, {})
             items.extend([
                 self.create_scientific_item(self._in_units(limit_data.get('MDL'), 'mass')),
                 self.create_scientific_item(self._in_units(limit_data.get('MQL'), 'mass')),

@@ -5,8 +5,9 @@ Samples are in a :class:`SampleStore`, their particles in a
 :class:`Calibration`.
 """
 from core.model.calibration import Calibration
+from core.model.elements import element_data
 from core.model.grouping import Group, grouped
-from core.model.isotope import Isotope, isotopes_of
+from core.model.isotope import Isotope, isotopes_by_name, isotopes_of
 from core.model.particles import (
     GROUPED_FIELDS,
     ISOTOPE_FIELDS,
@@ -45,7 +46,9 @@ __all__ = [
     "SampleSignals",
     "SampleStore",
     "SampleView",
+    "element_data",
     "grouped",
     "install_legacy_attributes",
+    "isotopes_by_name",
     "isotopes_of",
 ]

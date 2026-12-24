@@ -1,33 +1,33 @@
-"""One isotope and its names: core/model/isotope.py."""
+"""One isotope and its name: core/model/isotope.py and core/io/isotopes.py."""
 import pytest
-from PySide6.QtWidgets import QApplication
 
-from core.io.isotopes import lookup_for_older_versions
-from core.model import Isotope, isotopes_of
-from widget.periodic_table_widget import PeriodicTableWidget
+from core.io.isotopes import (
+    from_project,
+    new_name,
+    old_name,
+    saved_name,
+    session_from_file,
+    session_to_file,
+    to_project,
+)
+from core.model import Isotope, element_data, isotopes_by_name, isotopes_of
 
-_APP = QApplication.instance() or QApplication([])
 IRON = Isotope(55.934942, "Fe")
+SELECTION = {"Fe": [55.934942], "Au": [196.966569]}
 
 
-def test_the_names_of_an_isotope():
-    """Each name is the one that the app uses in that place."""
-    assert (IRON.name, IRON.key, IRON.pair) == ("56Fe", "Fe-55.9349", ("Fe", 55.934942))
+def test_the_name_of_an_isotope():
+    """Mass number and symbol; the name gives the isotope back."""
+    assert IRON.name == "56Fe"
+    assert Isotope.named("56Fe") == Isotope(55.93494, "Fe")
+    assert Isotope.named("999Xx") == Isotope(999.0, "Xx")
 
 
-def test_an_isotope_is_found_from_its_key_or_pair():
-    """The key gives the same names, with a mass of four decimals."""
-    found = Isotope.of_key("Fe-55.9349")
-    assert found == Isotope(55.9349, "Fe")
-    assert (found.name, found.key) == (IRON.name, IRON.key)
-    assert Isotope.of_pair(IRON.pair) == IRON
-
-
-@pytest.mark.parametrize("text", ["56Fe", "Fe", "", "Fe-heavy", "Not Valid"])
-def test_a_text_that_is_no_key_is_refused(text):
+@pytest.mark.parametrize("text", ["Fe-55.9349", "Fe", "56", "", "56fe", "Not Valid"])
+def test_a_text_that_names_no_isotope_is_refused(text):
     """It is not taken for another isotope."""
     with pytest.raises(ValueError):
-        Isotope.of_key(text)
+        Isotope.named(text)
 
 
 def test_the_isotopes_of_a_selection():
@@ -35,21 +35,95 @@ def test_the_isotopes_of_a_selection():
     selection = {"Pb": [205.974466, 207.976652], "Fe": [55.934942]}
     assert [i.name for i in isotopes_of(selection)] == ["206Pb", "208Pb", "56Fe"]
     assert [i.name for i in sorted(isotopes_of(selection))] == ["56Fe", "206Pb", "208Pb"]
-    assert isotopes_of({}) == isotopes_of(None) == []
+    assert isotopes_by_name(selection)["56Fe"] == IRON
+    assert isotopes_of({}) == isotopes_of(None) == [] and isotopes_by_name(None) == {}
 
 
-def test_every_isotope_of_the_periodic_table_has_its_own_names():
-    """The names are those of the periodic table, and no two isotopes share one."""
-    table = PeriodicTableWidget()
+def test_every_isotope_of_the_periodic_table_has_its_own_name():
+    """The name is the label of the periodic table, and also comes from a project file."""
     isotopes = [(Isotope(isotope["mass"], element["symbol"]), isotope["label"])
-                for element in table.get_elements()
-                for isotope in element["isotopes"] if isinstance(isotope, dict)]
+                for element in element_data() for isotope in element["isotopes"]]
     assert len(isotopes) > 300
     assert [i.name for i, _ in isotopes] == [label for _, label in isotopes]
-    assert all(Isotope.of_key(i.key).name == i.name for i, _ in isotopes)
-    assert len({i.name for i, _ in isotopes}) == len({i.key for i, _ in isotopes}) == len(isotopes)
+    assert all(Isotope.named(i.name) == i for i, _ in isotopes)
+    assert all(new_name(old_name(i)) == new_name((i.element, i.mass)) == i.name for i, _ in isotopes)
+    assert len({i.name for i, _ in isotopes}) == len({old_name(i) for i, _ in isotopes}) == len(isotopes)
 
 
-def test_a_project_keeps_the_lookup_of_older_versions():
-    """Version 1.15 reads the element, the mass and the key of each name."""
-    assert lookup_for_older_versions({"Fe": [55.934942]}) == {"56Fe": ("Fe", 55.934942, "Fe-55.9349")}
+def test_the_periodic_table_is_a_new_list_each_time():
+    """A window that changes it does not change it for the others."""
+    element_data()[0]["symbol"] = "changed"
+    assert element_data()[0]["symbol"] == "H"
+
+
+def test_names_in_files():
+    """What is no isotope keeps its name, so that nothing is lost."""
+    assert saved_name("56Fe") == "Fe-55.9349" and new_name("Fe-55.9349") == "56Fe"
+    assert saved_name("56Fe", {"56Fe": Isotope(55.9351, "Fe")}) == "Fe-55.9351"
+    for other in ("MDL", "Soil 2709a", None):
+        assert saved_name(other) == new_name(other) == other
+
+
+def project():
+    """A project as the app keeps it."""
+    region = {"bounds": (1.0, 2.0), "scope": "element", "element_key": "56Fe"}
+    return {
+        "selected_isotopes": SELECTION,
+        "sample_parameters": {"S": {"56Fe": {"sigma": 0.55}, "63Cu": {"sigma": 0.6}}},
+        "element_thresholds": {"S": {"197Au": {"threshold": 3.0}}, "T": {}},
+        "element_limits": {}, "detection_states": {"S": {"56Fe": "changed"}},
+        "sample_detected_peaks": {"S": {"56Fe": [{"left_idx": 1}], "197Au": []}},
+        "isotope_method_preferences": {"56Fe": "Weighted"},
+        "saturation_limit_overrides": {"197Au": 900.0},
+        "calibration_results": {"Weight Method": {"transport_rate": 0.01},
+                                "Ionic Calibration": {"56Fe": {"zero": {"slope": 1.0}}}},
+        "_exclusion_regions_by_sample": {"S": [region, {"bounds": (3.0, 4.0), "scope": "sample",
+                                                       "element_key": None}]},
+        "ionic_session": session(), "current_sample": "S"}
+
+
+def session():
+    """The state of the sensitivity window."""
+    return {"calibration_results": {"56Fe": {"zero": {"slope": 1.0}}},
+            "sensitivity_overrides": {"197Au": {"slope": 2.0}},
+            "isotope_method_preferences": {"56Fe": "Weighted"},
+            "excluded_points": {"56Fe": ["std 1"]},
+            "time_exclusions_element": {("std 1", "56Fe"): [(1.0, 2.0)]},
+            "table_data": {"headers": ["56Fe [ppb]"], "header_internal_data": {"1": "56Fe"}}}
+
+
+def test_a_project_is_written_with_the_old_names():
+    """The ones that version 1.15 looks for; an isotope no longer selected too."""
+    kept = project()
+    saved = to_project(kept, SELECTION)
+    assert kept == project()
+    assert set(saved["sample_parameters"]["S"]) == {"Fe-55.9349", "Cu-62.9296"}
+    assert set(saved["sample_detected_peaks"]["S"]) == {("Fe", 55.934942), ("Au", 196.966569)}
+    assert saved["element_thresholds"] == {"S": {"Au-196.9666": {"threshold": 3.0}}, "T": {}}
+    assert saved["detection_states"] == {"S": {"Fe-55.9349": "changed"}}
+    assert saved["isotope_method_preferences"] == {"Fe-55.9349": "Weighted"}
+    assert saved["saturation_limit_overrides"] == {"Au-196.9666": 900.0}
+    assert set(saved["calibration_results"]["Ionic Calibration"]) == {"Fe-55.9349"}
+    assert saved["calibration_results"]["Weight Method"] == {"transport_rate": 0.01}
+    regions = saved["_exclusion_regions_by_sample"]["S"]
+    assert [region["element_key"] for region in regions] == ["Fe-55.9349", None]
+    assert saved["ionic_session"] == session_to_file(session(), SELECTION)
+    assert saved["_display_label_to_element"]["56Fe"] == ("Fe", 55.934942, "Fe-55.9349")
+
+
+def test_a_project_is_read_with_the_names_of_the_app():
+    """Reading gives back what was saved."""
+    read = from_project(to_project(project(), SELECTION))
+    read.pop("_display_label_to_element")
+    assert read == project()
+    assert from_project({"current_sample": "S"}) == {"current_sample": "S"}
+
+
+def test_a_sensitivity_session():
+    """Also saved with the old names, and read back the same."""
+    saved = session_to_file(session(), SELECTION)
+    assert set(saved["calibration_results"]) == set(saved["excluded_points"]) == {"Fe-55.9349"}
+    assert set(saved["sensitivity_overrides"]) == {"Au-196.9666"}
+    assert set(saved["time_exclusions_element"]) == {("std 1", "Fe-55.9349")}
+    assert saved["table_data"]["header_internal_data"] == {"1": "Fe-55.9349"}
+    assert session_from_file(saved) == session()

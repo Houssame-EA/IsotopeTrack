@@ -3,7 +3,6 @@ from PySide6.QtGui import QColor
 import concurrent.futures
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-import multiprocessing
 from PySide6.QtWidgets import QApplication
 import os
 from scipy.stats import poisson
@@ -11,7 +10,7 @@ from scipy.signal import find_peaks
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.processing.peak_detection")
 from core.detection.particles import particles_from_peaks
-from core.model import Isotope, isotopes_of
+from core.model import isotopes_by_name, isotopes_of
 from tools.logging_utils import log_context
 from processing import detection_registry
 
@@ -1161,7 +1160,6 @@ class PeakDetection:
         self.default_max_iters = 4
         self.compound_poisson_lognormal     = CompoundPoissonLognormalOptimized()
         self.compound_poisson_lognormal_lut = CompoundPoissonLognormaltable()
-        self.incremental_enabled = True
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------performance-----------------------------------------------------------
@@ -1530,7 +1528,7 @@ class PeakDetection:
         return detection_registry.get(method).single_threshold(self, lambda_bkgd, alpha, sigma)
 
     def calculate_thresholds_batch_safe(self, signals_dict, params_dict,
-                                        method_groups=None, isotope_mapping=None):
+                                        method_groups=None):
         """
         Safe batch threshold calculation with iterative refinement and window size support.
 
@@ -1538,7 +1536,6 @@ class PeakDetection:
             signals_dict    (dict): Dictionary of signal arrays
             params_dict     (dict): Dictionary of parameter sets
             method_groups   (dict, optional): Grouped methods
-            isotope_mapping (dict, optional): Isotope key mapping
 
         Returns:
             dict: Dictionary of threshold data for all elements
@@ -1570,10 +1567,8 @@ class PeakDetection:
                 sigma = params.get('sigma', 0.55)
                 use_window_size = params.get('use_window_size', False)
                 window_size = params.get('window_size', 5000)
-                isotope_key = (isotope_mapping.get(element_key, element_key)
-                               if isotope_mapping else element_key)
 
-                with log_context(element=element_key, method=method, isotope=isotope_key):
+                with log_context(element=element_key, method=method):
                     try:
                         threshold_data = self.calculate_iterative_threshold(
                             signal=signal,
@@ -1581,12 +1576,11 @@ class PeakDetection:
                             alpha=alpha,
                             max_iters=max_iters,
                             manual_threshold=manual_threshold,
-                            element_key=isotope_key,
+                            element_key=element_key,
                             sigma=sigma,
                             use_window_size=use_window_size,
                             window_size=window_size,
                         )
-                        threshold_data['isotope_key'] = isotope_key
                         threshold_data['iterative_used'] = use_iterative
                         all_threshold_data[element_key] = threshold_data
 
@@ -1604,17 +1598,12 @@ class PeakDetection:
                             'iterations': 0,
                             'convergence': 'fallback_due_to_error',
                             'method_used': method,
-                            'isotope_key': isotope_key,
                             'iterative_used': False,
                             'window_applied': use_window_size,
                             'window_size_used': window_size if use_window_size else None,
                         }
 
         return all_threshold_data
-
-    def calculate_thresholds_batch(self, signals_dict, params_dict, method_groups=None):
-        """Wrapper for safe batch threshold processing."""
-        return self.calculate_thresholds_batch_safe(signals_dict, params_dict, method_groups)
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------integration helpers---------------------------------------------------
@@ -2265,110 +2254,6 @@ class PeakDetection:
     # ------------------------------------processing------------------------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
-    def process_single_sample_safe(self, main_window, sample_name):
-        """Threading-safe sample processing with iterative calculation."""
-        try:
-            local_data = main_window.data_by_sample[sample_name]
-            local_time = main_window.time_array_by_sample[sample_name]
-            sample_params = main_window.sample_parameters.get(sample_name, {})
-
-            signals_for_batch = {}
-            params_for_batch = {}
-            isotope_mapping = {}
-            valid_elements = []
-
-            for isotope in isotopes_of(main_window.selected_isotopes):
-                element_key = isotope.key
-                if element_key in sample_params and sample_params[element_key].get('include', True):
-                    isotope_key = main_window.find_closest_isotope(isotope.mass, local_data)
-                    if isotope_key is not None and isotope_key in local_data:
-                        signals_for_batch[element_key] = local_data[isotope_key]
-                        params_for_batch[element_key] = sample_params[element_key]
-                        isotope_mapping[element_key] = isotope_key
-                        valid_elements.append((*isotope.pair, element_key, isotope_key))
-
-            if not signals_for_batch:
-                return None
-
-            batch_threshold_data = self.calculate_thresholds_batch_safe(
-                signals_for_batch, params_for_batch, isotope_mapping=isotope_mapping
-            )
-
-            detected_peaks_for_sample = {}
-            all_particles = []
-            results_data = []
-            local_thresholds = {}
-
-            for element, isotope, element_key, isotope_key in valid_elements:
-                if element_key not in batch_threshold_data:
-                    continue
-
-                signal = local_data[isotope_key]
-                params = params_for_batch[element_key]
-                threshold_data = batch_threshold_data[element_key]
-                integration_method = params.get('integration_method', 'Background')
-                split_method = params.get('split_method', '1D Watershed')
-                sigma = params.get('sigma', 0.55)
-                min_valley_ratio = params.get('valley_ratio', 0.50)
-                share_split_counts = params.get('share_split_counts', True)
-
-                with log_context(sample=sample_name, element=element, isotope=f"{isotope:.4f}"):
-                    try:
-                        detected_particles = self.find_particles_safe(
-                            local_time, signal,
-                            threshold_data['background'], threshold_data['threshold'],
-                            min_continuous_points=int(params['min_continuous']),
-                            integration_method=integration_method,
-                            split_method=split_method,
-                            sigma=sigma,
-                            min_valley_ratio=min_valley_ratio,
-                            share_split_counts=share_split_counts,
-                        )
-
-                        detected_peaks_for_sample[(element, isotope)] = detected_particles
-                        local_thresholds[element_key] = threshold_data
-
-                        display_label = Isotope.of_key(element_key).name
-                        if detected_particles:
-                            all_particles.append({
-                                'element': element,
-                                'isotope': isotope,
-                                'signal': signal,
-                                'clusters': [(p['left_idx'], p['right_idx']) for p in detected_particles],
-                            })
-                            for particle in detected_particles:
-                                if particle is None:
-                                    continue
-                                results_data.append([
-                                    display_label,
-                                    f"{local_time[particle['left_idx']]:.4f}",
-                                    f"{local_time[particle['right_idx']]:.4f}",
-                                    f"{particle['total_counts']:.0f}",
-                                    f"{particle['max_height']:.0f}",
-                                    f"{particle['SNR']:.2f}",
-                                ])
-
-                    except (ValueError, KeyError, IndexError, ArithmeticError) as e:
-                        _itk_log.exception("Handled exception in process_single_sample_safe")
-                        _itk_log.error(f"Error processing {element}-{isotope}: {e!s}")
-                        continue
-
-            return {
-                'sample_name': sample_name,
-                'detected_peaks': detected_peaks_for_sample,
-                'results_data': results_data,
-                'all_particles': all_particles,
-                'thresholds': local_thresholds,
-            }
-
-        except Exception as e:
-            _itk_log.exception("Handled exception in process_single_sample_safe")
-            _itk_log.error(f"Error processing sample {sample_name}: {e!s}")
-            return None
-
-    def process_single_sample(self, main_window, sample_name):
-        return self.process_single_sample_safe(main_window, sample_name)
-
     def detect_peaks_with_poisson(self, signal, alpha=0.000001,
                                   sample_name=None, element_key=None,
                                   method="CPLN table",
@@ -2462,10 +2347,10 @@ class PeakDetection:
 
             for sample_name in main_window.data_by_sample.keys():
                 main_window.load_or_initialize_parameters(sample_name)
-                changed_elements, _ = self.get_changed_elements(main_window, sample_name)
-                if changed_elements:
-                    samples_to_process[sample_name] = changed_elements
-                    total_changed_elements += len(changed_elements)
+                changed = self.changed_isotopes(main_window, sample_name)
+                if changed:
+                    samples_to_process[sample_name] = changed
+                    total_changed_elements += len(changed)
 
             if total_changed_elements == 0:
                 main_window.status_label.setText("No changes detected - skipping detection")
@@ -2481,10 +2366,10 @@ class PeakDetection:
             processed_elements = 0
 
             for sample_name, result in self._detect_samples(main_window, samples_to_process):
-                changed_elements = samples_to_process[sample_name]
+                changed = samples_to_process[sample_name]
                 if result:
-                    self.merge_detection_results(main_window, sample_name, result, changed_elements)
-                    processed_elements += len(changed_elements)
+                    self.merge_detection_results(main_window, sample_name, result, changed)
+                    processed_elements += len(changed)
                     progress = int((processed_elements / total_changed_elements) * 100)
                     main_window.progress_bar.setValue(progress)
                     main_window.status_label.setText(
@@ -2518,7 +2403,7 @@ class PeakDetection:
 
         Args:
             main_window (Any): The main window, only used from this thread.
-            samples_to_process (dict[str, list]): Changed elements per sample.
+            samples_to_process (dict[str, list[Isotope]]): Isotopes to detect per sample.
 
         Yields:
             tuple[str, dict | None]: Sample name and its results, None when
@@ -2528,8 +2413,8 @@ class PeakDetection:
         pool = ThreadPoolExecutor(max_workers=workers)
         waiting = deque()
         try:
-            for sample_name, changed_elements in samples_to_process.items():
-                plan = self._plan_sample(main_window, sample_name, changed_elements)
+            for sample_name, isotopes in samples_to_process.items():
+                plan = self._plan_sample(main_window, sample_name, isotopes)
                 waiting.append((sample_name, pool.submit(self._find_in_sample, plan)))
                 while waiting and (len(waiting) > workers or waiting[0][1].done()):
                     name, job = waiting.popleft()
@@ -2540,17 +2425,26 @@ class PeakDetection:
         finally:
             pool.shutdown(wait=True, cancel_futures=True)
 
-    def process_sample_incremental(self, main_window, sample_name, changed_elements):
-        """Process only changed elements for a sample incrementally."""
-        return self._find_in_sample(self._plan_sample(main_window, sample_name, changed_elements))
+    def process_sample_incremental(self, main_window, sample_name, isotopes):
+        """Detect some isotopes of one sample.
 
-    def _plan_sample(self, main_window, sample_name, changed_elements):
+        Args:
+            main_window (Any): The main window.
+            sample_name (str): Sample to detect.
+            isotopes (list[Isotope]): What to detect in it.
+
+        Returns:
+            dict | None: See :meth:`_find_in_sample`.
+        """
+        return self._find_in_sample(self._plan_sample(main_window, sample_name, isotopes))
+
+    def _plan_sample(self, main_window, sample_name, isotopes):
         """Collect the signals and thresholds needed to detect one sample.
 
         Args:
             main_window (Any): The main window.
             sample_name (str): Sample to detect.
-            changed_elements (list[tuple]): ``(element, isotope, key, change)``.
+            isotopes (list[Isotope]): What to detect in it.
 
         Returns:
             dict | None: Everything :meth:`_find_in_sample` needs, without the
@@ -2563,27 +2457,24 @@ class PeakDetection:
 
             signals_for_batch = {}
             params_for_batch = {}
-            valid_elements = []
-            excluded_elements = []
+            excluded = []
 
             no_parameters = []
             no_signal = []
-            for element, isotope, element_key, change_type in changed_elements:
-                if element_key not in sample_params:
-                    no_parameters.append(element_key)
+            for isotope in isotopes:
+                name = isotope.name
+                if name not in sample_params:
+                    no_parameters.append(name)
                     continue
-                if not sample_params[element_key].get('include', True):
-                    excluded_elements.append((element, isotope, element_key))
+                if not sample_params[name].get('include', True):
+                    excluded.append(name)
                     continue
-                isotope_key = main_window.find_closest_isotope(
-                    isotope, local_data)
-                if isotope_key is None or isotope_key not in local_data:
-                    no_signal.append(element_key)
+                channel = main_window.find_closest_isotope(isotope.mass, local_data)
+                if channel is None or channel not in local_data:
+                    no_signal.append(name)
                     continue
-                signals_for_batch[element_key] = local_data[isotope_key]
-                params_for_batch[element_key] = sample_params[element_key]
-                valid_elements.append(
-                    (element, isotope, element_key, isotope_key, change_type))
+                signals_for_batch[name] = local_data[channel]
+                params_for_batch[name] = sample_params[name]
 
             if no_signal:
                 _itk_log.warning(
@@ -2604,18 +2495,14 @@ class PeakDetection:
                 )
 
                 searches = [
-                    (element, isotope, element_key, local_data[isotope_key],
-                     dict(params_for_batch[element_key]), batch_threshold_data[element_key],
-                     Isotope.of_key(element_key).name)
-                    for element, isotope, element_key, isotope_key, _ in valid_elements
-                    if element_key in batch_threshold_data]
+                    (name, signal, dict(params_for_batch[name]), batch_threshold_data[name])
+                    for name, signal in signals_for_batch.items() if name in batch_threshold_data]
 
             return {
                 'sample_name': sample_name,
                 'time': local_time,
                 'searches': searches,
-                'excluded': excluded_elements,
-                'changed_elements': [found[2] for found in valid_elements + excluded_elements],
+                'excluded': excluded,
             }
 
         except Exception as e:
@@ -2641,7 +2528,7 @@ class PeakDetection:
         results_data_updates = []
         threshold_updates = {}
         try:
-            for element, isotope, element_key, signal, params, threshold_data, display_label in plan['searches']:
+            for name, signal, params, threshold_data in plan['searches']:
                 integration_method = params.get('integration_method', 'Background')
                 split_method = params.get('split_method', '1D Watershed')
                 sigma = params.get('sigma', 0.55)
@@ -2660,15 +2547,15 @@ class PeakDetection:
                         share_split_counts=share_split_counts,
                     )
 
-                    detected_peaks_updates[(element, isotope)] = detected_particles
-                    threshold_updates[element_key] = threshold_data
+                    detected_peaks_updates[name] = detected_particles
+                    threshold_updates[name] = threshold_data
 
                     if detected_particles:
                         for particle in detected_particles:
                             if particle is None:
                                 continue
                             results_data_updates.append([
-                                display_label,
+                                name,
                                 f"{local_time[particle['left_idx']]:.4f}",
                                 f"{local_time[particle['right_idx']]:.4f}",
                                 f"{particle['total_counts']:.0f}",
@@ -2678,12 +2565,12 @@ class PeakDetection:
 
                 except (ValueError, KeyError, IndexError, ArithmeticError) as e:
                     _itk_log.exception("Handled exception in _find_in_sample")
-                    _itk_log.error(f"Error processing {element}-{isotope}: {e!s}")
+                    _itk_log.error(f"Error processing {name}: {e!s}")
                     continue
 
-            for element, isotope, element_key in plan['excluded']:
-                detected_peaks_updates[(element, isotope)] = []
-                threshold_updates[element_key] = {
+            for name in plan['excluded']:
+                detected_peaks_updates[name] = []
+                threshold_updates[name] = {
                     'threshold': 0, 'background': 0, 'LOD_counts': 0, 'LOD_MDL': 0,
                     'iterations': 0, 'convergence': 'element_excluded',
                     'method_used': 'Excluded', 'window_applied': False,
@@ -2695,7 +2582,6 @@ class PeakDetection:
                 'detected_peaks_updates': detected_peaks_updates,
                 'results_data_updates': results_data_updates,
                 'threshold_updates': threshold_updates,
-                'changed_elements': plan['changed_elements'],
             }
 
         except Exception as e:
@@ -2703,8 +2589,15 @@ class PeakDetection:
             _itk_log.error(f"Error in incremental processing for {sample_name}: {e!s}")
             return None
 
-    def merge_detection_results(self, main_window, sample_name, new_results, changed_elements):
-        """Merge new detection results with existing results."""
+    def merge_detection_results(self, main_window, sample_name, new_results, isotopes):
+        """Give a sample the results of a detection, in place of its earlier ones.
+
+        Args:
+            main_window (Any): The main window.
+            sample_name (str): Sample that was detected.
+            new_results (dict): What :meth:`_find_in_sample` returned.
+            isotopes (list[Isotope]): What was detected in it.
+        """
         try:
             if sample_name not in main_window.sample_detected_peaks:
                 main_window.sample_detected_peaks[sample_name] = {}
@@ -2713,34 +2606,25 @@ class PeakDetection:
             if sample_name not in main_window.sample_results_data:
                 main_window.sample_results_data[sample_name] = []
 
-            for element_isotope_key, particles in new_results['detected_peaks_updates'].items():
-                main_window.sample_detected_peaks[sample_name][element_isotope_key] = particles
-
-            for element_key, threshold_data in new_results['threshold_updates'].items():
-                main_window.element_thresholds[sample_name][element_key] = threshold_data
+            main_window.sample_detected_peaks[sample_name].update(new_results['detected_peaks_updates'])
+            main_window.element_thresholds[sample_name].update(new_results['threshold_updates'])
 
             existing_results = main_window.sample_results_data[sample_name]
-            changed_element_labels = set()
-
-            for element, isotope, element_key, change_type in changed_elements:
-                display_label = Isotope.of_key(element_key).name
-                changed_element_labels.add(display_label)
-
-            filtered_results = [row for row in existing_results
-                                 if row[0] not in changed_element_labels]
+            detected = {isotope.name for isotope in isotopes}
+            filtered_results = [row for row in existing_results if row[0] not in detected]
             filtered_results.extend(new_results['results_data_updates'])
             main_window.sample_results_data[sample_name] = filtered_results
 
             all_particles = []
-            for (element, isotope), particles in main_window.sample_detected_peaks[sample_name].items():
-                if particles:
+            selected = isotopes_by_name(main_window.selected_isotopes)
+            for name, particles in main_window.sample_detected_peaks[sample_name].items():
+                if particles and name in selected:
                     isotope_key = main_window.find_closest_isotope(
-                        isotope, main_window.data_by_sample[sample_name])
+                        selected[name].mass, main_window.data_by_sample[sample_name])
                     if isotope_key and isotope_key in main_window.data_by_sample[sample_name]:
                         signal = main_window.data_by_sample[sample_name][isotope_key]
                         all_particles.append({
-                            'element': element,
-                            'isotope': isotope,
+                            'isotope': name,
                             'signal': signal,
                             'clusters': [(p['left_idx'], p['right_idx']) for p in particles if p],
                         })
@@ -2784,32 +2668,33 @@ class PeakDetection:
         end_idx = min(signal_length, start_idx + window_size)
         return signal[start_idx:end_idx]
 
-    def get_changed_elements(self, main_window, sample_name):
-        """Determine which elements need reprocessing for a sample."""
-        changed_elements = []
-        isotopes = isotopes_of(main_window.selected_isotopes)
+    def changed_isotopes(self, main_window, sample_name):
+        """The isotopes of a sample that wait for a detection.
 
-        if sample_name in main_window.needs_initial_detection:
-            main_window.needs_initial_detection.discard(sample_name)
-            return [(*isotope.pair, isotope.key, 'new_file') for isotope in isotopes], []
+        All of them for a new sample, else those whose settings changed since
+        their last detection. They no longer wait after this call.
 
-        for isotope in isotopes:
-            element_key = isotope.key
-            current_hash = main_window.get_parameter_hash(sample_name, element_key)
-            stored_hash = main_window.element_parameter_hashes.get(sample_name, {}).get(element_key)
+        Args:
+            main_window (Any): The main window.
+            sample_name (str): The sample.
 
-            if (stored_hash != current_hash or
-                    main_window.detection_states.get(sample_name, {}).get(element_key) == 'changed'):
-                changed_elements.append((*isotope.pair, element_key, 'changed'))
+        Returns:
+            list[Isotope]: In the order of the selection.
+        """
+        never_detected = sample_name in main_window.needs_initial_detection
+        main_window.needs_initial_detection.discard(sample_name)
+        states = main_window.detection_states.get(sample_name, {})
+        hashes = main_window.element_parameter_hashes.setdefault(sample_name, {})
 
-                if sample_name not in main_window.element_parameter_hashes:
-                    main_window.element_parameter_hashes[sample_name] = {}
-                main_window.element_parameter_hashes[sample_name][element_key] = current_hash
-
-                if sample_name in main_window.detection_states:
-                    main_window.detection_states[sample_name].pop(element_key, None)
-
-        return changed_elements, []
+        changed = []
+        for isotope in isotopes_of(main_window.selected_isotopes):
+            name = isotope.name
+            current_hash = main_window.get_parameter_hash(sample_name, name)
+            if never_detected or hashes.get(name) != current_hash or states.get(name) == 'changed':
+                changed.append(isotope)
+                hashes[name] = current_hash
+                states.pop(name, None)
+        return changed
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------multi-element particle processing-------------------------------------
@@ -2821,6 +2706,11 @@ class PeakDetection:
                                         min_overlap_percentage=75.0):
         """Put the peaks of the included isotopes together into particles.
 
+        Args:
+            all_particles (list[dict]): For each isotope its name as
+                ``isotope``, its ``signal`` and the ``clusters``, the first and
+                last point of each peak.
+
         Returns:
             ParticleTable: The particles, see :func:`particles_from_peaks`.
         """
@@ -2830,18 +2720,17 @@ class PeakDetection:
             element_item = parameters_table.item(row, 0)
             if element_item and include_checkbox and include_checkbox.isChecked():
                 included.add(element_item.text())
-        selected = {isotope for isotope in isotopes_of(selected_isotopes) if isotope.name in included}
+        selected = isotopes_by_name(selected_isotopes).keys() & included
 
         detected_peaks = sample_detected_peaks.get(current_sample, {})
         starts, ends, labels, all_counts = [], [], [], []
 
         for particle_data in all_particles:
-            isotope = Isotope(particle_data['isotope'], particle_data['element'])
-            if isotope not in selected:
+            name = particle_data['isotope']
+            if name not in selected:
                 continue
 
-            element_key, display_label = isotope.key, isotope.name
-            element_particles = detected_peaks.get(isotope.pair, [])
+            element_particles = detected_peaks.get(name, [])
 
             clusters_to_particles = {}
             if element_particles:
@@ -2874,141 +2763,17 @@ class PeakDetection:
                     background = 0
                     if current_sample in element_thresholds:
                         thresholds = element_thresholds[current_sample]
-                        if element_key in thresholds:
-                            background = thresholds[element_key].get('background', 0)
+                        if name in thresholds:
+                            background = thresholds[name].get('background', 0)
                     counts = np.sum(signal[cluster[0]:cluster[1] + 1] - background)
                     counts = max(counts, 0)
 
                 starts.append(start_time)
                 ends.append(end_time)
-                labels.append(display_label)
+                labels.append(name)
                 all_counts.append(counts)
 
         return particles_from_peaks(starts, ends, labels, all_counts, min_overlap_percentage)
-
-    # ----------------------------------------------------------------------------------------------------------
-    # ------------------------------------main detection-------------------------------------------------------
-    # ----------------------------------------------------------------------------------------------------------
-
-    def detect_particles(self, main_window):
-        """Main threading-safe particle detection function."""
-        original_sample = main_window.current_sample
-
-        try:
-            main_window.progress_bar.setVisible(True)
-            main_window.progress_bar.setValue(0)
-            main_window.status_label.setText("Initializing iterative detection...")
-            QApplication.processEvents()
-
-            for sample_name in main_window.data_by_sample.keys():
-                main_window.load_or_initialize_parameters(sample_name)
-
-            max_workers = max(1, multiprocessing.cpu_count() - 1)
-            total_samples = len(main_window.data_by_sample)
-            completed_samples = 0
-
-            with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                future_to_sample = {
-                    executor.submit(self.process_single_sample_safe, main_window, sample_name): sample_name
-                    for sample_name in main_window.data_by_sample.keys()
-                }
-
-                for future in _as_completed(future_to_sample):
-                    sample_name = future_to_sample[future]
-                    try:
-                        result = future.result()
-                        if result:
-                            temp_multi_element_particles = self.process_multi_element_particles(
-                                result['all_particles'],
-                                main_window.time_array_by_sample[sample_name],
-                                {sample_name: result['detected_peaks']},
-                                main_window.selected_isotopes,
-                                sample_name,
-                                {sample_name: result['thresholds']},
-                                main_window.parameters_table,
-                            )
-
-                            main_window.sample_detected_peaks[sample_name] = result['detected_peaks']
-                            main_window.sample_results_data[sample_name] = result['results_data']
-                            main_window.sample_particle_data[sample_name] = temp_multi_element_particles
-                            main_window.element_thresholds[sample_name] = result['thresholds']
-
-                            if sample_name == main_window.current_sample:
-                                detected_peaks = result['detected_peaks']
-                                if detected_peaks:
-                                    last_element = list(detected_peaks.keys())[-1]
-                                    main_window.update_results_table(
-                                        detected_peaks[last_element],
-                                        main_window.data_by_sample[sample_name][
-                                            main_window.find_closest_isotope(
-                                                last_element[1],
-                                                main_window.data_by_sample[sample_name])],
-                                        last_element[0],
-                                        last_element[1],
-                                    )
-
-                                for row in range(main_window.parameters_table.rowCount()):
-                                    display_label = main_window.parameters_table.item(row, 0).text()
-                                    for element, isotopes in main_window.selected_isotopes.items():
-                                        for isotope in isotopes:
-                                            if (element, isotope) in detected_peaks:
-                                                status_item = main_window.parameters_table.item(row, 9)
-                                                if status_item:
-                                                    status_item.setText(
-                                                        f"Found {len(detected_peaks[(element, isotope)])} peaks"
-                                                    )
-
-                                main_window.update_multi_element_table()
-
-                            completed_samples += 1
-                            progress = int((completed_samples / total_samples) * 100)
-                            main_window.progress_bar.setValue(progress)
-                            main_window.status_label.setText(
-                                f"Processing... ({completed_samples}/{total_samples})"
-                            )
-                            QApplication.processEvents()
-
-                    except Exception as e:
-                        _itk_log.exception("Handled exception in detect_particles")
-       
-                        _itk_log.error(f"Error processing {sample_name}: {e!s}")
-                        del e 
-
-                del future_to_sample
-
-            if original_sample in main_window.data_by_sample:
-                main_window.current_sample = original_sample
-                main_window.data = main_window.data_by_sample[original_sample]
-                main_window.time_array = main_window.time_array_by_sample[original_sample]
-                main_window.detected_peaks = main_window.sample_detected_peaks.get(original_sample, {})
-
-                if original_sample in main_window.sample_detected_peaks:
-                    pairs = {isotope.name: isotope.pair
-                             for isotope in isotopes_of(main_window.selected_isotopes)}
-                    for row in range(main_window.parameters_table.rowCount()):
-                        pair = pairs.get(main_window.parameters_table.item(row, 0).text())
-                        if pair in main_window.sample_detected_peaks[original_sample]:
-                            detected_particles = main_window.sample_detected_peaks[original_sample][pair]
-                            status_item = main_window.parameters_table.item(row, 9)
-                            if status_item:
-                                status_item.setText(f"Found {len(detected_particles)} peaks")
-
-            main_window.progress_bar.setVisible(False)
-            main_window.status_label.setText("Iterative peak detection completed successfully!")
-
-            if hasattr(main_window, 'color_parameters_table_rows'):
-                main_window.color_parameters_table_rows()
-
-            if hasattr(main_window, 'calculate_mass_limits'):
-                main_window.calculate_mass_limits()
-
-        except Exception as e:
-            _itk_log.exception("Handled exception in detect_particles")
-            _itk_log.error(f"Error in detect_particles: {e!s}")
-            main_window.status_label.setText("Error during iterative peak detection")
-            main_window.progress_bar.setVisible(False)
-
-        main_window.unsaved_changes = True
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------visual---------------------------------------------------------------

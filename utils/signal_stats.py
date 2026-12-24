@@ -58,7 +58,7 @@ def analyzed_mask(window, sample_name, element_key, signal):
     Args:
         window (Any): Owning window exposing time arrays and exclusion regions.
         sample_name (str): Sample identifier.
-        element_key (str): Element key such as ``"Ag-106.9051"``, or None.
+        element_key (str): Isotope such as ``"107Ag"``, or None.
         signal (Any): 1D signal array aligned with the sample's time axis.
 
     Returns:
@@ -104,7 +104,7 @@ def analyzed_signal(window, sample_name, element_key, signal):
     Args:
         window (Any): Owning window exposing time arrays and exclusion regions.
         sample_name (str): Sample identifier.
-        element_key (str): Element key such as ``"Ag-106.9051"``, or None.
+        element_key (str): Isotope such as ``"107Ag"``, or None.
         signal (Any): 1D signal array aligned with the sample's time axis.
 
     Returns:
@@ -123,7 +123,7 @@ def mean_signal(window, sample_name, element_key, signal, default=0.0):
     Args:
         window (Any): Owning window exposing time arrays and exclusion regions.
         sample_name (str): Sample identifier.
-        element_key (str): Element key such as ``"Ag-106.9051"``, or None.
+        element_key (str): Isotope such as ``"107Ag"``, or None.
         signal (Any): 1D signal array aligned with the sample's time axis.
         default (float): Value returned when nothing is left to average.
 
@@ -142,7 +142,7 @@ def mean_std_signal(window, sample_name, element_key, signal, ddof=0,
     Args:
         window (Any): Owning window exposing time arrays and exclusion regions.
         sample_name (str): Sample identifier.
-        element_key (str): Element key such as ``"Ag-106.9051"``, or None.
+        element_key (str): Isotope such as ``"107Ag"``, or None.
         signal (Any): 1D signal array aligned with the sample's time axis.
         ddof (int): Delta degrees of freedom for the standard deviation.
         default (float): Value returned when nothing is left to average.

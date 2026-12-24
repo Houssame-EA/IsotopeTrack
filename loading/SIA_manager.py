@@ -21,7 +21,7 @@ from loading import nu_blanking
 from processing.peak_detection import erfinv
 import csv
 
-from core.model import Isotope, isotopes_of
+from core.model import Isotope, element_data, isotopes_of
 from tools.theme import theme, dialog_qss
 from ui.busy_lock import busy_until_done
 from results.shared_plot_utils import release_window
@@ -812,8 +812,7 @@ class SingleIonDistributionManager(QObject):
                 if info is not None:
                     elements = list(info.elements.values())
                 else:
-                    from widget.periodic_table_widget import PeriodicTableWidget
-                    elements = PeriodicTableWidget.create_elements_data()
+                    elements = element_data()
                 self._isotope_index = sia_stats.isotope_index(elements)
             except Exception:
                 _itk_log.exception("Handled exception in _isotopes")
@@ -2429,7 +2428,7 @@ class SingleIonDistributionManager(QObject):
         for sample in self.main_window.sample_parameters.values():
             for el_name, el_params in sample.items():
                 try:
-                    target_mass = Isotope.of_key(el_name).mass
+                    target_mass = Isotope.named(el_name).mass
                 except ValueError:
                     _itk_log.exception("Handled exception in _assign_per_mass_sigma")
                     target_mass = None

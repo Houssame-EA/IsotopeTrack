@@ -45,7 +45,16 @@ from loading.sample_reader import (
 from processing.peak_detection import PeakDetection
 from tools.info_file import FileInfoMenu
 from core.calibration.amounts import sphere_diameter
-from core.model import Calibration, Isotope, ParticleTable, install_legacy_attributes, isotopes_of
+from core.model import (
+    Calibration,
+    Isotope,
+    ParticleTable,
+    element_data,
+    install_legacy_attributes,
+    isotopes_by_name,
+    isotopes_of,
+)
+from core.io.isotopes import saved_name
 from app import sample_info
 from app.amounts import update_amounts
 from app.calibration import (
@@ -261,7 +270,7 @@ class MainWindow(QMainWindow):
         self.average_counts = {}
         self.periodic_table_widget = None
         self.selected_isotopes = {}
-        self.current_element = None
+        self.open_isotope = None
         self.element_mass_map = {}
         self.detected_peaks = {}
         self.calibration = Calibration()
@@ -2978,11 +2987,7 @@ class MainWindow(QMainWindow):
 
         self.save_current_parameters()
 
-        currently_selected_element = None
-        currently_selected_isotope = None
-        if hasattr(self, 'current_element') and hasattr(self, 'current_isotope'):
-            currently_selected_element = self.current_element
-            currently_selected_isotope = self.current_isotope
+        shown = self.open_isotope
 
         row = item.row()
         sample_name = self.sample_table.item(row, 0).text()
@@ -3020,12 +3025,11 @@ class MainWindow(QMainWindow):
                 # Multi-Signal View button now opens SignalSelectorDialog.
                 pass
             else:
-                if currently_selected_element and currently_selected_isotope:
-                    shown = Isotope(currently_selected_isotope, currently_selected_element).name
+                if shown is not None:
                     found_row = -1
                     for row in range(self.parameters_table.rowCount()):
                         element_item = self.parameters_table.item(row, 0)
-                        if element_item and element_item.text() == shown:
+                        if element_item and element_item.text() == shown.name:
                             found_row = row
                             break
 
@@ -3395,7 +3399,7 @@ class MainWindow(QMainWindow):
             if new_data:
                 for element, isotope in pairs:
                     if isotope in new_data:
-                        self.mark_element_changed(sample_name, Isotope(isotope, element).key)
+                        self.mark_element_changed(sample_name, Isotope(isotope, element).name)
                 self.handle_new_elements_finished(new_data, None, None, sample_name)
 
             missing = [(element, isotope) for element, isotope in pairs if isotope not in new_data]
@@ -3531,6 +3535,7 @@ class MainWindow(QMainWindow):
                 self._set_status("Removing deselected elements...")
                 QApplication.processEvents()
 
+                removed_names = [Isotope(mass, element).name for element, mass in removed_isotopes]
                 for sample_name in self.data_by_sample:
                     sample_data = self.data_by_sample[sample_name]
                     kept = self.session_reserve.setdefault(sample_name, {})
@@ -3543,20 +3548,11 @@ class MainWindow(QMainWindow):
                         if mass_to_remove is not None:
                             kept[mass_to_remove] = sample_data.pop(mass_to_remove)
 
-                    if sample_name in self.sample_detected_peaks:
-                        peaks_to_remove = [(e, i)
-                                           for e, i in removed_isotopes
-                                           if (e, i) in self.sample_detected_peaks[sample_name]]
-                        for peak_key in peaks_to_remove:
-                            del self.sample_detected_peaks[sample_name][peak_key]
+                    for store in (self.sample_detected_peaks, self.element_thresholds):
+                        for name in removed_names:
+                            store.get(sample_name, {}).pop(name, None)
 
-                    if sample_name in self.element_thresholds:
-                        thresholds_to_remove = [Isotope(i, e).key for e, i in removed_isotopes]
-                        for threshold_key in thresholds_to_remove:
-                            if threshold_key in self.element_thresholds[sample_name]:
-                                del self.element_thresholds[sample_name][threshold_key]
-
-                self._on_isotopes_removed(removed_isotopes)
+                self._on_isotopes_removed(removed_names)
                 self._rebuild_all_particle_data()
 
             raw_needed = {}
@@ -3594,7 +3590,7 @@ class MainWindow(QMainWindow):
 
                 for sample_name, pairs in raw_needed.items():
                     for element, isotope in pairs:
-                        self.mark_element_changed(sample_name, Isotope(isotope, element).key)
+                        self.mark_element_changed(sample_name, Isotope(isotope, element).name)
 
                 self._set_progress(value=20)
                 self._set_status(f"Processing {len(newly_added)} new elements...")
@@ -3711,22 +3707,7 @@ class MainWindow(QMainWindow):
         Returns:
             Isotope | None: None when no selected isotope has this name.
         """
-        return next((isotope for isotope in self.isotopes if isotope.name == name), None)
-
-    def get_formatted_label(self, element_key):
-        """Name of an isotope, from its key in the parameters and thresholds.
-
-        Args:
-            element_key (str): Such as ``"Au-196.9666"``.
-
-        Returns:
-            str: Such as ``"197Au"``; the text itself when it is no such key.
-        """
-        try:
-            return Isotope.of_key(element_key).name
-        except ValueError:
-            self.logger.warning("%r is not the key of an isotope", element_key)
-            return element_key
+        return isotopes_by_name(self.selected_isotopes).get(name)
 
     def _update_periodic_table_selections(self):
         """Update periodic table with current isotope selections.
@@ -3803,14 +3784,11 @@ class MainWindow(QMainWindow):
         data = self.data_by_sample.get(sample_name) if sample_name else None
         if not params or not data:
             return
-        for element_key, p in params.items():
-            if p.get('method') != 'Automatic' or p.get('alpha_user_set', False):
+        for isotope in self.isotopes:
+            p = params.get(isotope.name)
+            if not p or p.get('method') != 'Automatic' or p.get('alpha_user_set', False):
                 continue
-            try:
-                isotope = Isotope.of_key(element_key).mass
-            except (IndexError, ValueError):
-                continue
-            key = self.find_closest_isotope(isotope, data)
+            key = self.find_closest_isotope(isotope.mass, data)
             if key is None or key not in data:
                 continue
             p['alpha'] = detection_registry.automatic_alpha(data[key])
@@ -3837,18 +3815,15 @@ class MainWindow(QMainWindow):
         else:
             isotopes_to_show = self.selected_isotopes
 
-        element_items = [(isotope.key, float(isotope.mass))
-                         for isotope in sorted(isotopes_of(isotopes_to_show), key=lambda i: i.mass)]
-
         global_s = getattr(self, '_global_sigma', 0.55)
 
         rows = []
-        for element_key, _ in element_items:
-            sp = saved_params.get(element_key, {})
+        for isotope in sorted(isotopes_of(isotopes_to_show)):
+            sp = saved_params.get(isotope.name, {})
             sigma = sp.get('sigma', global_s)
             rows.append({
-                'element_label': self.get_formatted_label(element_key),
-                'element_key': element_key,
+                'element_label': isotope.name,
+                'element_key': isotope.name,
                 'include': sp.get('include', True),
                 'method': sp.get('method', 'Automatic'),
                 'sigma': sigma,
@@ -3871,11 +3846,9 @@ class MainWindow(QMainWindow):
 
         if hasattr(self, 'element_picker'):
             self.element_picker.set_elements(
-                [(ek, self.get_formatted_label(ek)) for ek, _ in element_items]
-            )
-            cur_key = self._current_element_key()
-            if cur_key:
-                self.element_picker.set_current_key(cur_key, emit=False)
+                [(row['element_key'], row['element_label']) for row in rows])
+            if self.open_isotope is not None:
+                self.element_picker.set_current_key(self.open_isotope.name, emit=False)
 
     def color_parameters_table_rows(self):
         """
@@ -3894,9 +3867,7 @@ class MainWindow(QMainWindow):
             label_item = self.parameters_table.item(row, 0)
             if not label_item:
                 continue
-            isotope = self.isotope_named(label_item.text())
-            particles = self.detected_peaks.get(isotope.pair) if isotope else None
-
+            particles = self.detected_peaks.get(label_item.text())
             total = len(particles) if particles else 0
             highlight_red = (
                     total >= 10 and
@@ -3956,8 +3927,8 @@ class MainWindow(QMainWindow):
 
         params = self.sample_parameters[sample_name]
         for isotope in self.isotopes:
-            if isotope.key not in params:
-                params[isotope.key] = self._default_detection_parameters(current_sigma)
+            if isotope.name not in params:
+                params[isotope.name] = self._default_detection_parameters(current_sigma)
 
         if not is_new and hasattr(self, 'sigma_spinbox'):
             self.sigma_spinbox.blockSignals(True)
@@ -4055,27 +4026,28 @@ class MainWindow(QMainWindow):
             )
             return
 
-        isotope = self.isotope_named(element_item.text())
-        if isotope is not None:
-            self.mark_element_changed(self.current_sample, isotope.key)
+        if self.isotope_named(element_item.text()) is not None:
+            self.mark_element_changed(self.current_sample, element_item.text())
 
         self.save_current_parameters()
         self.unsaved_changes = True
 
-    def _on_element_selector_activated(self, element_key):
+    def _on_element_selector_activated(self, name):
         """Switch the plotted element when a chip in the quick-selector is
         activated (clicked or reached with the arrow keys).
 
         Routes through the existing ``parameters_table_clicked`` logic by
         finding the matching table row, so plotting, results and summary all
         update exactly as they do on a table click.
+
+        Args:
+            name (str): The isotope of the chip, such as ``"56Fe"``.
         """
         if getattr(self, 'showing_all_signals', False):
             return
-        target_label = self.get_formatted_label(element_key)
         for row in range(self.parameters_table.rowCount()):
             item = self.parameters_table.item(row, 0)
-            if item is not None and item.text() == target_label:
+            if item is not None and item.text() == name:
                 self.parameters_table.selectRow(row)
                 self.parameters_table_clicked(row, 0)
                 break
@@ -4104,15 +4076,14 @@ class MainWindow(QMainWindow):
                 chosen = self.isotope_named(element_item.text())
 
                 if chosen is not None:
-                    (element, isotope), element_key = chosen.pair, chosen.key
-                    self.current_element = element
-                    self.current_isotope = isotope
+                    name = chosen.name
+                    self.open_isotope = chosen
 
                     if hasattr(self, 'element_picker'):
-                        self.element_picker.set_current_key(element_key, emit=False)
+                        self.element_picker.set_current_key(name, emit=False)
                     self._refresh_spectrum_view()
 
-                    isotope_key = self.find_closest_isotope(isotope)
+                    isotope_key = self.find_closest_isotope(chosen.mass)
                     if isotope_key is not None and isotope_key in self.data:
                         if self.current_sample:
                             self._view_fitted_samples.add(self.current_sample)
@@ -4122,11 +4093,11 @@ class MainWindow(QMainWindow):
 
                         params = self.get_element_parameters(row)
 
-                        if (element, isotope) in self.detected_peaks:
-                            detected_particles = self.detected_peaks[(element, isotope)]
+                        if name in self.detected_peaks:
+                            detected_particles = self.detected_peaks[name]
 
                             try:
-                                stored_values = self.element_thresholds[self.current_sample][element_key]
+                                stored_values = self.element_thresholds[self.current_sample][name]
                                 lambda_bkgd = stored_values.get('background', 0)
                                 threshold = stored_values.get('threshold', 0)
                             except KeyError:
@@ -4135,7 +4106,7 @@ class MainWindow(QMainWindow):
                                 threshold = 0
 
                             self.plot_results(
-                                element_key,
+                                name,
                                 signal,
                                 detected_particles,
                                 lambda_bkgd,
@@ -4143,13 +4114,8 @@ class MainWindow(QMainWindow):
                                 preserve_view_range=(current_x_range, current_y_range)
                             )
 
-                            self.update_results_table(
-                                detected_particles,
-                                signal,
-                                element,
-                                isotope
-                            )
-                            self.update_element_summary(element, isotope, detected_particles)
+                            self.update_results_table(detected_particles, name)
+                            self.update_element_summary(chosen, detected_particles)
                         else:
                             self.plot_widget.clear()
                             time_axis = self._time_axis_for(signal)
@@ -4161,7 +4127,7 @@ class MainWindow(QMainWindow):
                                 time_axis,
                                 signal,
                                 pen='b',
-                                name=f'Raw Signal {superscript_mass(chosen.name)}',
+                                name=f'Raw Signal {superscript_mass(name)}',
                                 antialias=False
                             )
 
@@ -4194,7 +4160,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "No Elements", "Please select elements first.")
             return
 
-        elements = {isotope.key: isotope.name for isotope in self.isotopes}
+        elements = {isotope.name: isotope.name for isotope in self.isotopes}
 
         current_parameters = self.sample_parameters.get(self.current_sample, {})
 
@@ -4274,13 +4240,11 @@ class MainWindow(QMainWindow):
                 for row in range(self.parameters_table.rowCount()):
                     d = self.parameters_table.get_row_params(row)
                     if per_isotope_mode:
-                        isotope = self.isotope_named(d.get('element_label', ''))
-                        if isotope is not None:
-                            el_params = self.sample_parameters.get(
-                                self.current_sample, {}).get(isotope.key, {})
-                            if not el_params.get('_sigma_from_sia', False):
-                                self.parameters_table.set_row_field(row, 'sigma', value)
-                                self.parameters_table.set_row_field(row, '_sigma_highlighted', False)
+                        el_params = self.sample_parameters.get(
+                            self.current_sample, {}).get(d.get('element_label', ''), {})
+                        if not el_params.get('_sigma_from_sia', False):
+                            self.parameters_table.set_row_field(row, 'sigma', value)
+                            self.parameters_table.set_row_field(row, '_sigma_highlighted', False)
                     else:
                         self.parameters_table.set_row_field(row, 'sigma', value)
                         self.parameters_table.set_row_field(row, '_sigma_highlighted', False)
@@ -4352,14 +4316,13 @@ class MainWindow(QMainWindow):
         finally:
             self._suppress_model_callbacks = False
 
-        isotope = self.isotope_named(display_label)
-        if isotope is None:
+        if self.isotope_named(display_label) is None:
             return
-        el_params = self.sample_parameters.get(self.current_sample, {}).get(isotope.key)
+        el_params = self.sample_parameters.get(self.current_sample, {}).get(display_label)
         if el_params is not None:
             el_params['sigma'] = value
             el_params['_sigma_from_sia'] = highlighted
-            self.mark_element_changed(self.current_sample, isotope.key)
+            self.mark_element_changed(self.current_sample, display_label)
 
         self.save_current_parameters()
         self.unsaved_changes = True
@@ -4368,14 +4331,6 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------peak detection and analysis--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
-
-    def _current_element_key(self):
-        """element_key string for the currently displayed element, or None."""
-        el = getattr(self, 'current_element', None)
-        iso = getattr(self, 'current_isotope', None)
-        if el is None or iso is None:
-            return None
-        return Isotope(iso, el).key
 
     def _visible_exclusion_entries_for(self, sample_name, element_key):
         """Entries that should be drawn on the plot right now.
@@ -4402,7 +4357,7 @@ class MainWindow(QMainWindow):
         sample (it just clears the plot's bands).
         """
         sample = getattr(self, 'current_sample', None)
-        element_key = self._current_element_key()
+        element_key = self.open_isotope.name if self.open_isotope else None
         visible = (self._visible_exclusion_entries_for(sample, element_key)
                    if sample else [])
 
@@ -4440,7 +4395,7 @@ class MainWindow(QMainWindow):
             self.logger.debug(f"get_exclusion_regions failed: {e}")
             return
 
-        element_key = self._current_element_key()
+        element_key = self.open_isotope.name if self.open_isotope else None
         old_all = self._exclusion_regions_by_sample.get(sample, [])
 
         new_store = []
@@ -4501,9 +4456,7 @@ class MainWindow(QMainWindow):
 
         results_attention_before = getattr(self, '_results_attention', False)
         changed_before = (self._results_changed_all, set(self._results_changed_samples))
-        incremental = getattr(self.peak_detector, 'incremental_enabled', False)
-        detected_samples = (set(self.data_by_sample) if not incremental
-                            else set(self.pending_detection()))
+        detected_samples = set(self.pending_detection())
         detects_something = bool(detected_samples)
 
         if getattr(self, 'saturation_filter_enabled', False):
@@ -4512,27 +4465,25 @@ class MainWindow(QMainWindow):
         backups = {}
         exclusion_map = getattr(self, '_exclusion_regions_by_sample', {}) or {}
 
-        def _element_key_to_isotope_key(sample_name, element_key):
-            """Return the channel one element occupies in a given sample.
+        def _channel_of(sample_name, name):
+            """Return the channel one isotope occupies in a given sample.
 
             The sample matters: its channels are not necessarily the ones the
             open sample has, and resolving against the wrong sample masks the
             wrong signal.
 
             Args:
-                sample_name (str): Sample the element belongs to.
-                element_key (str): Element key such as ``"Ag-106.9051"``.
+                sample_name (str): Sample the isotope belongs to.
+                name (str): Isotope such as ``"107Ag"``.
 
             Returns:
-                float | None: The matching mass key, or None when absent.
+                float | None: The matching mass key, or None when the sample
+                does not have it or it is no longer selected.
             """
-            try:
-                isotope = Isotope.of_key(element_key)
-            except ValueError:
-                _itk_log.exception("Handled exception in _element_key_to_isotope_key")
+            isotope = self.isotope_named(name)
+            if isotope is None:
                 return None
-            return self.find_closest_isotope(
-                isotope.mass, self.data_by_sample.get(sample_name))
+            return self.find_closest_isotope(isotope.mass, self.data_by_sample.get(sample_name))
 
         for sname, entries in exclusion_map.items():
             if not entries or sname not in self.data_by_sample:
@@ -4551,7 +4502,7 @@ class MainWindow(QMainWindow):
                 ek = e.get('element_key')
                 if not ek:
                     continue
-                ik = _element_key_to_isotope_key(sname, ek)
+                ik = _channel_of(sname, ek)
                 if ik is None:
                     continue
                 per_isotope_extra.setdefault(ik, []).append(e['bounds'])
@@ -4590,10 +4541,7 @@ class MainWindow(QMainWindow):
 
         try:
             with busy(self, "Detecting particles", delay=0 if detects_something else 0.25):
-                if hasattr(self.peak_detector, 'incremental_enabled') and self.peak_detector.incremental_enabled:
-                    result = self.peak_detector.detect_particles_incremental(self)
-                else:
-                    result = self.peak_detector.detect_particles(self)
+                self.peak_detector.detect_particles_incremental(self)
         finally:
             for sname, original in backups.items():
                 self.data_by_sample[sname] = original
@@ -4620,11 +4568,10 @@ class MainWindow(QMainWindow):
                 if ek:
                     per_ek_extra.setdefault(ek, []).append(e['bounds'])
 
-            for key, particles in list(detected.items()):
+            for name, particles in list(detected.items()):
                 if not particles:
                     continue
-                el, iso = key
-                bands = sample_bands + per_ek_extra.get(Isotope(iso, el).key, [])
+                bands = sample_bands + per_ek_extra.get(name, [])
                 if not bands:
                     continue
 
@@ -4640,7 +4587,7 @@ class MainWindow(QMainWindow):
                     t_centre = 0.5 * (time_arr[left] + time_arr[right])
                     if not any(x0 <= t_centre <= x1 for x0, x1 in bands):
                         kept.append(p)
-                detected[key] = kept
+                detected[name] = kept
 
         if getattr(self, 'saturation_filter_enabled', False):
             n_sat = self.apply_saturation_filter()
@@ -4658,45 +4605,6 @@ class MainWindow(QMainWindow):
         else:
             self._set_results_attention(results_attention_before)
         self._update_detect_attention()
-        return result
-
-    def process_single_sample(self, sample_name):
-        """Process particle detection for single sample."""
-        return self.peak_detector.process_single_sample(self, sample_name)
-
-    def detect_peaks_with_poisson(self, signal, alpha=0.000001,
-                                  sample_name=None, element_key=None, method="CPLN table",
-                                  manual_threshold=10.0):
-        """Detect peaks using Poisson-based methods."""
-        return self.peak_detector.detect_peaks_with_poisson(
-            signal, alpha,
-            sample_name, element_key, method, manual_threshold,
-            self.element_thresholds, self.current_sample
-        )
-
-    def find_particles(self, time, raw_signal, lambda_bkgd, threshold,
-                       min_continuous_points=1, integration_method="Background",
-                       split_method="1D Watershed", sigma=0.55, min_valley_ratio=0.50,
-                       share_split_counts=True):
-        """Find individual particles in signal."""
-        return self.peak_detector.find_particles(
-            time, raw_signal, lambda_bkgd, threshold,
-            min_continuous_points=min_continuous_points,
-            integration_method=integration_method,
-            split_method=split_method,
-            sigma=sigma,
-            min_valley_ratio=min_valley_ratio,
-            share_split_counts=share_split_counts,
-        )
-
-    def process_multi_element_particles(self, all_particles):
-        """Process and identify multi-element particles."""
-        self.multi_element_particles = self.peak_detector.process_multi_element_particles(
-            all_particles, self.time_array, self.sample_detected_peaks,
-            self.selected_isotopes, self.current_sample, self.element_thresholds,
-            self.parameters_table,
-            min_overlap_percentage=self.overlap_threshold_percentage
-        )
 
     def show_detect_menu(self, pos):
         """Show the right-click menu of the Detect Peaks button.
@@ -4705,8 +4613,7 @@ class MainWindow(QMainWindow):
             pos (QPoint): Local position of the context menu request.
         """
         sample = self.current_sample
-        element = getattr(self, 'current_element', None)
-        isotope = getattr(self, 'current_isotope', None)
+        isotope = self.open_isotope
         menu = QMenu(self)
 
         sample_action = menu.addAction(
@@ -4714,11 +4621,9 @@ class MainWindow(QMainWindow):
         sample_action.setEnabled(bool(sample) and sample in self.data_by_sample)
         sample_action.triggered.connect(lambda: self.redetect(sample))
 
-        if sample and element is not None and isotope is not None:
-            label = Isotope(isotope, element).name
-            element_action = menu.addAction(f"Detect {label} again in this sample")
-            element_action.triggered.connect(
-                lambda: self.redetect(sample, [(element, isotope)]))
+        if sample and isotope is not None:
+            element_action = menu.addAction(f"Detect {isotope.name} again in this sample")
+            element_action.triggered.connect(lambda: self.redetect(sample, [isotope.name]))
         else:
             element_action = menu.addAction("Detect this element again in this sample")
             element_action.setEnabled(False)
@@ -4730,15 +4635,15 @@ class MainWindow(QMainWindow):
 
         Args:
             sample_name (str): Sample to detect again.
-            isotopes (list | None): ``(element, isotope)`` pairs; every
-                selected isotope when None.
+            isotopes (list[str] | None): Their names; every selected isotope
+                when None.
         """
         if not sample_name or sample_name not in self.data_by_sample:
             return
         if isotopes is None:
-            isotopes = [isotope.pair for isotope in self.isotopes]
-        for el, iso in isotopes:
-            self.mark_element_changed(sample_name, Isotope(iso, el).key)
+            isotopes = [isotope.name for isotope in self.isotopes]
+        for name in isotopes:
+            self.mark_element_changed(sample_name, name)
         self.user_action_logger.log_action(
             'ANALYSIS', 'Detect again',
             {'sample': sample_name, 'isotopes': len(isotopes)})
@@ -4754,7 +4659,7 @@ class MainWindow(QMainWindow):
         Returns:
             dict: Sample name -> number of isotopes waiting for detection.
         """
-        keys = [isotope.key for isotope in self.isotopes]
+        keys = [isotope.name for isotope in self.isotopes]
         pending = {}
         if not keys:
             return pending
@@ -4813,6 +4718,11 @@ class MainWindow(QMainWindow):
     def get_parameter_hash(self, sample_name, element_key):
         """Generate hash of current parameters for change detection.
 
+        It is saved in the project and compared when the project is opened
+        again, also by an older version of the app. The text that is hashed
+        must therefore stay the same, with the isotope of an exclusion region
+        under its name in project files.
+
         The exclusion regions that apply to this element are part of the
         hash: a sample-scope band affects every element of the sample,
         an element-scope band only its own element. Adding, moving or
@@ -4838,7 +4748,7 @@ class MainWindow(QMainWindow):
                 except (TypeError, ValueError):
                     _itk_log.exception("Handled exception in get_parameter_hash")
                     bounds = tuple(e.get('bounds', ()))
-                regions.append((scope, e.get('element_key'), bounds))
+                regions.append((scope, saved_name(e.get('element_key')), bounds))
         param_str = str(sorted(params.items())) + str(
             sorted(regions, key=str))
         return hashlib.md5(param_str.encode()).hexdigest()
@@ -4847,13 +4757,16 @@ class MainWindow(QMainWindow):
     # ------------------------------------results display--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
-    def update_results_table(self, detected_particles, signal, element, isotope):
-        """Update single element results table with detection results."""
+    def update_results_table(self, detected_particles, name):
+        """Update single element results table with detection results.
+
+        Args:
+            detected_particles (list[dict]): Peaks of the isotope.
+            name (str): The isotope, such as ``"56Fe"``.
+        """
         self._update_results_tabs()
         if not (hasattr(self, 'show_element_results_checkbox') and self.show_element_results_checkbox.isChecked()):
             return
-
-        display_label = Isotope(isotope, element).name
 
         rows = []
         for particle in detected_particles:
@@ -4861,7 +4774,7 @@ class MainWindow(QMainWindow):
                 continue
             snr = particle.get('SNR', particle['max_height'] / particle.get('threshold', 1))
             rows.append([
-                display_label,
+                name,
                 float(self.time_array[particle['left_idx']]),
                 float(self.time_array[particle['right_idx']]),
                 float(particle['total_counts']),
@@ -4941,23 +4854,21 @@ class MainWindow(QMainWindow):
             bool: True if the element was drawn.
         """
         self._plot_shows_multi_particle = False
-        element = getattr(self, 'current_element', None)
-        isotope = getattr(self, 'current_isotope', None)
-        if element is None or isotope is None or (element, isotope) not in self.detected_peaks:
+        isotope = self.open_isotope
+        if isotope is None or isotope.name not in self.detected_peaks:
             return False
-        element_key = Isotope(isotope, element).key
-        isotope_key = self.find_closest_isotope(isotope)
+        isotope_key = self.find_closest_isotope(isotope.mass)
         if isotope_key is None or isotope_key not in self.data:
             return False
         try:
-            stored = self.element_thresholds[self.current_sample][element_key]
+            stored = self.element_thresholds[self.current_sample][isotope.name]
             lambda_bkgd = stored.get('background', 0)
             threshold = stored.get('threshold', 0)
         except KeyError:
             lambda_bkgd = 0
             threshold = 0
-        self.plot_results(element_key, self.data[isotope_key],
-                          self.detected_peaks[(element, isotope)],
+        self.plot_results(isotope.name, self.data[isotope_key],
+                          self.detected_peaks[isotope.name],
                           lambda_bkgd, threshold,
                           preserve_view_range=preserve_view_range)
         return True
@@ -4968,16 +4879,10 @@ class MainWindow(QMainWindow):
         if checked and getattr(self, '_plot_shows_multi_particle', False):
             self._replot_current_element()
 
-        if checked:
-            if (hasattr(self, 'current_element') and hasattr(self, 'current_isotope') and
-                    (self.current_element, self.current_isotope) in self.detected_peaks):
-
-                detected_particles = self.detected_peaks[(self.current_element, self.current_isotope)]
-
-                isotope_key = self.find_closest_isotope(self.current_isotope)
-                if isotope_key is not None and isotope_key in self.data:
-                    signal = self.data[isotope_key]
-                    self.update_results_table(detected_particles, signal, self.current_element, self.current_isotope)
+        isotope = self.open_isotope
+        if checked and isotope is not None and isotope.name in self.detected_peaks:
+            if self.find_closest_isotope(isotope.mass) in self.data:
+                self.update_results_table(self.detected_peaks[isotope.name], isotope.name)
 
         self._update_results_tabs()
 
@@ -4994,15 +4899,13 @@ class MainWindow(QMainWindow):
         """Refresh the result counts in the tab names and the element/sample caption."""
         if not hasattr(self, 'show_element_results_checkbox'):
             return
-        element = getattr(self, 'current_element', None)
-        isotope = getattr(self, 'current_isotope', None)
         peaks = getattr(self, 'detected_peaks', {}) or {}
         single = None
         label = ""
-        if element is not None and isotope is not None:
-            found = peaks.get((element, isotope))
+        if self.open_isotope is not None:
+            label = self.open_isotope.name
+            found = peaks.get(label)
             single = len(found) if found is not None else None
-            label = Isotope(isotope, element).name
         multi = len(getattr(self, 'multi_element_particles', None) or [])
         self.show_element_results_checkbox.setText(
             "Single Element" if single is None else f"Single Element  ·  {single}")
@@ -5029,12 +4932,15 @@ class MainWindow(QMainWindow):
         if hasattr(self, 'show_particle_results_checkbox'):
             self.update_multi_element_table()
 
-    def update_element_summary(self, element, isotope, detected_particles):
-        """Update summary statistics for selected element."""
-        self._last_summary_args = (element, isotope, detected_particles)
+    def update_element_summary(self, isotope, detected_particles):
+        """Update summary statistics for selected element.
 
-        element_key = Isotope(isotope, element).key
-        display_label = Isotope(isotope, element).name
+        Args:
+            isotope (Isotope): The isotope shown.
+            detected_particles (list[dict]): Its peaks in the open sample.
+        """
+        self._last_summary_args = (isotope, detected_particles)
+        name = isotope.name
         particle_count = len(detected_particles) if detected_particles else 0
 
         if detected_particles and particle_count > 0:
@@ -5053,7 +4959,7 @@ class MainWindow(QMainWindow):
         mean_mass_fg = 0.00000
         median_mass_fg = 0.00000
 
-        isotope_key = self.find_closest_isotope(isotope)
+        isotope_key = self.find_closest_isotope(isotope.mass)
         overall_mean_signal = 0.00000
         background_signal = 0.00000
         threshold_counts = 0.00000
@@ -5061,17 +4967,17 @@ class MainWindow(QMainWindow):
 
         if isotope_key and isotope_key in self.data:
             overall_mean_signal = utils.signal_stats.mean_signal(
-                self, self.current_sample, element_key, self.data[isotope_key])
+                self, self.current_sample, name, self.data[isotope_key])
 
         if (self.current_sample in self.element_thresholds and
-                element_key in self.element_thresholds[self.current_sample]):
-            threshold_data = self.element_thresholds[self.current_sample][element_key]
+                name in self.element_thresholds[self.current_sample]):
+            threshold_data = self.element_thresholds[self.current_sample][name]
             background_signal = threshold_data.get('background', 0.00000)
             threshold_counts = threshold_data.get('threshold', 0.00000)
             background_signal = float(np.mean(background_signal))
             threshold_counts = float(np.mean(threshold_counts))
             method_text = detection_registry.method_text(threshold_data)
-        per_fg = self.calibration.counts_per_fg(element_key)
+        per_fg = self.calibration.counts_per_fg(name)
         if per_fg and per_fg > 0 and total_counts:
             masses = [p.get('total_counts', 0) / per_fg for p in valid_particles]
             total_mass_fg = sum(masses)
@@ -5079,11 +4985,11 @@ class MainWindow(QMainWindow):
             median_mass_fg = sorted(masses)[len(masses) // 2]
 
         sample = getattr(self, 'current_sample', None)
-        particles_per_ml = self.particles_per_ml(sample, particle_count, element_key) if sample else 0.00000
+        particles_per_ml = self.particles_per_ml(sample, particle_count, name) if sample else 0.00000
 
         total_particles_all_elements = 0
         if hasattr(self, 'detected_peaks') and self.detected_peaks:
-            for (elem, iso), particles in self.detected_peaks.items():
+            for particles in self.detected_peaks.values():
                 total_particles_all_elements += len([p for p in particles if p is not None])
 
         percentage_of_all = (
@@ -5110,7 +5016,7 @@ class MainWindow(QMainWindow):
                 <th>% of All Elements</th>
             </tr>
             <tr{' class="no-particles"' if particle_count == 0 else ''}>
-                <td>{display_label}</td>
+                <td>{name}</td>
                 <td>{particle_count}</td>
                 <td>{particles_per_ml:.5f}</td>
                 <td>{total_counts:.5f}</td>
@@ -5171,15 +5077,15 @@ class MainWindow(QMainWindow):
 
         all_particles = []
         sample_data = self.data_by_sample.get(sname, {})
-        for (element, isotope), particles in self.sample_detected_peaks[sname].items():
-            if not particles:
+        selected = isotopes_by_name(self.selected_isotopes)
+        for name, particles in self.sample_detected_peaks[sname].items():
+            if not particles or name not in selected:
                 continue
-            isotope_key = self.find_closest_isotope(isotope, sample_data)
+            isotope_key = self.find_closest_isotope(selected[name].mass, sample_data)
             if isotope_key and isotope_key in sample_data:
                 signal = sample_data[isotope_key]
                 all_particles.append({
-                    'element': element,
-                    'isotope': isotope,
+                    'isotope': name,
                     'signal': signal,
                     'clusters': [(p['left_idx'], p['right_idx'])
                                  for p in particles if p],
@@ -5243,7 +5149,7 @@ class MainWindow(QMainWindow):
                 if channel is None:
                     continue
                 value = utils.signal_stats.mean_signal(
-                    self, sample_name, isotope.key, data[channel], default=float('nan'))
+                    self, sample_name, isotope.name, data[channel], default=float('nan'))
                 if np.isfinite(value):
                     means[isotope.name] = float(value)
             means_by_sample[sample_name] = means
@@ -5275,10 +5181,18 @@ class MainWindow(QMainWindow):
                 return candidate
         return None
 
-    def plot_results(self, element_key, signal, particles, lambda_bkgd, threshold, preserve_view_range=None):
+    def plot_results(self, name, signal, particles, lambda_bkgd, threshold, preserve_view_range=None):
         """Plot detection results with peaks and thresholds.
 
         Uses collinear point removal for fast rendering of large signals.
+
+        Args:
+            name (str): The isotope, such as ``"56Fe"``.
+            signal (np.ndarray): Its signal in the open sample.
+            particles (list[dict]): Its peaks.
+            lambda_bkgd (float | np.ndarray): Background, one value or one per point.
+            threshold (float | np.ndarray): Threshold, one value or one per point.
+            preserve_view_range: Optional ``([x0, x1], [top, bottom])`` zoom to keep.
         """
         self._plot_shows_multi_particle = False
         self.plot_widget.clear()
@@ -5286,8 +5200,6 @@ class MainWindow(QMainWindow):
         if time_array is None:
             self.status_label.setText("No time axis is loaded for this sample yet; select the sample again to plot it.")
             return
-
-        display_label = self.get_formatted_label(element_key)
 
         STYLES = {
             'raw_signal': pg.mkPen(color=(30, 144, 255),
@@ -5309,7 +5221,7 @@ class MainWindow(QMainWindow):
             threshold_line = np.full_like(time_array, threshold)
 
         plot_data = [
-            (time_array, signal, STYLES['raw_signal'], f'Mass {superscript_mass(display_label)}'),
+            (time_array, signal, STYLES['raw_signal'], f'Mass {superscript_mass(name)}'),
             (time_array, background_line, STYLES['background'], 'Background Level'),
             (time_array, threshold_line, STYLES['threshold'], 'Detection Threshold'),
         ]
@@ -5440,13 +5352,10 @@ class MainWindow(QMainWindow):
         # --- Saturation filter highlight ------------------------------
         if (getattr(self, 'saturation_filter_enabled', False)
                 and getattr(self, 'saturation_highlight', True)):
-            f_key = None
-            if (getattr(self, 'current_element', None) is not None
-                    and getattr(self, 'current_isotope', None) is not None):
-                f_key = (self.current_element, self.current_isotope)
             own, others = [], []
-            if f_key is not None:
-                own, others = self.saturation_filter.highlight_groups(self.current_sample, f_key)
+            if self.open_isotope is not None:
+                own, others = self.saturation_filter.highlight_groups(
+                    self.current_sample, self.open_isotope.name)
 
             def _apex_points(group):
                 xs, ys, tips = [], [], []
@@ -5648,13 +5557,13 @@ class MainWindow(QMainWindow):
         plot.set_spectrum(sample, masses, intensity)
 
         isotopes = self.isotopes
-        target = getattr(self, 'current_isotope', None)
-        if target is None or all(abs(isotope.mass - target) > 0.5 for isotope in isotopes):
-            target = isotopes[0].mass if isotopes else None
-        if target is None:
+        shown = self.open_isotope
+        if shown not in isotopes:
+            shown = isotopes[0] if isotopes else None
+        if shown is None:
             plot.set_isotope(None, [], [])
             return
-        shown = next((isotope for isotope in isotopes if abs(isotope.mass - target) < 1e-6), None)
+        target = shown.mass
 
         window = entry_window(entry, run_info, target)
         regions = []
@@ -5664,7 +5573,7 @@ class MainWindow(QMainWindow):
         check = peak_check(masses, spectrum, target, window['window'] if window else None,
                            single_ion_area=single_ion_area)
 
-        rows = [("Isotope", superscript_mass(shown.name) if shown else f"m/z {target:.3f}", False)]
+        rows = [("Isotope", superscript_mass(shown.name), False)]
         if check is None:
             rows.append(("Peak centre", "no peak in the snapshots", True))
         elif check['inside'] is True:
@@ -5693,7 +5602,7 @@ class MainWindow(QMainWindow):
     def _interference_elements(self):
         """Return the element data the interference check uses, read once."""
         if getattr(self, '_interference_element_data', None) is None:
-            self._interference_element_data = PeriodicTableWidget.create_elements_data()
+            self._interference_element_data = element_data()
         return self._interference_element_data
 
     def _interference_identification(self, sample, masses, spectrum, run_info, single_ion_area):
@@ -5753,7 +5662,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        masses, mean_cts, std_cts, labels, element_keys = [], [], [], [], []
+        masses, mean_cts, std_cts, labels = [], [], [], []
 
         for isotope in self.isotopes:
             closest = self.find_closest_isotope(isotope.mass)
@@ -5761,12 +5670,11 @@ class MainWindow(QMainWindow):
                 continue
             sig = np.asarray(self.data[closest], dtype=float)
             mean_sig, std_sig = utils.signal_stats.mean_std_signal(
-                self, self.current_sample, isotope.key, sig)
+                self, self.current_sample, isotope.name, sig)
             masses.append(float(isotope.mass))
             mean_cts.append(mean_sig)
             std_cts.append(std_sig)
             labels.append(isotope.name)
-            element_keys.append(isotope.key)
 
         if not masses:
             QMessageBox.information(
@@ -5780,7 +5688,6 @@ class MainWindow(QMainWindow):
         mean_cts = np.array(mean_cts)[order]
         std_cts = np.array(std_cts)[order]
         labels = [labels[i] for i in order]
-        element_keys = [element_keys[i] for i in order]
         x = np.arange(len(labels), dtype=float)
 
         from widget.colors import element_colors as _ec
@@ -5937,7 +5844,7 @@ class MainWindow(QMainWindow):
                 continue
             sig = np.asarray(self.data[closest], dtype=float)
             mean_sig, std_sig = utils.signal_stats.mean_std_signal(
-                self, self.current_sample, isotope.key, sig)
+                self, self.current_sample, isotope.name, sig)
             masses.append(float(isotope.mass))
             mean_cts.append(mean_sig)
             std_cts.append(std_sig)
@@ -6030,13 +5937,9 @@ class MainWindow(QMainWindow):
             if isinstance(item, pg.PlotDataItem) and item.name() in ['Highlighted Peak']:
                 self.plot_widget.removeItem(item)
 
-        if hasattr(self, 'current_element') and hasattr(self, 'current_isotope'):
-            if (self.current_element, self.current_isotope) in self.detected_peaks:
-                self.update_element_summary(
-                    self.current_element,
-                    self.current_isotope,
-                    self.detected_peaks[(self.current_element, self.current_isotope)]
-                )
+        if self.open_isotope is not None and self.open_isotope.name in self.detected_peaks:
+            self.update_element_summary(
+                self.open_isotope, self.detected_peaks[self.open_isotope.name])
 
         chosen = self.isotope_named(display_label)
         closest_mass = self.find_closest_isotope(chosen.mass) if chosen else None
@@ -6116,7 +6019,6 @@ class MainWindow(QMainWindow):
         if hasattr(self.plot_widget, '_style_legend'):
             self.plot_widget._style_legend(legend)
 
-        element_data = {}
         color_index = 0
         hover_tooltips = []
 
@@ -6136,13 +6038,12 @@ class MainWindow(QMainWindow):
             chosen = self.isotope_named(display_label)
             if chosen is None:
                 continue
-            (element, isotope), element_key = chosen.pair, chosen.key
             color_info = element_colors.get(color_index % len(element_colors),
                                             ('#2E86AB', '#87CEEB', 'Steel Blue'))
             primary_color, light_color, color_name = color_info
             color_index += 1
 
-            closest_mass = self.find_closest_isotope(isotope)
+            closest_mass = self.find_closest_isotope(chosen.mass)
 
             if closest_mass in self.data:
                 signal = self.data[closest_mass]
@@ -6155,30 +6056,11 @@ class MainWindow(QMainWindow):
                 max_signal = max(max_signal, section_max)
                 min_signal = min(min_signal, section_min)
 
-                background_val = 0
-                threshold_val = 0
-                try:
-                    if (self.current_sample in self.element_thresholds and
-                            element_key in self.element_thresholds[self.current_sample]):
-                        thresholds = self.element_thresholds[self.current_sample][element_key]
-                        background_val = thresholds.get('background', 0)
-                        threshold_val = thresholds.get('threshold', 0)
-                except Exception:
-                    _itk_log.exception("Handled exception in highlight_multi_element_particle")
+                stored = (self.element_thresholds.get(self.current_sample) or {}).get(display_label, {})
+                background_val = stored.get('background', 0)
+                threshold_val = stored.get('threshold', 0)
 
-                element_data[display_label] = {
-                    'signal': view_section,
-                    'color': primary_color,
-                    'light_color': light_color,
-                    'max': section_max,
-                    'counts': counts,
-                    'element': element,
-                    'isotope': isotope,
-                    'background': background_val,
-                    'threshold': threshold_val
-                }
-
-                plot_curve = self.plot_widget.plot(
+                self.plot_widget.plot(
                     time_section,
                     view_section,
                     pen=pg.mkPen(primary_color, width=1),
@@ -6186,11 +6068,11 @@ class MainWindow(QMainWindow):
                     antialias=False
                 )
 
-                if (element, isotope) in self.detected_peaks:
+                if display_label in self.detected_peaks:
                     peak_data = {'x': [], 'y': [], 'info': []}
                     integ_data = {'x': [], 'y': []}
 
-                    for particle in self.detected_peaks[(element, isotope)]:
+                    for particle in self.detected_peaks[display_label]:
                         if particle is None:
                             continue
 
@@ -6319,11 +6201,11 @@ class MainWindow(QMainWindow):
                         self.plot_widget.addItem(scatter)
 
                 try:
-                    if ((element, isotope) in self.detected_peaks
+                    if (display_label in self.detected_peaks
                             and self.current_sample in self.element_thresholds
-                            and element_key in self.element_thresholds[self.current_sample]):
+                            and display_label in self.element_thresholds[self.current_sample]):
 
-                        thresholds = self.element_thresholds[self.current_sample][element_key]
+                        thresholds = self.element_thresholds[self.current_sample][display_label]
                         threshold = thresholds.get('threshold', 0)
 
                         if threshold > 0:
@@ -6490,7 +6372,7 @@ class MainWindow(QMainWindow):
 
         Args:
             sample_name (str): Sample identifier.
-            element_key (str): Optional element key for element scope exclusions.
+            element_key (str): Optional isotope, such as ``"56Fe"``, for element scope exclusions.
 
         Returns:
             float: Effective analyzed volume in millilitres. Manual
@@ -6507,7 +6389,7 @@ class MainWindow(QMainWindow):
         Args:
             sample_name (str): Sample identifier.
             particle_count (int): Number of particles for the quantity of interest.
-            element_key (str): Optional element key for element scope exclusions.
+            element_key (str): Optional isotope, such as ``"56Fe"``, for element scope exclusions.
             apply_dilution (bool): Multiply by the sample dilution factor when True.
 
         Returns:
@@ -6730,7 +6612,7 @@ class MainWindow(QMainWindow):
         """Keep the linear-range filter consistent after isotopes are removed.
 
         Args:
-            removed_isotopes (set): ``(element, mass)`` keys removed.
+            removed_isotopes (list[str]): Their names.
         """
         n = self.saturation_filter.isotopes_removed(removed_isotopes)
         if n is not None:
@@ -6768,16 +6650,14 @@ class MainWindow(QMainWindow):
         changed.
         """
         try:
-            if (self.current_element is not None and
-                    getattr(self, 'current_isotope', None) is not None and
-                    (self.current_element, self.current_isotope) in self.detected_peaks):
-                element_key = self._current_element_key()
-                isotope_key = self.find_closest_isotope(self.current_isotope)
+            isotope = self.open_isotope
+            if isotope is not None and isotope.name in self.detected_peaks:
+                isotope_key = self.find_closest_isotope(isotope.mass)
                 if isotope_key is not None and isotope_key in self.data:
                     signal = self.data[isotope_key]
-                    particles = self.detected_peaks[(self.current_element, self.current_isotope)]
+                    particles = self.detected_peaks[isotope.name]
                     try:
-                        stored = self.element_thresholds[self.current_sample][element_key]
+                        stored = self.element_thresholds[self.current_sample][isotope.name]
                         lambda_bkgd = stored.get('background', 0)
                         threshold = stored.get('threshold', 0)
                     except KeyError:
@@ -6790,15 +6670,11 @@ class MainWindow(QMainWindow):
                         view = ([vr.left(), vr.right()], [vr.top(), vr.bottom()])
                     except Exception:
                         _itk_log.exception("Handled exception in _refresh_after_saturation_change")
-                    self.plot_results(element_key, signal, particles,
+                    self.plot_results(isotope.name, signal, particles,
                                       lambda_bkgd, threshold,
                                       preserve_view_range=view)
-                    self.update_results_table(particles, signal,
-                                              self.current_element,
-                                              self.current_isotope)
-                    self.update_element_summary(self.current_element,
-                                                self.current_isotope,
-                                                particles)
+                    self.update_results_table(particles, isotope.name)
+                    self.update_element_summary(isotope, particles)
         except Exception as e:
             self.logger.debug(f"Linear-range filter refresh (element view) failed: {e}")
 

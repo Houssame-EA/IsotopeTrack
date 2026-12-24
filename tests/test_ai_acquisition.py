@@ -64,25 +64,20 @@ class FakeWindow:
         self.calibration = Calibration()
         self.average_transport_rate = 0.1
         self.calibration_results = {'Ionic Calibration': {
-            f'Fe-{FE:.4f}': {'zero': {'slope': 2000.0}, 'simple': {'slope': 1000.0}}}}
-        self.isotope_method_preferences = {f'Fe-{FE:.4f}': 'Simple linear'}
-        self.element_thresholds = {'Lake_A': {f'Fe-{FE:.4f}': {
+            '56Fe': {'zero': {'slope': 2000.0}, 'simple': {'slope': 1000.0}}}}
+        self.isotope_method_preferences = {'56Fe': 'Simple linear'}
+        self.element_thresholds = {'Lake_A': {'56Fe': {
             'background': 2.0, 'LOD_counts': 12.0, 'LOD_MDL': 10.0}}}
-        self.element_limits = {'Lake_A': {f'Fe-{FE:.4f}': {
+        self.element_limits = {'Lake_A': {'56Fe': {
             'MDL': 1.0, 'MQL': 3.33, 'SDL': 62.5, 'SQL': 93.4,
             'background_ppt': 15.0, 'background_sd_ppt': 3.0}}}
         self.sample_detected_peaks = {
-            'Lake_A': {('Fe', FE): [{'total_counts': 100.0}, {'total_counts': 300.0}],
-                       ('Ti', TI): [{'total_counts': 50.0}]},
-            'Lake_B': {('Fe', FE): [{'total_counts': 80.0}]},
+            'Lake_A': {'56Fe': [{'total_counts': 100.0}, {'total_counts': 300.0}],
+                       '48Ti': [{'total_counts': 50.0}]},
+            'Lake_B': {'56Fe': [{'total_counts': 80.0}]},
         }
         self.periodic_table_info = _Table()
         self.mass_fraction_service = _Compounds()
-
-    def get_formatted_label(self, element_key):
-        """Return labels such as ``56Fe``."""
-        el, mass = element_key.split('-')
-        return f"{round(float(mass))}{el}"
 
     def find_closest_isotope(self, target_mass, data=None, tolerance=None):
         """Return the channel within 0.1 amu of *target_mass*."""

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from core.model import element_data
+
 _ABUNDANCE: dict[str, float] | None = None
 
 ELEMENT_SYMBOLS = (
@@ -26,19 +28,11 @@ def atomic_number(symbol: str) -> int | None:
 
 
 def _load() -> dict[str, float]:
-    """``{'107Ag': 51.839, ...}`` in percent (empty when the table is unavailable)."""
+    """``{'107Ag': 51.839, ...}`` in percent."""
     global _ABUNDANCE
     if _ABUNDANCE is None:
-        out: dict[str, float] = {}
-        try:
-            from widget.periodic_table_widget import PeriodicTableWidget
-            for element in PeriodicTableWidget.create_elements_data():
-                for iso in element.get('isotopes') or []:
-                    if isinstance(iso, dict) and iso.get('label'):
-                        out[str(iso['label'])] = float(iso.get('abundance') or 0.0)
-        except Exception:
-            out = {}
-        _ABUNDANCE = out
+        _ABUNDANCE = {isotope['label']: float(isotope['abundance'])
+                      for element in element_data() for isotope in element['isotopes']}
     return _ABUNDANCE
 
 

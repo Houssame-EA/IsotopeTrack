@@ -39,9 +39,6 @@ class Window(QMainWindow):
     def has_transport_rate(self):
         return True
 
-    def get_formatted_label(self, key):
-        return key
-
 
 @pytest.fixture
 def window(monkeypatch):

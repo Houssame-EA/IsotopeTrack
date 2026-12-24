@@ -8,7 +8,6 @@ import sys
 import numpy as np
 import pickle
 import gzip
-import datetime
 import platform
 import os
 import subprocess
@@ -19,7 +18,7 @@ from save_export.fast_project_io import (
     particles_as_tables, save_project_v2, load_project_auto
 )
 from app import sample_info
-from core.io.isotopes import lookup_for_older_versions
+from core.io import isotopes as isotope_names
 from core.model import Isotope, ParticleTable
 from calibration_methods import calibration_registry
 from save_export.calibration_store import refresh_calibration_snapshot
@@ -705,90 +704,13 @@ Terminal=false
                 elem_params.setdefault('integration_method', 'Background')
                 elem_params.setdefault('iterative', True)
 
-    def _collect_project_data(self, canvas_state):
-        """
-        Collect all project data for saving.
-        
-        Args:
-            canvas_state (dict): Serialized canvas state
-            
-        Returns:
-            dict: Project data dictionary
-        """
-        return {
-            'selected_isotopes': self.main_window.selected_isotopes,
-            'data_by_sample': self.main_window.data_by_sample,
-            'time_array_by_sample': self.main_window.time_array_by_sample,
-            'sample_parameters': self.main_window.sample_parameters,
-            'sample_detected_peaks': self.main_window.sample_detected_peaks,
-            'sample_dwell_times': self.main_window.sample_dwell_times,
-            'sample_results_data': self.main_window.sample_results_data,
-            'isotope_method_preferences': self.main_window.isotope_method_preferences,
-            'sample_particle_data': self.main_window.sample_particle_data,
-            'sample_analysis_dates': self.main_window.sample_analysis_dates,
-            'sample_to_folder_map': self.main_window.sample_to_folder_map,
-            'element_thresholds': self.main_window.element_thresholds,
-            'element_limits': getattr(self.main_window, 'element_limits', {}),
-            'sample_run_info': self.main_window.sample_run_info,
-            'sample_method_info': getattr(self.main_window, 'sample_method_info', {}),
-            
-            'calibration_results': self.main_window.calibration_results,
-            'average_transport_rate': self.main_window.average_transport_rate,
-            'selected_transport_rate_methods': self.main_window.selected_transport_rate_methods,
-            'transport_rate_methods': getattr(self.main_window, 'transport_rate_methods', calibration_registry.default_transport_labels()),
-
-            'element_mass_fractions': self.main_window.mass_fraction_service.element_mass_fractions,
-            'element_densities': self.main_window.mass_fraction_service.element_densities,
-            'element_molecular_weights': self.main_window.mass_fraction_service.element_molecular_weights,
-            'sample_mass_fractions': self.main_window.mass_fraction_service.sample_mass_fractions,
-            'sample_densities': self.main_window.mass_fraction_service.sample_densities,
-            'sample_molecular_weights': self.main_window.mass_fraction_service.sample_molecular_weights,
-
-            'sample_dilutions': getattr(self.main_window, 'sample_dilutions', {}),
-            
-            'overlap_threshold_percentage': getattr(self.main_window, 'overlap_threshold_percentage', 75.0),
-            '_global_sigma': getattr(self.main_window, '_global_sigma', 0.55),
-            '_sigma_mode': getattr(self.main_window, '_sigma_mode', 'global'),
-            '_exclusion_regions_by_sample': getattr(self.main_window, '_exclusion_regions_by_sample', {}),
-            'multi_element_particles': getattr(self.main_window, 'multi_element_particles', []),
-            'detection_states': getattr(self.main_window, 'detection_states', {}),
-            'needs_initial_detection': list(getattr(self.main_window, 'needs_initial_detection', set())),
-            
-            'sidebar_width': getattr(self.main_window, 'sidebar_width', 200),
-            'sidebar_visible': getattr(self.main_window, 'sidebar_visible', True),
-            'current_sample': self.main_window.current_sample,
-            
-            'csv_config': getattr(self.main_window, 'csv_config', None),
-            'saturation_filter_enabled': getattr(self.main_window, 'saturation_filter_enabled', False),
-            'saturation_remove': getattr(self.main_window, 'saturation_remove', True),
-            'saturation_limit_overrides': getattr(self.main_window, 'saturation_limit_overrides', {}),
-            'saturation_filtered_peaks': getattr(self.main_window, 'saturation_filtered_peaks', {}),
-            'saturation_filtered_multi': getattr(self.main_window, 'saturation_filtered_multi', {}),
-            'saturation_windows': getattr(self.main_window, 'saturation_windows', {}),
-            'saturation_excluded_time_s': getattr(self.main_window, 'saturation_excluded_time_s', {}),
-            'sample_flow_rate_ul_s': getattr(self.main_window, 'sample_flow_rate_ul_s', None),
-            'sample_flow_rate_unit': getattr(self.main_window, 'sample_flow_rate_unit', 'µL/min'),
-            'pending_csv_processing': getattr(self.main_window, 'pending_csv_processing', False),
-            
-            'element_parameter_hashes': getattr(self.main_window, 'element_parameter_hashes', {}),
-            '_display_label_to_element': lookup_for_older_versions(self.main_window.selected_isotopes),
-            
-            'all_masses': self.main_window.all_masses,
-            'folder_paths': getattr(self.main_window, 'folder_paths', []),
-            
-            'canvas_state': canvas_state,
-            
-            'version': self.project_version,
-            'save_timestamp': datetime.datetime.now().isoformat(),
-            'application_version': '1.15.0',
-        }
-    
     def _restore_project_data(self, project_data):
         """Restore project data from loaded file.
 
         Args:
             project_data (dict): Dictionary containing project data
         """
+        project_data = isotope_names.from_project(project_data)
         self.main_window.selected_isotopes = project_data.get('selected_isotopes', {})
         self.main_window.data_by_sample = project_data.get('data_by_sample', {})
         self.main_window.time_array_by_sample = project_data.get('time_array_by_sample', {})

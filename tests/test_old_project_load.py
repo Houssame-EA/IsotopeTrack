@@ -23,6 +23,10 @@ from make_old_project_fixture import snapshot
 PROJECT = DATA / "old_project_v2.itproj"
 EXPECTED = DATA / "old_project_v2_expected.pkl"
 
+NAMES = {"Au-196.9666": "197Au", "Fe-55.9349": "56Fe", "Ti-47.9479": "48Ti",
+         ("Au", 196.966569): "197Au", ("Fe", 55.934942): "56Fe", ("Ti", 47.947947): "48Ti"}
+"""Name of each isotope in the old project -> its name in the app."""
+
 PLAIN_TYPES = (dict, list, tuple, set, frozenset, str, bytes, int, float, bool,
                complex, type(None), np.ndarray, np.generic)
 
@@ -59,10 +63,20 @@ def window():
     w.close()
 
 
+def _by_name(value):
+    """The recorded state, with the isotopes under the name they have in the app now."""
+    if isinstance(value, dict):
+        return {NAMES.get(key, key): NAMES.get(held, held) if key == "element_key" else _by_name(held)
+                for key, held in value.items()}
+    if isinstance(value, list):
+        return [_by_name(held) for held in value]
+    return value
+
+
 @pytest.fixture(scope="module")
 def expected():
     with open(EXPECTED, "rb") as f:
-        return pickle.load(f)
+        return _by_name(pickle.load(f))
 
 
 def _load(w, path):
@@ -106,6 +120,36 @@ def test_saved_particles_are_compressed(window, tmp_path):
     assert all(i.compress_size < i.file_size for i in entries)
 
 
+def _metadata(path):
+    """The metadata of a project file, as it is written."""
+    with zipfile.ZipFile(path) as zf:
+        raw = zf.read("metadata.dat")
+    try:
+        import lz4.frame
+        return pickle.loads(lz4.frame.decompress(raw))
+    except Exception:
+        import gzip
+        return pickle.loads(gzip.decompress(raw))
+
+
+def test_older_versions_find_their_names_in_a_new_project(window, tmp_path):
+    """What the app keeps by isotope is written exactly as the old version wrote it."""
+    from core.io.isotopes import BY_ISOTOPE, BY_SAMPLE, PEAKS_BY_SAMPLE
+    from save_export import fast_project_io as fio
+
+    _load(window, PROJECT)
+    out = tmp_path / "out.itproj"
+    assert fio.save_project_v2(out, window, include_reserve=False)
+    old, new = _metadata(PROJECT), _metadata(out)
+    for entry in (*BY_ISOTOPE, *BY_SAMPLE, *PEAKS_BY_SAMPLE, "calibration_results",
+                  "_exclusion_regions_by_sample", "_display_label_to_element"):
+        assert entry in new
+        if entry in old:
+            assert_same(old[entry], new[entry], entry)
+    assert set(old["sample_parameters"]["Au_60nm_rep1"]) == set(list(NAMES)[:3])
+    assert set(old["sample_detected_peaks"]["Au_60nm_rep1"]) == set(list(NAMES)[3:])
+
+
 def _non_plain(value, path="metadata", found=None):
     found = [] if found is None else found
     if not isinstance(value, PLAIN_TYPES):
@@ -126,15 +170,7 @@ def test_saved_metadata_holds_only_plain_values(window, tmp_path):
     _load(window, PROJECT)
     out = tmp_path / "out.itproj"
     assert fio.save_project_v2(out, window, include_reserve=False)
-    with zipfile.ZipFile(out) as zf:
-        raw = zf.read("metadata.dat")
-    try:
-        import lz4.frame
-        raw = lz4.frame.decompress(raw)
-    except Exception:
-        import gzip
-        raw = gzip.decompress(raw)
-    metadata = pickle.loads(raw)
+    metadata = _metadata(out)
     per_sample = {k: v for k, v in metadata.items() if k in snapshot.__globals__["STATE_ATTRIBUTES"]}
     assert per_sample, "no per-sample entries found in metadata"
     assert _non_plain(per_sample) == []

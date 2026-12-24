@@ -11,12 +11,6 @@ from save_export.project_manager import ProjectManager
 from utils.signal_stats import mean_signal_ratio
 
 
-def label(key):
-    """Return ``205Tl`` style labels from ``Tl-204.9744`` keys."""
-    element, mass = key.split('-')
-    return f"{round(float(mass))}{element}"
-
-
 def test_ratio_of_two_mean_signals():
     """The ratio divides the two means of the sample."""
     means = {'S1': {'205Tl': 7.0, '203Tl': 2.0}}
@@ -35,10 +29,8 @@ def test_ratio_finds_renamed_samples():
 
 
 def manager():
-    """Return a project manager on a stand-in main window."""
-    pm = ProjectManager.__new__(ProjectManager)
-    pm.main_window = SimpleNamespace(get_formatted_label=label)
-    return pm
+    """Return a project manager without a main window."""
+    return ProjectManager.__new__(ProjectManager)
 
 
 def test_batch_snapshot_keeps_means_not_signals():

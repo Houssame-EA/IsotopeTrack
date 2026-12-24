@@ -44,7 +44,7 @@ def test_removed_isotopes_leave_every_sample_s_particles(window):
         window.handle_isotopes_selected(dict(AU))
     for sname in window.sample_detected_peaks:
         particles = window.sample_particle_data[sname]
-        peaks = window.sample_detected_peaks[sname][("Au", 196.966569)]
+        peaks = window.sample_detected_peaks[sname]["197Au"]
         assert _labels(particles) == {"197Au"}, sname
         assert len(particles) == len(peaks), sname
     assert window.multi_element_particles is window.sample_particle_data[window.current_sample]

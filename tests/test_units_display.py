@@ -10,7 +10,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QWidget
 
 import utils.unit as unit_mod
-from core.model import Calibration
+from core.model import Calibration, Isotope
 from utils.unit import ExportUnits
 
 
@@ -46,10 +46,9 @@ def summary_window():
         data={},
         element_thresholds={},
         calibration=Calibration(
-            {"Ionic Calibration": {"Fe-55.9349": {"zero": {"slope": 2000.0}}}}, transport_rate=1.0),
+            {"Ionic Calibration": {"56Fe": {"zero": {"slope": 2000.0}}}}, transport_rate=1.0),
         detected_peaks={},
         summary_label=Label(),
-        get_formatted_label=lambda key: "56Fe",
         find_closest_isotope=lambda iso: None,
         particles_per_ml=lambda *a: 0.0,
         _fit_summary_height=lambda: None,
@@ -62,11 +61,11 @@ def test_element_summary_shows_the_chosen_mass_unit(qapp, app_units):
     import mainwindow
     win = summary_window()
     particles = [{"total_counts": 2000.0}]
-    mainwindow.MainWindow.update_element_summary(win, "Fe", 55.9349, particles)
+    mainwindow.MainWindow.update_element_summary(win, Isotope(55.9349, "Fe"), particles)
     assert "Total Mass (fg)" in win.summary_label.text
     assert "1000.00000" in win.summary_label.text
     app_units.set(ExportUnits(mass_unit="pg"))
-    mainwindow.MainWindow.update_element_summary(win, "Fe", 55.9349, particles)
+    mainwindow.MainWindow.update_element_summary(win, Isotope(55.9349, "Fe"), particles)
     assert "Mean Mass (pg)" in win.summary_label.text
     assert "1.00000" in win.summary_label.text
     assert "(fg)" not in win.summary_label.text
@@ -76,10 +75,10 @@ def test_main_window_redraws_the_summary_when_units_change(qapp, app_units):
     """Picking other units shows the last summary again."""
     import mainwindow
     seen = []
-    win = types.SimpleNamespace(_last_summary_args=("Fe", 55.9349, []),
+    win = types.SimpleNamespace(_last_summary_args=(Isotope(55.9349, "Fe"), []),
                                 update_element_summary=lambda *a: seen.append(a))
     mainwindow.MainWindow._refresh_element_summary(win, ExportUnits(mass_unit="ng"))
-    assert seen == [("Fe", 55.9349, [])]
+    assert seen == [(Isotope(55.9349, "Fe"), [])]
 
 
 class Owner(QWidget):
@@ -89,7 +88,7 @@ class Owner(QWidget):
         super().__init__()
         self.current_sample = "S"
         self.element_thresholds = {"S": {}}
-        self.element_limits = {"S": {"Fe-55.9349": {"MDL": 2000.0, "MQL": 4000.0,
+        self.element_limits = {"S": {"56Fe": {"MDL": 2000.0, "MQL": 4000.0,
                                                     "SDL": 45.0, "SQL": 60.0}}}
 
     def calculate_mass_limits(self):
@@ -107,8 +106,8 @@ def test_calibration_info_limits_follow_the_units(qapp, app_units):
     """MDL and SDL are shown in fg and nm, then in pg and µm after a change."""
     from widget.calibration_info import CalibrationInfoDialog
     owner = Owner()
-    results = {"Ionic Calibration": {"Fe-55.9349": {"zero": {"slope": 1.0, "r_squared": 0.999}}}}
-    dialog = CalibrationInfoDialog(results, [], {"Fe-55.9349": "Force through zero"}, parent=owner)
+    results = {"Ionic Calibration": {"56Fe": {"zero": {"slope": 1.0, "r_squared": 0.999}}}}
+    dialog = CalibrationInfoDialog(results, [], {"56Fe": "Force through zero"}, parent=owner)
     row = limits_row(dialog)
     assert row["MDL\n(fg)"] == "2.00e+03"
     assert row["SDL\n(nm)"] == "45.0"

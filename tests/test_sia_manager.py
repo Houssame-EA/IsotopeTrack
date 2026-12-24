@@ -42,7 +42,7 @@ def mw(monkeypatch, tmp_path):
     mgr = w.sia_manager
     mgr._history = None
     mgr._themed_msgbox = lambda *a, **k: None
-    w.sample_parameters = {"S1": {"Fe-55.9349": {"sigma": 0.55}, "Tb-158.9254": {"sigma": 0.55}}}
+    w.sample_parameters = {"S1": {"56Fe": {"sigma": 0.55}, "159Tb": {"sigma": 0.55}}}
     w.mark_element_changed = lambda *a, **k: None
     yield w
     w.unsaved_changes = False
@@ -71,7 +71,7 @@ def test_exclude_outliers_updates_sigma_and_back(mw):
     mgr.set_exclude_outliers(True)
     expected = np.mean([v for k, v in SIGMAS.items() if k != 159.0])
     assert mw.sigma_spinbox.value() == pytest.approx(expected, abs=1e-3)
-    assert mw.sample_parameters["S1"]["Fe-55.9349"]["sigma"] == pytest.approx(mw.sigma_spinbox.value())
+    assert mw.sample_parameters["S1"]["56Fe"]["sigma"] == pytest.approx(mw.sigma_spinbox.value())
     assert "1 outlier excluded" in mgr.sigma_source_label.text()
     mgr.set_exclude_outliers(False)
     assert mw.sigma_spinbox.value() == pytest.approx(overall)
@@ -82,13 +82,13 @@ def test_per_isotope_mode_skips_outlier_mass(mw):
     mgr = mw.sia_manager
     mw._sigma_mode = "per_isotope"
     mgr._assign_per_mass_sigma(quiet=True)
-    assert mw.sample_parameters["S1"]["Tb-158.9254"]["sigma"] == pytest.approx(0.75)
+    assert mw.sample_parameters["S1"]["159Tb"]["sigma"] == pytest.approx(0.75)
     mgr.set_exclude_outliers(True)
     params = mw.sample_parameters["S1"]
-    assert params["Fe-55.9349"]["sigma"] == pytest.approx(0.50)
-    assert params["Fe-55.9349"]["_sigma_from_sia"]
-    assert params["Tb-158.9254"]["sigma"] == pytest.approx(mgr.get_effective_sigma())
-    assert not params["Tb-158.9254"]["_sigma_from_sia"]
+    assert params["56Fe"]["sigma"] == pytest.approx(0.50)
+    assert params["56Fe"]["_sigma_from_sia"]
+    assert params["159Tb"]["sigma"] == pytest.approx(mgr.get_effective_sigma())
+    assert not params["159Tb"]["_sigma_from_sia"]
     assert mgr.get_per_mass_sigma(158.93) == pytest.approx(mgr.get_effective_sigma())
 
 

@@ -15,8 +15,8 @@ from PySide6.QtWidgets import QApplication
 from calibration_methods.ionic_CAL import IonicCalibrationWindow, _r2_text
 from calibration_methods.te_common import run_all_fits_on_subset
 
-FE = 'Fe-55.9349'
-CE = 'Ce-139.9054'
+FE = '56Fe'
+CE = '140Ce'
 
 
 @pytest.fixture(scope='module')

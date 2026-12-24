@@ -9,10 +9,12 @@ import time as clock
 import numpy as np
 import pytest
 
+from core.model import Isotope
 from processing import peak_detection as pd
 from tests.test_split_shortcut import noisy
 
 MASSES = {55.9349: "Fe", 47.9479: "Ti", 196.9666: "Au"}
+ISOTOPES = [Isotope(mass, element) for mass, element in MASSES.items()]
 PARAMS = {"method": "Automatic", "split_method": pd.AUTO_WATERSHED, "integration_method": "Background",
           "min_continuous": 1, "sigma": 0.55, "alpha": 1e-6, "valley_ratio": 0.5, "include": True}
 
@@ -29,18 +31,13 @@ class Window:
         self.time_array_by_sample = {
             s: np.arange(len(d[55.9349])) * 5e-5 for s, d in self.data_by_sample.items()}
         self.sample_parameters = {
-            s: {f"{e}-{m:.4f}": dict(PARAMS) for m, e in MASSES.items()} for s in self.names}
-        self.sample_parameters["S1"]["Ti-47.9479"]["include"] = False
-        self.changes = {s: [(e, m, f"{e}-{m:.4f}", "changed") for m, e in MASSES.items()]
-                        for s in self.names}
+            s: {isotope.name: dict(PARAMS) for isotope in ISOTOPES} for s in self.names}
+        self.sample_parameters["S1"]["48Ti"]["include"] = False
+        self.changes = {s: ISOTOPES for s in self.names}
 
     def find_closest_isotope(self, mass, data):
         assert threading.get_ident() == self.owner
         return min(data, key=lambda m: abs(m - mass))
-
-    def get_formatted_label(self, key):
-        assert threading.get_ident() == self.owner
-        return key
 
 
 def detect(window):
@@ -55,7 +52,7 @@ def test_same_results_in_the_same_order():
     assert list(together) == window.names
     assert repr(together) == repr(single)
     assert sum(len(p) for r in together.values() for p in r["detected_peaks_updates"].values()) > 500
-    assert together["S1"]["threshold_updates"]["Ti-47.9479"]["method_used"] == "Excluded"
+    assert together["S1"]["threshold_updates"]["48Ti"]["method_used"] == "Excluded"
 
 
 def test_a_failing_sample_does_not_stop_the_others():

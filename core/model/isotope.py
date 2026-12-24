@@ -1,20 +1,19 @@
-"""One isotope, and every name the app has for it.
+"""One isotope, under the one name that the app uses for it: ``"56Fe"``.
 
-The same isotope has a different name in different places:
-
-- its mass, ``55.934942``, in the signals and in the selected isotopes;
-- ``"Fe-55.9349"`` in the detection parameters, the thresholds, the limits and
-  the calibration;
-- ``("Fe", 55.934942)`` in the detected peaks;
-- ``"56Fe"`` in the particles, the results and on screen.
-
-``"56Fe"`` is to become the only one. Until then, :class:`Isotope` is the only
-place where one name is turned into another.
+The parameters, the detected peaks, the thresholds, the limits, the
+calibration, the particles and the results are all kept by this name. The
+signals are kept by the mass, because a measured channel is not always at the
+exact mass of the isotope (see ``MainWindow.find_closest_isotope``).
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from functools import lru_cache
+
+from core.model.elements import element_data
+
+_NAME = re.compile(r"(\d+)([A-Z][a-z]?)")
 
 
 @dataclass(frozen=True, order=True)
@@ -22,7 +21,7 @@ class Isotope:
     """An isotope of an element.
 
     Attributes:
-        mass (float): Its mass in the periodic table, in u.
+        mass (float): Its mass, in u.
         element (str): Symbol of the element.
     """
 
@@ -34,47 +33,34 @@ class Isotope:
         """str: Mass number and symbol, such as ``"56Fe"``."""
         return f"{round(self.mass)}{self.element}"
 
-    @property
-    def key(self):
-        """str: Symbol and mass, such as ``"Fe-55.9349"``."""
-        return f"{self.element}-{self.mass:.4f}"
-
-    @property
-    def pair(self):
-        """tuple[str, float]: Symbol and mass, such as ``("Fe", 55.934942)``."""
-        return self.element, self.mass
-
-    @classmethod
-    def of_pair(cls, pair):
-        """The isotope of a pair.
-
-        Args:
-            pair (tuple[str, float]): Such as ``("Fe", 55.934942)``.
-
-        Returns:
-            Isotope: The isotope.
-        """
-        element, mass = pair
-        return cls(mass, element)
-
     @staticmethod
-    @lru_cache(maxsize=4096)
-    def of_key(key):
-        """The isotope of a key.
+    def named(name):
+        """The isotope with a name.
 
         Args:
-            key (str): Such as ``"Fe-55.9349"``.
+            name (str): Such as ``"56Fe"``.
 
         Returns:
-            Isotope: Its mass has the four decimals of the key.
+            Isotope: With the mass of the periodic table, or with its mass
+            number as mass when it is not in the table.
 
         Raises:
-            ValueError: The text is no such key.
+            ValueError: The text is not the name of an isotope.
         """
-        element, _, mass = key.rpartition("-")
-        if not element:
-            raise ValueError(f"{key!r} is not the key of an isotope")
-        return Isotope(float(mass), element)
+        found = _periodic_table().get(name)
+        if found is None:
+            parts = _NAME.fullmatch(name)
+            if parts is None:
+                raise ValueError(f"{name!r} is not the name of an isotope")
+            found = Isotope(float(parts[1]), parts[2])
+        return found
+
+
+@lru_cache(maxsize=1)
+def _periodic_table():
+    """dict[str, Isotope]: The isotopes of the periodic table, by name."""
+    return {isotope["label"]: Isotope(isotope["mass"], element["symbol"])
+            for element in element_data() for isotope in element["isotopes"]}
 
 
 def isotopes_of(selection):
@@ -89,3 +75,15 @@ def isotopes_of(selection):
     """
     return [Isotope(mass, element) for element, masses in (selection or {}).items()
             for mass in masses]
+
+
+def isotopes_by_name(selection):
+    """The isotopes of a selection, by name.
+
+    Args:
+        selection (dict[str, list[float]] | None): Masses by element symbol.
+
+    Returns:
+        dict[str, Isotope]: Such as ``{"56Fe": Isotope(55.93494, "Fe")}``.
+    """
+    return {isotope.name: isotope for isotope in isotopes_of(selection)}

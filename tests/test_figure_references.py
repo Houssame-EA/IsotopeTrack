@@ -269,13 +269,8 @@ def test_pooled_groups_use_their_members_limits(store):
         """Main-window stand-in."""
 
         selected_isotopes = {"Ti": [47.9479]}
-        element_thresholds = {"Liver_1": {"Ti-47.9479": {"LOD_MDL": 4.0}},
-                              "Liver_2": {"Ti-47.9479": {"LOD_MDL": 6.0}}}
-
-        def get_formatted_label(self, key):
-            """Mass number then symbol."""
-            symbol, mass = key.split("-")
-            return f"{round(float(mass))}{symbol}"
+        element_thresholds = {"Liver_1": {"48Ti": {"LOD_MDL": 4.0}},
+                              "Liver_2": {"48Ti": {"LOD_MDL": 6.0}}}
 
     t = _table(store(parts), ("Liver",))
     attach_limits(t, Window())

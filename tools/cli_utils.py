@@ -7,7 +7,8 @@ import re
 from argparse import ArgumentParser, Namespace
 from dataclasses import dataclass
 
-from widget.periodic_table_widget import PRESET_LISTS, IsotopeDisplay, PeriodicTableWidget
+from core.model import element_data
+from widget.periodic_table_widget import PRESET_LISTS, IsotopeDisplay
 
 
 def _mass_by_symbol_and_isotope_label_from_element_data(element_data: list
@@ -46,7 +47,7 @@ def _mass_by_symbol_and_isotope_label_from_element_data(element_data: list
 # Constants
 PREFERRED_ISOTOPES = IsotopeDisplay.PREFERRED_ISOTOPES
 MASS_BY_SYMBOLE_AND_ISOTOPE_LABEL = _mass_by_symbol_and_isotope_label_from_element_data(
-    PeriodicTableWidget.create_elements_data())
+    element_data())
 
 isotope_regex = re.compile("^(\\d*)([A-Z][a-z]?)$")
 

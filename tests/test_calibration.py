@@ -13,7 +13,7 @@ from core.calibration.limits import detection_limits
 from core.calibration.sensitivity import SENSITIVITY, counts_per_fg, fit_in_use
 from core.model import Calibration
 
-FE, AU = "Fe-55.9349", "Au-196.9666"
+FE, AU = "56Fe", "197Au"
 FITS = {"zero": {"slope": 2000.0, "r_squared": 0.99}, "weighted": {"slope": 4000.0, "r_squared": 0.98}}
 
 
@@ -156,7 +156,7 @@ def test_the_summary_shows_the_new_masses(window):
     calibrate(window)
     assert window.summary_label.text() != before
     counts = [p["total_counts"] for p in
-              window.detected_peaks[(window.current_element, window.current_isotope)]]
+              window.detected_peaks[window.open_isotope.name]]
     assert f"{np.mean(counts) / 400:.5f}" in window.summary_label.text()
 
 

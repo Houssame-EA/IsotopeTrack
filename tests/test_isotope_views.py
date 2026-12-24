@@ -27,7 +27,7 @@ def test_a_click_opens_the_isotope(project_window):
     for row in range(window.parameters_table.rowCount()):
         window.parameters_table_clicked(row, 0)
         isotope = window.isotope_named(window.parameters_table.item(row, 0).text())
-        assert (window.current_element, window.current_isotope) == isotope.pair
+        assert window.open_isotope == isotope
         assert shown(window)[0] == f"Mass {superscript_mass(isotope.name)}"
     assert window.isotope_named("999Xx") is None
 
@@ -92,6 +92,5 @@ def test_the_sigma_of_one_isotope(project_window):
     window.parameters_table.set_row_field(names.index("197Au"), "sigma", 0.71)
     window._on_per_element_sigma_changed(names.index("197Au"), 0.71)
     after = {key: values["sigma"] for key, values in window.sample_parameters[sample].items()}
-    gold = window.isotope_named("197Au").key
-    assert after == {**before, gold: 0.71}
-    assert window.detection_states[sample] == {**states, gold: "changed"}
+    assert after == {**before, "197Au": 0.71}
+    assert window.detection_states[sample] == {**states, "197Au": "changed"}

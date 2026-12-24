@@ -48,21 +48,20 @@ class ElementValues:
     to_diameter: callable
 
     @classmethod
-    def of(cls, main_window, sample_name, element_key, element, atomic_mass, data_type):
+    def of(cls, main_window, sample_name, isotope, data_type):
         """Look up everything needed for one element of one sample.
 
         Args:
             main_window: Main window holding the calibration and mass fractions.
             sample_name (str): Sample name.
-            element_key (str): Key of the isotope in the calibration.
-            element (str): Element symbol.
-            atomic_mass (float): Atomic mass, g/mol.
+            isotope (Isotope): The isotope; its mass is used as atomic mass.
             data_type (str): ``'particle'`` to report the compound, else ``'element'``.
 
         Returns:
             ElementValues | None: None when the element is not calibrated.
         """
-        counts_per_fg = main_window.calibration.counts_per_fg(element_key)
+        element, atomic_mass = isotope.element, isotope.mass
+        counts_per_fg = main_window.calibration.counts_per_fg(isotope.name)
         if not (counts_per_fg and counts_per_fg > 0 and atomic_mass > 0):
             return None
         service = main_window.mass_fraction_service

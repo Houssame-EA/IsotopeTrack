@@ -1627,11 +1627,8 @@ class SampleSelectorDialog(ShowsDilutions, RowHighlight, QDialog):
 
     def get_selection(self):
         selected = [s for s in self.samples if self.sample_config.get(s)]
-        raw_iso = self._chip_selector.get_selected()
-        isotopes = []
-        for sym, mass in raw_iso:
-            isotope = Isotope(mass, sym)
-            isotopes.append({'symbol': sym, 'mass': mass, 'key': isotope.key, 'label': isotope.name})
+        isotopes = [{'symbol': symbol, 'mass': mass, 'label': Isotope(mass, symbol).name}
+                    for symbol, mass in self._chip_selector.get_selected()]
         if not selected:
             return None, isotopes, False
         elif len(selected) == 1:
@@ -2109,11 +2106,8 @@ class MultipleSampleSelectorDialog(ShowsDilutions, RowHighlight, QDialog):
                 'custom_name': s,
             }
         sel = [s for s, c in self.current_sample_config.items() if c['included']]
-        raw_iso = self._chip_selector.get_selected()
-        isotopes = []
-        for sym, mass in raw_iso:
-            isotope = Isotope(mass, sym)
-            isotopes.append({'symbol': sym, 'mass': mass, 'key': isotope.key, 'label': isotope.name})
+        isotopes = [{'symbol': symbol, 'mass': mass, 'label': Isotope(mass, symbol).name}
+                    for symbol, mass in self._chip_selector.get_selected()]
         return sel, isotopes, self.current_sample_config
 
 

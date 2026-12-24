@@ -79,7 +79,6 @@ def detection_limits(parent_window, samples, labels) -> dict[str, dict[str, dict
     to_diameter = getattr(parent_window, "mass_to_diameter", None)
     out: dict[str, dict[str, dict[str, float]]] = {}
     for label, isotope in isotopes_named(parent_window, labels).items():
-        key = isotope.key
         found: dict[str, dict[str, float]] = {}
         density = None
         if table is not None and hasattr(table, "get_density_by_element"):
@@ -88,7 +87,7 @@ def detection_limits(parent_window, samples, labels) -> dict[str, dict[str, dict
             except Exception:
                 density = None
         for sample in samples:
-            entry = (thresholds.get(sample) or {}).get(key)
+            entry = (thresholds.get(sample) or {}).get(label)
             net = None
             if isinstance(entry, dict):
                 net = _mean_value(entry.get("LOD_MDL"))
@@ -99,11 +98,11 @@ def detection_limits(parent_window, samples, labels) -> dict[str, dict[str, dict
             if net and net > 0:
                 found.setdefault("counts", {})[sample] = net
             mdl = None
-            factor = calibration.counts_per_fg(key) if calibration is not None else None
+            factor = calibration.counts_per_fg(label) if calibration is not None else None
             if net and factor and factor > 0:
                 mdl = net / factor
             else:
-                saved = (stored_limits.get(sample) or {}).get(key)
+                saved = (stored_limits.get(sample) or {}).get(label)
                 if isinstance(saved, dict):
                     mdl = _mean_value(saved.get("MDL"))
             if mdl and mdl > 0:

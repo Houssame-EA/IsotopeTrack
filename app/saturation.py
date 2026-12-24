@@ -29,7 +29,7 @@ from core.detection.saturation import (
     split_by_windows,
 )
 from app.window_attributes import forward_attributes
-from core.model import Isotope, ParticleTable
+from core.model import Isotope, ParticleTable, isotopes_by_name
 
 _itk_log = logging.getLogger("IsotopeTrack.app.saturation")
 
@@ -89,7 +89,7 @@ class SaturationFilter:
         highlight (bool): Whether particles above the limit are highlighted in the plot.
         remove (bool): True to remove events above the limit on all isotopes
             and take their time out; False to keep them and only highlight them.
-        overrides (dict): Typed limits, ``{isotope key: counts per point}``.
+        overrides (dict): Typed limits, ``{isotope: counts per point}``.
     """
 
     def __init__(self, window):
@@ -227,52 +227,55 @@ class SaturationFilter:
         k = day_factor([(p['measured'], p['equation']) for p in measured])
         return {'factor': 1.0 if k is None else k, 'measured': k is not None, 'pairs': measured}
 
-    def limit_info(self, sample_name, keys=None):
+    def limit_info(self, sample_name, isotopes=None):
         """Each isotope's limit in a sample, with where it comes from.
 
         Args:
             sample_name (str): Sample.
-            keys (iterable | None): ``(element, mass)`` keys; the sample's
-                detected isotopes when None.
+            isotopes (iterable[str] | None): Such as ``["56Fe"]``; the
+                sample's detected isotopes when None.
 
         Returns:
-            dict: ``{key: {'limit', 'source', 'accumulations'}}``; ``limit``
+            dict: ``{isotope: {'limit', 'source', 'accumulations'}}``; ``limit``
             is None when the sample has no Nu run info and nothing was typed.
         """
         w = self._window
-        if keys is None:
-            keys = list((w.sample_detected_peaks.get(sample_name) or {}).keys())
+        if isotopes is None:
+            isotopes = list((w.sample_detected_peaks.get(sample_name) or {}).keys())
         run_info = (getattr(w, 'sample_run_info', {}) or {}).get(sample_name) or {}
         acc = run_accumulations(run_info)
         nu = 'MassCalCoefficients' in run_info and acc is not None
         period = run_period_ns(run_info) if nu else None
         factor = None
+        selected = isotopes_by_name(getattr(w, 'selected_isotopes', None))
         out = {}
-        for key in keys:
-            typed = self.overrides.get(Isotope.of_pair(key).key)
+        for name in isotopes:
+            typed = self.overrides.get(name)
             if typed is not None:
                 limit, source = float(typed), SOURCE_TYPED
             elif nu:
                 if factor is None:
                     factor = self.factor_info()['factor']
-                limit = linear_limit(float(key[1]), factor, acc, period)
+                mass = (selected.get(name) or Isotope.named(name)).mass
+                limit = linear_limit(mass, factor, acc, period)
                 source = SOURCE_EQUATION
             else:
                 limit, source = None, SOURCE_NONE
-            out[key] = {'limit': limit, 'source': source, 'accumulations': acc if nu else None}
+            out[name] = {'limit': limit, 'source': source, 'accumulations': acc if nu else None}
         return out
 
-    def limits(self, sample_name, keys=None):
+    def limits(self, sample_name, isotopes=None):
         """Each isotope's limit in a sample, in counts per point.
 
         Args:
             sample_name (str): Sample.
-            keys (iterable | None): Isotopes; the sample's detected ones when None.
+            isotopes (iterable[str] | None): Isotopes; the sample's detected
+                ones when None.
 
         Returns:
-            dict: ``{(element, mass): counts per point or None}``.
+            dict: ``{isotope: counts per point or None}``.
         """
-        return {k: v['limit'] for k, v in self.limit_info(sample_name, keys).items()}
+        return {name: v['limit'] for name, v in self.limit_info(sample_name, isotopes).items()}
 
     def accumulations_measured(self, sample_name):
         """Whether a sample was acquired at the accumulations the limits were measured at.
@@ -287,29 +290,29 @@ class SaturationFilter:
         acc = run_accumulations(run_info)
         return acc is None or acc == REF_ACCUMULATIONS
 
-    def particles_above(self, sample_name, key, limit):
+    def particles_above(self, sample_name, isotope, limit):
         """Particles of one isotope above *limit*, kept or already removed.
 
         Args:
             sample_name (str): Sample.
-            key (tuple): ``(element, mass)``.
+            isotope (str): Such as ``"56Fe"``.
             limit (float | None): Counts per point.
 
         Returns:
             list: Particle dictionaries.
         """
         w = self._window
-        kept = (w.sample_detected_peaks.get(sample_name) or {}).get(key) or []
-        removed = (w.saturation_filtered_peaks.get(sample_name) or {}).get(key) or []
+        kept = (w.sample_detected_peaks.get(sample_name) or {}).get(isotope) or []
+        removed = (w.saturation_filtered_peaks.get(sample_name) or {}).get(isotope) or []
         return [p for p in list(kept) + list(removed) if above_limit(p, limit)]
 
     def _merge_back(self, sample_name, detected):
         w = self._window
         self._triggers.pop(sample_name, None)
         old_store = w.saturation_filtered_peaks.pop(sample_name, {})
-        for key, removed in old_store.items():
-            if key in detected and removed:
-                detected[key] = _sort_by_left(list(detected[key]) + list(removed))
+        for name, removed in old_store.items():
+            if name in detected and removed:
+                detected[name] = _sort_by_left(list(detected[name]) + list(removed))
         old_multi = w.saturation_filtered_multi.pop(sample_name, None)
         if old_multi and sample_name == w.current_sample:
             w.multi_element_particles = _in_time_order(
@@ -352,8 +355,8 @@ class SaturationFilter:
             limits = self.limits(sname, detected.keys())
             if not self.remove:
                 n_out += sum(
-                    1 for key, plist in detected.items()
-                    for p in plist or [] if above_limit(p, limits.get(key)))
+                    1 for name, plist in detected.items()
+                    for p in plist or [] if above_limit(p, limits.get(name)))
                 continue
             windows = find_saturation_windows(detected, time_arr, limits)
             w.saturation_windows[sname] = windows
@@ -361,13 +364,13 @@ class SaturationFilter:
                 continue
             w.saturation_excluded_time_s[sname] = float(sum(t1 - t0 for t0, t1 in windows))
             store = w.saturation_filtered_peaks.setdefault(sname, {})
-            for key, particles in list(detected.items()):
+            for name, particles in list(detected.items()):
                 if not particles:
                     continue
                 kept, removed = split_by_windows(particles, windows, time_arr)
                 if removed:
-                    detected[key] = kept
-                    store.setdefault(key, []).extend(removed)
+                    detected[name] = kept
+                    store.setdefault(name, []).extend(removed)
                     n_out += len(removed)
             if sname == w.current_sample and getattr(w, 'multi_element_particles', None):
                 particles = ParticleTable.of(w.multi_element_particles)
@@ -402,10 +405,10 @@ class SaturationFilter:
             store = w.saturation_filtered_peaks.get(sname)
             if store:
                 detected = w.sample_detected_peaks.setdefault(sname, {})
-                for key, removed in store.items():
-                    if not removed or key not in detected:
+                for name, removed in store.items():
+                    if not removed or name not in detected:
                         continue
-                    detected[key] = _sort_by_left(list(detected.get(key, [])) + list(removed))
+                    detected[name] = _sort_by_left(list(detected.get(name, [])) + list(removed))
                     n_restored += len(removed)
             w.saturation_filtered_peaks.pop(sname, None)
             w.saturation_windows.pop(sname, None)
@@ -447,12 +450,12 @@ class SaturationFilter:
             return 0.0
         return float(self._window.saturation_excluded_time_s.get(sname, 0.0))
 
-    def highlighted(self, sample_name, key):
+    def highlighted(self, sample_name, isotope):
         """Particles of one isotope to highlight in the signal plot.
 
         Args:
             sample_name (str): Sample.
-            key (tuple): ``(element, mass)``.
+            isotope (str): Such as ``"56Fe"``.
 
         Returns:
             list: The isotope's removed particles when :attr:`remove` is
@@ -460,9 +463,9 @@ class SaturationFilter:
         """
         w = self._window
         if self.remove:
-            return list((w.saturation_filtered_peaks.get(sample_name) or {}).get(key) or [])
-        limit = self.limits(sample_name, [key]).get(key)
-        return [p for p in (w.sample_detected_peaks.get(sample_name) or {}).get(key) or []
+            return list((w.saturation_filtered_peaks.get(sample_name) or {}).get(isotope) or [])
+        limit = self.limits(sample_name, [isotope]).get(isotope)
+        return [p for p in (w.sample_detected_peaks.get(sample_name) or {}).get(isotope) or []
                 if above_limit(p, limit)]
 
     def trigger_events(self, sample_name):
@@ -475,7 +478,7 @@ class SaturationFilter:
             sample_name (str): Sample.
 
         Returns:
-            list: ``(t0, t1, key, height, limit)`` tuples, times in seconds.
+            list: ``(t0, t1, isotope, height, limit)`` tuples, times in seconds.
         """
         if sample_name in self._triggers:
             return self._triggers[sample_name]
@@ -487,27 +490,27 @@ class SaturationFilter:
             n = len(time_arr)
             kept = w.sample_detected_peaks.get(sample_name) or {}
             removed = w.saturation_filtered_peaks.get(sample_name) or {}
-            keys = set(kept) | set(removed)
-            limits = self.limits(sample_name, keys)
-            for key in keys:
-                limit = limits.get(key)
+            names = list(dict.fromkeys([*kept, *removed]))
+            limits = self.limits(sample_name, names)
+            for name in names:
+                limit = limits.get(name)
                 if limit is None:
                     continue
-                for p in list(kept.get(key) or []) + list(removed.get(key) or []):
+                for p in list(kept.get(name) or []) + list(removed.get(name) or []):
                     if above_limit(p, limit):
                         left = max(0, min(int(p.get('left_idx', 0)), n - 1))
                         right = max(left, min(int(p.get('right_idx', left)), n - 1))
-                        events.append((float(time_arr[left]), float(time_arr[right]), key,
+                        events.append((float(time_arr[left]), float(time_arr[right]), name,
                                        float(p.get('max_height', 0.0)), float(limit)))
         self._triggers[sample_name] = events
         return events
 
-    def highlight_groups(self, sample_name, key):
+    def highlight_groups(self, sample_name, isotope):
         """Particles of one isotope to mark in the signal plot, split by cause.
 
         Args:
             sample_name (str): Sample.
-            key (tuple): ``(element, mass)`` of the isotope shown.
+            isotope (str): The isotope shown, such as ``"56Fe"``.
 
         Returns:
             tuple[list, list]: ``(own, others)``, each a list of
@@ -526,16 +529,16 @@ class SaturationFilter:
         def reason(p, only_other):
             t = particle_apex_time(p, time_arr)
             names = []
-            for t0, t1, k, height, limit in events:
-                if t0 <= t <= t1 and not (only_other and k == key):
-                    text = f"{Isotope.of_pair(k).name}: {height:,.0f} > {limit:,.0f}"
+            for t0, t1, name, height, limit in events:
+                if t0 <= t <= t1 and not (only_other and name == isotope):
+                    text = f"{name}: {height:,.0f} > {limit:,.0f}"
                     if text not in names:
                         names.append(text)
             return "; ".join(names)
 
-        limit = self.limits(sample_name, [key]).get(key)
-        kept = (w.sample_detected_peaks.get(sample_name) or {}).get(key) or []
-        removed = ((w.saturation_filtered_peaks.get(sample_name) or {}).get(key) or []
+        limit = self.limits(sample_name, [isotope]).get(isotope)
+        kept = (w.sample_detected_peaks.get(sample_name) or {}).get(isotope) or []
+        removed = ((w.saturation_filtered_peaks.get(sample_name) or {}).get(isotope) or []
                    if self.remove else [])
         own, others = [], []
         for p in list(kept) + list(removed):
@@ -555,7 +558,7 @@ class SaturationFilter:
         inside them come back.
 
         Args:
-            removed_isotopes (set): ``(element, mass)`` keys removed.
+            removed_isotopes (iterable[str]): Their names.
 
         Returns:
             int | None: Particle events excluded after re-evaluating, or None
@@ -564,9 +567,8 @@ class SaturationFilter:
         if not removed_isotopes:
             return None
         for store in self._window.saturation_filtered_peaks.values():
-            for key in list(store.keys()):
-                if key in removed_isotopes:
-                    del store[key]
+            for name in removed_isotopes:
+                store.pop(name, None)
         if self.enabled:
             return self.apply()
         return None

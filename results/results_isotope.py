@@ -14,7 +14,7 @@ import re
 from collections.abc import Mapping
 import pandas as pd
 
-from core.model import isotopes_of
+from core.model import element_data, isotopes_by_name, isotopes_of
 from results.utils_sort import extract_mass_and_element, sort_isotopes_by_mass
 
 from results.particle_reader import isotope_values, sample_names, split_by_sample
@@ -197,8 +197,8 @@ class InsetColorBarItem(pg.GraphicsWidget):
 
 def _selected_mass(parent_window, name: str) -> float | None:
     """Mass of a selected isotope, from its name such as ``"206Pb"``; None when it is not selected."""
-    return next((isotope.mass for isotope in isotopes_of(parent_window.selected_isotopes)
-                 if isotope.name == name), None)
+    isotope = isotopes_by_name(parent_window.selected_isotopes).get(name)
+    return isotope.mass if isotope else None
 
 
 def get_overall_mean_signal(parent_window, formatted_label: str) -> float | None:
@@ -1121,8 +1121,7 @@ class IsotopicRatioDisplayDialog(QDialog):
             if not e1 or not e2:
                 return
 
-            from widget.periodic_table_widget import PeriodicTableWidget
-            elements = PeriodicTableWidget.create_elements_data()
+            elements = element_data()
 
             a1 = a2 = None
             for elem in elements:
@@ -1151,11 +1150,7 @@ class IsotopicRatioDisplayDialog(QDialog):
             if not pw.calibration.sensitivity:
                 return
 
-            keys = {i.name: i.key for i in isotopes_of(pw.selected_isotopes)}
-            k1, k2 = keys.get(e1), keys.get(e2)
-            if not k1 or not k2:
-                return
-            s1, s2 = (pw.calibration.fit(key)[1].get('slope') for key in (k1, k2))
+            s1, s2 = (pw.calibration.fit(name)[1].get('slope') for name in (e1, e2))
             if s1 and s2 and s1 > 0 and s2 > 0:
                 self.node.config['standard_ratio'] = s1 / s2
         except Exception:

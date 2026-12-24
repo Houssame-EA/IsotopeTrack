@@ -31,7 +31,7 @@ import logging
 _itk_log = logging.getLogger("IsotopeTrack.save_export.export_utils")
 
 
-def _method_cell(main_window, sample_name, element_key, params):
+def _method_cell(main_window, sample_name, isotope, params):
     """Return the detection method of an element for the exported parameters.
 
     For the Automatic choice the method it applied is added in brackets, e.g.
@@ -40,7 +40,7 @@ def _method_cell(main_window, sample_name, element_key, params):
     Args:
         main_window: Main window holding the computed thresholds.
         sample_name (str): Sample name.
-        element_key (str): Element key of the parameters.
+        isotope (str): The isotope, such as ``"56Fe"``.
         params (dict): Detection parameters of the element.
 
     Returns:
@@ -48,7 +48,7 @@ def _method_cell(main_window, sample_name, element_key, params):
     """
     method = params.get('method', 'Compound Poisson LogNormal')
     thresholds = (getattr(main_window, 'element_thresholds', None) or {}).get(sample_name, {})
-    used = (thresholds.get(element_key) or {}).get('method_used')
+    used = (thresholds.get(isotope) or {}).get('method_used')
     if detection_registry.get(method).resolver is not None and used and used != method:
         return f"{method} ({used})"
     return method
@@ -76,8 +76,7 @@ class _ExportWorker(QThread):
     failed = Signal(str)
 
     def __init__(self, main_window, export_dir, export_type, selected_samples,
-                 sample_dilutions, all_elements, element_labels, data_type,
-                 export_units, parent=None):
+                 sample_dilutions, isotopes, data_type, export_units, parent=None):
         """Store everything the run needs, already resolved from the UI.
 
         Args:
@@ -87,8 +86,7 @@ class _ExportWorker(QThread):
             export_type (str): 'all', 'samples' or 'summary'.
             selected_samples (list[str]): Samples to export.
             sample_dilutions (dict): Dilution factor per sample.
-            all_elements (list[tuple]): Element tuples built on the main thread.
-            element_labels (list[str]): Display labels for those elements.
+            isotopes (list[Isotope]): What to export, by mass.
             data_type (str): 'particle' or 'element'.
             export_units (ExportUnits): Unit preferences for the run.
             parent (QObject): Optional Qt parent.
@@ -99,8 +97,7 @@ class _ExportWorker(QThread):
         self._type = export_type
         self._samples = list(selected_samples)
         self._dilutions = dict(sample_dilutions)
-        self._all_elements = all_elements
-        self._element_labels = element_labels
+        self._isotopes = isotopes
         self._data_type = data_type
         self._units = export_units
         self._cancel = False
@@ -134,8 +131,7 @@ class _ExportWorker(QThread):
                     with open(summary_path, 'w', encoding='utf-8', newline='') as summary_file:
                         export_summary_file_with_mass_fractions(
                             self._mw, summary_file, self._samples,
-                            self._all_elements, self._element_labels,
-                            self._dilutions, self._data_type,
+                            self._isotopes, self._dilutions, self._data_type,
                             units=self._units,
                         )
                     successful += 1
@@ -160,7 +156,7 @@ class _ExportWorker(QThread):
                         dilution_factor = self._dilutions[sample_name]
 
                         export_sample_file_with_mass_fractions(
-                            self._mw, sample_name, file_path, self._all_elements,
+                            self._mw, sample_name, file_path, self._isotopes,
                             threshold_data, dilution_factor,
                             self._data_type, units=self._units,
                         )
@@ -444,9 +440,7 @@ def export_data(main_window: MainWindow):
     if not export_dir:
         return False
 
-    all_elements = [(isotope.key, isotope.name, isotope.element, isotope.mass, isotope.mass)
-                    for isotope in sorted(isotopes_of(main_window.selected_isotopes))]
-    element_labels = [display_label for _, display_label, _, _, _ in all_elements]
+    isotopes = sorted(isotopes_of(main_window.selected_isotopes))
 
     def _on_progress(pct, message):
         main_window.progress_bar.setValue(int(pct))
@@ -498,8 +492,8 @@ def export_data(main_window: MainWindow):
     main_window.status_label.setText("Preparing export…")
 
     worker = _ExportWorker(main_window, export_dir, export_type, selected_samples,
-                           sample_dilutions, all_elements, element_labels,
-                           data_type, export_units, parent=main_window)
+                           sample_dilutions, isotopes, data_type, export_units,
+                           parent=main_window)
     worker.progressed.connect(_on_progress)
     worker.done.connect(_on_done)
     worker.failed.connect(_on_failed)
@@ -545,10 +539,10 @@ def export_saturation_filter_info(main_window, summary_file, selected_samples):
             except Exception:
                 _itk_log.exception("Could not compute the linear-range limits of %s", sample_name)
                 continue
-            for pair, item in sorted(info.items(), key=lambda kv: float(kv[0][1])):
+            for name, item in sorted(info.items(), key=lambda kv: Isotope.named(kv[0])):
                 limit = item['limit']
                 summary_file.write(
-                    f"{sample_name},{Isotope.of_pair(pair).name},"
+                    f"{sample_name},{name},"
                     f"{'' if limit is None else _fmt(limit, '.0f')},{item['source']}\n")
         if f.remove:
             summary_file.write(
@@ -620,16 +614,14 @@ def export_mass_fraction_info(main_window: MainWindow, file_handle, selected_sam
 
 
 def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_file, selected_samples,
-                                            all_elements, element_labels, sample_dilutions,
-                                            data_type, units=None):
+                                            isotopes, sample_dilutions, data_type, units=None):
     """Export summary file with mixed element/particle calculations based on mass fractions and molecular weights.
 
     Args:
         main_window (MainWindow): Main window object
         summary_file (file): Open file handle for writing
         selected_samples (list): List of selected sample names
-        all_elements (list): List of tuples containing element data
-        element_labels (list): List of formatted element labels
+        isotopes (list[Isotope]): What to export, by mass
         sample_dilutions (dict): Dictionary of sample dilution factors
         data_type (str): Data type ('element' or 'particle')
         units (ExportUnits | None): Unit preferences. If None, uses defaults (fg/fmol/nm).
@@ -665,9 +657,6 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
         dilution = sample_dilutions.get(sample_name, 1.0)
         summary_file.write(f"{sample_name},{_fmt(dilution, '.3f')}x\n")
     summary_file.write("\n")
-
-    summary_file.write("Total Particles\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
 
     total_particles_data = []
     particles_per_ml_data = []
@@ -722,11 +711,10 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
             sample_channels = getattr(main_window, 'data_by_sample', {}).get(sample_name, {}) or {}
             dwell_time_sec = main_window.sample_dwell_times.get(sample_name, 0) / 1000.0
 
-            for element_key, display_label, element, isotope, atomic_mass in all_elements:
-                particle_count = 0
-                if sample_name in main_window.sample_detected_peaks:
-                    if (element, isotope) in main_window.sample_detected_peaks[sample_name]:
-                        particle_count = len(main_window.sample_detected_peaks[sample_name][(element, isotope)])
+            peaks = main_window.sample_detected_peaks.get(sample_name) or {}
+            for isotope in isotopes:
+                name, element = isotope.name, isotope.element
+                particle_count = len(peaks.get(name) or ())
 
                 particles_per_ml = (particle_count / total_volume_ml) if total_volume_ml > 0 else 0
                 corrected_particles_per_ml = particles_per_ml * dilution_factor
@@ -739,11 +727,10 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                 mass_fraction_row.append(_fmt(mass_fraction, ".6f"))
 
                 molecular_weight = mf_service.get_molecular_weight(element, sample_name)
-                molecular_weight_row.append(_fmt(molecular_weight, ".6f") if molecular_weight else _fmt(atomic_mass, ".6f"))
+                molecular_weight_row.append(_fmt(molecular_weight, ".6f") if molecular_weight else _fmt(isotope.mass, ".6f"))
 
-                if (sample_name in main_window.sample_detected_peaks
-                        and (element, isotope) in main_window.sample_detected_peaks[sample_name]):
-                    particles = main_window.sample_detected_peaks[sample_name][(element, isotope)]
+                if name in peaks:
+                    particles = peaks[name]
                     if particles:
                         counts = [p.get('total_counts', 0) for p in particles if p is not None]
 
@@ -751,8 +738,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                         moles = []
                         diameters = []
 
-                        values = ElementValues.of(main_window, sample_name, element_key,
-                                                  element, atomic_mass, data_type)
+                        values = ElementValues.of(main_window, sample_name, isotope, data_type)
                         if counts and values is not None:
                             masses, moles = (v.tolist() for v in values.mass_and_moles(
                                 np.array([_as_scalar(c) for c in counts], dtype=float)))
@@ -817,13 +803,13 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                     total_moles_row.append("0")
                     mean_diameter_row.append("0")
 
-                background = threshold_data.get(element_key, {}).get('background', 0)
-                background_ppt = main_window.element_limits.get(sample_name, {}).get(element_key, {}).get(
+                background = threshold_data.get(name, {}).get('background', 0)
+                background_ppt = main_window.element_limits.get(sample_name, {}).get(name, {}).get(
                     'background_ppt', 0)
                 background_counts_row.append(_fmt(background, ".2f"))
                 background_ppt_row.append(_fmt(background_ppt, ".5f"))
 
-                channel_key = main_window.find_closest_isotope(isotope, sample_channels)
+                channel_key = main_window.find_closest_isotope(isotope.mass, sample_channels)
                 signal_values = sample_channels.get(channel_key) if channel_key is not None else None
 
                 mean_signal = 0.0
@@ -833,12 +819,12 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
 
                 if signal_values is not None and len(signal_values) > 0:
                     signal_array = utils.signal_stats.analyzed_signal(
-                        main_window, sample_name, element_key, signal_values)
+                        main_window, sample_name, name, signal_values)
                     mean_signal = float(np.mean(signal_array)) if signal_array.size else 0.0
                     signal_sd = float(np.std(signal_array, ddof=1)) if signal_array.size > 1 else 0.0
                     signal_rsd = (signal_sd / mean_signal * 100) if mean_signal > 0 else 0.0
 
-                    slope = main_window.calibration.fit(element_key)[1].get('slope')
+                    slope = main_window.calibration.fit(name)[1].get('slope')
                     if slope and slope > 0:
                         mean_signal_cps = (mean_signal / dwell_time_sec) if dwell_time_sec > 0 else mean_signal
                         mean_signal_ppb = mean_signal_cps / slope
@@ -848,14 +834,14 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                 signal_rsd_row.append(_fmt(signal_rsd, ".2f"))
                 mean_signal_ppb_row.append(_fmt(mean_signal_ppb, ".5f"))
 
-                if element_key in main_window.sample_parameters.get(sample_name, {}):
-                    params = main_window.sample_parameters[sample_name][element_key]
+                if name in main_window.sample_parameters.get(sample_name, {}):
+                    params = main_window.sample_parameters[sample_name][name]
                     use_window = params.get('use_window_size', False)
                     param_row = [
                         sample_name,
-                        display_label,
+                        name,
                         str(params.get('include', True)),
-                        _method_cell(main_window, sample_name, element_key, params),
+                        _method_cell(main_window, sample_name, name, params),
                         str(params.get('sigma', getattr(main_window, '_global_sigma', 0.55))),
                         str(params.get('manual_threshold', 10.0)),
                         str(params.get('min_continuous', 1)),
@@ -896,123 +882,33 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
             _itk_log.error(f"Error processing {sample_name} for summary: {e!s}")
             continue
 
-    for row in total_particles_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write("Particles per mL (Original)\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in particles_per_ml_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write("Particles per mL (Dilution Corrected)\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in corrected_particles_per_ml_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write("Mass Fractions Applied\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in mass_fraction_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write("Molecular Weights Applied (g/mol)\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in molecular_weight_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write(f"Mean Mass ({units.mass_label})\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in mean_mass_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write(f"Median Mass ({units.mass_label})\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in median_mass_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write(f"Standard Deviation of Mass ({units.mass_label})\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in std_mass_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write(f"Total Mass ({units.mass_label}) per Element\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in total_mass_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write(f"Mean Moles ({units.moles_label})\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in mean_moles_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write(f"Median Moles ({units.moles_label})\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in median_moles_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write(f"Standard Deviation of Moles ({units.moles_label})\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in std_moles_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write(f"Total Moles ({units.moles_label}) per Element\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in total_moles_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write(f"Mean Diameter ({units.diameter_label})\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in mean_diameter_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write("Ionic background (counts)\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in background_counts_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write("Ionic Background (ppt)\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in background_ppt_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write("Mean Signal (counts)\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in mean_signal_counts_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write("Signal Standard Deviation (counts)\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in signal_sd_counts_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write("Signal RSD (%)\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in signal_rsd_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
-
-    summary_file.write("Mean Signal (ppb)\n")
-    summary_file.write("Sample," + ",".join(element_labels) + "\n")
-    for row in mean_signal_ppb_data:
-        summary_file.write(",".join(row) + "\n")
-    summary_file.write("\n")
+    header = ",".join(["Sample"] + [isotope.name for isotope in isotopes]) + "\n"
+    for title, rows in (
+        ("Total Particles", total_particles_data),
+        ("Particles per mL (Original)", particles_per_ml_data),
+        ("Particles per mL (Dilution Corrected)", corrected_particles_per_ml_data),
+        ("Mass Fractions Applied", mass_fraction_data),
+        ("Molecular Weights Applied (g/mol)", molecular_weight_data),
+        (f"Mean Mass ({units.mass_label})", mean_mass_data),
+        (f"Median Mass ({units.mass_label})", median_mass_data),
+        (f"Standard Deviation of Mass ({units.mass_label})", std_mass_data),
+        (f"Total Mass ({units.mass_label}) per Element", total_mass_data),
+        (f"Mean Moles ({units.moles_label})", mean_moles_data),
+        (f"Median Moles ({units.moles_label})", median_moles_data),
+        (f"Standard Deviation of Moles ({units.moles_label})", std_moles_data),
+        (f"Total Moles ({units.moles_label}) per Element", total_moles_data),
+        (f"Mean Diameter ({units.diameter_label})", mean_diameter_data),
+        ("Ionic background (counts)", background_counts_data),
+        ("Ionic Background (ppt)", background_ppt_data),
+        ("Mean Signal (counts)", mean_signal_counts_data),
+        ("Signal Standard Deviation (counts)", signal_sd_counts_data),
+        ("Signal RSD (%)", signal_rsd_data),
+        ("Mean Signal (ppb)", mean_signal_ppb_data),
+    ):
+        summary_file.write(f"{title}\n{header}")
+        for row in rows:
+            summary_file.write(",".join(row) + "\n")
+        summary_file.write("\n")
 
     summary_file.write("Detection Parameters\n")
     sigma_mode = getattr(main_window, '_sigma_mode', 'global')
@@ -1026,34 +922,33 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
     summary_file.write("\n")
 
 
-def _signals_by_isotope(main_window, sample_name, particles, all_elements, data_type):
+def _signals_by_isotope(main_window, sample_name, particles, isotopes, data_type):
     """Counts, mass, moles and diameter of every signal of a sample, by isotope.
 
     Args:
         main_window (MainWindow): Main window object.
         sample_name (str): Sample name.
         particles (ParticleTable): The sample's particles.
-        all_elements (list): Tuples describing the exported isotopes.
+        isotopes (list[Isotope]): What to export.
         data_type (str): Data type ('element' or 'particle').
 
     Returns:
-        dict: Display label to arrays: position of the particle, counts, mass
+        dict: Isotope to arrays: position of the particle, counts, mass
         (fg), moles (fmol) and diameter (nm). Mass, moles and diameter are 0
         for counts of 0 or less and without a calibration.
     """
     held = counts_by_isotope(particles)
     out = {}
-    for element_key, display_label, element, _, atomic_mass in all_elements:
-        rows, counts = held.get(display_label, (np.empty(0, dtype=np.int64), np.empty(0)))
+    for isotope in isotopes:
+        rows, counts = held.get(isotope.name, (np.empty(0, dtype=np.int64), np.empty(0)))
         mass, moles, diameter = np.zeros((3, len(rows)))
-        values = ElementValues.of(main_window, sample_name, element_key, element,
-                                  atomic_mass, data_type)
+        values = ElementValues.of(main_window, sample_name, isotope, data_type)
         above = counts > 0
         if values is not None and above.any():
             mass[above], moles[above] = values.mass_and_moles(counts[above])
             if values.density is not None:
                 diameter[above] = values.diameters(mass[above])
-        out[display_label] = rows, counts, mass, moles, diameter
+        out[isotope.name] = rows, counts, mass, moles, diameter
     return out
 
 
@@ -1088,7 +983,7 @@ def _particle_rows(particles, signals, units):
 
 
 def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name, file_path,
-                                           all_elements, threshold_data,
+                                           isotopes, threshold_data,
                                            dilution_factor, data_type, units=None):
     """Export individual sample file with mixed element/particle calculations based on mass fractions and molecular weights.
 
@@ -1096,7 +991,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
         main_window (MainWindow): Main window object
         sample_name (str): Sample name
         file_path (str): Output file path
-        all_elements (list): List of tuples containing element data
+        isotopes (list[Isotope]): What to export, by mass
         threshold_data (dict): Threshold data
         dilution_factor (float): Dilution factor
         data_type (str): Data type ('element' or 'particle')
@@ -1143,7 +1038,8 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
         ]
         f.write(",".join(headers) + "\n")
 
-        for element_key, display_label, element, isotope, atomic_mass in all_elements:
+        for isotope in isotopes:
+            name, element = isotope.name, isotope.element
             mass_fraction = mf_service.get_mass_fraction(element, sample_name)
             molecular_weight = mf_service.get_molecular_weight(element, sample_name)
             is_pure = is_pure_element(mass_fraction)
@@ -1167,10 +1063,10 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
                 elif element in mf_service.element_mass_fractions:
                     notes = "Global compound setting"
 
-            mw_display = _fmt(molecular_weight, ".6f") if molecular_weight else _fmt(atomic_mass, ".6f")
+            mw_display = _fmt(molecular_weight, ".6f") if molecular_weight else _fmt(isotope.mass, ".6f")
 
             row_data = [
-                display_label,
+                name,
                 _fmt(mass_fraction, ".6f"),
                 mw_display,
                 element_density,
@@ -1190,10 +1086,11 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
 
         f.write(",".join(headers) + "\n")
 
-        for element_key, display_label, element, isotope, atomic_mass in all_elements:
-            fit = main_window.calibration.fit(element_key)[1]
-            thresholds = threshold_data.get(element_key, {})
-            limits = main_window.element_limits.get(sample_name, {}).get(element_key, {})
+        for isotope in isotopes:
+            name, element = isotope.name, isotope.element
+            fit = main_window.calibration.fit(name)[1]
+            thresholds = threshold_data.get(name, {})
+            limits = main_window.element_limits.get(sample_name, {}).get(name, {})
 
             mass_fraction = mf_service.get_mass_fraction(element, sample_name)
             molecular_weight = mf_service.get_molecular_weight(element, sample_name)
@@ -1211,7 +1108,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
                 density_label = _fmt(element_density, ".3f") if element_density else "N/A"
 
             row_data = [
-                display_label,
+                name,
                 _fmt(fit.get("slope"), ".2e") if fit else "N/A",
                 _fmt(fit.get("r_squared"), ".6f") if fit else "N/A",
                 _fmt(fit.get("bec"), ".2f") if fit else "N/A",
@@ -1241,7 +1138,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
                 if mql > 0:
                     sql = main_window.mass_to_diameter(mql, working_density)
 
-            mw_display = _fmt(molecular_weight, ".6f") if molecular_weight else _fmt(atomic_mass, ".6f")
+            mw_display = _fmt(molecular_weight, ".6f") if molecular_weight else _fmt(isotope.mass, ".6f")
 
             row_data.extend([
                 units.fmt_mass(mdl) if mdl > 0 else "N/A",
@@ -1270,13 +1167,14 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
         ]
         f.write(",".join(det_headers) + "\n")
         sample_params = main_window.sample_parameters.get(sample_name, {})
-        for element_key, display_label, element, isotope, atomic_mass in all_elements:
-            params = sample_params.get(element_key, {})
+        for isotope in isotopes:
+            name = isotope.name
+            params = sample_params.get(name, {})
             use_window = params.get('use_window_size', False)
             det_row = [
-                display_label,
+                name,
                 str(params.get('include', True)),
-                _method_cell(main_window, sample_name, element_key, params),
+                _method_cell(main_window, sample_name, name, params),
                 str(params.get('sigma', global_sigma)),
                 str(params.get('manual_threshold', 10.0)),
                 str(params.get('min_continuous', 1)),
@@ -1300,20 +1198,19 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
 
         total_volume_ml = main_window.effective_volume_ml(sample_name)
 
-        for element_key, display_label, element, isotope, atomic_mass in all_elements:
-            particle_count = 0
-            if sample_name in main_window.sample_detected_peaks:
-                if (element, isotope) in main_window.sample_detected_peaks[sample_name]:
-                    particle_count = len(main_window.sample_detected_peaks[sample_name][(element, isotope)])
+        for isotope in isotopes:
+            name, element = isotope.name, isotope.element
+            particle_count = len(
+                (main_window.sample_detected_peaks.get(sample_name) or {}).get(name) or ())
 
             particles_per_ml = (particle_count / total_volume_ml) if total_volume_ml > 0 else 0
             corrected_particles_per_ml = particles_per_ml * dilution_factor
             mass_fraction = mf_service.get_mass_fraction(element, sample_name)
             molecular_weight = mf_service.get_molecular_weight(element, sample_name)
-            mw_display = _fmt(molecular_weight, ".6f") if molecular_weight else _fmt(atomic_mass, ".6f")
+            mw_display = _fmt(molecular_weight, ".6f") if molecular_weight else _fmt(isotope.mass, ".6f")
 
             row_data = [
-                display_label,
+                name,
                 str(particle_count),
                 _fmt(particles_per_ml, ".2f"),
                 _fmt(corrected_particles_per_ml, ".2f"),
@@ -1328,18 +1225,18 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
         if sample_name in main_window.sample_particle_data:
             particles = main_window.sample_particle_data[sample_name]
             signals = _signals_by_isotope(main_window, sample_name, particles,
-                                          all_elements, data_type)
+                                          isotopes, data_type)
 
             f.write("Totals:\n")
 
             total_headers = ["Measurement Type"]
-            for _, display_label, _, _, _ in all_elements:
+            for name in signals:
                 total_headers.extend([
-                    f"{display_label} (counts)",
-                    f"{display_label} ({units.mass_label})",
-                    f"{display_label} ({units.moles_label})",
-                    f"{display_label} Mass %",
-                    f"{display_label} Mole %"
+                    f"{name} (counts)",
+                    f"{name} ({units.mass_label})",
+                    f"{name} ({units.moles_label})",
+                    f"{name} Mass %",
+                    f"{name} Mole %"
                 ])
 
             total_headers.extend([f"Total ({units.mass_label})", f"Total ({units.moles_label})"])
@@ -1347,23 +1244,23 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
             f.write(",".join(total_headers) + "\n")
 
             total_masses, total_moles = {}, {}
-            for display_label, (_, _, mass, moles, _) in signals.items():
-                total_masses[display_label] = float(np.cumsum(mass)[-1]) if len(mass) else 0
-                total_moles[display_label] = float(np.cumsum(moles)[-1]) if len(moles) else 0
+            for name, (_, _, mass, moles, _) in signals.items():
+                total_masses[name] = float(np.cumsum(mass)[-1]) if len(mass) else 0
+                total_moles[name] = float(np.cumsum(moles)[-1]) if len(moles) else 0
 
             grand_total_mass = sum(total_masses.values())
             grand_total_moles = sum(total_moles.values())
 
             total_row = ["Total"]
-            for _, display_label, _, _, _ in all_elements:
-                mass = total_masses[display_label]
-                moles = total_moles[display_label]
+            for name in signals:
+                mass = total_masses[name]
+                moles = total_moles[name]
 
                 mass_percent = (mass / grand_total_mass * 100) if grand_total_mass > 0 else 0
                 mole_percent = (moles / grand_total_moles * 100) if grand_total_moles > 0 else 0
 
                 total_row.extend([
-                    _fmt(float(np.sum(signals[display_label][1])), ".4f"),
+                    _fmt(float(np.sum(signals[name][1])), ".4f"),
                     units.fmt_mass(mass),
                     units.fmt_moles(moles),
                     _fmt(mass_percent, ".2f"),
@@ -1382,12 +1279,12 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
             f.write("Results:\n")
 
             headers = ["Particle ID", "Start Time (s)", "End Time (s)"]
-            for _, display_label, _, _, _ in all_elements:
+            for name in signals:
                 headers.extend([
-                    f"{display_label} (counts)",
-                    f"{display_label} ({units.mass_label})",
-                    f"{display_label} ({units.moles_label})",
-                    f"{display_label} ({units.diameter_label})"
+                    f"{name} (counts)",
+                    f"{name} ({units.mass_label})",
+                    f"{name} ({units.moles_label})",
+                    f"{name} ({units.diameter_label})"
                 ])
 
             headers.extend([f"Total ({units.mass_label})", f"Total ({units.moles_label})"])

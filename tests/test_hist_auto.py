@@ -24,12 +24,8 @@ class _Window:
         self.calibration = Calibration()
         if factor is not None:
             self.calibration.results["Ionic Calibration"] = {
-                'Fe-55.9349': {'zero': {'slope': factor * 1000}}}
+                '56Fe': {'zero': {'slope': factor * 1000}}}
             self.calibration.transport_rate = 1.0
-
-    def get_formatted_label(self, key):
-        sym, mass = key.split('-')
-        return f"{int(round(float(mass)))}{sym}"
 
     def mass_to_diameter(self, mass_fg, density):
         return 10.0 * mass_fg ** (1 / 3)
@@ -49,49 +45,49 @@ def _single(window, particles=FE, name='A'):
 
 
 def test_counts_limit_is_stored_net_limit():
-    w = _Window({'A': {'Fe-55.9349': _thr(33.5, 8.5)}})
+    w = _Window({'A': {'56Fe': _thr(33.5, 8.5)}})
     out = H.detection_limits(_single(w), 'Counts')
     assert out == {'A': {'56Fe': pytest.approx(25.0)}}
 
 
 def test_mass_limit_uses_calibration_factor():
-    w = _Window({'A': {'Fe-55.9349': _thr(30.0, 10.0)}}, factor=2.0)
+    w = _Window({'A': {'56Fe': _thr(30.0, 10.0)}}, factor=2.0)
     out = H.detection_limits(_single(w), 'Element Mass (fg)')
     assert out['A']['56Fe'] == pytest.approx(10.0)
 
 
 def test_mass_limit_falls_back_to_stored_mdl():
-    w = _Window({'A': {'Fe-55.9349': _thr(30.0, 10.0)}},
-                stored={'A': {'Fe-55.9349': {'MDL': 7.0}}})
+    w = _Window({'A': {'56Fe': _thr(30.0, 10.0)}},
+                stored={'A': {'56Fe': {'MDL': 7.0}}})
     out = H.detection_limits(_single(w), 'Element Mass (fg)')
     assert out['A']['56Fe'] == pytest.approx(7.0)
 
 
 def test_moles_limit_is_mdl_over_atomic_mass():
-    w = _Window({'A': {'Fe-55.9349': _thr(30.0, 10.0)}}, factor=2.0)
+    w = _Window({'A': {'56Fe': _thr(30.0, 10.0)}}, factor=2.0)
     out = H.detection_limits(_single(w), 'Element Moles (fmol)')
     assert out['A']['56Fe'] == pytest.approx(10.0 / 55.845)
 
 
 def test_size_limit_is_stored_sdl():
-    w = _Window({'A': {'Fe-55.9349': _thr(18.0, 10.0)}}, factor=1.0)
+    w = _Window({'A': {'56Fe': _thr(18.0, 10.0)}}, factor=1.0)
     out = H.detection_limits(_single(w), 'Element Diameter (nm)')
     assert out['A']['56Fe'] == pytest.approx(20.0)
 
 
 def test_no_calibration_means_no_mass_limit():
-    w = _Window({'A': {'Fe-55.9349': _thr(30.0, 10.0)}})
+    w = _Window({'A': {'56Fe': _thr(30.0, 10.0)}})
     assert H.detection_limits(_single(w), 'Element Mass (fg)') == {}
 
 
 def test_particle_level_types_have_no_auto_limit():
-    w = _Window({'A': {'Fe-55.9349': _thr(30.0, 10.0)}})
+    w = _Window({'A': {'56Fe': _thr(30.0, 10.0)}})
     assert H.detection_limits(_single(w), 'Particle Mass (fg)') == {}
 
 
 def test_summed_replicates_use_highest_limit():
-    w = _Window({'R1': {'Fe-55.9349': _thr(20.0, 2.0)},
-                 'R2': {'Fe-55.9349': _thr(44.0, 17.0)}})
+    w = _Window({'R1': {'56Fe': _thr(20.0, 2.0)},
+                 'R2': {'56Fe': _thr(44.0, 17.0)}})
     data = {'type': 'sample_data', 'sample_name': 'Summed: R1, R2',
             'sum_replicates': True, 'replicate_samples': ['R1', 'R2'],
             'particle_data': FE, 'parent_window': w}
@@ -100,8 +96,8 @@ def test_summed_replicates_use_highest_limit():
 
 
 def test_multi_sample_limits_are_per_sample_and_highest_combines():
-    w = _Window({'S1': {'Fe-55.9349': _thr(20.0, 2.0)},
-                 'S2': {'Fe-55.9349': _thr(44.0, 17.0)}})
+    w = _Window({'S1': {'56Fe': _thr(20.0, 2.0)},
+                 'S2': {'56Fe': _thr(44.0, 17.0)}})
     data = {'type': 'multiple_sample_data', 'sample_names': ['S1', 'S2'],
             'particle_data': FE, 'parent_window': w}
     out = H.detection_limits(data, 'Counts')

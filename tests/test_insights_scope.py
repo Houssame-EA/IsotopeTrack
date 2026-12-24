@@ -911,18 +911,6 @@ class FakeIsotopeWindow(FakeWindow):
         super().__init__(pool)
         self.selected_isotopes = isotopes
 
-    def get_formatted_label(self, key):
-        """Format an isotope key the way the main window does.
-
-        Args:
-            key: Key of the form ``"Fe-55.9349"``.
-
-        Returns:
-            A label such as ``"56Fe"``.
-        """
-        symbol, mass = key.split("-")
-        return f"{round(float(mass))}{symbol}"
-
 
 @pytest.fixture
 def iso_win():
@@ -937,7 +925,7 @@ def test_isotope_entries_resolve_to_full_records(iso_win):
     """Labels become records carrying the symbol and mass the dialog needs."""
     entries = ip._isotope_entries(iso_win, FakeScene([]), ["56Fe", "55Mn"])
     assert [e["label"] for e in entries] == ["56Fe", "55Mn"]
-    assert all({"symbol", "mass", "key", "label"} <= set(e) for e in entries)
+    assert all({"symbol", "mass", "label"} <= set(e) for e in entries)
     assert entries[0]["symbol"] == "Fe"
 
 

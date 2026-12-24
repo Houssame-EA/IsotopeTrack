@@ -126,9 +126,9 @@ def test_windows_are_flagged_only_above_the_isotope_limit():
     big = {"left_idx": 10, "right_idx": 12, "max_height": 2500.0}
     small = {"left_idx": 40, "right_idx": 42, "max_height": 900.0}
     cu = {"left_idx": 60, "right_idx": 61, "max_height": 900.0}
-    detected = {("Pb", 208.0): [big, small], ("Cu", 63.0): [cu], ("X", 1.0): [big]}
+    detected = {"208Pb": [big, small], "63Cu": [cu], "1X": [big]}
     windows = find_saturation_windows(
-        detected, t, {("Pb", 208.0): 2100.0, ("Cu", 63.0): 850.0, ("X", 1.0): None})
+        detected, t, {"208Pb": 2100.0, "63Cu": 850.0, "1X": None})
     assert windows == [(10.0, 12.0), (60.0, 61.0)]
     assert above_limit(big, 2100.0) and not above_limit(big, None) and not above_limit(None, 1.0)
 
@@ -167,7 +167,8 @@ def _load(window):
     big = {"left_idx": 2000, "right_idx": 2002, "max_height": 2600.0, "peak_time": t[2001]}
     cu = {"left_idx": 2000, "right_idx": 2001, "max_height": 300.0, "peak_time": t[2001]}
     window.time_array_by_sample["S"] = t
-    window.sample_detected_peaks["S"] = {("Pb", 207.9767): [normal, big], ("Cu", 62.9296): [cu]}
+    window.selected_isotopes = {"Cu": [62.9296], "Pb": [207.9767]}
+    window.sample_detected_peaks["S"] = {"208Pb": [normal, big], "63Cu": [cu]}
     window.sample_run_info["S"] = dict(RUN_INFO)
     window.current_sample = "S"
     return normal, big, cu
@@ -178,8 +179,8 @@ def test_window_setting_attributes_are_the_filter_settings(window):
     assert isinstance(window.saturation_filter, SaturationFilter)
     for name, field in WINDOW_ATTRIBUTES.items():
         assert getattr(window, name) == getattr(window.saturation_filter, field)
-    window.saturation_limit_overrides = {"Pb-207.9767": 1500.0}
-    assert window.saturation_filter.overrides == {"Pb-207.9767": 1500.0}
+    window.saturation_limit_overrides = {"208Pb": 1500.0}
+    assert window.saturation_filter.overrides == {"208Pb": 1500.0}
     window.saturation_filter.enabled = True
     assert window.saturation_filter_enabled is True
 
@@ -188,11 +189,11 @@ def test_limits_come_from_the_equation_then_typed(window):
     from app.saturation import SOURCE_EQUATION, SOURCE_TYPED
     _load(window)
     info = window.saturation_filter.limit_info("S")
-    pb = info[("Pb", 207.9767)]
+    pb = info["208Pb"]
     assert pb["source"] == SOURCE_EQUATION
     assert pb["limit"] == pytest.approx(linear_limit(207.9767))
-    window.saturation_limit_overrides = {"Pb-207.9767": 1500.0}
-    pb = window.saturation_filter.limit_info("S")[("Pb", 207.9767)]
+    window.saturation_limit_overrides = {"208Pb": 1500.0}
+    pb = window.saturation_filter.limit_info("S")["208Pb"]
     assert pb["source"] == SOURCE_TYPED and pb["limit"] == 1500.0
 
 
@@ -213,7 +214,7 @@ def test_day_factor_is_measured_from_the_project_and_scales_the_limits(window):
     pair = info["pairs"][0]
     assert pair["element"] == "Cu" and round(pair["reference"]) == 65
     assert info["factor"] == pytest.approx(TRUE_FACTOR, rel=0.12)
-    pb = window.saturation_filter.limit_info("S")[("Pb", 207.9767)]
+    pb = window.saturation_filter.limit_info("S")["208Pb"]
     assert pb["limit"] == pytest.approx(info["factor"] * linear_limit(207.9767))
 
 
@@ -222,19 +223,19 @@ def test_no_run_info_means_no_limit(window):
     _load(window)
     window.sample_run_info.pop("S")
     info = window.saturation_filter.limit_info("S")
-    assert info[("Pb", 207.9767)] == {"limit": None, "source": SOURCE_NONE, "accumulations": None}
+    assert info["208Pb"] == {"limit": None, "source": SOURCE_NONE, "accumulations": None}
 
 
 def test_filter_and_restore_round_trip_on_the_window(window):
     normal, big, cu = _load(window)
     window.saturation_filter_enabled = True
     assert window.apply_saturation_filter() == 2
-    assert window.sample_detected_peaks["S"][("Pb", 207.9767)] == [normal]
-    assert window.sample_detected_peaks["S"][("Cu", 62.9296)] == []
+    assert window.sample_detected_peaks["S"]["208Pb"] == [normal]
+    assert window.sample_detected_peaks["S"]["63Cu"] == []
     assert window.get_saturation_excluded_time("S") > 0
-    assert window.saturation_filter.highlighted("S", ("Pb", 207.9767)) == [big]
+    assert window.saturation_filter.highlighted("S", "208Pb") == [big]
     assert window.restore_saturation_filtered() == 2
-    assert window.sample_detected_peaks["S"][("Pb", 207.9767)] == [normal, big]
+    assert window.sample_detected_peaks["S"]["208Pb"] == [normal, big]
     assert "S" not in window.saturation_windows
 
 
@@ -243,11 +244,11 @@ def test_highlight_only_keeps_particles_and_time(window):
     window.saturation_filter_enabled = True
     window.saturation_remove = False
     assert window.apply_saturation_filter() == 1
-    assert window.sample_detected_peaks["S"][("Pb", 207.9767)] == [normal, big]
+    assert window.sample_detected_peaks["S"]["208Pb"] == [normal, big]
     assert window.get_saturation_excluded_time("S") == 0.0
     assert window.saturation_windows.get("S", []) == []
-    assert window.saturation_filter.highlighted("S", ("Pb", 207.9767)) == [big]
-    assert window.saturation_filter.highlighted("S", ("Cu", 62.9296)) == []
+    assert window.saturation_filter.highlighted("S", "208Pb") == [big]
+    assert window.saturation_filter.highlighted("S", "63Cu") == []
 
 
 def test_filter_holds_its_window_weakly(window):
@@ -262,10 +263,10 @@ def test_markers_separate_own_limit_from_another_isotope(window):
     normal, big, cu = _load(window)
     window.saturation_filter_enabled = True
     window.apply_saturation_filter()
-    own, others = window.saturation_filter.highlight_groups("S", ("Pb", 207.9767))
+    own, others = window.saturation_filter.highlight_groups("S", "208Pb")
     assert [p for p, _ in own] == [big] and others == []
     assert own[0][1].startswith("208Pb: 2,600 > ")
-    own, others = window.saturation_filter.highlight_groups("S", ("Cu", 62.9296))
+    own, others = window.saturation_filter.highlight_groups("S", "63Cu")
     assert own == [] and [p for p, _ in others] == [cu]
     assert others[0][1].startswith("208Pb: 2,600 > ")
 
@@ -275,7 +276,7 @@ def test_highlight_only_has_no_removed_with_another_isotope(window):
     window.saturation_filter_enabled = True
     window.saturation_remove = False
     window.apply_saturation_filter()
-    own, others = window.saturation_filter.highlight_groups("S", ("Cu", 62.9296))
+    own, others = window.saturation_filter.highlight_groups("S", "63Cu")
     assert own == [] and others == []
 
 

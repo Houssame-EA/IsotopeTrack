@@ -47,7 +47,7 @@ class BatchElementParametersDialog(QDialog):
 
         Args:
             parent: Parent widget for the dialog
-            elements: Dictionary mapping element keys to display labels
+            elements: Dictionary mapping isotopes to display labels
             current_parameters: Dictionary of current parameter settings
             all_samples: List of all available sample names
         """

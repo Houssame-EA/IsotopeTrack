@@ -127,7 +127,7 @@ class SampleDetection:
         parameters: Detection parameters per isotope.
         thresholds: Thresholds and background per isotope.
         limits: Detection limits per isotope.
-        peaks: Detected peaks per ``(element, mass)``.
+        peaks: Detected peaks per isotope, such as ``{"56Fe": [...]}``.
         states: Detection state per isotope.
         exclusion_regions: Time ranges left out of the analysis.
         interferences: Interferences found in the spectrum.

@@ -25,7 +25,7 @@ def isotope_factors(window, sample_name):
     for isotope in isotopes_of(window.selected_isotopes):
         element = isotope.element
         factors[isotope.name] = IsotopeFactors(
-            window.calibration.counts_per_fg(isotope.key),
+            window.calibration.counts_per_fg(isotope.name),
             table.get_mass_by_element(element) or float(isotope.mass),
             service.get_mass_fraction(element, sample_name),
             service.get_molecular_weight(element, sample_name),

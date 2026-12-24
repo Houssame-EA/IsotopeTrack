@@ -252,8 +252,8 @@ def _raw_pool_for(scene, parent_window, scope=None) -> dict:
 def _isotope_entries(parent_window, scene, labels) -> list[dict]:
     """Resolve element labels into the isotope records a selector expects.
 
-    A selector node stores isotopes as dicts carrying ``symbol``, ``mass``,
-    ``key`` and ``label``. Particle data only ever names the label, so the
+    A selector node stores isotopes as dicts carrying ``symbol``, ``mass``
+    and ``label``. Particle data only ever names the label, so the
     remaining fields are recovered from the isotopes the app has loaded. They
     matter because the configuration dialog matches on symbol and mass, and a
     record missing them would open blank.
@@ -282,7 +282,7 @@ def _isotope_entries(parent_window, scene, labels) -> list[dict]:
     by_label: dict[str, dict] = {}
     for isotope in isotopes_of(available):
         by_label.setdefault(isotope.name, {"symbol": isotope.element, "mass": isotope.mass,
-                                           "key": isotope.key, "label": isotope.name})
+                                           "label": isotope.name})
     return [by_label[l] for l in labels if l in by_label]
 
 

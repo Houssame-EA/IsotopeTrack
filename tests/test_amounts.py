@@ -145,16 +145,12 @@ class Window:
         self.selected_isotopes = {"Fe": [55.9349], "Ti": [47.9479]}
         self.calibration = Calibration()
         self.average_transport_rate = np.array([0.01])
-        self.isotope_method_preferences = {"Fe-55.9349": "Weighted"}
+        self.isotope_method_preferences = {"56Fe": "Weighted"}
         self.calibration_results = {"Ionic Calibration": {
-            "Fe-55.9349": {"zero": {"slope": 10.0}, "weighted": {"slope": np.array([20.0])}},
-            "Ti-47.9479": {"zero": {}, "simple": {"slope": 5.0}}}}
+            "56Fe": {"zero": {"slope": 10.0}, "weighted": {"slope": np.array([20.0])}},
+            "48Ti": {"zero": {}, "simple": {"slope": 5.0}}}}
         self.sample_particle_data = {s: ParticleTable.from_dicts(particles()) for s in "AB"}
         self.multi_element_particles = self.sample_particle_data["A"]
-
-    def get_formatted_label(self, key):
-        """Label of an isotope key."""
-        return {"Fe-55.9349": "56Fe", "Ti-47.9479": "48Ti"}[key]
 
 
 def test_factors_of_a_sample():

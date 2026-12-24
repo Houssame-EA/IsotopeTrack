@@ -23,6 +23,8 @@ from collections import defaultdict
 import numpy as np
 from scipy import stats
 
+from core.io.isotopes import saved_name
+
 LINEARITY_LIMIT_PCT = 5.0
 ABUNDANCE_LIMIT_PCT = 10.0
 DRIFT_LIMIT_PCT = 5.0
@@ -207,6 +209,9 @@ class SensitivityHistory:
 
     One entry per isotope and day: saving again on the same day replaces
     that day's value. :meth:`previous` returns the latest earlier day.
+
+    The file is shared by every version of the app on the computer, so the
+    isotopes have their name of project files in it (``"Fe-55.9349"``).
     """
 
     def __init__(self, path=None):
@@ -229,11 +234,11 @@ class SensitivityHistory:
             return {}
 
     def record(self, slopes, day=None):
-        """Store {isotope_key: slope} for *day* (today by default) and save."""
+        """Store {isotope: slope} for *day* (today by default) and save."""
         day = day or _dt.date.today().isoformat()
         for key, slope in slopes.items():
             if slope and np.isfinite(slope) and slope > 0:
-                self.data.setdefault(key, {})[day] = float(slope)
+                self.data.setdefault(saved_name(key), {})[day] = float(slope)
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             with open(self.path, 'w', encoding='utf-8') as fh:
@@ -244,8 +249,9 @@ class SensitivityHistory:
     def previous(self, key, day=None):
         """(day, slope) of the latest entry before *day*, or None."""
         day = day or _dt.date.today().isoformat()
-        earlier = sorted(d for d in self.data.get(key, {}) if d < day)
-        return (earlier[-1], self.data[key][earlier[-1]]) if earlier else None
+        slopes = self.data.get(saved_name(key), {})
+        earlier = sorted(d for d in slopes if d < day)
+        return (earlier[-1], slopes[earlier[-1]]) if earlier else None
 
     def compare(self, key, slope, day=None, limit_pct=HISTORY_LIMIT_PCT):
         """

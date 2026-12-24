@@ -376,17 +376,17 @@ def find_saturation_windows(detected, time_arr, limits):
     """Time windows of the particles above the linear range, on any isotope.
 
     Args:
-        detected (dict): ``{(element, mass): [particle, ...]}``.
+        detected (dict): ``{isotope: [particle, ...]}``.
         time_arr (ndarray): Sample time axis, in seconds.
-        limits (dict): ``{(element, mass): counts per point or None}``.
+        limits (dict): ``{isotope: counts per point or None}``.
 
     Returns:
         list: Merged ``(t0, t1)`` windows, in seconds.
     """
     n = len(time_arr)
     windows = []
-    for key, particles in detected.items():
-        limit = limits.get(key)
+    for isotope, particles in detected.items():
+        limit = limits.get(isotope)
         if limit is None:
             continue
         for p in particles or []:

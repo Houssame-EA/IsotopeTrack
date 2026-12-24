@@ -94,7 +94,7 @@ def test_sensitivity_session(tmp_path, new_window):
             shown.table.setItem(row, column, QTableWidgetItem(str(10 * row)))
     shown.calculate_calibration()
     results = window.calibration.sensitivity
-    assert set(results) == {"Fe-55.9349", "Au-196.9666"}
+    assert set(results) == {"56Fe", "197Au"}
 
     other = reopened(window, new_window, tmp_path / "p.itproj", runs)
     other.open_ionic_calibration()

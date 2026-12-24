@@ -14,7 +14,7 @@ class Calibration:
         results: What each calibration found: ``{"transport_rate": µL/s}`` for
             every transport rate method, and under
             :data:`~core.calibration.sensitivity.SENSITIVITY` the fits of every
-            isotope, by isotope key such as ``"Fe-55.9349"``.
+            isotope, such as ``{"56Fe": {...}}``.
         chosen_fits: Name of the fit chosen for each isotope.
         transport_methods: Transport rate methods that are averaged.
         transport_rate: Their average in µL/s, 0 when there is none.
@@ -31,14 +31,14 @@ class Calibration:
 
     @property
     def sensitivity(self):
-        """The sensitivity results of every isotope, by isotope key."""
+        """The sensitivity results of every isotope, such as ``{"56Fe": {...}}``."""
         return self.results.get(SENSITIVITY) or {}
 
     def fit(self, isotope):
         """The sensitivity fit in use for an isotope.
 
         Args:
-            isotope (str): Isotope key.
+            isotope (str): Such as ``"56Fe"``.
 
         Returns:
             tuple[str, dict]: Name and values, see
@@ -50,7 +50,7 @@ class Calibration:
         """Counts given by 1 fg of an isotope.
 
         Args:
-            isotope (str): Isotope key.
+            isotope (str): Such as ``"56Fe"``.
 
         Returns:
             float | None: None when the isotope is not calibrated.
