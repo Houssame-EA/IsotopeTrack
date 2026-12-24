@@ -14,7 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from loading import sample_reader
-from ui.busy_lock import WaitCover, WaitStrip, is_busy
+from ui.busy_lock import WHILE_LOADING, WaitCover, WaitStrip, busy, busy_lock, is_busy
 from ui.progress import run_in_background
 
 PROJECT = pathlib.Path(__file__).parent / "data" / "old_project_v2.itproj"
@@ -198,6 +198,15 @@ def test_the_strip_shows_the_progress_and_goes_away(window, runs):
     assert strips() == []
 
 
+def test_a_calibration_window_gets_one_strip(window):
+    """Also when the lock looks at the window again before the strip is drawn."""
+    with busy(window, "Loading elements", beside=WHILE_LOADING):
+        window.open_ionic_calibration()
+        busy_lock()._refresh()
+        QTest.qWait(50)
+        assert len(window.ionic_calibration_window.findChildren(WaitStrip)) == 1
+
+
 def test_isotopes_chosen_in_sensitivity_wait_for_the_import(window, runs):
     """The samples get them after the import, and reopening the window keeps them."""
     window.process_folders(runs)
@@ -257,9 +266,21 @@ def test_the_periodic_table_waits_for_the_user(window, runs):
     assert list(window.ionic_calibration_window.all_masses) == list(window.all_masses)
     window.ionic_calibration_window.hide()
     window.activateWindow()
-    QTest.qWait(50)
+    for _ in range(100):
+        QTest.qWait(20)
+        if table.isVisible():
+            break
     assert table.isVisible()
     table.close()
+
+
+def test_closing_the_window_forgets_the_waiting_periodic_table(window, runs):
+    window.process_folders(runs[:1])
+    window._periodic_table_waiting = True
+    window.unsaved_changes = False
+    window.close()
+    window._show_waiting_periodic_table()
+    assert window.periodic_table_widget is None
 
 
 def test_closing_the_window_stops_the_import(window, runs):

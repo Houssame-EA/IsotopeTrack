@@ -3335,7 +3335,7 @@ class MainWindow(QMainWindow):
 
     def _show_waiting_periodic_table(self):
         """Show the periodic table that waited for the user to come back."""
-        if self._window_alive() and self._periodic_table_waiting:
+        if self._window_alive() and self._periodic_table_waiting and self.periodic_table_widget:
             self._periodic_table_waiting = False
             self.periodic_table_widget.show()
             self.periodic_table_widget.raise_()

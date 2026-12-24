@@ -196,6 +196,7 @@ class WaitStrip(QFrame):
         window.installEventFilter(self)
         layout = (window.centralWidget() if isinstance(window, QMainWindow) else window).layout()
         layout.addWidget(self, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.show()
         self.running = True
 
     def _restyle(self, *_):
