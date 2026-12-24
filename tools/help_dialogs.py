@@ -2184,6 +2184,16 @@ def _note_tone(border):
     return _NOTE_TONES.get(str(border or "").lower(), "info")
 
 
+def _set_style(dialog, qss):
+    """Give *dialog* a style sheet, unless it has the same one already.
+
+    Setting it styles every widget of the window again, which takes longer
+    than building them.
+    """
+    if dialog.styleSheet() != qss:
+        dialog.setStyleSheet(qss)
+
+
 def _help_dialog_qss() -> str:
     """Shared QSS for the help windows (Detection Methods, Equations, About).
 
@@ -3129,6 +3139,10 @@ class _LUTProfileWidget(QWidget):
         ))
 
 
+DETECTION_PAGE_WIDTH = 891
+"""Width the widest page of the Detection Methods window needs."""
+
+
 class DetectionMethodsDialog(QDialog):
 
     def __init__(self, parent=None):
@@ -3154,23 +3168,24 @@ class DetectionMethodsDialog(QDialog):
              "Simulate a spICP-ToF-MS trace and see which events the detection method "
              "keeps. Compound Poisson background, compound Poisson-lognormal particles "
              "(Lockwood et al., JAAS 2025).",
-             self._tab_simulator()),
+             self._tab_simulator),
             ("Peak Integration", "fa6s.chart-area",
              "Compare how each method sets the integration bounds and the area of an event.",
-             self._tab_integration()),
+             self._tab_integration),
             ("Iterative Threshold", "fa6s.arrows-rotate",
              "How the threshold and the background λ are refined together until they converge.",
-             self._tab_iterative()),
+             self._tab_iterative),
             ("Watershed Splitting", "fa6s.code-branch",
              "Separate the signals of two particles that arrive in the same ion cloud.",
-             self._tab_watershed()),
+             self._tab_watershed),
             ("Lookup Table", "fa6s.table-cells",
              "Compound Poisson-lognormal detection thresholds for each λ and σ. "
              "Lockwood et al., J. Anal. At. Spectrom. 2025, 40, 2633–2640 · "
              "DOI: 10.1039/d5ja00230c",
-             self._tab_lut()),
+             self._tab_lut),
         ])
 
+        self._help_stack.setMinimumWidth(DETECTION_PAGE_WIDTH)
         theme.themeChanged.connect(self.apply_theme)
         self.apply_theme()
 
@@ -3180,7 +3195,7 @@ class DetectionMethodsDialog(QDialog):
         Args:
             None
         """
-        self.setStyleSheet(_help_dialog_qss())
+        _set_style(self, _help_dialog_qss())
         _tint_nav(self)
         vis = getattr(self, "_integration_vis", None)
         if vis is not None:
@@ -3338,13 +3353,15 @@ def _build_sidebar_window(dialog, title, pages):
     """Lay out a help window as a sidebar of pages and the selected page.
 
     Each page shows a large title and a short subtitle above its content,
-    like the Settings window.
+    like the Settings window. The content of a page is built when the page is
+    first shown, so the window opens without waiting for the others.
 
     Args:
         dialog (QDialog): Window to fill.
         title (str): Heading at the top of the sidebar.
-        pages (list[tuple]): ``(label, icon, subtitle, widget)`` for each page.
-            The label is also the page title; write ``&&`` for an ampersand.
+        pages (list[tuple]): ``(label, icon, subtitle, build)`` for each page,
+            where ``build`` returns its widget. The label is also the page
+            title; write ``&&`` for an ampersand.
     """
     root = QHBoxLayout(dialog)
     root.setContentsMargins(0, 0, 0, 0)
@@ -3365,12 +3382,15 @@ def _build_sidebar_window(dialog, title, pages):
     group = QButtonGroup(dialog)
     group.setExclusive(True)
     buttons = []
+    to_build = {}
 
     def _show(index):
+        if index in to_build:
+            stack.widget(index).layout().addWidget(to_build.pop(index)(), 1)
         stack.setCurrentIndex(index)
         buttons[index].setChecked(True)
 
-    for index, (label, icon, subtitle, widget) in enumerate(pages):
+    for index, (label, icon, subtitle, build) in enumerate(pages):
         btn = QPushButton(label)
         btn.setObjectName("helpNav")
         btn.setCheckable(True)
@@ -3396,7 +3416,7 @@ def _build_sidebar_window(dialog, title, pages):
         sub.setWordWrap(True)
         pl.addWidget(sub)
         pl.addSpacing(16)
-        pl.addWidget(widget, 1)
+        to_build[index] = build
         stack.addWidget(page)
 
     sl.addStretch()
@@ -3471,19 +3491,19 @@ class CalibrationMethodsDialog(QDialog):
             ("Sensitivity", "fa6s.chart-line",
              "Signal of dissolved standards against their concentration; the model "
              "with the highest R² is used.",
-             self._tab_ionic()),
+             self._tab_ionic),
             ("Transport Rate", "fa6s.droplet",
              "How the transport rate η is calculated, with the equations of each method.",
-             self._tab_transport()),
+             self._tab_transport),
             ("Detection && SIA", "fa6s.magnifying-glass",
              "Detection thresholds and the single-ion area (SIA) equations.",
-             self._topic_tab("detection")),
+             lambda: self._topic_tab("detection")),
             ("Quantification", "fa6s.scale-balanced",
              "From counts to mass, moles, diameter and concentration.",
-             self._topic_tab("quantification")),
+             lambda: self._topic_tab("quantification")),
             ("Clustering", "fa6s.circle-nodes",
              "How particles are grouped by their composition.",
-             self._topic_tab("clustering")),
+             lambda: self._topic_tab("clustering")),
         ])
 
         theme.themeChanged.connect(self.apply_theme)
@@ -3495,7 +3515,7 @@ class CalibrationMethodsDialog(QDialog):
         Args:
             None
         """
-        self.setStyleSheet(_help_dialog_qss())
+        _set_style(self, _help_dialog_qss())
         _tint_nav(self)
 
     def showEvent(self, event):
@@ -3767,7 +3787,7 @@ class AboutDialog(QDialog):
             None
         """
         p = theme.palette
-        self.setStyleSheet(_help_dialog_qss())
+        _set_style(self, _help_dialog_qss())
         for btn, icon_lbl, chevron in self._link_rows:
             icon_lbl.setPixmap(qta.icon(btn.property("iconName"),
                                         color=p.text_secondary).pixmap(15, 15))

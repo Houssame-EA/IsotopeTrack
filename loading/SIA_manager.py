@@ -22,6 +22,7 @@ from processing.peak_detection import erfinv
 import csv
 
 from tools.theme import theme, dialog_qss
+from ui.busy_lock import busy_until_done
 from results.shared_plot_utils import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.loading.SIA_manager")
@@ -143,16 +144,28 @@ class SIAWorker(QObject):
     finished      = Signal(dict)
     error         = Signal(str)
 
-    def __init__(self):
+    def __init__(self, data_path: str = "", file_type: str = "nu"):
         """Initialise the SIA worker.
 
         Args:
-            None
+            data_path (str): Path to a Nu Vitesse folder or TOFWERK .h5 file.
+            file_type (str): Instrument type — ``'nu'`` or ``'tofwerk'``.
         """
         super().__init__()
+        self._data_path = data_path
+        self._file_type = file_type
         self._should_stop = False
 
     # ── public slots ──────────────────────────────────────────────────────────
+
+    @Slot()
+    def run(self):
+        """Process the file of this worker.
+
+        The thread's ``started`` signal has to reach a method of the worker
+        itself: a lambda would run on the main thread and freeze the window.
+        """
+        self.process_sia_data(self._data_path, self._file_type)
 
     @Slot(str, str)
     def process_sia_data(self, data_path: str, file_type: str = "nu"):
@@ -1035,12 +1048,10 @@ class SingleIonDistributionManager(QObject):
             self.main_window.progress_bar.setValue(0)
 
             self.sia_thread = QThread()
-            self.sia_worker = SIAWorker()
+            self.sia_worker = SIAWorker(data_path, file_type)
             self.sia_worker.moveToThread(self.sia_thread)
 
-            self.sia_thread.started.connect(
-                lambda: self.sia_worker.process_sia_data(data_path, file_type)
-            )
+            self.sia_thread.started.connect(self.sia_worker.run)
             self.sia_worker.progress.connect(self._on_progress,      Qt.QueuedConnection)
             self.sia_worker.status_update.connect(self._on_status,   Qt.QueuedConnection)
             self.sia_worker.finished.connect(self._on_finished,      Qt.QueuedConnection)
@@ -1053,6 +1064,7 @@ class SingleIonDistributionManager(QObject):
             self.sia_thread.finished.connect(self._on_thread_cleanup)
 
             self.sia_thread.start()
+            busy_until_done(self.main_window, "Processing SIA", self.sia_thread)
 
         except Exception as e:
             _itk_log.exception("Handled exception in _start_sia_processing")

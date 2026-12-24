@@ -679,7 +679,7 @@ def _auto_arrival_cdfs():
     return _AUTO_CDF
 
 
-@jit(nopython=True, nogil=True)
+@jit(nopython=True, nogil=True, cache=True)
 def _several_maxima(signal, starts, ends, least):
     """Which events have at least two maxima, so that they might be split.
 
@@ -717,7 +717,7 @@ def _several_maxima(signal, starts, ends, least):
     return out
 
 
-@jit(nopython=True, nogil=True)
+@jit(nopython=True, nogil=True, cache=True)
 def _lowest_threshold(threshold, starts, ends):
     """Lowest value of a changing threshold within each event.
 
@@ -766,17 +766,14 @@ def events_to_split(signal, starts, ends, threshold):
     return _several_maxima(signal, starts, ends, least)
 
 
-@jit(nopython=True, nogil=True)
-def _pairwise_sum(values, first, count):
-    """Sum of part of an array, added in the same order as ``np.sum``.
-
-    The order decides the last digits of a sum, so this keeps the counts of
-    every particle exactly as ``np.sum`` gives them.
+@jit(nopython=True, nogil=True, cache=True)
+def _block_sum(values, first, count):
+    """Sum of at most 128 values, added in the same order as ``np.sum``.
 
     Args:
         values (ndarray): Values to add.
         first (int): Position of the first one.
-        count (int): How many to add.
+        count (int): How many to add, 1 to 128.
 
     Returns:
         float: The sum, in the precision of ``values``.
@@ -786,29 +783,70 @@ def _pairwise_sum(values, first, count):
         for i in range(first + 1, first + count):
             total += values[i]
         return total
+    r0, r1, r2, r3 = values[first], values[first + 1], values[first + 2], values[first + 3]
+    r4, r5, r6, r7 = values[first + 4], values[first + 5], values[first + 6], values[first + 7]
+    whole = count - count % 8
+    for i in range(first + 8, first + whole, 8):
+        r0 += values[i]
+        r1 += values[i + 1]
+        r2 += values[i + 2]
+        r3 += values[i + 3]
+        r4 += values[i + 4]
+        r5 += values[i + 5]
+        r6 += values[i + 6]
+        r7 += values[i + 7]
+    total = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7))
+    for i in range(first + whole, first + count):
+        total += values[i]
+    return total
+
+
+@jit(nopython=True, nogil=True, cache=True)
+def _pairwise_sum(values, first, count):
+    """Sum of part of an array, added in the same order as ``np.sum``.
+
+    The order decides the last digits of a sum, so this keeps the counts of
+    every particle exactly as ``np.sum`` gives them. More than 128 values are
+    cut in two halves, again and again, and the sums of two halves are added.
+    The parts still to do are kept in a list here: a compiled function that
+    calls itself ends the app when Numba loads it from its cache.
+
+    Args:
+        values (ndarray): Values to add.
+        first (int): Position of the first one.
+        count (int): How many to add.
+
+    Returns:
+        float: The sum, in the precision of ``values``.
+    """
     if count <= 128:
-        r0, r1, r2, r3 = values[first], values[first + 1], values[first + 2], values[first + 3]
-        r4, r5, r6, r7 = values[first + 4], values[first + 5], values[first + 6], values[first + 7]
-        whole = count - count % 8
-        for i in range(first + 8, first + whole, 8):
-            r0 += values[i]
-            r1 += values[i + 1]
-            r2 += values[i + 2]
-            r3 += values[i + 3]
-            r4 += values[i + 4]
-            r5 += values[i + 5]
-            r6 += values[i + 6]
-            r7 += values[i + 7]
-        total = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7))
-        for i in range(first + whole, first + count):
-            total += values[i]
-        return total
-    half = count // 2
-    half -= half % 8
-    return _pairwise_sum(values, first, half) + _pairwise_sum(values, first + half, count - half)
+        return _block_sum(values, first, count)
+    add_two = -1
+    starts = np.empty(200, dtype=np.int64)
+    sizes = np.empty(200, dtype=np.int64)
+    sums = np.empty(200, dtype=values.dtype)
+    starts[0], sizes[0] = first, count
+    todo, ready = 1, 0
+    while todo > 0:
+        todo -= 1
+        start, size = starts[todo], sizes[todo]
+        if size == add_two:
+            ready -= 1
+            sums[ready - 1] += sums[ready]
+        elif size <= 128:
+            sums[ready] = _block_sum(values, start, size)
+            ready += 1
+        else:
+            half = size // 2
+            half -= half % 8
+            sizes[todo] = add_two
+            starts[todo + 1], sizes[todo + 1] = start + half, size - half
+            starts[todo + 2], sizes[todo + 2] = start, half
+            todo += 3
+    return sums[0]
 
 
-@jit(nopython=True, nogil=True)
+@jit(nopython=True, nogil=True, cache=True)
 def _measure_regions(signal, starts, ends, threshold, level, min_points):
     """Counts and highest point of many regions at once.
 
@@ -854,7 +892,7 @@ def _measure_regions(signal, starts, ends, threshold, level, min_points):
     return valid, counts, top
 
 
-@jit(nopython=True, nogil=True)
+@jit(nopython=True, nogil=True, cache=True)
 def _measure_widths(signal, time, starts, ends, top, background):
     """Full width at half maximum of many regions at once, in seconds.
 
@@ -1163,7 +1201,7 @@ class PeakDetection:
     # ----------------------------------------------------------------------------------------------------------
 
     @staticmethod
-    @jit(nopython=True, nogil=True)
+    @jit(nopython=True, nogil=True, cache=True)
     def _find_particles_numba(raw_signal, threshold, region_level, min_continuous_points, integration_level):
         """
         JIT-compiled particle detection with configurable integration baseline.
@@ -1219,7 +1257,7 @@ class PeakDetection:
         return particles_start, particles_end, particles_height, particles_counts
 
     @staticmethod
-    @jit(nopython=True, nogil=True)
+    @jit(nopython=True, nogil=True, cache=True)
     def _find_particles_numba_dynamic(raw_signal, threshold_arr, region_level_arr,
                                       min_continuous_points, integration_level_arr):
         """JIT-compiled particle detection for dynamic array thresholds (window)

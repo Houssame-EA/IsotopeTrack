@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 import re
 
 from tools.theme import theme
+from ui.lazy_page import LazyPage
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.tutorial")
 
@@ -97,11 +98,9 @@ class UserGuideDialog(QDialog):
         self._tabs.setUsesScrollButtons(True)
         self._tabs.addTab(self._tab_overview(), "Overview")
         self._tabs.addTab(self._tab_workflow(), "Workflow")
-        for section in self._interactive_sections():
-            self._tabs.addTab(section["widget"], section["title"])
+        self._add_interactive_sections()
 
         layout.addWidget(self._tabs)
-        self._search_index = self._build_search_index()
 
         btn = QPushButton("Close")
         btn.setFixedWidth(90)
@@ -302,44 +301,33 @@ class UserGuideDialog(QDialog):
     # ------------------------------------------------------------------ #
     # Guide-wide search                                                    #
     # ------------------------------------------------------------------ #
-    def _build_search_index(self):
-        """Index every hotspot of every interactive page for search.
+    def _add_interactive_sections(self):
+        """Add a tab per section of guide_content, and index them for search.
 
-        Returns:
-            list[dict]: Entries with display path, navigation targets and
-            lowercase searchable text.
+        A section is built when its tab is first shown. The search index comes
+        from the content itself: display path, tab positions, region id and
+        lowercase searchable text of every region.
         """
         try:
-            from tools.interactive_guide import InteractiveImagePage
+            from tools.interactive_guide import build_section_widget
+            from tools.guide_content import SECTIONS
         except Exception:
-            _itk_log.exception("Could not import guide pages for search")
-            return []
-        index = []
-        for top in range(self._tabs.count()):
-            section_widget = self._tabs.widget(top)
-            section_title = self._tabs.tabText(top)
-            if isinstance(section_widget, InteractiveImagePage):
-                pages = [(-1, section_widget)]
-            elif isinstance(section_widget, QTabWidget):
-                pages = [(i, section_widget.widget(i))
-                         for i in range(section_widget.count())]
-            else:
-                continue
-            for inner, page_widget in pages:
-                if not isinstance(page_widget, InteractiveImagePage):
-                    continue
-                page = page_widget._page
+            _itk_log.exception("Could not load the interactive guide sections")
+            return
+        for section in SECTIONS:
+            title, pages = section["title"], section["pages"]
+            top = self._tabs.addTab(
+                LazyPage(lambda section=section: build_section_widget(section)), title)
+            for inner, page in enumerate(pages):
                 for spot in page["hotspots"]:
                     text = " ".join((
-                        section_title, page["title"], spot["title"],
+                        title, page["title"], spot["title"],
                         re.sub(r"<[^>]+>", " ", spot["body"]))).lower()
-                    index.append(dict(
-                        display=(f"{section_title}  ›  {page['title']}"
+                    self._search_index.append(dict(
+                        display=(f"{title}  ›  {page['title']}"
                                  f"  ›  {spot['title']}"),
-                        top=top, inner=inner, spot_id=spot["id"],
-                        page_widget=page_widget,
-                        section_widget=section_widget, text=text))
-        return index
+                        top=top, inner=inner if len(pages) > 1 else -1,
+                        spot_id=spot["id"], text=text))
 
     def _on_search_changed(self, text):
         """Filter the search index and show matching regions.
@@ -375,37 +363,12 @@ class UserGuideDialog(QDialog):
         if not entry:
             return
         self._tabs.setCurrentIndex(entry["top"])
+        page = self._tabs.widget(entry["top"]).content()
         if entry["inner"] >= 0:
-            entry["section_widget"].setCurrentIndex(entry["inner"])
-        entry["page_widget"].show_hotspot(entry["spot_id"])
+            page.setCurrentIndex(entry["inner"])
+            page = page.widget(entry["inner"]).content()
+        page.show_hotspot(entry["spot_id"])
         self._search_results.setVisible(False)
-
-    # ------------------------------------------------------------------ #
-    # Interactive sections (clickable screenshots)                         #
-    # ------------------------------------------------------------------ #
-    def _interactive_sections(self):
-        """Build the interactive guide sections from guide_content.
-
-        Returns:
-            list[dict]: Dicts with 'title' and 'widget' for each section.
-        """
-        try:
-            from tools.interactive_guide import build_section_widget
-            from tools.guide_content import SECTIONS
-        except Exception:
-            _itk_log.exception("Could not build interactive guide sections")
-            return []
-        built = []
-        for section in SECTIONS:
-            try:
-                built.append(dict(
-                    title=section["title"],
-                    widget=build_section_widget(section, self)))
-            except Exception:
-                _itk_log.exception(
-                    "Could not build guide section %s",
-                    section.get("title"))
-        return built
 
     # ------------------------------------------------------------------ #
     # Tab: Workflow                                                         #

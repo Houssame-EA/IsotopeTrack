@@ -179,3 +179,26 @@ def test_a_project_from_the_finder_waits(window, monkeypatch):
     assert opened == []
     assert IsotopeTrackApplication._dispatch_open(App(), "a.itproj")
     assert opened == ["a.itproj"]
+
+
+def test_reading_the_single_ion_file(window, monkeypatch):
+    """The window is locked while the SIA file is read, and free after it."""
+    from loading.SIA_manager import SIAWorker
+
+    def slow(worker, *_):
+        QThread.msleep(400)
+        worker.error.emit("stopped by the test")
+
+    monkeypatch.setattr(SIAWorker, "process_sia_data", slow)
+    monkeypatch.setattr(type(window.sia_manager), "_themed_msgbox", lambda *a, **k: None)
+    window.sia_manager._start_sia_processing("folder", "nu")
+    assert is_busy()
+    end = QTimer(window)
+    loop = QEventLoop()
+    end.timeout.connect(lambda: is_busy() or loop.quit())
+    end.start(20)
+    QTimer.singleShot(20000, loop.quit)
+    loop.exec()
+    end.stop()
+    assert_locked(window, "Processing SIA")
+    assert "stopped by the test" in window.status_label.text()

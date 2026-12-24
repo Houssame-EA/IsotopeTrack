@@ -19,6 +19,7 @@ from pathlib import Path
 import sys
 
 from tools.theme import theme
+from ui.lazy_page import LazyPage
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.interactive_guide")
 
@@ -397,7 +398,8 @@ def build_section_widget(section, parent=None):
     """Build the widget for one guide section.
 
     A section with a single page returns that page directly; a section
-    with several pages returns an inner tab widget with one tab per page.
+    with several pages returns an inner tab widget with one
+    :class:`~ui.lazy_page.LazyPage` per page.
 
     Args:
         section (dict): Section definition with 'title' and 'pages'.
@@ -412,5 +414,5 @@ def build_section_widget(section, parent=None):
     tabs = QTabWidget(parent)
     tabs.setUsesScrollButtons(True)
     for page in pages:
-        tabs.addTab(InteractiveImagePage(page, tabs), page["title"])
+        tabs.addTab(LazyPage(lambda page=page: InteractiveImagePage(page)), page["title"])
     return tabs
