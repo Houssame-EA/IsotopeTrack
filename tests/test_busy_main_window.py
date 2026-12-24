@@ -7,7 +7,7 @@ import pathlib
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QEventLoop, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEventLoop, Qt, QThread, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
@@ -110,33 +110,27 @@ def _run_folder(root, name):
     return str(folder)
 
 
-class _FakeReader(QThread):
+class _FakeReader:
     """Reads no file: 200 ms per sample, then one signal per mass."""
 
-    progress = Signal(int)
-    finished = Signal(object, object, object, str, str)
-    error = Signal(str)
-
-    def __init__(self, folder, masses, name):
-        super().__init__()
+    def __init__(self, folder, masses, name, report):
         self.masses = masses
-        self.name = name
 
     @staticmethod
     def get_masses_only(_folder):
         """The masses every folder has."""
         return [55.9349, 106.905]
 
-    def run(self):
-        """Hand over the signals."""
-        self.msleep(200)
-        self.finished.emit({m: np.zeros(50) for m in self.masses}, {}, np.arange(50) / 1e3, self.name, '')
+    def read(self):
+        """The signals of the sample."""
+        QThread.msleep(200)
+        return {m: np.zeros(50) for m in self.masses}, {}, np.arange(50) / 1e3, ''
 
 
 def test_importing_and_choosing_elements(window, tmp_path, monkeypatch):
     """Reading run folders, then loading the chosen isotope for each sample."""
-    import mainwindow
-    monkeypatch.setattr(mainwindow, "DataProcessThread", _FakeReader)
+    from loading import sample_reader
+    monkeypatch.setattr(sample_reader, "SampleReader", _FakeReader)
     window.process_folders([_run_folder(tmp_path, n) for n in ("A", "B", "C")])
     assert list(window.sample_to_folder_map) == ["A", "B", "C"]
     assert_locked(window, "Importing samples")

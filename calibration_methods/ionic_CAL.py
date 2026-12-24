@@ -4367,8 +4367,8 @@ class IonicCalibrationWindow(QMainWindow):
 
                 mismatch_msg = None
 
-                if self.parent_window and hasattr(self.parent_window, 'all_masses'):
-                    parent_masses = self.parent_window.all_masses
+                parent_masses = getattr(self.parent_window, 'all_masses', None)
+                if parent_masses is not None and len(parent_masses) > 0:
                     if len(masses) != len(parent_masses):
                         mismatch_msg = (
                             f"Mass count mismatch with main analysis:\n"

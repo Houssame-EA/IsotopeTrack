@@ -287,7 +287,7 @@ a = Analysis(
         'calibration_methods.calibration_registry',
 
         'loading',
-        'loading.data_thread',
+        'loading.sample_reader',
         'loading.csv',
         'loading.csv.preview_model',
         'loading.csv.exclusions',
@@ -381,6 +381,7 @@ a = Analysis(
         'save_export',
         'save_export.export_utils',
         'save_export.fast_project_io',
+        'save_export.project_reader',
         'save_export.zip_copy',
         'core',
         'core.model',

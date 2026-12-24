@@ -19,6 +19,7 @@ import pytest
 
 from core.io.particles import from_project, to_project
 from save_export import fast_project_io as fio
+from save_export import project_reader
 from save_export.ionic_session import convert_numpy_types, NumpyEncoder
 
 
@@ -108,7 +109,7 @@ class TestReadAllArrays:
 
     def test_same_samples_in_order(self):
         zf, data = self._archive(25)
-        out = list(fio._read_all_arrays(zf, [(n, f"arrays/{n}.npz") for n in data]))
+        out = list(project_reader._read_all_arrays(zf, [(n, f"arrays/{n}.npz") for n in data]))
         assert [name for name, _, _ in out] == list(data)
         for name, times, signals in out:
             assert list(signals) == list(data[name][0])
@@ -119,19 +120,19 @@ class TestReadAllArrays:
 
     def test_no_samples(self):
         zf, _ = self._archive(0)
-        assert list(fio._read_all_arrays(zf, [])) == []
+        assert list(project_reader._read_all_arrays(zf, [])) == []
 
     def test_a_damaged_sample_raises(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr("arrays/S.npz", b"not an array file")
         with pytest.raises(ValueError):
-            list(fio._read_all_arrays(zipfile.ZipFile(buf), [("S", "arrays/S.npz")]))
+            list(project_reader._read_all_arrays(zipfile.ZipFile(buf), [("S", "arrays/S.npz")]))
 
     def test_stopping_early_leaves_no_thread_behind(self):
         zf, data = self._archive(25)
         before = threading.active_count()
-        reader = fio._read_all_arrays(zf, [(n, f"arrays/{n}.npz") for n in data])
+        reader = project_reader._read_all_arrays(zf, [(n, f"arrays/{n}.npz") for n in data])
         next(reader)
         reader.close()
         assert threading.active_count() == before

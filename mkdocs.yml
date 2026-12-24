@@ -104,10 +104,10 @@ nav:
 - Data Loading:
     - Overview: loading/index.md
     - "SIA_manager.py": loading/sia-manager.md
-    - "data_thread.py": loading/data-thread.md
     - "nu_blanking.py": loading/nu-blanking.md
     - "nu_raw_spectrum.py": loading/nu-raw-spectrum.md
     - "nu_tuning.py": loading/nu-tuning.md
+    - "sample_reader.py": loading/sample-reader.md
     - "sia_stats.py": loading/sia-stats.md
     - "spectrum.py": loading/spectrum.md
     - "tofwerk_loading.py": loading/tofwerk-loading.md

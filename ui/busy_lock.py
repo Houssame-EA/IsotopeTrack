@@ -9,7 +9,11 @@ the clicks that waited in the system's queue during a frozen moment. Every
 large window shows a card with the name of the job and how far it is.
 
 Only a dialog that the job itself opens, such as a question, an error message
-or a progress dialog with a Cancel button, still answers.
+or a progress dialog with a Cancel button, still answers. A job that reads in
+the background can also leave some windows free, see :data:`WHILE_LOADING`:
+the card has a button for each of them and the user works there meanwhile.
+What the user starts in a free window is a job as well, and while that one
+runs nothing is free.
 
 Typical use::
 
@@ -20,7 +24,8 @@ Typical use::
     def process_folders(self, paths): ...
 
 The bar and the text of the card follow the window's own ``progress_bar`` and
-``status_label``, so the job reports its progress as it always did.
+``status_label``, so the job reports its progress as it always did. Both bars
+move at the same moment and show the same percentage.
 """
 
 import functools
@@ -32,25 +37,20 @@ from contextlib import contextmanager
 
 import shiboken6
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer
-from PySide6.QtGui import QColor, QPainter, QWindow
-from PySide6.QtWidgets import (
-    QApplication,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QMessageBox,
-    QProgressBar,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtGui import QMouseEvent, QWindow
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
-from tools.theme import theme
+from ui.wait_card import CARD_WIDTH, Beside, WaitCover, WaitStrip
 
 _itk_log = logging.getLogger("IsotopeTrack.ui.busy_lock")
 
-NOTE = "Please wait. The window is locked until this is finished."
-CARD_WIDTH = 480
 REFRESH_MS = 80
+
+WHILE_LOADING = (
+    Beside("Sensitivity", "open_ionic_calibration", "ionic_calibration_window"),
+    Beside("Transport Rate", "open_transport_rate_calibration", "transport_rate_window"),
+)
+"""The calibration windows, which stay free while the isotopes of samples load."""
 
 INPUT_EVENTS = frozenset({
     QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
@@ -109,17 +109,21 @@ class Job:
         own_progress (bool): *window* shows a progress dialog itself, so only
             the other windows get a card.
         thread (QThread | None): The job ends by itself when this thread does.
+        beside (tuple[Beside]): Windows the user may use meanwhile.
     """
 
     def __init__(self, window, title, can_close=False, delay=0.0,
-                 own_progress=False, thread=None):
+                 own_progress=False, thread=None, beside=()):
         self.window = window
         self.title = title
         self.can_close = can_close
         self.own_progress = own_progress
         self.thread = thread
+        self.beside = beside
+        self.modal_before = None
+        self.followed = None
         self.show_from = time.monotonic() + delay
-        self._left_over = self._read()
+        self._left_over = self._read()[0]
 
     def _read(self):
         """Text and percent the window shows now."""
@@ -137,7 +141,8 @@ class Job:
     def progress(self):
         """How far the job is.
 
-        What the window still shows from the work before this job is left out.
+        The text the window still shows from the work before this job is left
+        out.
 
         Returns:
             tuple[str, int | None]: Text, and percent or None when unknown.
@@ -145,119 +150,30 @@ class Job:
         text, percent = self._read()
         if self.own_progress or self._left_over is None:
             return text, percent
-        old_text, old_percent = self._left_over
-        if text != old_text:
-            self._left_over = None
-            return text, percent
-        return "", 0 if percent == old_percent and percent is not None else percent
+        if text == self._left_over:
+            return "", percent
+        self._left_over = None
+        return text, percent
+
+    def bar(self):
+        """The bar of the window that shows how far the job is, or None."""
+        bar = None if self.own_progress or not _alive(self.window) else getattr(
+            self.window, 'progress_bar', None)
+        return bar if _alive(bar) else None
+
+    def free_windows(self):
+        """The windows on screen that the user may use during the job.
+
+        Returns:
+            list[QWidget]: Empty for most jobs.
+        """
+        windows = [getattr(self.window, entry.window, None) for entry in self.beside]
+        return [w for w in windows if _alive(w) and w.isVisible()]
 
     def thread_ended(self):
         """Whether the job waits for a thread that is not running any more."""
         return self.thread is not None and not (
             _alive(self.thread) and self.thread.isRunning())
-
-
-class WaitCover(QWidget):
-    """Dims one window and shows the "please wait" card in the middle of it.
-
-    Args:
-        window (QWidget): Window to cover.
-    """
-
-    def __init__(self, window):
-        super().__init__(window)
-        p = theme.palette
-        self._shade = QColor(0, 0, 0, 110 if theme.is_dark else 80)
-        self.card = QFrame(self)
-        self.card.setObjectName("waitCard")
-        self.card.setFixedWidth(CARD_WIDTH)
-        self.card.setStyleSheet(f"""
-            QFrame#waitCard {{ background: {p.bg_secondary};
-                border: 1px solid {p.border_strong}; border-radius: 12px; }}
-            QLabel {{ background: transparent; color: {p.text_primary}; }}
-            QProgressBar {{ background: {p.bg_tertiary};
-                border: 1px solid {p.border}; border-radius: 5px; }}
-            QProgressBar::chunk {{ background: {p.accent}; border-radius: 4px; }}""")
-
-        self.title = QLabel()
-        self.title.setStyleSheet("font-size: 17px; font-weight: 600;")
-        self.percent = QLabel()
-        self.percent.setStyleSheet(
-            f"font-size: 15px; font-weight: 600; color: {p.accent};")
-        self.detail = QLabel()
-        self.detail.setStyleSheet(f"font-size: 13px; color: {p.text_secondary};")
-        self.detail.setMinimumHeight(18)
-        self.bar = QProgressBar()
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(10)
-        note = QLabel(NOTE)
-        note.setStyleSheet(f"font-size: 12px; color: {p.text_muted};")
-
-        head = QHBoxLayout()
-        head.addWidget(self.title)
-        head.addStretch()
-        head.addWidget(self.percent)
-        rows = QVBoxLayout(self.card)
-        rows.setContentsMargins(28, 22, 28, 22)
-        rows.setSpacing(10)
-        rows.addLayout(head)
-        rows.addWidget(self.detail)
-        rows.addWidget(self.bar)
-        rows.addWidget(note)
-
-        self._place()
-        window.installEventFilter(self)
-        self.show()
-        self.raise_()
-
-    def set_state(self, title, text, percent):
-        """Update the card.
-
-        Args:
-            title (str): Name of the job.
-            text (str): What it is doing now.
-            percent (int | None): How far it is, None hides the bar.
-        """
-        self.title.setText(title)
-        room = CARD_WIDTH - 60
-        line = " ".join(text.split())
-        self.detail.setText(self.detail.fontMetrics().elidedText(
-            line, Qt.TextElideMode.ElideMiddle, room))
-        known = percent is not None
-        self.percent.setVisible(known)
-        self.bar.setVisible(known)
-        if known:
-            self.percent.setText(f"{percent}%")
-            self.bar.setValue(percent)
-        self._center()
-
-    def remove(self):
-        """Take the cover off its window."""
-        self.parentWidget().removeEventFilter(self)
-        self.hide()
-        self.deleteLater()
-
-    def _place(self):
-        self.setGeometry(self.parentWidget().rect())
-        self._center()
-
-    def _center(self):
-        self.card.adjustSize()
-        self.card.move((self.width() - self.card.width()) // 2,
-                       (self.height() - self.card.height()) // 2)
-        self.card.setVisible(self.width() > self.card.width()
-                             and self.height() > self.card.height())
-
-    def eventFilter(self, obj, event):
-        """Follow the size of the window."""
-        if event.type() == QEvent.Type.Resize and obj is self.parentWidget():
-            self._place()
-        return False
-
-    def paintEvent(self, event):
-        """Darken the window."""
-        painter = QPainter(self)
-        painter.fillRect(event.rect(), self._shade)
 
 
 class BusyLock(QObject):
@@ -267,7 +183,9 @@ class BusyLock(QObject):
         super().__init__()
         self._jobs = []
         self._covers = []
-        self._modal_before = None
+        self._strips = []
+        self._opened = []
+        self._later = {}
         self._asking = False
         self._emptying = False
         self._closing = None
@@ -296,13 +214,20 @@ class BusyLock(QObject):
                 or QThread.currentThread() is not app.thread()):
             return None
         job = Job(window.window(), title, **options)
+        outer = next((j for j in reversed(self._jobs) if j.window is job.window), None)
         first = not self._jobs
         self._jobs.append(job)
         if first:
             self._close_menus()
-            self._modal_before = QApplication.activeModalWidget()
+        job.modal_before = outer.modal_before if outer else QApplication.activeModalWidget()
+        if first:
             app.installEventFilter(self)
             self._timer.start()
+        bar = job.bar()
+        if outer is None and bar is not None:
+            bar.setValue(bar.minimum())
+            bar.valueChanged.connect(self._follow_bar)
+            job.followed = bar
         covered = bool(self._covers)
         self._refresh()
         if self._covers and not covered:
@@ -313,14 +238,15 @@ class BusyLock(QObject):
         """End a job; the last one unlocks the app.
 
         Clicks that are still in the system's queue were made while the app
-        was busy, so they are taken out and dropped before the lock opens.
+        was busy, so they are taken out and dropped before a window opens up.
 
         Args:
             job (Job | None): What :meth:`start` returned.
         """
         if job not in self._jobs:
             return
-        if len(self._jobs) == 1 and not self._emptying:
+        others = [j for j in self._jobs if j is not job]
+        if all(j.free_windows() for j in others) and not self._emptying:
             self._emptying = True
             try:
                 QApplication.processEvents()
@@ -328,6 +254,8 @@ class BusyLock(QObject):
                 self._emptying = False
         if job in self._jobs:
             self._jobs.remove(job)
+            if _alive(job.followed):
+                job.followed.valueChanged.disconnect(self._follow_bar)
         if self._jobs:
             self._refresh()
             return
@@ -335,18 +263,34 @@ class BusyLock(QObject):
         app = QApplication.instance()
         if app is not None:
             app.removeEventFilter(self)
-        self._modal_before = None
         self._closing = None
+        self._opened.clear()
         covers, self._covers = self._covers, []
         for cover in covers:
             if _alive(cover):
                 cover.remove()
+        self._update_strips(None)
+        later, self._later = self._later, {}
+        for slot in later.values():
+            QTimer.singleShot(0, slot)
+
+    def when_free(self, name, slot):
+        """Call *slot* once no job is running any more, now if that is so.
+
+        Args:
+            name (str): A later call with the same name replaces the slot.
+            slot (callable): Called without arguments.
+        """
+        if self._jobs:
+            self._later[name] = slot
+        else:
+            slot()
 
     def eventFilter(self, obj, event):
         """Drop input for locked windows, and attempts to close or quit."""
         kind = event.type()
         if kind in INPUT_EVENTS:
-            if self._answers(_widget_of(obj)):
+            if self._answers(obj, event):
                 return False
             if kind in DRAG_EVENTS:
                 event.ignore()
@@ -363,14 +307,56 @@ class BusyLock(QObject):
         if kind == QEvent.Type.Quit and obj is QApplication.instance():
             event.ignore()
             return True
+        if kind == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow():
+            self._note_opened(obj)
         return False
 
-    def _answers(self, widget):
-        """Whether *widget* is part of a dialog the job itself opened."""
+    def _answers(self, obj, event):
+        """Whether every running job lets this input through."""
+        widget = _widget_of(obj)
         modal = QApplication.activeModalWidget()
-        if modal is None or modal is self._modal_before:
+        for job in self._jobs:
+            if modal is not None and modal is not job.modal_before:
+                if not _belongs_to(widget, modal):
+                    return False
+            elif not (self._is_free(job, widget) or self._on_card(job, widget, event)):
+                return False
+        return True
+
+    def _is_free(self, job, widget):
+        """Whether *widget* is in a window the job leaves free, or one opened from there."""
+        free = job.free_windows()
+        if not free:
             return False
-        return _belongs_to(widget, modal)
+        opened = [w for w in self._opened if _alive(w)]
+        return any(_belongs_to(widget, window) for window in free + opened)
+
+    def _on_card(self, job, widget, event):
+        """Whether the user clicks on one of the buttons of the job's card.
+
+        The native window gets a click before the button does, so its position
+        is looked up. A button that is held down also gets the release.
+        """
+        if not job.beside:
+            return False
+        buttons = [b for cover in self._covers if _alive(cover) for b in cover.buttons]
+        if widget in buttons:
+            return True
+        if widget is not job.window or not isinstance(event, QMouseEvent):
+            return False
+        return (any(b.isDown() for b in buttons)
+                or widget.childAt(event.position().toPoint()) in buttons)
+
+    def _note_opened(self, window):
+        """Remember a window without a parent that was opened from a free one."""
+        self._opened = [w for w in self._opened if _alive(w)]
+        if window.parentWidget() is None and window not in self._opened:
+            active = QApplication.activeWindow()
+            if active is not None and any(self._is_free(j, active) for j in self._jobs):
+                self._opened.append(window)
+        job = next((j for j in self._jobs if window in j.free_windows()), None)
+        if job is not None:
+            self._update_strips(job, (job.title, *job.progress()))
 
     def _close_menus(self):
         """Close menus that are still open, they could not be used any more."""
@@ -390,20 +376,54 @@ class BusyLock(QObject):
         shown = [j for j in self._jobs if now >= j.show_from]
         if not shown:
             return
-        if not self._covers:
-            self._covers = [WaitCover(w) for w in self._windows_to_cover()]
         job = shown[0]
-        text, percent = job.progress()
+        if not self._covers:
+            self._covers = [WaitCover(w, job.beside if w is job.window else ())
+                            for w in self._windows_to_cover()]
+        state = (job.title, *job.progress())
         for cover in self._covers:
             if _alive(cover):
-                cover.set_state(job.title, text, percent)
+                cover.set_state(*state)
+        self._update_strips(job, state)
+
+    def _follow_bar(self, _value):
+        """Move the bars of the cards together with the bar of the window."""
+        now = time.monotonic()
+        job = next((j for j in self._jobs if now >= j.show_from), None)
+        if job is None:
+            return
+        _text, percent = job.progress()
+        for shown in self._covers + [s for s in self._strips if _alive(s) and s.running]:
+            if _alive(shown):
+                shown.set_percent(percent)
+
+    def _update_strips(self, job, state=None):
+        """Show the progress at the bottom of the free windows too.
+
+        Args:
+            job (Job | None): The job the user waits for, None when all ended.
+            state (tuple | None): Title, text and percent of the job.
+        """
+        self._strips = [s for s in self._strips if _alive(s) and not s.isHidden()]
+        for window in job.free_windows() if job is not None else ():
+            if not any(s.window() is window for s in self._strips):
+                self._strips.append(WaitStrip(window))
+        for strip in self._strips:
+            if job is not None and job.beside:
+                strip.set_state(*state)
+            elif strip.window().isVisible():
+                strip.set_done()
+            else:
+                strip.remove()
 
     def _windows_to_cover(self):
-        """The window of the first job, and every other large window on screen."""
+        """The window of the first job, and every other large window that is locked."""
         owner = self._jobs[0]
         windows = [] if owner.own_progress or not _alive(owner.window) else [owner.window]
+        free = owner.free_windows()
         for window in QApplication.topLevelWidgets():
-            if (window is not owner.window and window.isVisible() and not window.isModal()
+            if (window is not owner.window and window not in free
+                    and window.isVisible() and not window.isModal()
                     and window.windowType() in (Qt.WindowType.Window, Qt.WindowType.Dialog)
                     and window.width() > CARD_WIDTH and window.height() > 200):
                 windows.append(window)
@@ -455,6 +475,19 @@ def busy_lock():
 def is_busy():
     """Whether the app is locked because it is working."""
     return bool(_locks) and _alive(_locks[0]) and _locks[0].is_busy()
+
+
+def when_free(name, slot):
+    """Call *slot* once the app is not busy any more, now if it is not.
+
+    Args:
+        name (str): A later call with the same name replaces the slot.
+        slot (callable): Called without arguments.
+    """
+    if is_busy():
+        busy_lock().when_free(name, slot)
+    else:
+        slot()
 
 
 @contextmanager

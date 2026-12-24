@@ -18,7 +18,7 @@ from widget.custom_plot_widget import EnhancedPlotWidget
 from processing.peak_detection import PeakDetection
 from pathlib import Path
 import json
-from loading.data_thread import DataProcessThread
+from loading.sample_reader import SampleReader
 
 
 from save_export.te_store import read_te_channel
@@ -649,7 +649,7 @@ class NumberMethodWidget(QMainWindow):
                     sample_name = h5_file.stem
                     
                     try:
-                        masses = DataProcessThread.get_masses_only(str(h5_path))
+                        masses = SampleReader.get_masses_only(str(h5_path))
                         all_masses_from_files.extend(masses)
                     except Exception as mass_error:
                         _itk_log.exception("Handled exception in handle_tofwerk_import")
@@ -824,7 +824,7 @@ class NumberMethodWidget(QMainWindow):
                     sample_name = run_info.get("SampleName", Path(folder_path).name)
                     
                     try:
-                        masses = DataProcessThread.get_masses_only(str(folder_path))
+                        masses = SampleReader.get_masses_only(str(folder_path))
                         all_masses_from_folders.extend(masses)
                     except Exception as mass_error:
                         _itk_log.exception("Handled exception in handle_folder_import")
@@ -1189,7 +1189,7 @@ class NumberMethodWidget(QMainWindow):
                 for folder_path in self.folder_paths:
                     if self.folder_data[folder_path].get('status') == 'Loaded':
                         try:
-                            masses = DataProcessThread.get_masses_only(str(folder_path))
+                            masses = SampleReader.get_masses_only(str(folder_path))
                             if masses:
                                 self.all_masses = sorted(list(set(masses)))
                                 break

@@ -556,9 +556,8 @@ Terminal=false
             def progress_callback(pct, msg):
                 """Report load progress, aborting if the window has closed.
 
-                ``processEvents`` below lets the user act mid-load, including
-                closing this window, so the callback must verify the target
-                still exists on every tick.
+                The user can close this window mid-load, so the callback must
+                verify the target still exists on every tick.
 
                 Args:
                     pct (int): Progress percentage (0–100).
@@ -566,11 +565,10 @@ Terminal=false
                 """
                 if not self._ui_progress(pct=pct, msg=msg):
                     raise ProjectLoadCancelled()
-                QApplication.processEvents()
 
             result = load_project_auto(filepath, self.main_window, progress_callback)
 
-            if not _alive(self.main_window):
+            if not result or not _alive(self.main_window):
                 raise ProjectLoadCancelled()
 
             if isinstance(result, dict):

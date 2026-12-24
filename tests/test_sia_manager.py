@@ -213,3 +213,24 @@ def test_build_result_leaves_out_masses_blanked_by_the_method():
     kept = sorted(d["mass"] for d in res["per_mass_distributions"].values())
     assert kept == [30.0, 63.0]
     assert res["single_ion_info"]["num_blanked_masses"] == 1
+
+
+def test_reading_many_files_deletes_each_worker_once(mw, monkeypatch):
+    """The thread and the reader end together again and again without a crash."""
+    from PySide6.QtCore import QEventLoop, QTimer
+
+    from loading.SIA_manager import SIAWorker
+
+    monkeypatch.setattr(SIAWorker, "process_sia_data",
+                        lambda worker, *_: worker.finished.emit(_result()))
+    manager = mw.sia_manager
+    loop = QEventLoop()
+    poll = QTimer()
+    poll.timeout.connect(lambda: manager.sia_thread is None and loop.quit())
+    poll.start(0)
+    for _ in range(40):
+        manager._start_sia_processing("folder", "nu")
+        QTimer.singleShot(5000, loop.quit)
+        loop.exec()
+        assert manager.sia_thread is None and manager.sia_worker is None
+    assert manager.single_ion_info["sample_name"] == "SIA_test"

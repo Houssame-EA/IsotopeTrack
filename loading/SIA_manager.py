@@ -136,6 +136,10 @@ def _build_histogram(data: np.ndarray, n_bins: int) -> tuple:
 
 # ─── Worker ───────────────────────────────────────────────────────────────────
 
+_unfinished = []
+"""Threads that still read when their window closed; they must not be deleted."""
+
+
 class SIAWorker(QObject):
     """Worker — processes SIA data in a background thread."""
 
@@ -1059,8 +1063,6 @@ class SingleIonDistributionManager(QObject):
 
             self.sia_worker.finished.connect(self.sia_thread.quit,   Qt.QueuedConnection)
             self.sia_worker.error.connect(self.sia_thread.quit,      Qt.QueuedConnection)
-            self.sia_thread.finished.connect(self.sia_worker.deleteLater)
-            self.sia_thread.finished.connect(self.sia_thread.deleteLater)
             self.sia_thread.finished.connect(self._on_thread_cleanup)
 
             self.sia_thread.start()
@@ -1161,30 +1163,22 @@ class SingleIonDistributionManager(QObject):
         self._themed_msgbox('critical', self.main_window, "SIA Processing Error", msg)
 
     def _on_thread_cleanup(self):
-        """Disconnect worker signals and nullify thread/worker references after
-        the thread has finished.
+        """Let go of the worker and its thread after the thread has finished.
 
-        Without disconnecting, the signal slots keep bound-method references to
-        the worker, preventing it from being garbage-collected even after
-        ``sia_worker = None`` is assigned.
-
-        Args:
-            None
+        Both are deleted here, on the main thread, and nowhere else. A
+        ``deleteLater`` of the worker would run in its own thread at the same
+        time, and deleting it twice crashes the app.
         """
-        if self.sia_worker is not None:
-            for sig in (
-                self.sia_worker.finished,
-                self.sia_worker.error,
-                self.sia_worker.progress,
-                self.sia_worker.status_update,
-            ):
+        thread, worker = self.sia_thread, self.sia_worker
+        self.sia_thread = self.sia_worker = None
+        if thread is not None and not thread.wait(3000):
+            _unfinished.append((thread, worker))
+        if worker is not None:
+            for signal in (worker.finished, worker.error, worker.progress, worker.status_update):
                 try:
-                    sig.disconnect()
+                    signal.disconnect()
                 except RuntimeError:
-                    _itk_log.exception("Handled exception in _on_thread_cleanup")
-
-        self.sia_thread = None
-        self.sia_worker = None
+                    _itk_log.exception("Could not disconnect the SIA worker")
 
     def _reset_processing_state(self):
         """Restore the upload button and hide the progress bar.
@@ -2657,25 +2651,12 @@ class SingleIonDistributionManager(QObject):
             if self.sia_worker:
                 self.sia_worker.stop_processing()
             self.sia_thread.quit()
-            self.sia_thread.wait(3000)
 
-        if self.sia_worker is not None:
-            for sig in (
-                self.sia_worker.finished,
-                self.sia_worker.error,
-                self.sia_worker.progress,
-                self.sia_worker.status_update,
-            ):
-                try:
-                    sig.disconnect()
-                except RuntimeError:
-                    _itk_log.exception("Handled exception in cleanup")
+        self._on_thread_cleanup()
 
         try:
             theme.themeChanged.disconnect(self._on_theme_changed)
         except RuntimeError:
             _itk_log.exception("Handled exception in cleanup")
 
-        self.sia_thread     = None
-        self.sia_worker     = None
         self._is_processing = False

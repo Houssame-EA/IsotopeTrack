@@ -4,9 +4,10 @@ import h5py
 import numpy as np
 import pytest
 
-from loading import nu_blanking
+from loading import nu_blanking, tofwerk_loading
 from loading.instrument_tuning import read_tuning
-from loading.tofwerk_loading import tofwerk_analysis_time
+from loading.sample_reader import SampleReader
+from loading.tofwerk_loading import read_tofwerk_masses, tofwerk_analysis_time
 from loading.tofwerk_tuning import (near_notch, notch_blanking, notch_masses_text, parse_channel,
                                     read_tofwerk_tuning)
 
@@ -129,9 +130,8 @@ def test_files_without_instrument_groups_still_load(tmp_path):
 def test_loading_keeps_the_analysis_time(tofwerk_file):
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
-    from loading.data_thread import DataProcessThread
-    thread = DataProcessThread(str(tofwerk_file), [55.934], "sample")
-    _data, run_info, _time, date = thread.process_tofwerk_data()
+    reader = SampleReader(str(tofwerk_file), [55.934], "sample")
+    _data, run_info, _time, date = reader.process_tofwerk_data()
     assert date == run_info["AnalysisDateTime"] == "2022-12-13T15:42:14-05:00"
 
 
@@ -193,3 +193,92 @@ def test_nu_flags_are_unchanged():
     flags = nu_blanking.mass_flags([30.0, 50.0], {"fixed": [(27.0, 33.0)], "auto": [], "total_acquisitions": 5})
     assert flags[30.0]["blanked"] and not flags[50.0]["blanked"]
     assert not flags[30.0]["notched"]
+
+
+@pytest.fixture
+def stored_in_chunks(tmp_path):
+    """A file whose signals are compressed in chunks, as TofPilot writes them."""
+    path = write_file(tmp_path / "chunks.h5")
+    signals = np.random.default_rng(1).poisson(1.0, (101, 1, 5, len(PEAKS))).astype("f4")
+    with h5py.File(path, "a") as h5:
+        del h5["PeakData"]["PeakData"]
+        h5["PeakData"].create_dataset("PeakData", data=signals, chunks=(4, 1, 5, len(PEAKS)),
+                                      compression="gzip")
+    return path, signals
+
+
+def test_masses_are_read_without_the_signals(tofwerk_file):
+    """The list of masses comes from the small peak table, also without a mass column."""
+    with h5py.File(tofwerk_file, "a") as h5:
+        del h5["PeakData"]["PeakData"]
+    assert SampleReader.get_masses_only(str(tofwerk_file)).tolist() == [m for _, m in PEAKS]
+    with h5py.File(tofwerk_file, "a") as h5:
+        del h5["PeakData"]["PeakTable"]
+        h5["PeakData"]["PeakTable"] = np.array([(b"27.5",), (b"55.9",)], dtype=[("label", "S32")])
+    assert read_tofwerk_masses(tofwerk_file).tolist() == [27.5, 55.9]
+
+
+@pytest.mark.parametrize("block", [1, 1000, 10 ** 9])
+def test_signals_read_in_blocks_are_the_same(stored_in_chunks, monkeypatch, block):
+    """Any block size and any choice of peaks gives the same numbers."""
+    path, signals = stored_in_chunks
+    monkeypatch.setattr(tofwerk_loading, "READ_BLOCK_BYTES", block)
+    steps = []
+    data, info, _dwell = tofwerk_loading.read_tofwerk_file(path, progress_callback=steps.append)
+    expected = signals.reshape(-1, len(PEAKS)) * 66
+    assert np.array_equal(np.stack([data[n] for n in data.dtype.names], axis=1), expected)
+    assert len(info) == len(PEAKS) and steps == sorted(steps) and steps[-1] == 1.0
+    some, info, _dwell = tofwerk_loading.read_tofwerk_file(path, idx=np.array([1, 7]))
+    assert some.dtype.names == ("[28Si]+", "[56Fe]+") and len(info) == 2
+    assert np.array_equal(some["[56Fe]+"], expected[:, 7])
+
+
+def test_only_the_chosen_isotopes_are_kept(stored_in_chunks):
+    """Two isotopes next to the same peak get the same signal, a missing one gets none."""
+    path, signals = stored_in_chunks
+    data, _info, times, _date = SampleReader(str(path), [55.934, 27.977, 28.1, 200.0], "s").read()
+    expected = signals.reshape(-1, len(PEAKS)) * 66
+    assert list(data) == [55.934, 27.977, 28.1] and times.size == 505
+    assert np.array_equal(data[55.934], expected[:, 7])
+    assert np.array_equal(data[27.977], expected[:, 1]) and np.array_equal(data[28.1], expected[:, 1])
+    with pytest.raises(ValueError, match="No matching masses"):
+        SampleReader(str(path), [200.0], "s").read()
+
+
+def test_integrated_signals_of_some_peaks(tofwerk_file):
+    """A file without peak data is integrated for the chosen peaks only, with the same result."""
+    with h5py.File(tofwerk_file, "a") as h5:
+        del h5["PeakData"]["PeakData"]
+        full = h5["FullSpectra"]
+        full.attrs["MassCalibMode"] = np.array([0])
+        full.attrs["MassCalibration p1"] = np.array([1000.0])
+        full.attrs["MassCalibration p2"] = np.array([0.0])
+        full["TofData"] = np.random.default_rng(2).random((6, 1, 2, 8000)).astype("f4")
+    data, _info, _dwell = tofwerk_loading.read_tofwerk_file(tofwerk_file)
+    some, _info, _dwell = tofwerk_loading.read_tofwerk_file(tofwerk_file, idx=np.array([0, 5]))
+    assert np.array_equal(some["[27Al]+"], data["[27Al]+"])
+    assert np.array_equal(some["[39K]+"], data["[39K]+"])
+
+
+def test_switching_samples_reads_no_signals(tmp_path, monkeypatch):
+    """After the import, a click on a sample does not go back to its file."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from mainwindow import MainWindow
+    files = [str(write_file(tmp_path / f"{n}.h5")) for n in "ab"]
+    window = MainWindow()
+    window.process_tofwerk_files(files)
+    window.handle_isotopes_selected({"Fe": [55.934]})
+    assert window.sample_tuning_info["b"]["notches"] == [29.0, 31.0, 34.05, 39.0]
+    window.on_sample_selected(window.sample_table.item(1, 0))
+    window.on_sample_selected(window.sample_table.item(0, 0))
+
+    def no_reading(*_args, **_kwargs):
+        pytest.fail("the file was opened again")
+
+    monkeypatch.setattr(h5py, "File", no_reading)
+    window.on_sample_selected(window.sample_table.item(1, 0))
+    assert window.current_sample == "b" and 55.934 in window.data
+    window.periodic_table_widget.close()
+    window.unsaved_changes = False
+    window.close()

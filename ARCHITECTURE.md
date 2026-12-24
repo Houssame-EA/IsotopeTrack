@@ -12,7 +12,7 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 
 | Folder | What is in it |
 |---|---|
-| `Run.py`, `mainwindow.py` | Start-up and the main window. `MainWindow` (≈8,900 lines, 233 methods) also holds most of the data and much of the logic. |
+| `Run.py`, `mainwindow.py` | Start-up and the main window. `MainWindow` (≈7,900 lines) also holds most of the data and much of the logic. |
 | `loading/` | Readers for Nu Vitesse and TOFWERK data, CSV import (`loading/csv/`), blanking, tuning, raw spectrum, single-ion distribution (SIA). |
 | `processing/` | Peak detection and the registry of detection methods. |
 | `calibration_methods/` | Transport efficiency (number, mass, input) and sensitivity (ionic) calibration windows and maths. |
@@ -25,10 +25,10 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 
 **What makes it hard to work on today**
 
-1. **One sample's data is spread over ~25 dictionaries on `MainWindow`**
+1. **One sample's data still goes by ~25 names on `MainWindow`**
    (`data_by_sample`, `time_array_by_sample`, `sample_detected_peaks`,
-   `sample_particle_data`, `sample_run_info`, …). Removing a sample means
-   cleaning all of them.
+   `sample_particle_data`, `sample_run_info`, …). The data itself is in one
+   `Sample` object per sample since step 1; the names are views on it.
 2. **The same information exists in several forms**: peaks per isotope,
    particles built from them, filtered copies, mass fields stored inside each
    particle, copies made by the canvas.
@@ -98,6 +98,7 @@ Sample
 | Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly |
 | Change what is saved in a project | `core/io/project.py`, and keep old projects loading |
 | Run something that takes time | wrap it in `busy(window, "…")` from `ui/busy_lock.py`: clicks are ignored meanwhile and the "please wait" card shows |
+| Read many files or samples | a generator without Qt, run by `each_in_background` from `ui/progress.py`; add `beside=WHILE_LOADING` to the `busy` job so that Sensitivity and Transport Rate can be used meanwhile |
 
 ## 4. Conventions
 
@@ -121,8 +122,8 @@ Each step keeps the app working, is tested, and is committed on its own.
 | # | Step | Status |
 |---|---|---|
 | 0 | Safety net: test baseline, ruff baseline, memory and save-time logs | ✅ Done |
-| 1 | `Sample` object grouping today's per-sample dictionaries (first pointing at the existing data, nothing moves) | ⏳ Next |
-| 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | — |
+| 1 | `Sample` object grouping today's per-sample dictionaries (first pointing at the existing data, nothing moves) | ✅ Done: `core/model/sample.py`; the old attributes of `MainWindow` are views on it |
+| 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ⏳ In progress. Out: saturation filter, isobaric correction, amounts, reading of samples (`loading/sample_reader.py`) and of projects (`save_export/project_reader.py`). Next: calibration, then detection and results |
 | 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
 | 4 | One isotope key everywhere | — |
 | 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | — |

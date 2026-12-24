@@ -2490,8 +2490,8 @@ class MassMethodWidget(QMainWindow):
                     sample_name = h5_file.stem
                     
                     try:
-                        from loading.data_thread import DataProcessThread
-                        masses = DataProcessThread.get_masses_only(str(h5_path))
+                        from loading.sample_reader import SampleReader
+                        masses = SampleReader.get_masses_only(str(h5_path))
                         all_masses_from_files.extend(masses)
                     except Exception as mass_error:
                         _itk_log.exception("Handled exception in handle_tofwerk_import")

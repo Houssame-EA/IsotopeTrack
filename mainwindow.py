@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QPushButton, QVBoxLayo
 from tools.mass_fraction_utils import MassFractionService, CompoundDatabase
 from tools.parameters_table import (ParametersTableView, COL_SIGMA, COL_ALPHA)
 from PySide6.QtCore import (Qt, QTimer, QParallelAnimationGroup, QPropertyAnimation, QEasingCurve, QSize, QPoint,
-                            QEvent, QEventLoop, QSettings)
+                            QEvent, QSettings)
 from PySide6.QtGui import QGuiApplication
 import numpy as np
 import pyqtgraph as pg
@@ -44,7 +44,13 @@ from calibration_methods import calibration_registry
 from widget.numeric_table import NumericTableWidgetItem
 from widget.results_table_view import ResultsTableView
 from widget.calibration_info import CalibrationInfoDialog
-from loading.data_thread import DataProcessThread
+from loading.sample_reader import (
+    SampleReader,
+    SourceLostError,
+    read_samples,
+    scan_samples,
+    source_is_readable,
+)
 from loading import nu_blanking
 from processing.peak_detection import PeakDetection
 from tools.info_file import FileInfoMenu
@@ -55,8 +61,16 @@ from ui.dialogs import saturation as saturation_ui
 from app.isobaric import IsobaricCorrector, install_window_attributes as install_isobaric_attributes
 from ui.dialogs import isobaric as isobaric_ui
 from ui.attention import set_attention
-from ui.busy_lock import busy, busy_until_done, busy_while, unless_busy
+from ui.busy_lock import (
+    WHILE_LOADING,
+    busy,
+    busy_until_done,
+    busy_while,
+    unless_busy,
+    when_free,
+)
 from ui.native_picker import run_native_import
+from ui.progress import each_in_background, run_in_background
 from widget.batch_parameters import BatchElementParametersDialog
 from save_export.project_manager import ProjectManager
 from widget.canvas_widgets import CanvasResultsDialog
@@ -211,6 +225,9 @@ class PlotStack(QStackedWidget):
 @install_saturation_attributes
 @install_isobaric_attributes
 class MainWindow(QMainWindow):
+    _periodic_table_waiting = False
+    _isotopes_waiting = None
+
     def __init__(self):
         """Initialize the MainWindow for IsotopeTrack application."""
         super().__init__()
@@ -344,6 +361,8 @@ class MainWindow(QMainWindow):
         if not hasattr(QApplication.instance(), 'main_windows'):
             QApplication.instance().main_windows = []
         self._project_filepath = None
+        self._sample_masses_cache = {}
+        self._acquisition_cache = {}
         QApplication.instance().main_windows.append(self)
         # If a .itproj was opened from Finder before any window existed, load it
         # now that this window is ready (see IsotopeTrackApplication in Run.py).
@@ -356,7 +375,7 @@ class MainWindow(QMainWindow):
         _app = QApplication.instance()
         if auto_check_enabled() and not getattr(_app, '_update_check_done', False):
             _app._update_check_done = True
-            QTimer.singleShot(4000, lambda: self._update_checker.check(silent=True))
+            self._update_checker.check_later(4000)
         if not getattr(_app, '_crash_consent_done', False):
             _app._crash_consent_done = True
             QTimer.singleShot(2500, self._maybe_ask_crash_consent)
@@ -2061,6 +2080,8 @@ class MainWindow(QMainWindow):
         if (event.type() == QEvent.Type.ActivationChange
                 and self.isActiveWindow()):
             set_current_window(getattr(self, "window_id", None))
+            if self._periodic_table_waiting:
+                when_free("periodic table", self._show_periodic_table_soon)
         super().changeEvent(event)
 
     # ----------------------------------------------------------------------------------------------------------
@@ -2092,7 +2113,7 @@ class MainWindow(QMainWindow):
             return None
         for p in paths:
             try:
-                masses = DataProcessThread.get_masses_only(str(p))
+                masses = run_in_background(SampleReader.get_masses_only, str(p))
                 if masses is not None and len(masses) > 0:
                     return np.asarray(masses, dtype=float)
             except Exception:
@@ -2207,7 +2228,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Error", f"Could not open new window: {e}")
             self.logger.error(f"Error opening new window: {e}")
 
-    @busy_while("Loading elements")
+    @busy_while("Loading elements", beside=WHILE_LOADING)
     def _load_selected_isotopes_for_new_samples(self, sample_names):
         """Load currently-selected isotopes for samples added in append mode.
 
@@ -2216,64 +2237,132 @@ class MainWindow(QMainWindow):
         table. CSV samples are skipped because they go through their own
         processing pipeline.
         """
-        if not sample_names or not self.selected_isotopes:
+        masses = [mass for isotopes in self.selected_isotopes.values() for mass in isotopes]
+        paths = [(name, self.sample_to_folder_map.get(name)) for name in sample_names]
+        jobs = [(name, path, masses) for name, path in paths
+                if path and not str(path).endswith('.csv')]
+        if not masses or not jobs:
             return
+        self._set_progress(value=0, visible=True)
+        if self._read_signals(jobs):
+            self._set_progress(value=100)
+            self._set_status(f"Loaded data for {len(jobs)} new sample(s)")
+            self._set_progress(visible=False)
 
-        masses_to_load = []
-        for isotopes in self.selected_isotopes.values():
-            masses_to_load.extend(isotopes)
-        if not masses_to_load:
-            return
-        pending = [
-            (name, self.sample_to_folder_map.get(name)) for name in sample_names
-        ]
-        pending = [
-            (name, fp) for name, fp in pending
-            if fp and not str(fp).endswith('.csv')
-        ]
-        if not pending:
-            return
+    def _scan_new_samples(self, paths, kind):
+        """Read name, masses and spectrum of new samples and register them.
 
-        total = len(pending)
-        self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(0)
+        The files are read in the background, one sample after the other.
 
-        for i, (sample_name, folder_path) in enumerate(pending):
-            self.status_label.setText(
-                f"Loading data for new sample {i + 1}/{total}: {sample_name}")
-            QApplication.processEvents()
-            try:
-                thread = DataProcessThread(folder_path, masses_to_load, sample_name)
-                thread.finished.connect(self.handle_new_elements_finished)
-                thread.error.connect(self.handle_error)
+        Args:
+            paths (list[str]): Run folders or TOFWERK files.
+            kind (str): ``"nu"`` or ``"tofwerk"``.
 
-                def _on_thread_progress(value, _i=i):
-                    overall = ((_i + value / 100.0) / total) * 100.0
-                    self.progress_bar.setValue(int(overall))
-                    QApplication.processEvents()
+        Returns:
+            list[str] | None: Names of the new samples, None when the window
+            was closed meanwhile.
+        """
+        total = len(paths)
+        masses = list(self.all_masses) if self.all_masses else []
+        names, problems = [], []
 
-                thread.progress.connect(_on_thread_progress)
+        def show(index):
+            if self._progress_ui_alive():
+                self._set_progress(value=int(100 * index / total))
+                self._set_status(f"Reading {Path(paths[index]).name} ({index + 1} of {total})")
 
-                loop = QEventLoop()
-                thread.finished.connect(loop.quit)
-                thread.error.connect(loop.quit)
-                thread.start()
-                loop.exec()
+        def add(found):
+            if not self._window_alive():
+                return False
+            path = found["path"]
+            if found["error"] is not None:
+                problems.append((path, found["error"]))
+            elif found["masses"] is not None:
+                name = self.get_unique_sample_name(found["name"])
+                masses.extend(found["masses"])
+                if self.all_masses is None:
+                    self.all_masses = [float(m) for m in found["masses"]]
+                self.folder_paths.append(path)
+                self.sample_to_folder_map[name] = path
+                names.append(name)
+                self._sample_masses_cache[str(path)] = [float(m) for m in found["masses"]]
+                self.sample_tuning_info.pop(name, None)
+                if found["tuning"]:
+                    self.sample_tuning_info[name] = found["tuning"]
+                if found["spectrum"]:
+                    self.sample_raw_spectrum[name] = found["spectrum"]
+                elif found["spectrum_read"]:
+                    self._raw_spectrum_missing.add(name)
+            return True
 
-                try:
-                    thread.progress.disconnect()
-                    thread.finished.disconnect()
-                    thread.error.disconnect()
-                except (RuntimeError, TypeError):
-                    _itk_log.exception("Handled exception in _load_selected_isotopes_for_new_samples")
-                thread.deleteLater()
-            except Exception as e:
-                self.logger.error(
-                    f"Error loading selected isotopes for {sample_name}: {e}")
+        if not each_in_background(lambda report: scan_samples(paths, kind, report), add, show):
+            return None
+        if masses:
+            self.all_masses = sorted(set(masses))
+        if problems:
+            self._show_unread(problems)
+        return names if self._window_alive() else None
 
-        self.progress_bar.setValue(100)
-        self.status_label.setText(f"Loaded data for {total} new sample(s)")
-        self.progress_bar.setVisible(False)
+    def _show_unread(self, problems):
+        """List the samples that could not be read, in one message.
+
+        Args:
+            problems (list[tuple]): ``(name or path, error)`` of each sample.
+        """
+        shown = "\n".join(f"• {Path(name).name}: {error}" for name, error in problems[:12])
+        if len(problems) > 12:
+            shown += f"\n… and {len(problems) - 12} more"
+        self.logger.error("Not read:\n%s", shown)
+        QMessageBox.warning(self, "Some samples were not read",
+                            f"These samples could not be read:\n\n{shown}")
+
+    def _read_signals(self, jobs, begin=0, stop_when_lost=False):
+        """Read signals of many samples in the background and add them.
+
+        Args:
+            jobs (list[tuple]): ``(sample name, path, masses)`` of each sample.
+            begin (int): Percent the progress bar shows when this starts.
+            stop_when_lost (bool): Stop at the first sample whose drive is
+                gone, instead of going on with the next one.
+
+        Returns:
+            bool: False when the window was closed meanwhile.
+
+        Raises:
+            SourceLostError: The drive of a sample is gone, see
+                *stop_when_lost*. Its ``sample`` and ``path`` say which one.
+        """
+        total = len(jobs)
+        problems = []
+
+        def show(step):
+            index, percent = step
+            if self._progress_ui_alive():
+                share = (index + percent / 100) / total
+                self._set_progress(value=int(begin + share * (100 - begin)))
+                self._set_status(f"Loading {jobs[index][0]} ({index + 1} of {total})")
+
+        def add(item):
+            index, result, error = item
+            name = jobs[index][0]
+            if not self._progress_ui_alive():
+                return False
+            if isinstance(error, SourceLostError) and stop_when_lost:
+                error.sample = name
+                raise error
+            if error is not None:
+                problems.append((name, error))
+            else:
+                signals, run_info, time_array, analysed = result
+                self.handle_new_elements_finished(signals, run_info, time_array, name, analysed)
+            return True
+
+        if not each_in_background(lambda report: read_samples(jobs, report), add, show):
+            return False
+        if problems:
+            self.detect_button.setEnabled(True)
+            self._show_unread(problems)
+        return self._progress_ui_alive()
 
     @log_user_action('MENU', 'File -> Open Folder')
     def select_folder(self):
@@ -2477,34 +2566,7 @@ class MainWindow(QMainWindow):
         Returns:
             bool: True if accessible, False otherwise
         """
-        try:
-            path_obj = Path(path)
-
-            if not path_obj.exists():
-                return False
-
-            if path_obj.is_dir():
-                try:
-                    list(path_obj.iterdir())
-                    return True
-                except (PermissionError, OSError):
-                    _itk_log.exception("Handled exception in check_data_source_accessible")
-                    return False
-
-            elif path_obj.is_file():
-                try:
-                    with open(path_obj, 'rb') as f:
-                        f.read(1)
-                    return True
-                except (PermissionError, OSError):
-                    _itk_log.exception("Handled exception in check_data_source_accessible")
-                    return False
-
-            return False
-
-        except Exception as e:
-            self.logger.error(f"Error checking accessibility of {path}: {e!s}")
-            return False
+        return source_is_readable(path)
 
     def verify_all_data_sources(self, samples=None):
         """Verify that loaded data sources are still accessible.
@@ -2644,17 +2706,63 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
 
-    @busy_while("Importing samples", can_close=True)
     def process_folders(self, folder_paths):
-        """Process selected NU folders."""
-        self.log_status(f"Processing {len(folder_paths)} folders")
+        """Import NU run folders."""
+        self._import_samples(folder_paths, "nu")
 
-        probe = self._probe_masses(folder_paths, "nu")
-        proceed, append_mode = self._prepare_for_load("nu", folder_paths, probe)
-        if not proceed:
-            return
+    def process_tofwerk_files(self, h5_file_paths):
+        """Import TOFWERK .h5 files."""
+        self._import_samples(h5_file_paths, "tofwerk")
 
-        newly_added_samples = []
+    def _import_samples(self, paths, kind):
+        """Import samples, then ask for their isotopes.
+
+        Samples that join others get the isotopes that are already chosen.
+
+        Args:
+            paths (list[str]): Run folders or TOFWERK files.
+            kind (str): ``"nu"`` or ``"tofwerk"``.
+        """
+        try:
+            with busy(self, "Importing samples", can_close=True):
+                new_samples, joined = self._add_new_samples(paths, kind)
+            if new_samples is None or not self._window_alive():
+                return
+            if joined and new_samples and self.selected_isotopes:
+                self._load_selected_isotopes_for_new_samples(new_samples)
+                if not self._window_alive():
+                    return
+
+            if self.periodic_table_widget and self.all_masses:
+                self.periodic_table_widget.update_available_masses(self.all_masses)
+                self.periodic_table_widget.validate_selections_against_new_range()
+            if self.all_masses is None:
+                raise ValueError("No valid data was loaded")
+            self.show_periodic_table_after_load()
+        except Exception as e:
+            if not self._window_alive():
+                return
+            self._set_progress(visible=False)
+            self.logger.exception("Could not import the samples")
+            QMessageBox.critical(self, "Error", f"Error importing the samples: {e!s}")
+
+    def _add_new_samples(self, paths, kind):
+        """Add samples to the open ones, or replace those, without their signals.
+
+        Args:
+            paths (list[str]): Run folders or TOFWERK files.
+            kind (str): ``"nu"`` or ``"tofwerk"``.
+
+        Returns:
+            tuple[list[str] | None, bool]: Names of the new samples, and
+            whether they joined others. The names are None when the user
+            changed their mind or closed the window.
+        """
+        label = "folder(s)" if kind == "nu" else "TOFWERK file(s)"
+        self.log_status(f"Processing {len(paths)} {label}")
+        proceed, append_mode = self._prepare_for_load(kind, paths)
+        if not proceed or not self._window_alive():
+            return None, append_mode
 
         if not append_mode:
             self.folder_paths = []
@@ -2667,92 +2775,15 @@ class MainWindow(QMainWindow):
             self._interference_by_sample.clear()
             self.current_sample = None
             self.all_masses = None
-        self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(0)
+        self._set_progress(value=0, visible=True)
 
-        try:
-            total_paths = len(folder_paths)
-            all_masses_from_folders = (
-                list(self.all_masses) if (append_mode and self.all_masses) else []
-            )
-
-            for i, path in enumerate(folder_paths):
-                progress = int((i / total_paths) * 50)
-                self.progress_bar.setValue(progress)
-                self.status_label.setText(f"Processing folder {i + 1}/{total_paths}: {Path(path).name}")
-                QApplication.processEvents()
-                if not self._window_alive():
-                    return
-
-                try:
-                    run_info_path = Path(path) / "run.info"
-                    if run_info_path.exists():
-                        with open(run_info_path, "r", encoding="utf-8", errors="replace") as fp:
-                            run_info = json.load(fp)
-                        sample_name = run_info.get("SampleName", Path(path).name)
-                        sample_name = self.get_unique_sample_name(sample_name)
-
-                        masses = DataProcessThread.get_masses_only(str(path))
-                        all_masses_from_folders.extend(masses)
-                        if self.all_masses is None:
-                            self.all_masses = masses
-                        self.folder_paths.append(path)
-                        self.sample_to_folder_map[sample_name] = path
-                        newly_added_samples.append(sample_name)
-                        try:
-                            self._raw_spectrum_for(sample_name)
-                        except Exception:
-                            _itk_log.exception("Could not read the resolved spectrum of %s", sample_name)
-
-                        self.status_label.setText(f"Successfully loaded {sample_name} ({i + 1}/{total_paths})")
-
-                except Exception as e:
-                    if not self._window_alive():
-                        return
-                    QMessageBox.warning(self, "Warning",
-                                        f"Error loading folder: {Path(path).name}\n{e!s}")
-                    self.logger.error(f"Error loading folder {Path(path).name}: {e!s}")
-                    continue
-            if all_masses_from_folders:
-                unique_masses = sorted(list(set(all_masses_from_folders)))
-                self.all_masses = unique_masses
-            for i, path in enumerate(self.folder_paths):
-                progress = 50 + int((i / len(self.folder_paths)) * 50)
-                self.progress_bar.setValue(progress)
-                sample_name = next((name for name, p in self.sample_to_folder_map.items() if p == path),
-                                   Path(path).name)
-                self.status_label.setText(f"Finalizing sample {i + 1}/{len(self.folder_paths)}: {sample_name}")
-                QApplication.processEvents()
-                if not self._window_alive():
-                    return
-
-            self.progress_bar.setValue(100)
-            self.status_label.setText(f"Successfully loaded {len(self.folder_paths)} folder(s)")
-
-            self.current_data_source_type = "nu"
-
-            if append_mode and newly_added_samples and self.selected_isotopes:
-                self.status_label.setText("Loading selected isotopes for new samples...")
-                QApplication.processEvents()
-                if not self._window_alive():
-                    return
-                self._load_selected_isotopes_for_new_samples(newly_added_samples)
-                if not self._window_alive():
-                    return
-
-            if self.periodic_table_widget and self.all_masses:
-                self.periodic_table_widget.update_available_masses(self.all_masses)
-                self.periodic_table_widget.validate_selections_against_new_range()
-            if self.all_masses is not None:
-                self.show_periodic_table_after_load()
-            else:
-                raise ValueError("No valid data was loaded")
-        except Exception as e:
-            if not self._window_alive():
-                return
-            self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Error processing folders: {e!s}")
-            self.logger.error(f"Error processing folders: {e!s}")
+        new_samples = self._scan_new_samples(paths, kind)
+        if new_samples is None:
+            return None, append_mode
+        self._set_progress(value=100)
+        self._set_status(f"Successfully loaded {len(self.folder_paths)} {label}")
+        self.current_data_source_type = kind
+        return new_samples, append_mode
 
     def process_csv_files_with_isotopes(self, selected_isotopes):
         """Process CSV files with selected isotopes."""
@@ -2811,7 +2842,7 @@ class MainWindow(QMainWindow):
             self.csv_thread.finished.connect(self.handle_csv_finished)
             self.csv_thread.error.connect(self.handle_error)
             self.csv_thread.start()
-            busy_until_done(self, "Importing samples", self.csv_thread)
+            busy_until_done(self, "Importing samples", self.csv_thread, beside=WHILE_LOADING)
 
             self._pending_csv_append_mode = False
 
@@ -2819,102 +2850,6 @@ class MainWindow(QMainWindow):
             self.progress_bar.setVisible(False)
             QMessageBox.critical(self, "Error", f"Error processing CSV files: {e!s}")
             self.logger.error(f"Error processing CSV files: {e!s}")
-
-    @busy_while("Importing samples")
-    def process_tofwerk_files(self, h5_file_paths):
-        """Process selected TOFWERK .h5 files."""
-        try:
-            self.log_status(f"Processing {len(h5_file_paths)} TOFWERK files")
-
-            probe = self._probe_masses(h5_file_paths, "tofwerk")
-            proceed, append_mode = self._prepare_for_load("tofwerk", h5_file_paths, probe)
-            if not proceed:
-                return
-
-            newly_added_samples = []
-
-            if not append_mode:
-                self.folder_paths = []
-                self.sample_to_folder_map.clear()
-                self.data_by_sample.clear()
-                self.time_array_by_sample.clear()
-                self.current_sample = None
-                self.all_masses = None
-
-            self.progress_bar.setVisible(True)
-            self.progress_bar.setValue(0)
-
-            total_files = len(h5_file_paths)
-            all_masses_from_files = (
-                list(self.all_masses) if (append_mode and self.all_masses) else []
-            )
-
-            for i, h5_path in enumerate(h5_file_paths):
-                progress = int((i / total_files) * 50)
-                self.progress_bar.setValue(progress)
-                h5_file = Path(h5_path)
-                self.status_label.setText(f"Processing TOFWERK file {i + 1}/{total_files}: {h5_file.name}")
-                QApplication.processEvents()
-
-                try:
-                    sample_name = h5_file.stem
-                    sample_name = self.get_unique_sample_name(sample_name)
-
-                    masses = DataProcessThread.get_masses_only(str(h5_path))
-                    if masses is not None:
-                        all_masses_from_files.extend(masses)
-                        if self.all_masses is None:
-                            self.all_masses = masses
-                        self.folder_paths.append(h5_path)
-                        self.sample_to_folder_map[sample_name] = h5_path
-                        newly_added_samples.append(sample_name)
-
-                        self.status_label.setText(f"Successfully loaded {sample_name} ({i + 1}/{total_files})")
-                    else:
-                        self.logger.warning(f"Could not extract masses from {h5_file.name}")
-
-                except Exception as e:
-                    QMessageBox.warning(self, "Warning",
-                                        f"Error loading TOFWERK file: {h5_file.name}\n{e!s}")
-                    self.logger.error(f"Error loading TOFWERK file {h5_file.name}: {e!s}")
-                    continue
-
-            if all_masses_from_files:
-                unique_masses = sorted(list(set(all_masses_from_files)))
-                self.all_masses = unique_masses
-
-            for i, h5_path in enumerate(self.folder_paths):
-                progress = 50 + int((i / len(self.folder_paths)) * 50)
-                self.progress_bar.setValue(progress)
-                sample_name = next((name for name, p in self.sample_to_folder_map.items() if p == h5_path),
-                                   Path(h5_path).stem)
-                self.status_label.setText(
-                    f"Finalizing TOFWERK file {i + 1}/{len(self.folder_paths)}: {sample_name}")
-                QApplication.processEvents()
-
-            self.progress_bar.setValue(100)
-            self.status_label.setText(f"Successfully loaded {len(self.folder_paths)} TOFWERK file(s)")
-
-            self.current_data_source_type = "tofwerk"
-
-            if append_mode and newly_added_samples and self.selected_isotopes:
-                self.status_label.setText("Loading selected isotopes for new samples...")
-                QApplication.processEvents()
-                self._load_selected_isotopes_for_new_samples(newly_added_samples)
-
-            if self.periodic_table_widget and self.all_masses:
-                self.periodic_table_widget.update_available_masses(self.all_masses)
-                self.periodic_table_widget.validate_selections_against_new_range()
-
-            if self.all_masses is not None:
-                self.show_periodic_table_after_load()
-            else:
-                raise ValueError("No valid TOFWERK data was loaded")
-
-        except Exception as e:
-            self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Error processing TOFWERK files: {e!s}")
-            self.logger.error(f"Error processing TOFWERK files: {e!s}")
 
     def handle_csv_import(self, file_paths):
         """Handle CSV file import with configuration."""
@@ -3533,11 +3468,11 @@ class MainWindow(QMainWindow):
         folder = self.sample_to_folder_map.get(sample_name) if sample_name else None
         if not folder or str(folder).lower().endswith('.csv'):
             return None
-        cache = self.__dict__.setdefault('_sample_masses_cache', {})
+        cache = self._sample_masses_cache
         key = str(folder)
         if key not in cache:
             try:
-                masses = DataProcessThread.get_masses_only(key)
+                masses = SampleReader.get_masses_only(key)
             except Exception:
                 self.logger.exception("Could not read the masses of %s", sample_name)
                 masses = None
@@ -3598,7 +3533,10 @@ class MainWindow(QMainWindow):
         folder = (self.sample_to_folder_map or {}).get(name)
         if folder and str(folder).lower().endswith('.h5'):
             import loading.tofwerk_loading
-            return loading.tofwerk_loading.tofwerk_acquisition_summary(folder)
+            if str(folder) not in self._acquisition_cache:
+                self._acquisition_cache[str(folder)] = (
+                    loading.tofwerk_loading.tofwerk_acquisition_summary(folder))
+            return self._acquisition_cache[str(folder)]
         info = (getattr(self, 'sample_run_info', None) or {}).get(name)
         if not info:
             folder = (self.sample_to_folder_map or {}).get(name)
@@ -3638,17 +3576,46 @@ class MainWindow(QMainWindow):
         self.periodic_table_widget.raise_()
 
     def show_periodic_table_after_load(self):
-        """Show periodic table after data is loaded."""
+        """Show periodic table after data is loaded.
+
+        Someone who works in a calibration window sees it on coming back to
+        the main window, and not at all after choosing the isotopes there.
+        """
         if not self.periodic_table_widget:
             self.periodic_table_widget = PeriodicTableWidget()
             self.periodic_table_widget.selection_confirmed.connect(self.handle_isotopes_selected)
         if hasattr(self, 'all_masses') and self.all_masses:
             self.periodic_table_widget.update_available_masses(self.all_masses)
         self._refresh_periodic_table_sample()
-
-        self.periodic_table_widget.show()
-        self.periodic_table_widget.raise_()
         self.update_sample_table()
+
+        sensitivity = self.ionic_calibration_window
+        if sensitivity is not None and self.all_masses:
+            sensitivity.all_masses = self.all_masses
+            sensitivity.update_periodic_table()
+        if self._isotopes_waiting is not None:
+            return
+        self._periodic_table_waiting = True
+        if not self._works_in_calibration():
+            self._show_waiting_periodic_table()
+
+    def _works_in_calibration(self):
+        """Whether a calibration window is open and the main window is not in front."""
+        return not self.isActiveWindow() and any(
+            window is not None and window.isVisible() and not window.isMinimized()
+            for window in (self.ionic_calibration_window, self.transport_rate_window))
+
+    def _show_periodic_table_soon(self):
+        """Show the waiting periodic table once this event is handled."""
+        if self._window_alive():
+            QTimer.singleShot(0, self._show_waiting_periodic_table)
+
+    def _show_waiting_periodic_table(self):
+        """Show the periodic table that waited for the user to come back."""
+        if self._window_alive() and self._periodic_table_waiting:
+            self._periodic_table_waiting = False
+            self.periodic_table_widget.show()
+            self.periodic_table_widget.raise_()
 
     def _add_isotopes_from_reserve(self, newly_added):
         """Add newly selected isotopes without going back to the raw data when possible.
@@ -3754,9 +3721,60 @@ class MainWindow(QMainWindow):
         if self._progress_ui_alive():
             self.status_label.setText(text)
 
-    @busy_while("Loading elements", delay=0.25)
+    @busy_while("Loading elements", delay=0.25, beside=WHILE_LOADING)
     def handle_isotopes_selected(self, selected_isotopes):
         """Handle confirmed isotope selections from periodic table."""
+        self._change_isotopes(selected_isotopes)
+
+    def _isotopes_chosen_in_calibration(self, selected_isotopes):
+        """Use the isotopes chosen in the sensitivity window for the samples too.
+
+        While samples load, this waits until they are loaded.
+
+        Args:
+            selected_isotopes (dict): ``{element: [mass, ...]}``.
+        """
+        self._isotopes_waiting = {e: list(m) for e, m in selected_isotopes.items()}
+
+        def use_them():
+            if self._window_alive() and self._isotopes_waiting is not None:
+                chosen, self._isotopes_waiting = self._isotopes_waiting, None
+                self.handle_isotopes_selection_from_calibration(chosen)
+
+        when_free("isotopes from the sensitivity window", use_them)
+
+    @busy_while("Loading elements", delay=0.25, beside=WHILE_LOADING)
+    def handle_isotopes_selection_from_calibration(self, selected_isotopes):
+        """Handle isotope selections from ionic calibration window."""
+        self._periodic_table_waiting = False
+        self._change_isotopes(selected_isotopes, from_calibration=True)
+        if self._window_alive() and self.periodic_table_widget:
+            self._update_periodic_table_selections()
+
+    def _keep_old_isotopes(self, old_isotopes, from_calibration):
+        """Go back to the isotopes selected before a change that did not work out.
+
+        Args:
+            old_isotopes (dict): ``{element: [mass, ...]}`` before the change.
+            from_calibration (bool): The change came from the sensitivity window.
+        """
+        self.selected_isotopes = old_isotopes.copy()
+        self._set_progress(visible=False)
+        self.update_parameters_table()
+        if not from_calibration:
+            if self.periodic_table_widget:
+                self._update_periodic_table_selections()
+        elif self.ionic_calibration_window:
+            self.ionic_calibration_window.selected_isotopes = old_isotopes.copy()
+            self.ionic_calibration_window.update_periodic_table()
+
+    def _change_isotopes(self, selected_isotopes, from_calibration=False):
+        """Load the isotopes that were added and take out the ones that were removed.
+
+        Args:
+            selected_isotopes (dict): ``{element: [mass, ...]}`` from now on.
+            from_calibration (bool): They were chosen in the sensitivity window.
+        """
         try:
             self.clear_element_caches()
             self._display_label_to_element.clear()
@@ -3766,7 +3784,7 @@ class MainWindow(QMainWindow):
                     getattr(self, '_loading_project', False)
             )
 
-            if self.pending_csv_processing and self.csv_config:
+            if self.pending_csv_processing and self.csv_config and not from_calibration:
                 self.process_csv_files_with_isotopes(selected_isotopes)
 
             if not is_project_loading:
@@ -3845,15 +3863,7 @@ class MainWindow(QMainWindow):
                                 "New elements were not added because data sources are not accessible.\n\n"
                                 "Please reconnect your data sources and try again."
                             )
-
-                            self.selected_isotopes = old_isotopes_dict.copy()
-
-                            self._set_progress(visible=False)
-                            self.update_parameters_table()
-
-                            if self.periodic_table_widget:
-                                self._update_periodic_table_selections()
-
+                            self._keep_old_isotopes(old_isotopes_dict, from_calibration)
                             self._set_status("Element addition cancelled - data sources not accessible")
                             return
 
@@ -3874,74 +3884,26 @@ class MainWindow(QMainWindow):
                 self._set_status(f"Processing {len(newly_added)} new elements...")
                 QApplication.processEvents()
 
-                raw_items = [
-                    (sample_name, self.sample_to_folder_map[sample_name])
-                    for sample_name in raw_needed
+                jobs = [
+                    (sample_name, self.sample_to_folder_map[sample_name],
+                     [isotope for _element, isotope in pairs])
+                    for sample_name, pairs in raw_needed.items()
                     if sample_name in self.sample_to_folder_map
+                    and not str(self.sample_to_folder_map[sample_name]).endswith('.csv')
                 ]
-
-                if raw_items:
-                    total_samples = len(raw_items)
-                    for i, (sample_name, folder_path) in enumerate(raw_items):
-                        if str(folder_path).endswith('.csv'):
-                            continue
-
-                        if not self.check_data_source_accessible(folder_path):
-                            QMessageBox.critical(
-                                self,
-                                "Data Source Lost",
-                                f"Lost access to data source for sample '{sample_name}' during processing.\n\n"
-                                f"Path: {folder_path}\n\n"
-                                "Please reconnect the drive and try again."
-                            )
-
-                            self.selected_isotopes = old_isotopes_dict.copy()
-                            self._set_progress(visible=False)
-                            self.update_parameters_table()
-
-                            if self.periodic_table_widget:
-                                self._update_periodic_table_selections()
-
-                            return
-
-                        try:
-                            progress = 20 + int((i / total_samples) * 80)
-                            self._set_progress(value=progress)
-                            self._set_status(
-                                f"Adding new elements to sample {i + 1}/{total_samples}: {sample_name}")
-                            QApplication.processEvents()
-
-                            new_masses_to_process = [isotope for _element, isotope in raw_needed[sample_name]]
-                            thread = DataProcessThread(folder_path, new_masses_to_process, sample_name)
-                            thread.finished.connect(self.handle_new_elements_finished)
-                            thread.error.connect(self.handle_error)
-
-                            def _elem_progress(value, _i=i, _tot=total_samples):
-                                overall = 20 + ((_i + value / 100.0) / max(1, _tot)) * 80
-                                self._set_progress(value=int(overall))
-                                QApplication.processEvents()
-
-                            thread.progress.connect(_elem_progress)
-
-                            loop = QEventLoop()
-                            thread.finished.connect(loop.quit)
-                            thread.error.connect(loop.quit)
-                            thread.start()
-                            loop.exec()
-
-                            try:
-                                thread.progress.disconnect()
-                                thread.finished.disconnect()
-                                thread.error.disconnect()
-                            except (RuntimeError, TypeError):
-                                _itk_log.exception("Handled exception in handle_isotopes_selected")
-                            thread.deleteLater()
-                            if not self._progress_ui_alive():
-                                return
-
-                        except Exception as e:
-                            self.logger.error(f"Error processing sample {sample_name}: {e!s}")
-                            continue
+                try:
+                    if jobs and not self._read_signals(jobs, begin=20, stop_when_lost=True):
+                        return
+                except SourceLostError as lost:
+                    QMessageBox.critical(
+                        self,
+                        "Data Source Lost",
+                        f"Lost access to data source for sample '{lost.sample}' during processing.\n\n"
+                        f"Path: {lost.path}\n\n"
+                        "Please reconnect the drive and try again."
+                    )
+                    self._keep_old_isotopes(old_isotopes_dict, from_calibration)
+                    return
 
             if not self.pending_csv_processing:
                 self._set_progress(value=100)
@@ -3982,241 +3944,7 @@ class MainWindow(QMainWindow):
             self._build_element_lookup_cache()
 
         except Exception as e:
-            self.logger.error(f"Error in handle_isotopes_selected: {e!s}")
-            self._set_progress(visible=False)
-
-        if (newly_added or removed_isotopes) and not is_project_loading:
-            self._mark_results_changed()
-        self.unsaved_changes = True
-
-    @busy_while("Loading elements", delay=0.25)
-    def handle_isotopes_selection_from_calibration(self, selected_isotopes):
-        """Handle isotope selections from ionic calibration window."""
-        try:
-            self.clear_element_caches()
-            self._display_label_to_element.clear()
-
-            is_project_loading = (
-                    hasattr(self, '_loading_project') and
-                    getattr(self, '_loading_project', False)
-            )
-
-            if not is_project_loading:
-                self._set_progress(visible=True)
-                self._set_progress(value=0)
-                self._set_status("Processing selected elements from calibration...")
-                QApplication.processEvents()
-
-            old_isotopes = set()
-            old_isotopes_dict = {}
-            for element, isotopes in self.selected_isotopes.items():
-                old_isotopes_dict[element] = list(isotopes)
-                for isotope in isotopes:
-                    old_isotopes.add((element, isotope))
-
-            new_isotopes = set()
-            for element, isotopes in selected_isotopes.items():
-                for isotope in isotopes:
-                    new_isotopes.add((element, isotope))
-
-            newly_added = new_isotopes - old_isotopes
-            removed_isotopes = old_isotopes - new_isotopes
-
-            self.selected_isotopes = selected_isotopes.copy()
-
-            if removed_isotopes:
-                self._set_status("Removing deselected elements...")
-                QApplication.processEvents()
-
-                for sample_name in self.data_by_sample:
-                    sample_data = self.data_by_sample[sample_name]
-                    kept = self.session_reserve.setdefault(sample_name, {})
-                    for element, isotope in removed_isotopes:
-                        mass_to_remove = None
-                        for mass in list(sample_data.keys()):
-                            if abs(mass - isotope) < 0.001:
-                                mass_to_remove = mass
-                                break
-                        if mass_to_remove is not None:
-                            kept[mass_to_remove] = sample_data.pop(mass_to_remove)
-
-                    if sample_name in self.sample_detected_peaks:
-                        peaks_to_remove = [(e, i)
-                                           for e, i in removed_isotopes
-                                           if (e, i) in self.sample_detected_peaks[sample_name]]
-                        for peak_key in peaks_to_remove:
-                            del self.sample_detected_peaks[sample_name][peak_key]
-
-                    if sample_name in self.element_thresholds:
-                        thresholds_to_remove = [f"{e}-{i:.4f}" for e, i in removed_isotopes]
-                        for threshold_key in thresholds_to_remove:
-                            if threshold_key in self.element_thresholds[sample_name]:
-                                del self.element_thresholds[sample_name][threshold_key]
-
-                self._on_isotopes_removed(removed_isotopes)
-                self._rebuild_all_particle_data()
-
-            raw_needed = {}
-            if newly_added and not self.pending_csv_processing:
-                raw_needed = self._add_isotopes_from_reserve(newly_added)
-
-            if raw_needed and self.folder_paths and not self.pending_csv_processing:
-                all_accessible, inaccessible_samples = self.verify_all_data_sources(raw_needed.keys())
-
-                if not all_accessible:
-                    self._set_status("Data sources not accessible. Please reconnect external drives.")
-                    self._set_progress(visible=False)
-
-                    while not all_accessible:
-                        retry = self.prompt_reconnect_data_source(inaccessible_samples)
-
-                        if not retry:
-                            QMessageBox.warning(
-                                self,
-                                "Operation Cancelled",
-                                "New elements were not added because data sources are not accessible.\n\n"
-                                "Please reconnect your data sources and try again."
-                            )
-
-                            self.selected_isotopes = old_isotopes_dict.copy()
-
-                            self._set_progress(visible=False)
-                            self.update_parameters_table()
-
-                            if hasattr(self, 'ionic_calibration_window') and self.ionic_calibration_window:
-                                self.ionic_calibration_window.selected_isotopes = old_isotopes_dict.copy()
-                                self.ionic_calibration_window.update_periodic_table()
-
-                            self._set_status("Element addition cancelled - data sources not accessible")
-                            return
-
-                        all_accessible, inaccessible_samples = self.verify_all_data_sources(raw_needed.keys())
-
-                        if all_accessible:
-                            self._set_status("All data sources are now accessible. Proceeding...")
-                            self._set_progress(visible=True)
-                            QApplication.processEvents()
-                            break
-
-                for sample_name, pairs in raw_needed.items():
-                    for element, isotope in pairs:
-                        element_key = f"{element}-{isotope:.4f}"
-                        self.mark_element_changed(sample_name, element_key)
-
-                self._set_progress(value=20)
-                self._set_status(f"Processing {len(newly_added)} new elements...")
-                QApplication.processEvents()
-
-                raw_items = [
-                    (sample_name, self.sample_to_folder_map[sample_name])
-                    for sample_name in raw_needed
-                    if sample_name in self.sample_to_folder_map
-                ]
-
-                if raw_items:
-                    total_samples = len(raw_items)
-                    for i, (sample_name, folder_path) in enumerate(raw_items):
-                        if str(folder_path).endswith('.csv'):
-                            continue
-
-                        if not self.check_data_source_accessible(folder_path):
-                            QMessageBox.critical(
-                                self,
-                                "Data Source Lost",
-                                f"Lost access to data source for sample '{sample_name}' during processing.\n\n"
-                                f"Path: {folder_path}\n\n"
-                                "Please reconnect the drive and try again."
-                            )
-
-                            self.selected_isotopes = old_isotopes_dict.copy()
-                            self._set_progress(visible=False)
-                            self.update_parameters_table()
-
-                            if hasattr(self, 'ionic_calibration_window') and self.ionic_calibration_window:
-                                self.ionic_calibration_window.selected_isotopes = old_isotopes_dict.copy()
-                                self.ionic_calibration_window.update_periodic_table()
-
-                            return
-
-                        try:
-                            progress = 20 + int((i / total_samples) * 80)
-                            self._set_progress(value=progress)
-                            self._set_status(
-                                f"Adding new elements to sample {i + 1}/{total_samples}: {sample_name}")
-                            QApplication.processEvents()
-
-                            new_masses_to_process = [isotope for _element, isotope in raw_needed[sample_name]]
-                            thread = DataProcessThread(folder_path, new_masses_to_process, sample_name)
-                            thread.finished.connect(self.handle_new_elements_finished)
-                            thread.error.connect(self.handle_error)
-
-                            def _elem_progress(value, _i=i, _tot=total_samples):
-                                overall = 20 + ((_i + value / 100.0) / max(1, _tot)) * 80
-                                self._set_progress(value=int(overall))
-                                QApplication.processEvents()
-
-                            thread.progress.connect(_elem_progress)
-
-                            loop = QEventLoop()
-                            thread.finished.connect(loop.quit)
-                            thread.error.connect(loop.quit)
-                            thread.start()
-                            loop.exec()
-
-                            try:
-                                thread.progress.disconnect()
-                                thread.finished.disconnect()
-                                thread.error.disconnect()
-                            except (RuntimeError, TypeError):
-                                _itk_log.exception("Handled exception in handle_isotopes_selection_from_calibration")
-                            thread.deleteLater()
-                            if not self._progress_ui_alive():
-                                return
-
-                        except Exception as e:
-                            self.logger.error(f"Error processing sample {sample_name}: {e!s}")
-                            continue
-
-            if not self.pending_csv_processing:
-                self._set_progress(value=100)
-                self._set_progress(visible=False)
-
-                if newly_added:
-                    self._set_status(f"Added {len(newly_added)} new elements")
-                elif removed_isotopes:
-                    self._set_status(f"Removed {len(removed_isotopes)} elements")
-                else:
-                    self._set_status("Element selection updated")
-            else:
-                self._set_status("Processing CSV files with selected isotopes...")
-
-            QApplication.processEvents()
-
-            self.update_parameters_table()
-
-            if not self.current_sample and self.data_by_sample:
-                first_sample = next(iter(self.data_by_sample.keys()))
-                self.current_sample = first_sample
-                self.data = self.data_by_sample[first_sample]
-                self.time_array = self.time_array_by_sample[first_sample]
-
-            if self.current_sample:
-                if self.sample_table.rowCount() > 0:
-                    self.sample_table.selectRow(0)
-                    item = self.sample_table.item(0, 0)
-                    if item:
-                        self.sample_table.itemClicked.disconnect()
-                        self.on_sample_selected(item)
-                        self.sample_table.itemClicked.connect(self.on_sample_selected)
-
-                if self.parameters_table.rowCount() > 0:
-                    self.parameters_table.selectRow(0)
-                    self.parameters_table_clicked(0, 0)
-
-            self._build_element_lookup_cache()
-
-        except Exception as e:
-            self.logger.error(f"Error in handle_isotopes_selection_from_calibration: {e!s}")
+            self.logger.exception("Error while changing the isotopes")
             self._set_progress(visible=False)
 
         if (newly_added or removed_isotopes) and not is_project_loading:
@@ -7097,6 +6825,9 @@ class MainWindow(QMainWindow):
         project_path = getattr(self, '_project_filepath', None)
         index = getattr(self, '_te_saved_index', None) or {}
         window.hide()
+        outer_work = None
+        if self.progress_bar.isVisible():
+            outer_work = self.progress_bar.value(), self.status_label.text()
         self.status_label.setText("Opening transport efficiency calibration from the project…")
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(True)
@@ -7144,9 +6875,13 @@ class MainWindow(QMainWindow):
             self.logger.exception("Could not restore the transport efficiency calibration from the project")
         finally:
             QApplication.restoreOverrideCursor()
-            self.progress_bar.setValue(100)
-            self.progress_bar.setVisible(False)
-            self.status_label.setText("Transport efficiency calibration restored from the project")
+            if outer_work is not None:
+                self.progress_bar.setValue(outer_work[0])
+                self.status_label.setText(outer_work[1])
+            else:
+                self.progress_bar.setValue(100)
+                self.progress_bar.setVisible(False)
+                self.status_label.setText("Transport efficiency calibration restored from the project")
 
     def open_transport_rate_calibration(self):
         """Open transport rate calibration window."""
@@ -7263,6 +6998,7 @@ class MainWindow(QMainWindow):
 
         self.update_calibration_display()
         self._mark_results_changed()
+        self.unsaved_changes = True
 
     @busy_while("Opening the sensitivity calibration", delay=0.25)
     def _restore_ionic_session_into_window(self):
@@ -7294,10 +7030,11 @@ class MainWindow(QMainWindow):
             self.ionic_calibration_window.calibration_completed.connect(self.handle_calibration_result)
             self.ionic_calibration_window.method_preference_changed.connect(self.update_method_preferences)
             self.ionic_calibration_window.isotopes_selection_changed.connect(
-                self.handle_isotopes_selection_from_calibration)
+                self._isotopes_chosen_in_calibration)
             self._restore_ionic_session_into_window()
 
-        self.ionic_calibration_window.selected_isotopes = self.selected_isotopes.copy()
+        chosen = self.selected_isotopes if self._isotopes_waiting is None else self._isotopes_waiting
+        self.ionic_calibration_window.selected_isotopes = chosen.copy()
 
         if hasattr(self, 'all_masses') and self.all_masses is not None:
             self.ionic_calibration_window.all_masses = self.all_masses

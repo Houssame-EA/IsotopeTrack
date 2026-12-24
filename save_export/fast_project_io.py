@@ -13,25 +13,23 @@ import gzip
 import zipfile
 import time
 import logging
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
+from PySide6.QtCore import QCoreApplication
 from calibration_methods import calibration_registry
-from core.io.particles import from_project, pickled, to_project
+from core.io.particles import pickled, to_project
 from core.model import ParticleTable
 from save_export.isotope_reserve import ReserveSource, write_sample_reserve, SOURCE_NONE
 from save_export.calibration_store import snapshot_state, te_snapshot_state, write_ionic_data
 from save_export.te_store import write_te_data
-from utils.garbage import no_garbage_collection
+from save_export.project_reader import read_project
+from ui.progress import each_in_background, run_in_background
 _itk_log = logging.getLogger("IsotopeTrack.save_export.fast_project_io")
 
 logger = logging.getLogger("IsotopeTrack.save_export.fast_project_io")
 
-
-MAX_LOAD_WORKERS = 8
-"""Samples decompressed at the same time while a project loads."""
 
 FORMAT_V2_MAGIC = b"ITPROJ_V2\n"
 FORMAT_V1_GZIP_MAGIC = b"\x1f\x8b"
@@ -237,54 +235,6 @@ def _write_sample_arrays(zf, entry, sample_data, time_arr):
     buf = io.BytesIO()
     np.savez_compressed(buf, **arrays_dict)
     zf.writestr(entry, buf.getvalue())
-
-
-def _read_sample_arrays(stored):
-    """Decompress one sample's entry written by :func:`_write_sample_arrays`.
-
-    Args:
-        stored (bytes): The entry as it is in the project file.
-
-    Returns:
-        tuple: ``(time array or None, {mass: signal})``.
-    """
-    with np.load(io.BytesIO(stored), allow_pickle=False) as npz:
-        time_arr = npz['__time__'] if '__time__' in npz else None
-        data = {}
-        if '__mass_keys__' in npz and '__mass_safe_keys__' in npz:
-            for mass, key in zip(npz['__mass_keys__'], npz['__mass_safe_keys__']):
-                data[float(mass)] = npz[str(key)]
-    return time_arr, data
-
-
-def _read_all_arrays(zf, entries):
-    """Read the raw signals of many samples, several at a time.
-
-    Decompressing takes most of the time and can use all processor cores. Only
-    a few samples are read ahead, so the compressed data does not pile up in
-    memory.
-
-    Args:
-        zf (zipfile.ZipFile): Project archive opened for reading.
-        entries (list[tuple[str, str]]): ``(sample, entry path)`` pairs.
-
-    Yields:
-        tuple: ``(sample, time array or None, {mass: signal})``, in order.
-    """
-    workers = max(1, min(len(entries), os.cpu_count() or 4, MAX_LOAD_WORKERS))
-    pool = ThreadPoolExecutor(max_workers=workers)
-    waiting = deque()
-    try:
-        for name, path in entries:
-            waiting.append((name, pool.submit(_read_sample_arrays, zf.read(path))))
-            if len(waiting) > workers:
-                done, job = waiting.popleft()
-                yield done, *job.result()
-        while waiting:
-            done, job = waiting.popleft()
-            yield done, *job.result()
-    finally:
-        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def _archive_part_sizes(zf):
@@ -583,9 +533,26 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
 #  V2 LOAD
 # ---------------------------------------------------------------------------
 
+def _apply_manifest(mw: MainWindow, manifest):
+    """Give the main window what the table of contents of a project says."""
+    mw.sample_reserve_masses = {
+        name: [float(m) for m in masses]
+        for name, masses in (manifest.get('reserve') or {}).items()
+    }
+    mw.session_reserve = {}
+    mw._ionic_saved_entries = dict(manifest.get('ionic_entries') or {})
+    mw._te_saved_index = dict(manifest.get('te_entries') or {})
+    mw.sample_raw_spectrum = {}
+    mw._raw_spectrum_missing = set()
+    mw._interference_by_sample = {}
+
+
 def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
     """
     Load project from v2 format.
+
+    The file is read in a worker thread; the window gets each part in its own
+    thread and keeps answering meanwhile.
     
     Args:
         filepath (str or Path): Input file path (.itproj)
@@ -598,104 +565,34 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
     filepath = Path(filepath)
     t0 = time.time()
 
-    def _progress(pct, msg=""):
+    def _progress(step):
         if progress_callback:
-            progress_callback(pct, msg)
+            progress_callback(*step)
 
-    _progress(0, "Opening project file...")
-
-    with zipfile.ZipFile(filepath, 'r') as zf:
-        manifest = json.loads(zf.read('manifest.json'))
-        compression_lib = manifest.get('compression', 'lz4')
-        sample_names = manifest.get('sample_names', [])
-        mw.sample_reserve_masses = {
-            name: [float(m) for m in masses]
-            for name, masses in (manifest.get('reserve') or {}).items()
-        }
-        mw.session_reserve = {}
-        mw._ionic_saved_entries = dict(manifest.get('ionic_entries') or {})
-        mw._te_saved_index = dict(manifest.get('te_entries') or {})
-
-        _progress(5, "Loading metadata...")
-
-        meta_compressed = zf.read('metadata.dat')
-        
-        if compression_lib == 'lz4':
-            try:
-                import lz4.frame as lz4f
-            except ImportError:
-                raise RuntimeError(
-                    "This project was saved with lz4 compression, but the lz4 "
-                    "package is not available in this installation, so it cannot "
-                    "be opened. Install it with 'pip install lz4' (or reinstall "
-                    "IsotopeTrack) and try again."
-                ) from None
-            meta_pkl = lz4f.decompress(meta_compressed)
-        else:
-            buf = io.BytesIO(meta_compressed)
-            with gzip.GzipFile(fileobj=buf, mode='rb') as gz:
-                meta_pkl = gz.read()
-        
-        with no_garbage_collection():
-            metadata = pickle.loads(meta_pkl)
-
-        _progress(10, "Restoring settings...")
-
-        _restore_metadata(mw, metadata)
-
-        total_samples = len(sample_names)
-        stored = set(zf.namelist())
-        entries = []
-        for sample_name in sample_names:
-            safe_name = sample_name.replace('/', '_').replace('\\', '_')
-            arrays_path = f'arrays/{safe_name}.npz'
-            if arrays_path in stored:
-                entries.append((sample_name, arrays_path))
-        for idx, (sample_name, time_arr, sample_data) in enumerate(_read_all_arrays(zf, entries)):
-            _progress(15 + int(40 * idx / max(total_samples, 1)), f"Loading arrays: {sample_name}")
+    def _take(part):
+        kind, *content = part
+        if kind == "manifest":
+            _apply_manifest(mw, *content)
+        elif kind == "metadata":
+            _restore_metadata(mw, *content)
+        elif kind == "arrays":
+            name, (time_arr, signals) = content
             if time_arr is not None:
-                mw.time_array_by_sample[sample_name] = time_arr
-            mw.data_by_sample[sample_name] = sample_data
+                mw.time_array_by_sample[name] = time_arr
+            mw.data_by_sample[name] = signals
+        elif kind == "particles":
+            name, particles = content
+            mw.sample_particle_data[name] = particles
+        else:
+            name, spectrum = content
+            mw.sample_raw_spectrum[name] = spectrum
 
-        for idx, sample_name in enumerate(sample_names):
-            pct = 55 + int(40 * idx / max(total_samples, 1))
-            _progress(pct, f"Loading particles: {sample_name}")
-
-            safe_name = sample_name.replace('/', '_').replace('\\', '_')
-            particles_path = f'particles/{safe_name}.pkl'
-            
-            if particles_path in stored:
-                with no_garbage_collection():
-                    mw.sample_particle_data[sample_name] = from_project(
-                        pickle.loads(zf.read(particles_path)))
-            else:
-                mw.sample_particle_data[sample_name] = []
-
-        mw.sample_raw_spectrum = {}
-        mw._raw_spectrum_missing = set()
-        mw._interference_by_sample = {}
-        names = set(zf.namelist())
-        for sample_name, n_snapshots in (manifest.get('raw_spectra') or {}).items():
-            safe_name = sample_name.replace('/', '_').replace('\\', '_')
-            entry_name = f'spectra/{safe_name}.npy'
-            if entry_name not in names:
-                continue
-            try:
-                spectrum = np.load(io.BytesIO(zf.read(entry_name)), allow_pickle=False)
-                entry = {'spectrum': spectrum, 'n_snapshots': int(n_snapshots)}
-                meta = (manifest.get('spectrum_meta') or {}).get(sample_name)
-                masses_name = f'spectra/{safe_name}.masses.npy'
-                if meta and masses_name in names:
-                    entry['masses'] = np.load(io.BytesIO(zf.read(masses_name)), allow_pickle=False)
-                    entry['windows'] = [tuple(w) for w in meta.get('windows') or []]
-                    entry['single_ion_area'] = meta.get('single_ion_area')
-                    entry['source'] = meta.get('source')
-                mw.sample_raw_spectrum[sample_name] = entry
-            except (ValueError, OSError):
-                logger.exception(f"Could not read the resolved spectrum of {sample_name}")
+    _progress((0, "Opening project file..."))
+    if not each_in_background(lambda report: read_project(filepath, report), _take, _progress):
+        return False
 
     elapsed = time.time() - t0
-    _progress(100, f"Loaded in {elapsed:.1f}s")
+    _progress((100, f"Loaded in {elapsed:.1f}s"))
     logger.info(f"Project loaded (v2) in {elapsed:.1f}s: {filepath}")
     _report_sample_memory(mw, "project loaded")
     return True
@@ -822,8 +719,11 @@ def load_project_v1(filepath, mw: MainWindow, progress_callback=None):
     if progress_callback:
         progress_callback(10, "Loading legacy format (gzip)...")
 
-    with gzip.open(str(filepath), 'rb') as f:
-        project_data = pickle.load(f)
+    def read():
+        with gzip.open(str(filepath), 'rb') as f:
+            return pickle.load(f)
+
+    project_data = run_in_background(read) if QCoreApplication.instance() else read()
 
     if progress_callback:
         progress_callback(100, "Legacy project loaded")

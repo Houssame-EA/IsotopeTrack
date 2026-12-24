@@ -23,7 +23,8 @@ import threading
 from unittest import mock
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QTimer
+import shiboken6
+from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, QTimer
 
 from tools import update_checker as uc
 
@@ -184,3 +185,48 @@ def test_auto_check_preference_round_trips():
         assert uc.auto_check_enabled() is True
     finally:
         uc.set_auto_check_enabled(original)
+
+
+def test_no_check_after_the_window_closed(qapp, monkeypatch):
+    """A closed window gets no answer: neither the late check nor a manual one starts."""
+    started = []
+    monkeypatch.setattr(uc._UpdateWorker, "start", started.append)
+    window = QObject()
+    checker = uc.UpdateChecker(window)
+    checker.check_later(20)
+    shiboken6.delete(window)
+    loop = QEventLoop()
+    QTimer.singleShot(100, loop.quit)
+    loop.exec()
+    checker.check(silent=False)
+    assert started == []
+
+
+def test_check_later_asks_quietly(qapp, monkeypatch):
+    """The check at the start runs after the delay and is silent."""
+    window = QObject()
+    checker = uc.UpdateChecker(window)
+    loop = QEventLoop()
+    monkeypatch.setattr(uc._UpdateWorker, "start", lambda worker: loop.quit())
+    checker.check_later(20)
+    QTimer.singleShot(3000, loop.quit)
+    loop.exec()
+    uc._running.clear()
+    assert checker._worker is not None and checker._silent
+
+
+def test_closing_during_the_check(qapp, monkeypatch):
+    """The window can close while the server has not answered yet."""
+    monkeypatch.setattr(uc._UpdateWorker, "run", lambda worker: (
+        worker.msleep(150), worker.failed.emit("offline")))
+    window = QObject()
+    checker = uc.UpdateChecker(window)
+    checker.check()
+    worker = checker._worker
+    shiboken6.delete(window)
+    del checker
+    loop = QEventLoop()
+    worker.finished.connect(loop.quit)
+    QTimer.singleShot(3000, loop.quit)
+    loop.exec()
+    assert worker.wait(3000) and worker not in uc._running

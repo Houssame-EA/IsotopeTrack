@@ -160,15 +160,35 @@ def test_the_card_follows_the_window(window):
     """
     with busy(window, "Opening project"):
         card, = cards(window)
-        assert (card.title.text(), card.percent.text(), card.bar.value()) == ("Opening project", "0%", 0)
+        assert (card.title.text(), card.bar.text(), card.bar.value()) == ("Opening project", "0%", 0)
         assert card.detail.text() == ""
         window.progress_bar.setValue(75)
         window.status_label.setText("Loading\nparticles")
         window.resize(900, 640)
-        wait_until(lambda: card.percent.text() == "75%")
+        wait_until(lambda: card.detail.text() != "")
+        assert card.bar.text() == "75%"
         assert card.detail.text() == "Loading particles"
         assert card.size() == window.size()
         assert card.geometry().contains(card.card.geometry())
+    assert cards(window) == []
+
+
+def test_both_bars_always_show_the_same(window):
+    """The card moves with the bar of the window at once, also when a second job starts."""
+    window.progress_bar.setValue(100)
+    with busy(window, "Importing samples"):
+        card, = cards(window)
+        shown = []
+        for value in (0, 7, 33, 100, 20):
+            window.progress_bar.setValue(value)
+            shown.append(card.bar.value())
+        assert shown == [0, 7, 33, 100, 20]
+        with busy(window, "Loading elements"):
+            assert card.bar.value() == window.progress_bar.value() == 20
+        assert (card.bar.height(), card.bar.isTextVisible()) == (16, True)
+    with busy(window, "Loading elements"):
+        assert cards(window)[0].bar.value() == window.progress_bar.value() == 0
+    window.progress_bar.setValue(50)
     assert cards(window) == []
 
 

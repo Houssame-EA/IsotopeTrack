@@ -1,0 +1,413 @@
+"""Read the samples of Nu Vitesse folders and TOFWERK files.
+
+Nothing here touches a window, so it can run in a worker thread; see
+:func:`ui.progress.each_in_background`.
+"""
+
+import json
+import logging
+from pathlib import Path
+
+import numpy as np
+
+import loading.tofwerk_loading
+import loading.vitesse_loading
+from loading.instrument_tuning import read_tuning
+from loading.spectrum import read_sample_spectrum
+
+_itk_log = logging.getLogger("IsotopeTrack.loading.sample_reader")
+
+
+class SourceLostError(OSError):
+    """The folder or file of a sample is gone, as after unplugging a drive.
+
+    Args:
+        path (str | Path): Run folder or file.
+    """
+
+    def __init__(self, path):
+        super().__init__("Its folder or file cannot be reached.")
+        self.path = path
+        self.sample = None
+
+
+def source_is_readable(path):
+    """Whether the folder or file of a sample can be read now.
+
+    Args:
+        path (str | Path): Run folder, TOFWERK file or CSV file.
+
+    Returns:
+        bool: True when it exists and opens.
+    """
+    path = Path(path)
+    try:
+        if path.is_dir():
+            next(path.iterdir(), None)
+            return True
+        if path.is_file():
+            with open(path, "rb") as fp:
+                fp.read(1)
+            return True
+    except OSError:
+        _itk_log.exception("Cannot read %s", path)
+    return False
+
+
+def scan_samples(paths, kind, report):
+    """Read what an import needs to know about each new sample, without its signals.
+
+    Args:
+        paths (list[str]): Run folders or TOFWERK files.
+        kind (str): ``"nu"`` or ``"tofwerk"``.
+        report (callable): Called with the index of the path that is read next.
+
+    Yields:
+        dict: ``path``, ``name``, ``masses``, ``tuning``, ``spectrum``,
+        ``spectrum_read`` and ``error`` of one sample. A folder without ``run.info`` is no
+        sample, it has no ``masses`` and no ``error``.
+    """
+    for index, path in enumerate(paths):
+        report(index)
+        found = dict(path=path, name=None, masses=None, tuning=None, spectrum=None,
+                     spectrum_read=False, error=None)
+        try:
+            if kind == "nu":
+                run_info = Path(path) / "run.info"
+                if run_info.exists():
+                    with open(run_info, "r", encoding="utf-8", errors="replace") as fp:
+                        found["name"] = json.load(fp).get("SampleName", Path(path).name)
+            else:
+                found["name"] = Path(path).stem
+            if found["name"] is not None:
+                found["masses"] = SampleReader.get_masses_only(str(path))
+                if found["masses"] is None:
+                    raise ValueError("Its masses could not be read.")
+        except Exception as exc:
+            _itk_log.exception("Could not read %s", path)
+            found["error"] = exc
+        if found["masses"] is not None:
+            try:
+                found["tuning"] = read_tuning(path)
+            except Exception:
+                _itk_log.exception("Could not read the instrument settings of %s", path)
+        if kind == "nu" and found["masses"] is not None:
+            try:
+                found["spectrum"] = read_sample_spectrum(path)
+                found["spectrum_read"] = True
+            except Exception:
+                _itk_log.exception("Could not read the resolved spectrum of %s", path)
+        yield found
+
+
+def read_samples(jobs, report):
+    """Read the signals of many samples, one after the other.
+
+    Args:
+        jobs (list[tuple]): ``(name, path, masses)`` of each sample.
+        report (callable): Called with ``(index, percent)`` of the sample
+            that is being read.
+
+    Yields:
+        tuple: ``(index, result, error)``, where ``result`` is what
+        :meth:`SampleReader.read` returns, or None after an error.
+    """
+    for index, (name, path, masses) in enumerate(jobs):
+        report((index, 0))
+        if not source_is_readable(path):
+            yield index, None, SourceLostError(path)
+            continue
+        reader = SampleReader(path, masses, name, lambda percent: report((index, percent)))
+        try:
+            yield index, reader.read(), None
+        except Exception as exc:
+            _itk_log.exception("Could not read %s", name)
+            yield index, None, exc
+
+
+class SampleReader:
+    """Reads the selected masses of one sample.
+
+    Args:
+        folder_path (str): Run folder or TOFWERK file.
+        selected_masses (list[float]): Masses to read.
+        sample_name (str): Name of the sample, for the log.
+        report (callable | None): Called with the percent that is done.
+    """
+
+    def __init__(self, folder_path, selected_masses, sample_name, report=None):
+        self.folder_path = folder_path
+        self.selected_masses = selected_masses
+        self.sample_name = sample_name
+        self.max_mass_diff = 0.5
+        self._report = report or (lambda percent: None)
+
+    @staticmethod
+    def detect_data_format(folder_path):
+        """
+        Detect whether data is Nu Instruments or TOFWERK format.
+        
+        Args:
+            folder_path (str): Path to data folder or file
+            
+        Returns:
+            str: Data format ('nu', 'tofwerk', or 'unknown')
+        """
+        path = Path(folder_path)
+        
+        if path.is_dir() and (path / "run.info").exists():
+            return "nu"
+        
+        if path.is_file() and loading.tofwerk_loading.is_tofwerk_file(path):
+            return "tofwerk"
+        
+        if path.is_dir():
+            h5_files = list(path.glob("*.h5"))
+            if h5_files and any(loading.tofwerk_loading.is_tofwerk_file(f) for f in h5_files):
+                return "tofwerk"
+        
+        return "unknown"
+
+    @staticmethod
+    def get_masses_only(folder_path):
+        """
+        Extract only masses from the data directory without loading full signals.
+        
+        Args:
+            folder_path (str): Path to data folder or file
+            
+        Returns:
+            np.ndarray | None: Array of masses or None if error
+        """
+        try:
+            path = Path(folder_path)
+            data_format = SampleReader.detect_data_format(folder_path)
+            
+            _itk_log.debug("\n=== DEBUG: get_masses_only ===")
+            _itk_log.debug(f"Path: {path}")
+            _itk_log.debug(f"Data format detected: {data_format}")
+            
+            if data_format == "nu":
+                masses, _, _ = loading.vitesse_loading.read_nu_directory(
+                    path=folder_path,
+                    max_integ_files=1,
+                    autoblank=False,
+                    raw=False
+                )
+                _itk_log.debug(f"NU masses found: {len(masses)} masses")
+                return masses
+            
+            elif data_format == "tofwerk":
+                _itk_log.debug("Processing TOFWERK file...")
+                
+                if path.is_file():
+                    h5_file = path
+                    _itk_log.debug(f"Using file: {h5_file}")
+                else:
+                    h5_files = [f for f in path.glob("*.h5") if loading.tofwerk_loading.is_tofwerk_file(f)]
+                    if not h5_files:
+                        _itk_log.debug("No .h5 files found in directory")
+                        return None
+                    h5_file = h5_files[0]
+                    _itk_log.debug(f"Using first .h5 file in directory: {h5_file}")
+                
+                masses = loading.tofwerk_loading.read_tofwerk_masses(h5_file)
+                _itk_log.debug(f"TOFWERK masses found: {len(masses)} masses")
+                return masses
+
+        except Exception as e:
+            _itk_log.exception("Handled exception in get_masses_only")
+            _itk_log.error(f"Error getting masses: {e!s}")
+            import traceback
+            traceback.print_exc()
+            return None
+
+    def find_closest_masses(self, available_masses, target_masses, max_diff=0.5):
+        """
+        Find the closest available masses to the target masses within tolerance.
+        
+        Args:
+            available_masses (np.ndarray): Array of available masses
+            target_masses (list): List of target masses
+            max_diff (float): Maximum allowed difference
+            
+        Returns:
+            dict: Mapping of target masses to actual masses
+        """
+        mass_mapping = {}
+        for target in target_masses:
+            differences = np.abs(available_masses - target)
+            min_diff_idx = np.argmin(differences)
+            min_diff = differences[min_diff_idx]
+            
+            if min_diff <= max_diff:
+                mass_mapping[target] = available_masses[min_diff_idx]
+            
+        return mass_mapping
+
+    def process_nu_data(self):
+        """
+        Process Nu Instruments data.
+        
+        Args:
+            None
+            
+        Returns:
+            tuple: (selected_data_dict, run_info, time_array, analysis_datetime)
+        """
+        run_info_path = Path(self.folder_path) / "run.info"
+        if not run_info_path.exists():
+            raise FileNotFoundError(f"run.info not found in {self.folder_path}")
+
+        with open(run_info_path, "r", encoding="utf-8", errors="replace") as fp:
+            run_info = json.load(fp)
+        analysis_datetime = run_info.get("AnalysisDateTime", "Unknown")
+        self._report(10)
+        
+        seg = run_info["SegmentInfo"][0]
+        acqtime = seg["AcquisitionPeriodNs"] * 1e-9
+        accumulations = run_info["NumAccumulations1"] * run_info["NumAccumulations2"]
+        dwell_time = acqtime * accumulations
+
+        self._report(20)
+
+        def _read_progress(frac):
+            self._report(int(20 + frac * 40))
+
+        masses, signals, run_info = loading.vitesse_loading.read_nu_directory(
+            path=self.folder_path,
+            max_integ_files=None,
+            autoblank=True,
+            cycle=None,
+            segment=None,
+            raw=False,
+            progress_callback=_read_progress,
+        )
+        
+        self._report(60)
+
+        mass_mapping = self.find_closest_masses(masses, self.selected_masses)
+        
+        if not mass_mapping:
+            _itk_log.info(
+                "%s has none of the selected isotopes (measured m/z %.1f–%.1f); nothing loaded for it",
+                self.sample_name, float(np.min(masses)), float(np.max(masses)))
+            return {}, run_info, np.arange(len(signals)) * dwell_time, analysis_datetime
+
+        selected_masses_dict = {
+            f"{int(target_mass)}": actual_mass 
+            for target_mass, actual_mass in mass_mapping.items()
+        }
+        
+        self._report(75)
+
+        selected_data = loading.vitesse_loading.select_nu_signals(
+            masses=masses,
+            signals=signals,
+            selected_masses=selected_masses_dict,
+            max_mass_diff=self.max_mass_diff
+        )
+        
+        self._report(90)
+
+        selected_data_dict = {}
+        for target_mass in self.selected_masses:
+            if target_mass in mass_mapping:
+                actual_mass = mass_mapping[target_mass]
+                label = f"{int(target_mass)}"
+                if label in selected_data.dtype.names:
+                    selected_data_dict[target_mass] = selected_data[label].copy()
+
+        del selected_data  
+
+        time_array = np.arange(len(signals)) * dwell_time
+        
+        return selected_data_dict, run_info, time_array, analysis_datetime
+
+    def process_tofwerk_data(self):
+        """
+        Process TOFWERK data.
+        
+        Args:
+            None
+            
+        Returns:
+            tuple: (selected_data_dict, run_info, time_array, analysis_datetime)
+        """
+        path = Path(self.folder_path)
+        
+        _itk_log.debug("\n=== DEBUG: process_tofwerk_data ===")
+        _itk_log.debug(f"Processing path: {path}")
+        _itk_log.debug(f"Selected masses: {self.selected_masses}")
+        
+        if path.is_file():
+            h5_file = path
+            _itk_log.debug(f"Using single file: {h5_file}")
+        else:
+            h5_files = [f for f in path.glob("*.h5") if loading.tofwerk_loading.is_tofwerk_file(f)]
+            if not h5_files:
+                raise FileNotFoundError("No valid TOFWERK .h5 files found")
+            h5_file = h5_files[0]
+            _itk_log.debug(f"Using first .h5 file in directory: {h5_file}")
+        
+        masses = loading.tofwerk_loading.read_tofwerk_masses(h5_file)
+        _itk_log.debug(f"Mass range: {np.min(masses):.4f} to {np.max(masses):.4f}")
+        mass_mapping = self.find_closest_masses(masses, self.selected_masses)
+        _itk_log.debug(f"Mass mapping found: {mass_mapping}")
+        if not mass_mapping:
+            raise ValueError("No matching masses found within tolerance. Available masses: " +
+                             ", ".join(f"{m:.4f}" for m in masses[:20]))
+
+        peak_of = {target: int(np.argmin(np.abs(masses - actual)))
+                   for target, actual in mass_mapping.items()}
+        peaks = sorted(set(peak_of.values()))
+        self._report(10)
+        data, _info, dwell_time = loading.tofwerk_loading.read_tofwerk_file(
+            h5_file, idx=np.array(peaks),
+            progress_callback=lambda share: self._report(int(10 + share * 70)))
+        self._report(80)
+        selected_data_dict = {
+            target: data[data.dtype.names[peaks.index(peak_of[target])]].copy()
+            for target in self.selected_masses if target in peak_of
+        }
+        n_timepoints = len(data)
+        del data
+
+        self._report(90)
+        
+        time_array = np.arange(n_timepoints) * dwell_time
+        _itk_log.debug(f"Time array length: {len(time_array)}, range: {time_array[0]:.6f} to {time_array[-1]:.6f}")
+        
+        analysis_datetime = loading.tofwerk_loading.tofwerk_analysis_time(h5_file) or "Unknown"
+
+        run_info = {
+            "DataFormat": "TOFWERK",
+            "DwellTime": dwell_time,
+            "NumberOfMasses": len(masses),
+            "OriginalFile": str(h5_file),
+            "AnalysisDateTime": analysis_datetime
+        }
+        
+        _itk_log.debug("=== END DEBUG ===\n")
+        return selected_data_dict, run_info, time_array, analysis_datetime
+
+    def read(self):
+        """Read the sample.
+
+        Returns:
+            tuple: ``(signals, run_info, time_array, analysis_datetime)``, where
+            ``signals`` maps each mass that was found to its signal.
+
+        Raises:
+            ValueError: The folder or file is of no known kind.
+        """
+        self._report(0)
+        kind = self.detect_data_format(self.folder_path)
+        if kind == "nu":
+            result = self.process_nu_data()
+        elif kind == "tofwerk":
+            result = self.process_tofwerk_data()
+        else:
+            raise ValueError(f"Unknown data format in {self.folder_path}")
+        self._report(100)
+        return result
