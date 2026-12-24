@@ -30,7 +30,8 @@ from widget.periodic_table_widget import PeriodicTableWidget
 from widget.custom_plot_widget import (EnhancedPlotWidget, MzBarPlotWidget, SpectrumPlotWidget,
                                        make_trace_pen)
 from calibration_methods.TE import TransportRateCalibrationWindow
-from loading.nu_tuning import read_nu_tuning
+from loading.instrument_tuning import read_tuning
+from loading.tofwerk_tuning import notch_blanking
 from loading.spectrum import (
     read_sample_spectrum, can_have_spectrum, has_axis, entry_masses, entry_single_ion_area,
     entry_window)
@@ -3026,7 +3027,7 @@ class MainWindow(QMainWindow):
                     except Exception as e:
                         _itk_log.exception("Handled exception in handle_thread_finished")
                         _itk_log.error(f"Could not load method info for {sample_name}: {e!s}")
-                    tuning = read_nu_tuning(folder_path)
+                    tuning = read_tuning(folder_path)
                     if tuning:
                         self.sample_tuning_info[sample_name] = tuning
 
@@ -3136,6 +3137,7 @@ class MainWindow(QMainWindow):
 
             if sample_name not in self.sample_run_info and run_info:
                 self.sample_run_info[sample_name] = run_info.copy()
+                self._tuning_for(sample_name)
 
             if analysis_datetime and sample_name not in self.sample_analysis_dates:
                 try:
@@ -3391,7 +3393,7 @@ class MainWindow(QMainWindow):
         """
         tuning = self.sample_tuning_info.get(sample_name)
         if tuning is None:
-            tuning = read_nu_tuning(self.sample_to_folder_map.get(sample_name))
+            tuning = read_tuning(self.sample_to_folder_map.get(sample_name))
             if tuning:
                 self.sample_tuning_info[sample_name] = tuning
         return tuning
@@ -3543,15 +3545,18 @@ class MainWindow(QMainWindow):
         return cache[key]
 
     def _sample_blanking_for(self, sample_name):
-        """Blanker windows and autoblank periods of one Nu sample, read once per folder.
+        """Blanker windows of a Nu sample, or notch filter of a TOFWERK one, read once.
 
         Args:
             sample_name (str | None): Sample name.
 
         Returns:
-            dict | None: See :func:`loading.nu_blanking.read_nu_blanking`.
+            dict | None: See :func:`loading.nu_blanking.read_nu_blanking` and
+            :func:`loading.tofwerk_tuning.notch_blanking`.
         """
         folder = self.sample_to_folder_map.get(sample_name) if sample_name else None
+        if str(folder or '').lower().endswith('.h5'):
+            return notch_blanking(self._tuning_for(sample_name))
         if not folder or not (Path(folder) / 'run.info').exists():
             return None
         cache = self.__dict__.setdefault('_sample_blanking_cache', {})

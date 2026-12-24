@@ -524,6 +524,7 @@ class FileInfoDialog(QDialog):
         self._content_layout.insertWidget(count - 1, card)
 
     def _build_content(self):
+        from tools.info_tofwerk import build_tofwerk_cards, is_tofwerk_run
         ip = info_palette()
         if not self.run_info:
             msg = QLabel("No run information was stored with this sample.")
@@ -533,6 +534,10 @@ class FileInfoDialog(QDialog):
             return
 
         try:
+            if is_tofwerk_run(self.run_info):
+                build_tofwerk_cards(self)
+                return
+
             seg       = self.run_info["SegmentInfo"][0]
             acqtime   = seg["AcquisitionPeriodNs"] * 1e-9
             accum     = self.run_info["NumAccumulations1"] * self.run_info["NumAccumulations2"]

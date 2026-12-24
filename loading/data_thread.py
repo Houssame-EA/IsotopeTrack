@@ -378,14 +378,15 @@ class DataProcessThread(QThread):
         time_array = np.arange(n_timepoints) * dwell_time
         _itk_log.debug(f"Time array length: {len(time_array)}, range: {time_array[0]:.6f} to {time_array[-1]:.6f}")
         
+        analysis_datetime = loading.tofwerk_loading.tofwerk_analysis_time(h5_file) or "Unknown"
+
         run_info = {
             "DataFormat": "TOFWERK",
             "DwellTime": dwell_time,
             "NumberOfMasses": len(masses),
-            "OriginalFile": str(h5_file)
+            "OriginalFile": str(h5_file),
+            "AnalysisDateTime": analysis_datetime
         }
-        
-        analysis_datetime = "Unknown"
         
         _itk_log.debug("=== END DEBUG ===\n")
         return selected_data_dict, run_info, time_array, analysis_datetime

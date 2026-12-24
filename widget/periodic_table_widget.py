@@ -184,7 +184,15 @@ class AnimatedButton(QPushButton):
                 for x in range(-self.height(), self.width(), 8):
                     painter.drawLine(x, self.height(), x + self.height(), 0)
                 painter.restore()
-            elif mark == "auto":
+            elif mark == "notched":
+                painter.save()
+                painter.setClipRect(self.rect().adjusted(2, 2, -2, -2))
+                for color, width in ((QColor(30, 30, 40, 170), 5), (QColor(255, 193, 60, 230), 2)):
+                    painter.setPen(QPen(color, width))
+                    for x in range(-self.height(), self.width(), 10):
+                        painter.drawLine(x, 0, x + self.height(), self.height())
+                painter.restore()
+            elif mark in ("auto", "part_notched"):
                 size = 10
                 w = self.width()
                 painter.setPen(Qt.NoPen)
@@ -2219,7 +2227,9 @@ class PeriodicTableWidget(QDialog):
             sample_name (str | None): Name of the open sample.
             sample_masses (array-like | None): Masses measured in that sample.
             blanking (dict | None): Output of
-                :func:`loading.nu_blanking.read_nu_blanking` for that sample.
+                :func:`loading.nu_blanking.read_nu_blanking` for that sample,
+                or of :func:`loading.tofwerk_tuning.notch_blanking` for a
+                TOFWERK one.
             acquisition (dict | None): Output of
                 :func:`loading.vitesse_loading.acquisition_summary` for that
                 sample: dwell time, accumulations, cycles and run length.
@@ -2247,8 +2257,9 @@ class PeriodicTableWidget(QDialog):
             tuple: (mark, notes, text) where mark is ``'blanked'`` when every
             isotope measured in the sample lies in a window blanked by the
             method, ``'auto'`` when one was autoblanked for part of the run,
-            otherwise None; notes maps isotope masses to a short label for the
-            isotope list.
+            ``'notched'`` or ``'part_notched'`` when the notch filter of a
+            TOFWERK instrument attenuates all or some of them, otherwise None;
+            notes maps isotope masses to a short label for the isotope list.
         """
         flags = getattr(self, "_sample_flags", {}) or {}
         if not flags:
@@ -2265,9 +2276,17 @@ class PeriodicTableWidget(QDialog):
                 notes[mass] = "blanked"
             elif f['autoblank_fraction'] > 0:
                 notes[mass] = f"autoblanked {100 * f['autoblank_fraction']:.1f} %"
+            elif f['notched']:
+                notes[mass] = "notch filter"
         if not states:
             return None, notes, ""
         blanking = getattr(self, "_sample_blanking", None) or {}
+        if any(f['notched'] for f in states):
+            lost = ", ".join(f"{round(m)}{symbol}" for m, n in notes.items() if n == "notch filter")
+            where = ", ".join(f"{n:g}" for n in blanking['notches'])
+            mark = "notched" if all(f['notched'] for f in states) else "part_notched"
+            return mark, notes, (f"Attenuated by the notch filter in {self._sample_name}: {lost}"
+                                 f"\nNotches at m/z {where}")
         if all(f['blanked'] for f in states):
             win = nu_blanking.windows_text(blanking.get('fixed', []))
             return "blanked", notes, f"Blanked by the method in {self._sample_name}" + (f" ({win})" if win else "")
@@ -2283,6 +2302,8 @@ class PeriodicTableWidget(QDialog):
     _LEGEND_ITEMS = (
         ("blanked", "Blanked by the method (still selectable)"),
         ("auto", "Autoblanked for part of the run"),
+        ("notched", "Attenuated by the notch filter (still selectable)"),
+        ("part_notched", "Some isotopes attenuated by the notch filter"),
         ("off", "Not measured in this sample"),
         ("elsewhere", "Selected for other samples"),
     )
@@ -2314,7 +2335,8 @@ class PeriodicTableWidget(QDialog):
         """Small picture of one element mark, drawn like the buttons.
 
         Args:
-            kind (str): ``'blanked'``, ``'auto'``, ``'off'`` or ``'elsewhere'``.
+            kind (str): ``'blanked'``, ``'auto'``, ``'notched'``,
+                ``'part_notched'``, ``'off'`` or ``'elsewhere'``.
 
         Returns:
             QPixmap: The swatch.
@@ -2341,7 +2363,14 @@ class PeriodicTableWidget(QDialog):
             for x in range(-size, size, 5):
                 painter.drawLine(x, size, x + size, 0)
             painter.setClipping(False)
-        elif kind == "auto":
+        elif kind == "notched":
+            painter.setClipRect(rect)
+            for color, width in ((QColor(30, 30, 40, 170), 3.5), (QColor(255, 193, 60, 230), 1.5)):
+                painter.setPen(QPen(color, width))
+                for x in range(-size, size, 7):
+                    painter.drawLine(x, 0, x + size, size)
+            painter.setClipping(False)
+        elif kind in ("auto", "part_notched"):
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor("#f5a623"))
             painter.drawPolygon(QPolygon([QPoint(size - 9, 1), QPoint(size - 1, 1), QPoint(size - 1, 9)]))
@@ -2353,12 +2382,20 @@ class PeriodicTableWidget(QDialog):
         return pm
 
     def _refresh_legend(self):
-        """Redraw the legend for the current theme and show it while a sample is open."""
+        """Redraw the legend for the current theme and show it while a sample is open.
+
+        A TOFWERK sample shows the notch filter marks, other samples the
+        blanking ones.
+        """
         legend = getattr(self, "_legend", None)
         if legend is None:
             return
         p = theme.palette
+        notched = bool((getattr(self, "_sample_blanking", None) or {}).get("notches"))
+        hidden = ("blanked", "auto") if notched else ("notched", "part_notched")
         for kind, icon, label in self._legend_rows:
+            icon.setVisible(kind not in hidden)
+            label.setVisible(kind not in hidden)
             icon.setPixmap(self._legend_swatch(kind))
             label.setStyleSheet(f"color: {p.text_muted}; font-size: 11px; background: transparent;")
         legend.setVisible(bool(getattr(self, "_sample_masses", None)))

@@ -107,6 +107,24 @@ def factor_extraction_to_acquisition(h5: h5py._hl.files.File) -> float:
     )
 
 
+def tofwerk_analysis_time(path) -> str | None:
+    """Start of the acquisition of a TOFWERK file.
+
+    Args:
+        path (str | Path): TOFWERK .h5 file.
+
+    Returns:
+        str | None: ISO text with the time zone, or None when it is not in the file.
+    """
+    from loading.tofwerk_tuning import analysis_time
+    try:
+        with h5py.File(path, "r") as h5:
+            return analysis_time(h5)
+    except OSError:
+        _itk_log.exception("Could not read the analysis time of %s", path)
+        return None
+
+
 def tofwerk_acquisition_summary(path) -> dict | None:
     """Dwell time, averaged extractions and run length of a TOFWERK file.
 

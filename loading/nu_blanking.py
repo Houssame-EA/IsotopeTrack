@@ -20,6 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
+from loading.tofwerk_tuning import near_notch
+
 _log = logging.getLogger("IsotopeTrack.loading.nu_blanking")
 
 TICK_NS = 1.25
@@ -131,21 +133,25 @@ def mass_flags(masses, blanking):
 
     Args:
         masses (array-like): m/z values.
-        blanking (dict | None): Output of :func:`read_nu_blanking`.
+        blanking (dict | None): Output of :func:`read_nu_blanking`, or of
+            :func:`loading.tofwerk_tuning.notch_blanking` for a TOFWERK sample.
 
     Returns:
-        dict: ``{mass: {'blanked': bool, 'autoblank_fraction': float}}``.
+        dict: ``{mass: {'blanked': bool, 'autoblank_fraction': float,
+        'notched': bool}}``.
     """
     out = {}
     if not blanking:
         return out
     total = blanking.get("total_acquisitions") or 0
+    notches = blanking.get("notches") or []
     for m in masses:
         m = float(m)
         n_auto = sum(n for lo, hi, n in blanking.get("auto", []) if lo <= m <= hi)
         out[m] = {
             "blanked": _in_windows(m, blanking.get("fixed", [])),
             "autoblank_fraction": (n_auto / total) if total else 0.0,
+            "notched": near_notch(m, notches),
         }
     return out
 

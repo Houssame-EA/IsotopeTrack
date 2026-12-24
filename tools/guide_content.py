@@ -122,7 +122,7 @@ SECTION_MAIN_WINDOW = dict(
                 <b>status</b>. <b>Click</b> a sample to make it active — the
                 plot, summary statistics and parameters follow.
                 <b>Right-click</b> a sample for <b>Show Method
-                Information</b> (run info, method, tuning, blanking and
+                Information</b> (run info, method, tuning, blanking or notch filter, and
                 acquisition date), <b>Remove Sample</b> or <b>Remove All
                 Samples</b>; navigate with the arrow keys.</p>
                 """),
