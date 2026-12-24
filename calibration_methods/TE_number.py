@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor
 from widget.periodic_table_widget import PeriodicTableWidget
 import loading.vitesse_loading
 from calibration_methods import calibration_registry
+from ui.busy_lock import busy_while
 from ui.progress import run_in_background
 from ui.native_picker import run_native_import
 from widget.results_table_view import ResultsTableView
@@ -602,6 +603,7 @@ class NumberMethodWidget(QMainWindow):
         self.sample_name_to_folder = dict(names)
         self.all_masses = list(masses)
 
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def handle_tofwerk_import(self, h5_file_paths):
         """
         Handle TOFWERK .h5 file import for particle analysis.
@@ -770,6 +772,7 @@ class NumberMethodWidget(QMainWindow):
             QMessageBox.critical(self, "Error", f"Error selecting data files: {e!s}")
         
     
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def handle_folder_import(self, selected_paths):
         """
         Handle folder import - simplified logic without mass validation.
@@ -941,6 +944,7 @@ class NumberMethodWidget(QMainWindow):
         self.periodic_table_widget.show()
         self.periodic_table_widget.raise_()
 
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def process_csv_files_with_isotopes(self, selected_isotopes):
         """
         Process CSV files with selected isotopes.
@@ -1295,6 +1299,7 @@ class NumberMethodWidget(QMainWindow):
                     for isotope in isotopes:
                         button.isotope_display.select_preferred_isotope(isotope)
                         
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def load_element_data_for_all_samples(self):
         """
         Load element data for all samples - supports NU folders, CSV files, and TOFWERK files.
@@ -1742,6 +1747,7 @@ class NumberMethodWidget(QMainWindow):
         """
         apply_global_method(self.detection_params_table, method)
             
+    @busy_while("Detecting particles", own_progress=True, delay=0.4)
     def detect_particles_all_samples(self):
         """
         Detect particles for all samples with individual parameters.

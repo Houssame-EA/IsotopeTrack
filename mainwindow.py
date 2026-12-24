@@ -54,6 +54,7 @@ from ui.dialogs import saturation as saturation_ui
 from app.isobaric import IsobaricCorrector, install_window_attributes as install_isobaric_attributes
 from ui.dialogs import isobaric as isobaric_ui
 from ui.attention import set_attention
+from ui.busy_lock import busy, busy_until_done, busy_while, unless_busy
 from ui.native_picker import run_native_import
 from widget.batch_parameters import BatchElementParametersDialog
 from save_export.project_manager import ProjectManager
@@ -991,7 +992,7 @@ class MainWindow(QMainWindow):
             action = QAction(text, self)
             if shortcut:
                 action.setShortcut(shortcut)
-            action.triggered.connect(slot)
+            action.triggered.connect(unless_busy(slot))
             self._menu_icon_items.append((action, icon_name))
             return action
 
@@ -2205,6 +2206,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Error", f"Could not open new window: {e}")
             self.logger.error(f"Error opening new window: {e}")
 
+    @busy_while("Loading elements")
     def _load_selected_isotopes_for_new_samples(self, sample_names):
         """Load currently-selected isotopes for samples added in append mode.
 
@@ -2641,6 +2643,7 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
 
+    @busy_while("Importing samples", can_close=True)
     def process_folders(self, folder_paths):
         """Process selected NU folders."""
         self.log_status(f"Processing {len(folder_paths)} folders")
@@ -2665,10 +2668,6 @@ class MainWindow(QMainWindow):
             self.all_masses = None
         self.progress_bar.setVisible(True)
         self.progress_bar.setValue(0)
-        overlay = QWidget(self)
-        overlay.setGeometry(self.rect())
-        overlay.setStyleSheet("background-color: rgba(0, 0, 0, 50);")
-        overlay.show()
 
         try:
             total_paths = len(folder_paths)
@@ -2728,8 +2727,6 @@ class MainWindow(QMainWindow):
 
             self.progress_bar.setValue(100)
             self.status_label.setText(f"Successfully loaded {len(self.folder_paths)} folder(s)")
-            overlay.hide()
-            overlay.deleteLater()
 
             self.current_data_source_type = "nu"
 
@@ -2752,9 +2749,6 @@ class MainWindow(QMainWindow):
         except Exception as e:
             if not self._window_alive():
                 return
-            if 'overlay' in locals():
-                overlay.hide()
-                overlay.deleteLater()
             self.progress_bar.setVisible(False)
             QMessageBox.critical(self, "Error", f"Error processing folders: {e!s}")
             self.logger.error(f"Error processing folders: {e!s}")
@@ -2816,6 +2810,7 @@ class MainWindow(QMainWindow):
             self.csv_thread.finished.connect(self.handle_csv_finished)
             self.csv_thread.error.connect(self.handle_error)
             self.csv_thread.start()
+            busy_until_done(self, "Importing samples", self.csv_thread)
 
             self._pending_csv_append_mode = False
 
@@ -2824,6 +2819,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Error", f"Error processing CSV files: {e!s}")
             self.logger.error(f"Error processing CSV files: {e!s}")
 
+    @busy_while("Importing samples")
     def process_tofwerk_files(self, h5_file_paths):
         """Process selected TOFWERK .h5 files."""
         try:
@@ -2847,66 +2843,56 @@ class MainWindow(QMainWindow):
             self.progress_bar.setVisible(True)
             self.progress_bar.setValue(0)
 
-            overlay = QWidget(self)
-            overlay.setGeometry(self.rect())
-            overlay.setStyleSheet("background-color: rgba(0, 0, 0, 50);")
-            overlay.show()
+            total_files = len(h5_file_paths)
+            all_masses_from_files = (
+                list(self.all_masses) if (append_mode and self.all_masses) else []
+            )
 
-            try:
-                total_files = len(h5_file_paths)
-                all_masses_from_files = (
-                    list(self.all_masses) if (append_mode and self.all_masses) else []
-                )
+            for i, h5_path in enumerate(h5_file_paths):
+                progress = int((i / total_files) * 50)
+                self.progress_bar.setValue(progress)
+                h5_file = Path(h5_path)
+                self.status_label.setText(f"Processing TOFWERK file {i + 1}/{total_files}: {h5_file.name}")
+                QApplication.processEvents()
 
-                for i, h5_path in enumerate(h5_file_paths):
-                    progress = int((i / total_files) * 50)
-                    self.progress_bar.setValue(progress)
-                    h5_file = Path(h5_path)
-                    self.status_label.setText(f"Processing TOFWERK file {i + 1}/{total_files}: {h5_file.name}")
-                    QApplication.processEvents()
+                try:
+                    sample_name = h5_file.stem
+                    sample_name = self.get_unique_sample_name(sample_name)
 
-                    try:
-                        sample_name = h5_file.stem
-                        sample_name = self.get_unique_sample_name(sample_name)
+                    masses = DataProcessThread.get_masses_only(str(h5_path))
+                    if masses is not None:
+                        all_masses_from_files.extend(masses)
+                        if self.all_masses is None:
+                            self.all_masses = masses
+                        self.folder_paths.append(h5_path)
+                        self.sample_to_folder_map[sample_name] = h5_path
+                        newly_added_samples.append(sample_name)
 
-                        masses = DataProcessThread.get_masses_only(str(h5_path))
-                        if masses is not None:
-                            all_masses_from_files.extend(masses)
-                            if self.all_masses is None:
-                                self.all_masses = masses
-                            self.folder_paths.append(h5_path)
-                            self.sample_to_folder_map[sample_name] = h5_path
-                            newly_added_samples.append(sample_name)
+                        self.status_label.setText(f"Successfully loaded {sample_name} ({i + 1}/{total_files})")
+                    else:
+                        self.logger.warning(f"Could not extract masses from {h5_file.name}")
 
-                            self.status_label.setText(f"Successfully loaded {sample_name} ({i + 1}/{total_files})")
-                        else:
-                            self.logger.warning(f"Could not extract masses from {h5_file.name}")
+                except Exception as e:
+                    QMessageBox.warning(self, "Warning",
+                                        f"Error loading TOFWERK file: {h5_file.name}\n{e!s}")
+                    self.logger.error(f"Error loading TOFWERK file {h5_file.name}: {e!s}")
+                    continue
 
-                    except Exception as e:
-                        QMessageBox.warning(self, "Warning",
-                                            f"Error loading TOFWERK file: {h5_file.name}\n{e!s}")
-                        self.logger.error(f"Error loading TOFWERK file {h5_file.name}: {e!s}")
-                        continue
+            if all_masses_from_files:
+                unique_masses = sorted(list(set(all_masses_from_files)))
+                self.all_masses = unique_masses
 
-                if all_masses_from_files:
-                    unique_masses = sorted(list(set(all_masses_from_files)))
-                    self.all_masses = unique_masses
+            for i, h5_path in enumerate(self.folder_paths):
+                progress = 50 + int((i / len(self.folder_paths)) * 50)
+                self.progress_bar.setValue(progress)
+                sample_name = next((name for name, p in self.sample_to_folder_map.items() if p == h5_path),
+                                   Path(h5_path).stem)
+                self.status_label.setText(
+                    f"Finalizing TOFWERK file {i + 1}/{len(self.folder_paths)}: {sample_name}")
+                QApplication.processEvents()
 
-                for i, h5_path in enumerate(self.folder_paths):
-                    progress = 50 + int((i / len(self.folder_paths)) * 50)
-                    self.progress_bar.setValue(progress)
-                    sample_name = next((name for name, p in self.sample_to_folder_map.items() if p == h5_path),
-                                       Path(h5_path).stem)
-                    self.status_label.setText(
-                        f"Finalizing TOFWERK file {i + 1}/{len(self.folder_paths)}: {sample_name}")
-                    QApplication.processEvents()
-
-                self.progress_bar.setValue(100)
-                self.status_label.setText(f"Successfully loaded {len(self.folder_paths)} TOFWERK file(s)")
-
-            finally:
-                overlay.hide()
-                overlay.deleteLater()
+            self.progress_bar.setValue(100)
+            self.status_label.setText(f"Successfully loaded {len(self.folder_paths)} TOFWERK file(s)")
 
             self.current_data_source_type = "tofwerk"
 
@@ -3763,6 +3749,7 @@ class MainWindow(QMainWindow):
         if self._progress_ui_alive():
             self.status_label.setText(text)
 
+    @busy_while("Loading elements", delay=0.25)
     def handle_isotopes_selected(self, selected_isotopes):
         """Handle confirmed isotope selections from periodic table."""
         try:
@@ -3997,6 +3984,7 @@ class MainWindow(QMainWindow):
             self._mark_results_changed()
         self.unsaved_changes = True
 
+    @busy_while("Loading elements", delay=0.25)
     def handle_isotopes_selection_from_calibration(self, selected_isotopes):
         """Handle isotope selections from ionic calibration window."""
         try:
@@ -5091,6 +5079,7 @@ class MainWindow(QMainWindow):
         self._exclusion_regions_by_sample[sample] = new_store
 
     @log_user_action('CLICK', 'Clicked detect peaks button')
+    @busy_while("Detecting particles", delay=0.25)
     def detect_particles(self):
         """Run particle detection, honouring per-sample / per-element
         exclusion regions.
@@ -5215,10 +5204,11 @@ class MainWindow(QMainWindow):
                     self.data = masked
 
         try:
-            if hasattr(self.peak_detector, 'incremental_enabled') and self.peak_detector.incremental_enabled:
-                result = self.peak_detector.detect_particles_incremental(self)
-            else:
-                result = self.peak_detector.detect_particles(self)
+            with busy(self, "Detecting particles", delay=0 if detects_something else 0.25):
+                if hasattr(self.peak_detector, 'incremental_enabled') and self.peak_detector.incremental_enabled:
+                    result = self.peak_detector.detect_particles_incremental(self)
+                else:
+                    result = self.peak_detector.detect_particles(self)
         finally:
             for sname, original in backups.items():
                 self.data_by_sample[sname] = original
@@ -7091,6 +7081,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------calibration--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
+    @busy_while("Opening the transport rate calibration", delay=0.25)
     def _restore_te_session_into_window(self):
         """Fill a newly created TE window from the open project, if it holds a session."""
         state = getattr(self, '_te_saved_state', None)
@@ -7268,6 +7259,7 @@ class MainWindow(QMainWindow):
         self.update_calibration_display()
         self._mark_results_changed()
 
+    @busy_while("Opening the sensitivity calibration", delay=0.25)
     def _restore_ionic_session_into_window(self):
         """Fill a newly created sensitivity window from the open project, if it holds a session."""
         state = getattr(self, '_ionic_saved_state', None)

@@ -4,8 +4,7 @@ import concurrent.futures
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import multiprocessing
-from PySide6.QtWidgets import QWidget, QLabel, QApplication
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 import os
 from scipy.stats import poisson
 from scipy.signal import find_peaks
@@ -43,6 +42,30 @@ except ImportError:
 
 from scipy import stats, special
 from numba import jit
+
+
+def _as_completed(futures):
+    """Yield futures as they finish, keeping the window drawn meanwhile.
+
+    Args:
+        futures (Iterable): Futures of a running pool.
+
+    Yields:
+        concurrent.futures.Future: One finished future after the other.
+    """
+    waiting = set(futures)
+    while waiting:
+        done, waiting = concurrent.futures.wait(
+            waiting, timeout=0.05, return_when=concurrent.futures.FIRST_COMPLETED)
+        yield from done
+        if not done:
+            QApplication.processEvents()
+
+
+def _result_of(future):
+    """Wait for a future and return its result, keeping the window drawn meanwhile."""
+    for done in _as_completed([future]):
+        return done.result()
 
 
 # ----------------------------------------------------------------------------------------------------------
@@ -2392,23 +2415,8 @@ class PeakDetection:
     def detect_particles_incremental(self, main_window):
         """Incremental particle detection for changed elements only."""
         original_sample = main_window.current_sample
-        overlay = None
 
         try:
-            overlay = QWidget(main_window)
-            overlay.setGeometry(main_window.rect())
-            overlay.setStyleSheet("background-color: rgba(0, 0, 0, 50);")
-
-            message_label = QLabel("Incremental iterative peak detection in progress...", overlay)
-            message_label.setStyleSheet(
-                "color: white; background-color: rgba(0, 0, 0, 0); "
-                "font-size: 16px; font-weight: bold;"
-            )
-            message_label.setAlignment(Qt.AlignCenter)
-            message_label.setGeometry(overlay.rect())
-            overlay.show()
-            QApplication.processEvents()
-
             main_window.progress_bar.setVisible(True)
             main_window.progress_bar.setValue(0)
 
@@ -2425,9 +2433,6 @@ class PeakDetection:
             if total_changed_elements == 0:
                 main_window.status_label.setText("No changes detected - skipping detection")
                 main_window.progress_bar.setVisible(False)
-                if overlay:
-                    overlay.hide()
-                    overlay.deleteLater()
                 return
 
             main_window.status_label.setText(
@@ -2445,12 +2450,8 @@ class PeakDetection:
                     processed_elements += len(changed_elements)
                     progress = int((processed_elements / total_changed_elements) * 100)
                     main_window.progress_bar.setValue(progress)
-
-                    if overlay and message_label:
-                        message_label.setText(
-                            f"Incremental detection: {progress}% complete\n"
-                            f"Processed {processed_elements}/{total_changed_elements} elements"
-                        )
+                    main_window.status_label.setText(
+                        f"Processed {processed_elements} of {total_changed_elements} elements")
                     QApplication.processEvents()
 
             if original_sample in samples_to_process:
@@ -2468,10 +2469,6 @@ class PeakDetection:
             traceback.print_exc()
             main_window.status_label.setText("Error during incremental detection")
             main_window.progress_bar.setVisible(False)
-        finally:
-            if overlay:
-                overlay.hide()
-                overlay.deleteLater()
 
         main_window.unsaved_changes = True
 
@@ -2499,10 +2496,10 @@ class PeakDetection:
                 waiting.append((sample_name, pool.submit(self._find_in_sample, plan)))
                 while waiting and (len(waiting) > workers or waiting[0][1].done()):
                     name, job = waiting.popleft()
-                    yield name, job.result()
+                    yield name, _result_of(job)
             while waiting:
                 name, job = waiting.popleft()
-                yield name, job.result()
+                yield name, _result_of(job)
         finally:
             pool.shutdown(wait=True, cancel_futures=True)
 
@@ -2877,28 +2874,8 @@ class PeakDetection:
     def detect_particles(self, main_window):
         """Main threading-safe particle detection function."""
         original_sample = main_window.current_sample
-        overlay = None
 
         try:
-            overlay = QWidget(main_window)
-            overlay.setGeometry(main_window.rect())
-            overlay.setStyleSheet("background-color: rgba(0, 0, 0, 50);")
-
-            message_text = (
-                "iterative particle detection in progress...\n"
-                "Using: Iterative Background Calculation, Numba JIT (safe), "
-                "Vectorization, Batch Processing, Caching"
-            )
-            message_label = QLabel(message_text, overlay)
-            message_label.setStyleSheet(
-                "color: white; background-color: rgba(0, 0, 0, 0); "
-                "font-size: 16px; font-weight: bold;"
-            )
-            message_label.setAlignment(Qt.AlignCenter)
-            message_label.setGeometry(overlay.rect())
-            overlay.show()
-            QApplication.processEvents()
-
             main_window.progress_bar.setVisible(True)
             main_window.progress_bar.setValue(0)
             main_window.status_label.setText("Initializing iterative detection...")
@@ -2917,7 +2894,7 @@ class PeakDetection:
                     for sample_name in main_window.data_by_sample.keys()
                 }
 
-                for future in concurrent.futures.as_completed(future_to_sample):
+                for future in _as_completed(future_to_sample):
                     sample_name = future_to_sample[future]
                     try:
                         result = future.result()
@@ -3016,10 +2993,6 @@ class PeakDetection:
             _itk_log.error(f"Error in detect_particles: {e!s}")
             main_window.status_label.setText("Error during iterative peak detection")
             main_window.progress_bar.setVisible(False)
-        finally:
-            if overlay:
-                overlay.hide()
-                overlay.deleteLater()
 
         main_window.unsaved_changes = True
 

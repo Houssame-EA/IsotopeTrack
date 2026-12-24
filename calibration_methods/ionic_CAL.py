@@ -32,6 +32,7 @@ from results.shared_plot_utils import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.ionic_CAL")
 from tools.logging_utils import log_context
+from ui.busy_lock import busy_while
 from ui.progress import run_in_background
 from ui.native_picker import run_native_import
 
@@ -2931,6 +2932,7 @@ class IonicCalibrationWindow(QMainWindow):
             self.last_selected_col = col
             self.plot_count_vs_time(row, col)
             
+    @busy_while("Calculating the calibration", own_progress=True, delay=0.4)
     def calculate_calibration(self):
         """
         Calculate calibration with proper isotope matching.
@@ -4042,6 +4044,7 @@ class IonicCalibrationWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
             
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def handle_tofwerk_import(self, h5_file_paths):
         """
         Handle TOFWERK .h5 file import for calibration.
@@ -4227,9 +4230,20 @@ class IonicCalibrationWindow(QMainWindow):
             from loading.csv import show_csv_structure_dialog
             
             config = show_csv_structure_dialog(selected_paths, self)
-            if not config:
-                return
-                
+            if config:
+                self._import_csv(config, selected_paths)
+        except Exception as e:
+            QMessageBox.critical(self, "CSV Import Error", f"Failed to process files: {e!s}")
+
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
+    def _import_csv(self, config, selected_paths):
+        """Read the CSV or Excel files described by the structure dialog.
+
+        Args:
+            config (dict): What the structure dialog returned.
+            selected_paths (list): The files, for the status message.
+        """
+        try:
             progress = QProgressDialog("Processing files...", "Cancel", 0, 100, self)
             progress.setAttribute(Qt.WA_DeleteOnClose)
             progress.setWindowModality(Qt.WindowModality.WindowModal)
@@ -4298,6 +4312,7 @@ class IonicCalibrationWindow(QMainWindow):
                 progress.close()
             QMessageBox.critical(self, "CSV Import Error", f"Failed to process files: {e!s}")
 
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def handle_folder_import(self, selected_paths):
         """
         Handle folder import with mass range validation.
@@ -4468,6 +4483,7 @@ class IonicCalibrationWindow(QMainWindow):
         progress.close()
         
     
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def load_data(self, preloaded=None):
         """
         Load data from folders or files.

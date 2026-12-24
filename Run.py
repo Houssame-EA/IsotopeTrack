@@ -42,6 +42,7 @@ from utils.dialog_chrome import install_dialog_chrome
 from utils.file_dialog_memory import install_file_dialog_memory
 from utils.native_menu import install_native_menus
 from utils import crash_trace
+from ui.busy_lock import is_busy, keep_window_when_busy
 from utils.worker_pool import stop_worker_pool
 from mainwindow import MainWindow
 
@@ -76,7 +77,13 @@ class IsotopeTrackApplication(QApplication):
         return super().event(e)
 
     def _dispatch_open(self, path):
-        """Load ``path`` into a visible window. Returns False if none exists yet."""
+        """Load ``path`` into a visible window. Returns False if none exists yet.
+
+        The request is ignored while the app is busy, like every other click.
+        """
+        if is_busy():
+            _itk_log.info("Not opening %s, the app is busy", path)
+            return True
         windows = list(getattr(self, 'main_windows', []) or [])
         target = None
         for w in windows:
@@ -127,6 +134,7 @@ if __name__ == "__main__":
 
     install_dialog_chrome(app)
     install_native_menus(app)
+    keep_window_when_busy()
 
     from tools.crash_reporting import start_crash_reporting, shutdown_crash_reporting
     start_crash_reporting()

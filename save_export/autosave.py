@@ -40,6 +40,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, QStandardPaths, QSettings, QThread
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QCheckBox,
                                 QSpinBox, QLabel, QPushButton, QFrame)
+from ui.busy_lock import is_busy
 import logging
 
 _itk_log = logging.getLogger("IsotopeTrack.save_export.autosave")
@@ -219,8 +220,13 @@ class AutosaveManager(QObject):
         return h.digest()
 
     def _poll(self):
-        """Decide, on each tick, whether enough has changed and settled to save."""
-        if self._writing or not self._has_data():
+        """Decide, on each tick, whether enough has changed and settled to save.
+
+        Nothing is written while the app is busy: a project that is still
+        opening, or signals that a detection masks for a moment, are not a
+        session worth recovering.
+        """
+        if self._writing or is_busy() or not self._has_data():
             return
         self._flush_parameters()
         if not getattr(self.main_window, "unsaved_changes", False):

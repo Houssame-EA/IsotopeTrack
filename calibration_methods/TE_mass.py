@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
 from PySide6.QtCore import Qt, Signal
 import loading.vitesse_loading
 from calibration_methods import calibration_registry
+from ui.busy_lock import busy_until_done, busy_while
 from ui.progress import run_in_background
 from ui.native_picker import run_native_import
 from widget.periodic_table_widget import PeriodicTableWidget
@@ -822,6 +823,7 @@ class MassMethodWidget(QMainWindow):
                     self.selected_element['selected_isotope'] = element['isotopes'][0]
                 self.load_element_data_for_all_samples()
 
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def load_element_data_for_all_samples(self):
         """
         Load element data for all samples - supports NU folders, CSV files, and TOFWERK files.
@@ -1243,6 +1245,7 @@ class MassMethodWidget(QMainWindow):
 
         plot_raw_signal(self.plot_widget, sample_name, signal, time_array)
 
+    @busy_while("Detecting particles", own_progress=True, delay=0.4)
     def detect_particles_all_samples(self):
         """
         Detect particles for all samples using PeakDetection class.
@@ -2083,6 +2086,7 @@ class MassMethodWidget(QMainWindow):
         self.sample_name_to_folder = dict(names)
         self.all_masses = list(masses) or None
 
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def handle_calibration_tofwerk_import(self, h5_file_paths):
         """
         Handle TOFWERK .h5 file import for ionic calibration.
@@ -2186,6 +2190,7 @@ class MassMethodWidget(QMainWindow):
                             f"Error importing TOFWERK calibration files: {e!s}")
             self._restore_calibration(locals().get('cal_snapshot'))
 
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def process_calibration_folder_selection(self, selected_paths):
         """
         Process selected calibration folders.
@@ -2292,6 +2297,7 @@ class MassMethodWidget(QMainWindow):
         if config:
             self.process_calibration_csv_import(config)
 
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def process_calibration_csv_import(self, config):
         """
         Process calibration CSV import with given configuration.
@@ -2443,6 +2449,7 @@ class MassMethodWidget(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
             
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def handle_tofwerk_import(self, h5_file_paths):
         """
         Handle TOFWERK .h5 file import for particle analysis.
@@ -2550,6 +2557,7 @@ class MassMethodWidget(QMainWindow):
                 f"Error importing TOFWERK files: {e!s}"
             )
 
+    @busy_while("Reading calibration files", own_progress=True, delay=0.4)
     def process_folder_selection(self, selected_paths):
         """
         Process selected folders.
@@ -2713,6 +2721,8 @@ class MassMethodWidget(QMainWindow):
             self.csv_thread.finished.connect(self.handle_csv_import_finished)
             self.csv_thread.error.connect(self.handle_error)
             self.csv_thread.start()
+            busy_until_done(self, "Reading calibration files", self.csv_thread,
+                            own_progress=True, delay=0.4)
             
         except Exception as e:
             progress.setVisible(False)
@@ -3141,6 +3151,7 @@ class MassMethodWidget(QMainWindow):
             return
         self.transport_rate_table.setItem(0, 2, QTableWidgetItem(self._transport_rate_text(rate)))
 
+    @busy_while("Calculating the calibration", own_progress=True, delay=0.4)
     def calculate_calibration(self):
         """
         Calculate ionic calibration with multiple regression methods using cached data.

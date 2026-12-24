@@ -97,6 +97,7 @@ Sample
 | Add a figure to the canvas | `results/`, as a subclass of the shared figure base |
 | Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly |
 | Change what is saved in a project | `core/io/project.py`, and keep old projects loading |
+| Run something that takes time | wrap it in `busy(window, "…")` from `ui/busy_lock.py`: clicks are ignored meanwhile and the "please wait" card shows |
 
 ## 4. Conventions
 

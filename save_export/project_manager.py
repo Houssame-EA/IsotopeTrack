@@ -21,6 +21,7 @@ from save_export.fast_project_io import (
 from core.model import ParticleTable
 from calibration_methods import calibration_registry
 from save_export.calibration_store import refresh_calibration_snapshot
+from ui.busy_lock import busy, busy_until_done, finished
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.save_export.project_manager")
 
@@ -380,7 +381,8 @@ Terminal=false
         self._ui_progress(pct=0, visible=True)
 
         if blocking:
-            return self._save_blocking(filepath, on_complete)
+            with busy(self.main_window, "Saving project"):
+                return self._save_blocking(filepath, on_complete)
 
         if getattr(self, '_save_thread', None) is not None and self._save_thread.isRunning():
             self._ui_progress(msg="A save is already in progress…")
@@ -394,6 +396,8 @@ Terminal=false
         self._save_thread.succeeded.connect(self._on_save_succeeded)
         self._save_thread.failed.connect(self._on_save_failed)
         self._save_thread.start()
+        self._save_job = busy_until_done(
+            self.main_window, "Saving project", self._save_thread, delay=0.3)
         return None
 
     def _ui_progress(self, pct=None, msg=None, visible=None):
@@ -453,13 +457,20 @@ Terminal=false
     def _on_save_succeeded(self, filepath):
         """Handle the worker thread's success signal on the UI thread."""
         self._finalize_save_success(filepath)
+        self._end_save_job()
         callback, self._save_on_complete = getattr(self, '_save_on_complete', None), None
         if callback:
             callback(True)
 
+    def _end_save_job(self):
+        """Unlock the app after a threaded save."""
+        job, self._save_job = getattr(self, '_save_job', None), None
+        finished(job)
+
     def _on_save_failed(self, message):
         """Handle the worker thread's failure signal on the UI thread."""
         self._ui_progress(visible=False)
+        self._end_save_job()
         QMessageBox.critical(
             self.main_window if _alive(self.main_window) else None, "Save Error",
             f"Error saving project: {message}"
@@ -525,6 +536,18 @@ Terminal=false
         if not filepath:
             return False
 
+        with busy(self.main_window, "Opening project", can_close=True):
+            return self._load_project(filepath)
+
+    def _load_project(self, filepath):
+        """Load a project file, reporting its progress.
+
+        Args:
+            filepath (str): Project file to open.
+
+        Returns:
+            bool: True if load was successful, False otherwise
+        """
         try:
             self.main_window.reset_data_structures()
 
