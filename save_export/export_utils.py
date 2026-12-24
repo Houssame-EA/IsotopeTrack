@@ -155,13 +155,12 @@ class _ExportWorker(QThread):
                                             if x.isalnum() or x in (' ', '-', '_'))
                         file_path = f"{self._dir}/{safe_name}_results.csv"
 
-                        ionic_data = self._mw.calibration_results.get("Ionic Calibration", {})
                         threshold_data = self._mw.element_thresholds.get(sample_name, {})
                         dilution_factor = self._dilutions[sample_name]
 
                         export_sample_file_with_mass_fractions(
                             self._mw, sample_name, file_path, self._all_elements,
-                            ionic_data, threshold_data, dilution_factor,
+                            threshold_data, dilution_factor,
                             self._data_type, units=self._units,
                         )
                         successful += 1
@@ -437,13 +436,7 @@ def export_data(main_window: MainWindow):
         QMessageBox.warning(main_window, "Warning", "Select at least one of Sample files or Summary file.")
         return False
 
-    original_sample = main_window.current_sample
-    try:
-        for sample_name in selected_samples:
-            main_window.current_sample = sample_name
-            main_window.calculate_mass_limits()
-    finally:
-        main_window.current_sample = original_sample
+    main_window.calculate_mass_limits()
 
     export_dir = QFileDialog.getExistingDirectory(main_window, "Select Export Directory")
 
@@ -727,7 +720,6 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
             total_moles_row = [sample_name]
             mean_diameter_row = [sample_name]
 
-            ionic_data = main_window.calibration_results.get("Ionic Calibration", {})
             threshold_data = main_window.element_thresholds.get(sample_name, {})
             dilution_factor = sample_dilutions.get(sample_name, 1.0)
 
@@ -766,7 +758,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                         diameters = []
 
                         values = ElementValues.of(main_window, sample_name, element_key,
-                                                  element, atomic_mass, data_type, ionic_data)
+                                                  element, atomic_mass, data_type)
                         if counts and values is not None:
                             masses, moles = (v.tolist() for v in values.mass_and_moles(
                                 np.array([_as_scalar(c) for c in counts], dtype=float)))
@@ -852,30 +844,10 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                     signal_sd = float(np.std(signal_array, ddof=1)) if signal_array.size > 1 else 0.0
                     signal_rsd = (signal_sd / mean_signal * 100) if mean_signal > 0 else 0.0
 
-                    cal_data = ionic_data.get(element_key)
-                    if cal_data:
-                        preferred_method = main_window.isotope_method_preferences.get(element_key,
-                                                                                      'Force through zero')
-                        method_map = {
-                            'Force through zero': 'zero',
-                            'Simple linear': 'simple',
-                            'Weighted': 'weighted',
-                            'Manual': 'manual',
-                        }
-                        method_key = method_map.get(preferred_method, 'zero')
-                        method_data = cal_data.get(method_key,
-                                                   cal_data.get('weighted',
-                                                                cal_data.get('simple',
-                                                                             cal_data.get(
-                                                                                 'zero',
-                                                                                 cal_data.get(
-                                                                                     'manual',
-                                                                                     {})))))
-
-                        slope = method_data.get('slope') if method_data else None
-                        if slope and slope > 0:
-                            mean_signal_cps = (mean_signal / dwell_time_sec) if dwell_time_sec > 0 else mean_signal
-                            mean_signal_ppb = mean_signal_cps / slope
+                    slope = main_window.calibration.fit(element_key)[1].get('slope')
+                    if slope and slope > 0:
+                        mean_signal_cps = (mean_signal / dwell_time_sec) if dwell_time_sec > 0 else mean_signal
+                        mean_signal_ppb = mean_signal_cps / slope
 
                 mean_signal_counts_row.append(_fmt(mean_signal, ".4f"))
                 signal_sd_counts_row.append(_fmt(signal_sd, ".4f"))
@@ -1060,8 +1032,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
     summary_file.write("\n")
 
 
-def _signals_by_isotope(main_window, sample_name, particles, all_elements, data_type,
-                        ionic_data):
+def _signals_by_isotope(main_window, sample_name, particles, all_elements, data_type):
     """Counts, mass, moles and diameter of every signal of a sample, by isotope.
 
     Args:
@@ -1070,7 +1041,6 @@ def _signals_by_isotope(main_window, sample_name, particles, all_elements, data_
         particles (ParticleTable): The sample's particles.
         all_elements (list): Tuples describing the exported isotopes.
         data_type (str): Data type ('element' or 'particle').
-        ionic_data (dict): Ionic calibration data.
 
     Returns:
         dict: Display label to arrays: position of the particle, counts, mass
@@ -1083,7 +1053,7 @@ def _signals_by_isotope(main_window, sample_name, particles, all_elements, data_
         rows, counts = held.get(display_label, (np.empty(0, dtype=np.int64), np.empty(0)))
         mass, moles, diameter = np.zeros((3, len(rows)))
         values = ElementValues.of(main_window, sample_name, element_key, element,
-                                  atomic_mass, data_type, ionic_data)
+                                  atomic_mass, data_type)
         above = counts > 0
         if values is not None and above.any():
             mass[above], moles[above] = values.mass_and_moles(counts[above])
@@ -1124,7 +1094,7 @@ def _particle_rows(particles, signals, units):
 
 
 def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name, file_path,
-                                           all_elements, ionic_data, threshold_data,
+                                           all_elements, threshold_data,
                                            dilution_factor, data_type, units=None):
     """Export individual sample file with mixed element/particle calculations based on mass fractions and molecular weights.
 
@@ -1133,7 +1103,6 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
         sample_name (str): Sample name
         file_path (str): Output file path
         all_elements (list): List of tuples containing element data
-        ionic_data (dict): Ionic calibration data
         threshold_data (dict): Threshold data
         dilution_factor (float): Dilution factor
         data_type (str): Data type ('element' or 'particle')
@@ -1228,21 +1197,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
         f.write(",".join(headers) + "\n")
 
         for element_key, display_label, element, isotope, atomic_mass in all_elements:
-            cal_data = ionic_data.get(element_key, {})
-            preferred_method = main_window.isotope_method_preferences.get(element_key, 'Force through zero')
-            method_map = {
-                'Force through zero': 'zero',
-                'Simple linear': 'simple',
-                'Weighted': 'weighted',
-                'Manual': 'manual',
-            }
-            method_key = method_map.get(preferred_method, 'zero')
-            method_data = cal_data.get(method_key,
-                                       cal_data.get('weighted',
-                                                    cal_data.get('simple',
-                                                                 cal_data.get('zero',
-                                                                              cal_data.get('manual',
-                                                                                           {})))))
+            fit = main_window.calibration.fit(element_key)[1]
             thresholds = threshold_data.get(element_key, {})
             limits = main_window.element_limits.get(sample_name, {}).get(element_key, {})
 
@@ -1263,11 +1218,11 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
 
             row_data = [
                 display_label,
-                _fmt(method_data.get("slope"), ".2e") if method_data else "N/A",
-                _fmt(method_data.get("r_squared"), ".6f") if method_data else "N/A",
-                _fmt(method_data.get("bec"), ".2f") if method_data else "N/A",
-                _fmt(method_data.get("lod"), ".2f") if method_data else "N/A",
-                _fmt(method_data.get("loq"), ".2f") if method_data else "N/A",
+                _fmt(fit.get("slope"), ".2e") if fit else "N/A",
+                _fmt(fit.get("r_squared"), ".6f") if fit else "N/A",
+                _fmt(fit.get("bec"), ".2f") if fit else "N/A",
+                _fmt(fit.get("lod"), ".2f") if fit else "N/A",
+                _fmt(fit.get("loq"), ".2f") if fit else "N/A",
                 _fmt(thresholds.get("LOD_counts"), ".2f"),
                 _fmt(thresholds.get("LOD_MDL"), ".2f"),
                 _fmt(limits.get("background_ppt"), ".5f"),
@@ -1379,7 +1334,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
         if sample_name in main_window.sample_particle_data:
             particles = main_window.sample_particle_data[sample_name]
             signals = _signals_by_isotope(main_window, sample_name, particles,
-                                          all_elements, data_type, ionic_data)
+                                          all_elements, data_type)
 
             f.write("Totals:\n")
 

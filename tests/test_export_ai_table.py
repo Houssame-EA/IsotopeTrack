@@ -8,7 +8,7 @@ from core.model import ParticleTable
 from results.ai.data import Dataset
 from results.detected import detected
 from results.results_matrix import CorrelationMatrixNode
-from save_export.element_values import ElementValues, method_data
+from save_export.element_values import ElementValues
 from save_export.export_utils import (
     export_sample_file_with_mass_fractions, export_summary_file_with_mass_fractions,
 )
@@ -41,8 +41,7 @@ def window(store):
 def exported(w, path, data_type, units):
     """The text of a sample file, without the lines that hold the time."""
     export_sample_file_with_mass_fractions(
-        w, SAMPLE, str(path), ALL_ELEMENTS, w.calibration_results["Ionic Calibration"],
-        w.element_thresholds[SAMPLE], 2.0, data_type, units)
+        w, SAMPLE, str(path), ALL_ELEMENTS, w.element_thresholds[SAMPLE], 2.0, data_type, units)
     return [line for line in path.read_text(encoding="utf-8").splitlines()
             if "Time:" not in line]
 
@@ -63,12 +62,13 @@ def test_sample_file(tmp_path, data_type, units):
 
 def test_values_follow_the_calibration():
     w = window(list)
-    ionic = {ELEMENT_KEY: {"zero": {"slope": 1000.0}, "weighted": {"slope": 500.0}}}
+    w.calibration_results["Ionic Calibration"][ELEMENT_KEY] = {
+        "zero": {"slope": 1000.0}, "weighted": {"slope": 500.0}}
     w.average_transport_rate = 10.0
     key, _, element, _, mass = ALL_ELEMENTS[0]
 
     def values(data_type):
-        return ElementValues.of(w, SAMPLE, key, element, mass, data_type, ionic)
+        return ElementValues.of(w, SAMPLE, key, element, mass, data_type)
 
     fg, fmol = values("element").mass_and_moles(np.array([5.0]))
     assert fg[0] == pytest.approx(5.0 / (1000.0 / (10.0 * 1000)))
@@ -78,14 +78,6 @@ def test_values_follow_the_calibration():
         pytest.approx(fg[0] / fraction)
     w.average_transport_rate = 0
     assert values("element") is None
-
-
-def test_calibration_method_falls_back_to_one_that_exists():
-    found = {"weighted": {"slope": 2}, "manual": {"slope": 4}}
-    assert method_data(found, "Manual") == {"slope": 4}
-    assert method_data(found, "Simple linear") == {"slope": 2}
-    assert method_data({"zero": {}, "manual": {"slope": 4}}, "Force through zero") == {}
-    assert method_data({}, "Weighted") == {}
 
 
 def test_summary_uses_every_signal(tmp_path, caplog):

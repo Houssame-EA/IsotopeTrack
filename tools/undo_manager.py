@@ -203,8 +203,7 @@ class UndoManager(QObject):
                         tbl.selectRow(row)
                         mw.on_sample_selected(it)
                         break
-            if hasattr(mw, 'update_calibration_display'):
-                mw.update_calibration_display()
+            mw._refresh_element_summary()
         except Exception:
             _itk_log.exception("Undo UI refresh failed")
 

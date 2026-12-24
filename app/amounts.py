@@ -7,35 +7,6 @@ the periodic table say about each isotope of a sample; the maths is in
 from __future__ import annotations
 
 from core.calibration.amounts import IsotopeFactors, with_amounts
-from utils.numeric_format import as_scalar
-
-METHOD_KEYS = {
-    'Force through zero': 'zero',
-    'Simple linear': 'simple',
-    'Weighted': 'weighted',
-    'Manual': 'manual',
-}
-"""Name of a calibration method on screen to its key in the results."""
-
-def counts_per_fg(window, element_key):
-    """Counts given by 1 fg of an isotope.
-
-    Args:
-        window (MainWindow): Window holding the calibration.
-        element_key (str): Isotope key, such as ``'Pb-207.9766'``.
-
-    Returns:
-        float | None: None when the isotope is not calibrated.
-    """
-    results = window.calibration_results.get("Ionic Calibration", {}).get(element_key) or {}
-    chosen = METHOD_KEYS.get(
-        window.isotope_method_preferences.get(element_key, 'Force through zero'), 'zero')
-    found = results.get(chosen) or next(
-        (results[key] for key in ('weighted', 'simple', 'zero', 'manual') if key in results), None)
-    rate = as_scalar(window.average_transport_rate)
-    if not found or 'slope' not in found or not rate > 0:
-        return None
-    return as_scalar(found['slope']) / (rate * 1000)
 
 
 def isotope_factors(window, sample_name):
@@ -54,7 +25,7 @@ def isotope_factors(window, sample_name):
         for isotope in isotopes:
             key = f"{element}-{isotope:.4f}"
             factors[window.get_formatted_label(key)] = IsotopeFactors(
-                counts_per_fg(window, key),
+                window.calibration.counts_per_fg(key),
                 table.get_mass_by_element(element) or float(isotope),
                 service.get_mass_fraction(key, sample_name),
                 service.get_molecular_weight(key, sample_name),

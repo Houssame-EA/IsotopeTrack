@@ -13,6 +13,7 @@ import random
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from core.model import Calibration
 from results.insights import engine as rr
 from results.insights import figures as F
 from results.insights import panel as ip
@@ -193,6 +194,8 @@ class _Window:
         "B": {"Fe-55.9349": {"threshold": 12.0, "background": 4.0, "LOD_MDL": 8.0}},
     }
     element_limits = {"A": {"Gd-155.9221": {"MDL": 0.5}}}
+    calibration = Calibration(
+        {"Ionic Calibration": {"Fe-55.9349": {"zero": {"slope": 2000.0}}}}, transport_rate=0.01)
 
     class periodic_table_info:
         """Element densities in g/cm³."""
@@ -206,11 +209,6 @@ class _Window:
         """Label isotopes as mass number then symbol."""
         symbol, mass = key.split("-")
         return f"{round(float(mass))}{symbol}"
-
-    def _build_element_conversion_cache(self):
-        """Counts per fg, as the main window derives it from the calibration."""
-        return {"56Fe": {"element_key": "Fe-55.9349", "conversion_factor": 200.0},
-                "156Gd": {"element_key": "Gd-155.9221", "conversion_factor": None}}
 
     @staticmethod
     def mass_to_diameter(mass_fg, density):

@@ -10,6 +10,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from app.calibration import install_window_attributes
+from core.model import Calibration
 from results.ai.acquisition import StaticAcquisition, WindowAcquisition, match_label
 from results.ai.data import Dataset
 from results.ai.prompts import build_system_prompt
@@ -41,6 +43,7 @@ class _Compounds:
         return 5.24 if element_key.startswith('Fe') and sample_name == 'Lake_A' else None
 
 
+@install_window_attributes
 class FakeWindow:
     """The main window stores the assistant reads, with known values."""
 
@@ -58,6 +61,7 @@ class FakeWindow:
         self.selected_isotopes = {'Fe': [FE], 'Ti': [TI]}
         self.sample_dwell_times = {'Lake_A': DWELL_MS, 'Lake_B': DWELL_MS}
         self.sample_dilutions = {'Lake_A': 10.0}
+        self.calibration = Calibration()
         self.average_transport_rate = 0.1
         self.calibration_results = {'Ionic Calibration': {
             f'Fe-{FE:.4f}': {'zero': {'slope': 2000.0}, 'simple': {'slope': 1000.0}}}}

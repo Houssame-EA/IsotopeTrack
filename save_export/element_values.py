@@ -11,15 +11,6 @@ from dataclasses import dataclass
 from core.model import ParticleTable
 from utils.numeric_format import as_scalar
 
-METHOD_KEYS = {
-    'Force through zero': 'zero',
-    'Simple linear': 'simple',
-    'Weighted': 'weighted',
-    'Manual': 'manual',
-}
-"""Name of a calibration method on screen to its key in the results."""
-
-
 def is_pure_element(mass_fraction):
     """Whether a mass fraction means a pure element (effectively 1.0).
 
@@ -33,22 +24,6 @@ def is_pure_element(mass_fraction):
         return math.isclose(float(as_scalar(mass_fraction)), 1.0, abs_tol=1e-6)
     except (TypeError, ValueError):
         return False
-
-
-def method_data(calibration, method):
-    """Results of the chosen calibration method, or of the first one available.
-
-    Args:
-        calibration (dict): Calibration results of one element, by method key.
-        method (str): Name of the chosen method, as on screen.
-
-    Returns:
-        dict: The results, empty when the element has none.
-    """
-    for key in (METHOD_KEYS.get(method, 'zero'), 'weighted', 'simple', 'zero', 'manual'):
-        if key in calibration:
-            return calibration[key]
-    return {}
 
 
 @dataclass(frozen=True)
@@ -73,30 +48,22 @@ class ElementValues:
     to_diameter: callable
 
     @classmethod
-    def of(cls, main_window, sample_name, element_key, element, atomic_mass, data_type,
-           ionic_data):
+    def of(cls, main_window, sample_name, element_key, element, atomic_mass, data_type):
         """Look up everything needed for one element of one sample.
 
         Args:
-            main_window: Main window holding the transport rate and mass fractions.
+            main_window: Main window holding the calibration and mass fractions.
             sample_name (str): Sample name.
             element_key (str): Key of the isotope in the calibration.
             element (str): Element symbol.
             atomic_mass (float): Atomic mass, g/mol.
             data_type (str): ``'particle'`` to report the compound, else ``'element'``.
-            ionic_data (dict): Ionic calibration results, by isotope key.
 
         Returns:
             ElementValues | None: None when the element is not calibrated.
         """
-        found = method_data(
-            ionic_data.get(element_key) or {},
-            main_window.isotope_method_preferences.get(element_key, 'Force through zero'))
-        rate = as_scalar(main_window.average_transport_rate)
-        if not found or 'slope' not in found or not rate > 0:
-            return None
-        counts_per_fg = as_scalar(found['slope']) / (rate * 1000)
-        if not (counts_per_fg > 0 and atomic_mass > 0):
+        counts_per_fg = main_window.calibration.counts_per_fg(element_key)
+        if not (counts_per_fg and counts_per_fg > 0 and atomic_mass > 0):
             return None
         service = main_window.mass_fraction_service
         fraction = service.get_mass_fraction(element_key, sample_name)

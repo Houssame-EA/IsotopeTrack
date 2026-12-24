@@ -235,8 +235,6 @@ class TransportRateCalibrationWindow(QDialog):
                 if ual:
                     ual.log_action('ANALYSIS', 'Sample flow rate set',
                                    {'flow_rate_uL_s': flow, 'unit': unit})
-                if hasattr(main, 'update_calibration_display'):
-                    main.update_calibration_display()
         self._refresh_efficiency()
         for w in self._method_widgets.values():
             refresh = getattr(w, 'refresh_efficiency', None)

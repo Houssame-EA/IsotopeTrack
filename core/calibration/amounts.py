@@ -67,6 +67,21 @@ class IsotopeFactors:
                 "compound_density": self.compound_density}
 
 
+def sphere_diameter(mass_fg, density):
+    """Diameter of a sphere of a given mass.
+
+    Args:
+        mass_fg (float): Mass, fg.
+        density (float): Density, g/cm³.
+
+    Returns:
+        float: Diameter in nm, NaN when one of the two is not above 0.
+    """
+    if not (mass_fg > 0 and density > 0):
+        return math.nan
+    return ((6 * (mass_fg * 1e-15)) / (math.pi * density)) ** (1 / 3) * 1e7
+
+
 def _above_zero(value):
     """The number when there is one above 0, else NaN."""
     return float(value) if value and value > 0 else math.nan

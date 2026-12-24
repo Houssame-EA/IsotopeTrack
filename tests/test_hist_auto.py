@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from core.model import Calibration
 from results import hist_auto as H
 
 
@@ -20,16 +21,15 @@ class _Window:
         self.element_limits = stored or {}
         self.selected_isotopes = {'Fe': [55.9349]}
         self.periodic_table_info = _Table()
-        self._factor = factor
+        self.calibration = Calibration()
+        if factor is not None:
+            self.calibration.results["Ionic Calibration"] = {
+                'Fe-55.9349': {'zero': {'slope': factor * 1000}}}
+            self.calibration.transport_rate = 1.0
 
     def get_formatted_label(self, key):
         sym, mass = key.split('-')
         return f"{int(round(float(mass)))}{sym}"
-
-    def _build_element_conversion_cache(self):
-        if self._factor is None:
-            return {}
-        return {'56Fe': {'conversion_factor': self._factor, 'element_key': 'Fe-55.9349'}}
 
     def mass_to_diameter(self, mass_fg, density):
         return 10.0 * mass_fg ** (1 / 3)

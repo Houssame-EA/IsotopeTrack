@@ -10,6 +10,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QWidget
 
 import utils.unit as unit_mod
+from core.model import Calibration
 from utils.unit import ExportUnits
 
 
@@ -44,9 +45,8 @@ def summary_window():
         current_sample="S",
         data={},
         element_thresholds={},
-        average_transport_rate=1.0,
-        calibration_results={"Ionic Calibration": {"Fe-55.9349": {"zero": {"slope": 2000.0}}}},
-        isotope_method_preferences={},
+        calibration=Calibration(
+            {"Ionic Calibration": {"Fe-55.9349": {"zero": {"slope": 2000.0}}}}, transport_rate=1.0),
         detected_peaks={},
         summary_label=Label(),
         get_formatted_label=lambda key: "56Fe",
@@ -78,7 +78,7 @@ def test_main_window_redraws_the_summary_when_units_change(qapp, app_units):
     seen = []
     win = types.SimpleNamespace(_last_summary_args=("Fe", 55.9349, []),
                                 update_element_summary=lambda *a: seen.append(a))
-    mainwindow.MainWindow._on_units_changed(win, ExportUnits(mass_unit="ng"))
+    mainwindow.MainWindow._refresh_element_summary(win, ExportUnits(mass_unit="ng"))
     assert seen == [("Fe", 55.9349, [])]
 
 

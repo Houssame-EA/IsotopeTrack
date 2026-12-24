@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from tools.theme import theme
 from utils.unit import units
 from calibration_methods import calibration_registry
+from core.calibration.sensitivity import fit_in_use
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.widget.calibration_info")
 
@@ -557,7 +558,7 @@ class CalibrationInfoDialog(QDialog):
 
             checkbox = QCheckBox()
             checkbox.setChecked(method in self.selected_methods)
-            checkbox.stateChanged.connect(self.update_average_transport_rate)
+            checkbox.stateChanged.connect(self._use_ticked_methods)
             self.transport_rate_table.setCellWidget(row, 4, checkbox)
 
     def populate_ionic_calibration_table(self):
@@ -597,39 +598,12 @@ class CalibrationInfoDialog(QDialog):
         self.ionic_calibration_table.setRowCount(len(all_isotopes))
         self.ionic_calibration_table.setSortingEnabled(False)
 
-        method_map = {
-            'Force through zero': 'zero',
-            'Simple linear': 'simple',
-            'Weighted': 'weighted',
-            'Manual': 'manual'
-        }
-
         self._row_tint_meta = []
 
         for row, formatted_isotope in enumerate(all_isotopes):
             ionic_key = next((k for k, v in isotope_mapping.items() if v == formatted_isotope), None)
             cal_data = ionic_data.get(ionic_key, {}) if ionic_key else {}
-            preferred_method = self.method_preferences.get(ionic_key, "Force through zero")
-            method_key = method_map.get(preferred_method, 'zero')
-
-            if preferred_method == 'Manual' and 'manual' not in cal_data:
-                available_methods = ['zero', 'simple', 'weighted']
-                best_r2 = 0
-                best_method = 'zero'
-                for method in available_methods:
-                    if method in cal_data:
-                        r2 = cal_data[method].get('r_squared', 0)
-                        if r2 > best_r2:
-                            best_r2 = r2
-                            best_method = method
-                method_key = best_method
-                preferred_method = {
-                    'zero': 'Force through zero',
-                    'simple': 'Simple linear',
-                    'weighted': 'Weighted'
-                }.get(best_method, 'Force through zero')
-
-            method_data = cal_data.get(method_key, {})
+            preferred_method, method_data = fit_in_use(cal_data, self.method_preferences.get(ionic_key))
             r_squared = method_data.get('r_squared', 0)
 
             items = [
@@ -800,6 +774,12 @@ class CalibrationInfoDialog(QDialog):
                     show_row = False
 
             self.ionic_calibration_table.setRowHidden(row, not show_row)
+
+    def _use_ticked_methods(self, *_):
+        """Average the ticked transport rate methods and show the limits that follow."""
+        self.update_average_transport_rate()
+        self.populate_ionic_calibration_table()
+        self.filter_ionic_table()
 
     def update_average_transport_rate(self):
         self.selected_methods = []

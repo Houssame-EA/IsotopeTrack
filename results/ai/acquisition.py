@@ -23,13 +23,6 @@ import pandas as pd
 
 _itk_log = logging.getLogger("IsotopeTrack.results.ai.acquisition")
 
-METHOD_KEYS = {
-    'Force through zero': 'zero',
-    'Simple linear': 'simple',
-    'Weighted': 'weighted',
-    'Manual': 'manual',
-}
-
 SUMMARY_COLUMNS = [
     'sample', 'run', 'element',
     'particles', 'particles_per_ml', 'particles_per_ml_corrected',
@@ -340,20 +333,10 @@ class WindowAcquisition(Acquisition):
 
     def _slope(self, key):
         """Return ``(slope cps/ppb, method name)`` of the ionic calibration."""
-        cal = ((getattr(self._w, 'calibration_results', None) or {}).get('Ionic Calibration') or {}).get(key)
-        if not cal:
-            return float('nan'), ''
-        preferred = (getattr(self._w, 'isotope_method_preferences', None) or {}).get(key, 'Force through zero')
-        method = METHOD_KEYS.get(preferred, 'zero')
-        data = cal.get(method)
-        if data is None:
-            for alt in ('weighted', 'simple', 'zero', 'manual'):
-                if cal.get(alt):
-                    data, method = cal[alt], alt
-                    break
-        slope = _num((data or {}).get('slope'))
-        name = next((k for k, v in METHOD_KEYS.items() if v == method), method)
-        return (slope if slope > 0 else float('nan')), (name if slope > 0 else '')
+        calibration = getattr(self._w, 'calibration', None)
+        name, fit = calibration.fit(key) if calibration is not None else ('', {})
+        slope = _num(fit.get('slope'))
+        return (slope, name) if slope > 0 else (float('nan'), '')
 
     def _density(self, symbol):
         """Return the element density in g/cm3, or NaN."""

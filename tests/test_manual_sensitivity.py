@@ -122,6 +122,24 @@ def test_inline_slope_and_tab_stay_in_sync(window):
     assert spinbox.value() == pytest.approx(999.0)
 
 
+def test_the_main_window_hears_of_every_manual_slope(window):
+    """Ticking, typing and unticking, in the tab, for all isotopes and next to the plot."""
+    heard = []
+    window.method_preference_changed.connect(lambda chosen: heard.append(chosen[FE]))
+    checkbox, spinbox = _row_widgets(window, FE)
+    checkbox.setChecked(True)
+    spinbox.setValue(1500.0)
+    assert heard == ["Manual", "Manual"]
+    checkbox.setChecked(False)
+    assert len(heard) == 3 and heard[-1] != "Manual"
+    window.apply_global_slope_to_all()
+    assert len(heard) == 4 and heard[-1] == "Manual"
+    window.element_isotope_combo.setCurrentIndex(window.element_isotope_combo.findData(FE))
+    window.manual_slope_input.setValue(1600.0)
+    window.manual_slope_input.editingFinished.emit()
+    assert len(heard) == 5 and window.calibration_results[FE]["manual"]["slope"] == 1600.0
+
+
 def test_non_positive_slope_is_rejected(window):
     assert window.apply_manual_slope(FE, 0.0) is False
     assert window.apply_manual_slope(FE, -5.0) is False

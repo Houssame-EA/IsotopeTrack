@@ -14,6 +14,7 @@ import weakref
 import numpy as np
 
 import utils.isobaric_correction as isobaric
+from app.window_attributes import forward_attributes
 
 
 class IsobaricCorrector:
@@ -197,17 +198,6 @@ class IsobaricCorrector:
         return bool(reverted_samples) and w._invalidate_particle_detection(reverted_samples)
 
 
-def install_window_attributes(cls):
-    """Class decorator: give *cls* its old ``isobaric_applied`` attribute, backed by ``isobaric_corrector``.
-
-    Args:
-        cls (type): The main window class.
-
-    Returns:
-        type: *cls*.
-    """
-    def fget(obj):
-        return obj.isobaric_corrector.applied
-
-    cls.isobaric_applied = property(fget, doc="``isobaric_corrector.applied``.")
-    return cls
+install_window_attributes = forward_attributes(
+    "isobaric_corrector", {"isobaric_applied": "applied"})
+"""Class decorator: the main window's old ``isobaric_applied``, backed by ``isobaric_corrector``."""

@@ -606,6 +606,7 @@ Terminal=false
         mw._raw_spectrum_missing = set()
         mw._raw_spectrum_on_request = samples_waiting_for_spectrum(mw)
 
+        mw.calculate_mass_limits()
         mw.update_sample_table()
 
         if mw.current_sample and mw.current_sample in mw.data_by_sample:
@@ -1308,6 +1309,8 @@ Terminal=false
         
         self.main_window.update_sample_table()
         
+        self.main_window.calculate_mass_limits()
+
         if self.main_window.current_sample and self.main_window.sample_table.rowCount() > 0:
             for row in range(self.main_window.sample_table.rowCount()):
                 item = self.main_window.sample_table.item(row, 0)
@@ -1320,9 +1323,6 @@ Terminal=false
             if item:
                 self.main_window.sample_table.selectRow(0)
                 self.main_window.on_sample_selected(item)
-        
-        if hasattr(self.main_window, 'update_calibration_display'):
-            self.main_window.update_calibration_display()
         
         if hasattr(self.main_window, 'sidebar') and hasattr(self.main_window, 'sidebar_visible'):
             if not self.main_window.sidebar_visible:

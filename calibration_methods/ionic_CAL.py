@@ -922,6 +922,7 @@ class IonicCalibrationWindow(QMainWindow):
             self.update_results_table()
             if self.element_isotope_combo.currentText():
                 self.display_selected_calibration(self.element_isotope_combo.currentText())
+            self.method_preference_changed.emit(self.isotope_method_preferences)
 
     def _sensitivity_row(self, isotope_key):
         """Row of *isotope_key* in the sensitivity table, or -1."""
@@ -1063,6 +1064,7 @@ class IonicCalibrationWindow(QMainWindow):
             self.update_results_table()
             if self.element_isotope_combo.currentText():
                 self.display_selected_calibration(self.element_isotope_combo.currentText())
+            self.method_preference_changed.emit(self.isotope_method_preferences)
         return global_slope
 
     def _all_isotope_keys(self):
@@ -3730,6 +3732,7 @@ class IonicCalibrationWindow(QMainWindow):
             element, mass = isotope_key.split('-')
             self.display_calibration(element, float(mass))
             self.update_results_table()
+            self.method_preference_changed.emit(self.isotope_method_preferences)
 
     # ------------------------------------------------------------------ #
     # Isotope navigation (Ctrl+Left / Ctrl+Right)

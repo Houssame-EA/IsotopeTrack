@@ -1,4 +1,10 @@
-"""The data model: samples in a :class:`SampleStore`, particles in a :class:`ParticleTable`."""
+"""The data model of a project.
+
+Samples are in a :class:`SampleStore`, their particles in a
+:class:`ParticleTable`, and what turns counts into amounts in a
+:class:`Calibration`.
+"""
+from core.model.calibration import Calibration
 from core.model.grouping import Group, grouped
 from core.model.particles import (
     GROUPED_FIELDS,
@@ -21,6 +27,7 @@ from core.model.sample import (
 )
 
 __all__ = [
+    "Calibration",
     "GROUPED_FIELDS",
     "Group",
     "ISOTOPE_FIELDS",

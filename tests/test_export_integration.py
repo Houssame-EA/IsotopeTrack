@@ -19,6 +19,8 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
 
+from app.calibration import install_window_attributes  # noqa: E402
+from core.model import Calibration  # noqa: E402
 from save_export.export_utils import (  # noqa: E402
     export_sample_file_with_mass_fractions,
     export_summary_file_with_mass_fractions,
@@ -72,6 +74,7 @@ class _FakePeriodicTable:
         return 10.49 if element == "Ag" else None
 
 
+@install_window_attributes
 class _FakeMainWindow:
     """Stand-in for MainWindow exposing only what the export writers read.
 
@@ -84,6 +87,7 @@ class _FakeMainWindow:
         self.mass_fraction_service = _FakeMassFractionService()
         self.periodic_table_info = _FakePeriodicTable()
 
+        self.calibration = Calibration()
         self.average_transport_rate = np.array([12.5])
         self.sample_dwell_times = {SAMPLE: np.array([1.0])}
         self.sample_analysis_dates = {SAMPLE: {"date": "2026-06-25",
@@ -173,7 +177,6 @@ def test_sample_file_exports_with_array_valued_fields(main_window, tmp_path):
     path = tmp_path / "sample_results.csv"
     export_sample_file_with_mass_fractions(
         main_window, SAMPLE, str(path), ALL_ELEMENTS,
-        main_window.calibration_results["Ionic Calibration"],
         main_window.element_thresholds[SAMPLE],
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )
@@ -192,7 +195,6 @@ def test_sample_file_writes_every_particle_row(main_window, tmp_path):
     path = tmp_path / "sample_results.csv"
     export_sample_file_with_mass_fractions(
         main_window, SAMPLE, str(path), ALL_ELEMENTS,
-        main_window.calibration_results["Ionic Calibration"],
         main_window.element_thresholds[SAMPLE],
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )
@@ -211,7 +213,6 @@ def test_calibration_block_renders_array_slopes_as_numbers(main_window, tmp_path
     path = tmp_path / "sample_results.csv"
     export_sample_file_with_mass_fractions(
         main_window, SAMPLE, str(path), ALL_ELEMENTS,
-        main_window.calibration_results["Ionic Calibration"],
         main_window.element_thresholds[SAMPLE],
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )
@@ -233,7 +234,6 @@ def test_window_mode_arrays_collapse_to_their_mean(main_window, tmp_path):
     path = tmp_path / "sample_results.csv"
     export_sample_file_with_mass_fractions(
         main_window, SAMPLE, str(path), ALL_ELEMENTS,
-        main_window.calibration_results["Ionic Calibration"],
         main_window.element_thresholds[SAMPLE],
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )
@@ -265,7 +265,6 @@ def test_exported_files_are_utf8_not_the_ansi_code_page(main_window, tmp_path):
     path = tmp_path / "sample_results.csv"
     export_sample_file_with_mass_fractions(
         main_window, SAMPLE, str(path), ALL_ELEMENTS,
-        main_window.calibration_results["Ionic Calibration"],
         main_window.element_thresholds[SAMPLE],
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )
@@ -279,7 +278,6 @@ def test_sample_name_with_chinese_characters_round_trips(main_window, tmp_path):
     path = tmp_path / "sample_results.csv"
     export_sample_file_with_mass_fractions(
         main_window, SAMPLE, str(path), ALL_ELEMENTS,
-        main_window.calibration_results["Ionic Calibration"],
         main_window.element_thresholds[SAMPLE],
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )

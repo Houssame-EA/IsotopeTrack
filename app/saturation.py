@@ -28,6 +28,7 @@ from core.detection.saturation import (
     run_period_ns,
     split_by_windows,
 )
+from app.window_attributes import forward_attributes
 from core.model import ParticleTable
 
 _itk_log = logging.getLogger("IsotopeTrack.app.saturation")
@@ -597,31 +598,10 @@ class SaturationFilter:
         return None
 
 
-def install_window_attributes(cls):
-    """Class decorator: give *cls* its setting attributes, backed by ``saturation_filter``.
+install_window_attributes = forward_attributes(
+    "saturation_filter", WINDOW_ATTRIBUTES,
+    convert={"saturation_limit_overrides": lambda limits: dict(limits or {})})
+"""Class decorator: the main window's setting attributes, backed by ``saturation_filter``.
 
-    Each name in :data:`WINDOW_ATTRIBUTES` becomes a property reading and
-    writing the matching field of the instance's :class:`SaturationFilter`,
-    so code that reads or sets ``window.saturation_filter_enabled`` keeps
-    working and projects save and load the filter's settings.
-
-    Args:
-        cls (type): The main window class.
-
-    Returns:
-        type: *cls*.
-    """
-    def make(field):
-        def fget(obj):
-            return getattr(obj.saturation_filter, field)
-
-        def fset(obj, value):
-            if field == "overrides":
-                value = dict(value or {})
-            setattr(obj.saturation_filter, field, value)
-
-        return property(fget, fset, doc=f"``saturation_filter.{field}``.")
-
-    for name, field in WINDOW_ATTRIBUTES.items():
-        setattr(cls, name, make(field))
-    return cls
+Projects save and load the filter's settings through them.
+"""

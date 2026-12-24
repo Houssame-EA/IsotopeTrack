@@ -3018,7 +3018,6 @@ class PeakDetection:
 
             main_window.progress_bar.setVisible(False)
             main_window.status_label.setText("Iterative peak detection completed successfully!")
-            main_window.update_calibration_display()
 
             if hasattr(main_window, 'color_parameters_table_rows'):
                 main_window.color_parameters_table_rows()

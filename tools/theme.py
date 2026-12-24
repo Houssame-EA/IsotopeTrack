@@ -857,18 +857,6 @@ def sidebar_list_label_qss(p: Palette) -> str:
     """
 
 
-def calibration_panel_qss(p: Palette, glass: bool = False) -> str:
-    bg = _rgba(p.bg_sidebar_alt, _glass_alpha(p)[1]) if glass else p.bg_sidebar_alt
-    return f"""
-        QTextEdit {{
-            background-color: {bg};
-            color: {p.text_on_sidebar};
-            border: none;
-            padding: 10px;
-        }}
-    """
-
-
 def sample_table_qss(p: Palette, glass: bool = False) -> str:
     bg = _rgba(p.bg_sidebar_alt, _glass_alpha(p)[1]) if glass else p.bg_sidebar_alt
     head = "transparent" if glass else p.bg_sidebar

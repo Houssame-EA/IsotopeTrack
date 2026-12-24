@@ -1153,8 +1153,7 @@ class IsotopicRatioDisplayDialog(QDialog):
             if not e1 or not e2:
                 return
 
-            ionic = pw.calibration_results.get("Ionic Calibration", {})
-            if not ionic:
+            if not pw.calibration.sensitivity:
                 return
 
             def _find_key(label):
@@ -1167,25 +1166,10 @@ class IsotopicRatioDisplayDialog(QDialog):
                             return k
                 return None
 
-            def _get_slope(cal, key):
-                prefs = getattr(pw, 'isotope_method_preferences', {})
-                pref = prefs.get(key, 'Force through zero')
-                mmap = {'Force through zero': 'zero', 'Simple linear': 'simple',
-                        'Weighted': 'weighted', 'Manual': 'manual'}
-                mk = mmap.get(pref, 'zero')
-                md = cal.get(mk)
-                if md and 'slope' in md:
-                    return md['slope']
-                for fb in ['weighted', 'simple', 'zero', 'manual']:
-                    md = cal.get(fb)
-                    if md and 'slope' in md:
-                        return md['slope']
-                return None
-
             k1, k2 = _find_key(e1), _find_key(e2)
             if not k1 or not k2:
                 return
-            s1, s2 = _get_slope(ionic.get(k1, {}), k1), _get_slope(ionic.get(k2, {}), k2)
+            s1, s2 = (pw.calibration.fit(key)[1].get('slope') for key in (k1, k2))
             if s1 and s2 and s1 > 0 and s2 > 0:
                 self.node.config['standard_ratio'] = s1 / s2
         except Exception:

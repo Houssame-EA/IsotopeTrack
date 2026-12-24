@@ -7,7 +7,7 @@ import shiboken6
 from PySide6.QtWidgets import (QApplication, QMainWindow, QPushButton, QVBoxLayout, QLineEdit, QScrollArea,
                                QFileDialog, QProgressBar, QLabel, QHBoxLayout, QComboBox, QSizePolicy,
                                QTableWidget, QDialog, QMessageBox, QCheckBox, QDoubleSpinBox, QTableWidgetItem,
-                               QRadioButton, QGroupBox, QMenu, QTextEdit, QHeaderView, QListView, QTreeView,
+                               QRadioButton, QGroupBox, QMenu, QHeaderView, QListView, QTreeView,
                                QAbstractItemView, QSpinBox)
 
 from tools.mass_fraction_utils import MassFractionService, CompoundDatabase
@@ -23,24 +23,18 @@ import tools.dilution_utils
 import utils.dilution
 import utils.signal_stats
 from utils.unit import units
-from calibration_methods.ionic_CAL import IonicCalibrationWindow
 from tools.periodic_table_utils.periodic_table_info import PeriodicTableInfo
 from widget.periodic_table_widget import PeriodicTableWidget
 from widget.custom_plot_widget import (EnhancedPlotWidget, MzBarPlotWidget, SpectrumPlotWidget,
                                        make_trace_pen)
-from calibration_methods.TE import TransportRateCalibrationWindow
 from loading.spectrum import (
     read_sample_spectrum, can_have_spectrum, has_axis, entry_masses, entry_single_ion_area,
     entry_window)
-from loading.nu_raw_spectrum import (
-    read_nu_raw_spectrum, spectrum_masses, integration_window, integration_windows, peak_check,
-)
+from loading.nu_raw_spectrum import peak_check
 from utils import interference_detection
 from processing import detection_registry
 from calibration_methods import calibration_registry
-from widget.numeric_table import NumericTableWidgetItem
 from widget.results_table_view import ResultsTableView
-from widget.calibration_info import CalibrationInfoDialog
 from loading.sample_reader import (
     SampleReader,
     SourceLostError,
@@ -50,12 +44,21 @@ from loading.sample_reader import (
 )
 from processing.peak_detection import PeakDetection
 from tools.info_file import FileInfoMenu
-from core.model import ParticleTable, install_legacy_attributes
+from core.calibration.amounts import sphere_diameter
+from core.model import Calibration, ParticleTable, install_legacy_attributes
 from app import sample_info
 from app.amounts import update_amounts
+from app.calibration import (
+    install_window_attributes as install_calibration_attributes,
+    take_compounds,
+    take_result,
+    update as update_calibration,
+    update_limits,
+)
 from app.saturation import SaturationFilter, install_window_attributes as install_saturation_attributes
 from ui.dialogs import saturation as saturation_ui
 from app.isobaric import IsobaricCorrector, install_window_attributes as install_isobaric_attributes
+from ui.dialogs import calibration as calibration_ui
 from ui.dialogs import isobaric as isobaric_ui
 from ui.attention import set_attention
 from ui.busy_lock import (
@@ -74,7 +77,6 @@ from widget.canvas_widgets import CanvasResultsDialog
 from loading.SIA_manager import SingleIonDistributionManager
 import qtawesome as qta
 from tools.signal_selector_dialog import SignalSelectorDialog
-import utils.isobaric_correction as isobaric
 from tools.logging_utils import logging_manager, log_user_action, set_current_window
 from results.shared_plot_utils import release_window
 import logging
@@ -87,7 +89,6 @@ from tools.theme import (
     sidebar_qss,
     edge_strip_qss,
     sidebar_list_label_qss,
-    calibration_panel_qss,
     sample_table_qss,
     parameters_table_qss,
     sidebar_toggle_button_qss,
@@ -221,9 +222,13 @@ class PlotStack(QStackedWidget):
 @install_legacy_attributes
 @install_saturation_attributes
 @install_isobaric_attributes
+@install_calibration_attributes
 class MainWindow(QMainWindow):
+    NO_SUMMARY = "Select an element to view summary statistics"
+
     _periodic_table_waiting = False
     _isotopes_waiting = None
+    _last_summary_args = None
 
     def __init__(self):
         """Initialize the MainWindow for IsotopeTrack application."""
@@ -259,6 +264,7 @@ class MainWindow(QMainWindow):
         self.current_element = None
         self.element_mass_map = {}
         self.detected_peaks = {}
+        self.calibration = Calibration()
         self.saturation_filter = SaturationFilter(self)
         self.animation = None
         self.animation_group = None
@@ -277,7 +283,6 @@ class MainWindow(QMainWindow):
                                  min(self.sidebar_max_width, _saved_w))
         self.sidebar_visible = True
         self.multi_element_particles = []
-        self.isotope_method_preferences = {}
         self.csv_config = None
         self.pending_csv_processing = False
         self.current_data_source_type = None
@@ -299,15 +304,6 @@ class MainWindow(QMainWindow):
 
         self.mass_fraction_service = MassFractionService(self.periodic_table_info)
 
-        self.selected_transport_rate_methods = self.transport_rate_methods.copy()
-        self.average_transport_rate = 0
-        self.sample_flow_rate_ul_s = None
-        self.sample_flow_rate_unit = calibration_registry.DEFAULT_FLOW_RATE_UNIT
-        self.calibration_results = {
-            "Liquid weight": {},
-            "Number based": {},
-            "Mass based": {},
-            "Ionic Calibration": {}}
         self._glass_active = False
         window_glass.prepare(self)
         self.setup_window_size()
@@ -316,7 +312,7 @@ class MainWindow(QMainWindow):
         self.create_status_bar()
         theme.themeChanged.connect(self.apply_theme)
         self.apply_theme()
-        units.unitsChanged.connect(self._on_units_changed)
+        units.unitsChanged.connect(self._refresh_element_summary)
 
         self._init_ui_enhancements()
 
@@ -525,7 +521,6 @@ class MainWindow(QMainWindow):
             self.ionic_calibration_window.hide()
             self.ionic_calibration_window.deleteLater()
             self.ionic_calibration_window = None
-        self.isotope_method_preferences = {}
         self.multi_element_particles = []
         self.saturation_limit_overrides = {}
         self.saturation_remove = True
@@ -545,6 +540,8 @@ class MainWindow(QMainWindow):
         self.parameters_table.setRowCount(0)
         self.results_table.clear_rows()
         self.multi_element_table.clear_rows()
+        self._last_summary_args = None
+        self.summary_label.setText(self.NO_SUMMARY)
 
         self.plot_widget.clear()
 
@@ -918,12 +915,6 @@ class MainWindow(QMainWindow):
 
         sidebar_layout.addWidget(samples_group)
 
-        self.calibration_info_panel = QTextEdit()
-        self.calibration_info_panel.setReadOnly(True)
-        self.calibration_info_panel.setAcceptRichText(True)
-        self.calibration_info_panel.setVisible(False)
-        sidebar_layout.addWidget(self.calibration_info_panel)
-
         sidebar_layout.addStretch()
         return sidebar
 
@@ -1175,8 +1166,6 @@ class MainWindow(QMainWindow):
                 " font-weight: 600; background: transparent; }")
         if hasattr(self, '_sample_list_label'):
             self._sample_list_label.setStyleSheet(sidebar_list_label_qss(p))
-        if hasattr(self, 'calibration_info_panel'):
-            self.calibration_info_panel.setStyleSheet(calibration_panel_qss(p, glass))
 
         for btn, icon_name in getattr(self, '_sidebar_icon_buttons', []):
             btn.setIcon(qta.icon(icon_name, color=p.text_on_sidebar))
@@ -1251,12 +1240,7 @@ class MainWindow(QMainWindow):
             self.multi_element_table.setAlternatingRowColors(True)
 
 
-        last_args = getattr(self, '_last_summary_args', None)
-        if last_args is not None:
-            try:
-                self.update_element_summary(*last_args)
-            except Exception as e:
-                self.logger.debug(f"Could not refresh summary on theme change: {e}")
+        self._refresh_element_summary()
 
         if hasattr(self, '_dataviz_title'):
             self._dataviz_title.setStyleSheet(
@@ -1517,7 +1501,7 @@ class MainWindow(QMainWindow):
 
         layout = QVBoxLayout(group_box)
 
-        self.summary_label = QLabel("Select an element to view summary statistics")
+        self.summary_label = QLabel(self.NO_SUMMARY)
         self.summary_label.setTextFormat(Qt.TextFormat.RichText)
         self.summary_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.summary_label.setWordWrap(True)
@@ -5175,44 +5159,12 @@ class MainWindow(QMainWindow):
             background_signal = float(np.mean(background_signal))
             threshold_counts = float(np.mean(threshold_counts))
             method_text = detection_registry.method_text(threshold_data)
-        mass_values = []
-        if (hasattr(self, 'average_transport_rate') and
-                self.average_transport_rate > 0 and
-                "Ionic Calibration" in self.calibration_results and
-                element_key in self.calibration_results["Ionic Calibration"]):
-
-            cal_data = self.calibration_results["Ionic Calibration"][element_key]
-
-            preferred_method = self.isotope_method_preferences.get(element_key, 'Force through zero')
-            method_map = {
-                'Force through zero': 'zero',
-                'Simple linear': 'simple',
-                'Weighted': 'weighted',
-                'Manual': 'manual'
-            }
-            method_key = method_map.get(preferred_method, 'zero')
-
-            method_data = cal_data.get(method_key)
-            if not method_data:
-                method_data = cal_data.get('weighted',
-                                           cal_data.get('simple', cal_data.get('zero', cal_data.get('manual', {}))))
-
-            if method_data and 'slope' in method_data:
-                slope = method_data['slope']
-                conversion_factor = slope / (self.average_transport_rate * 1000)
-
-                if conversion_factor > 0:
-                    if detected_particles and valid_particles:
-                        for particle in valid_particles:
-                            counts = particle.get('total_counts', 0)
-                            mass_fg = counts / conversion_factor
-                            mass_values.append(mass_fg)
-
-                        if mass_values:
-                            total_mass_fg = sum(mass_values)
-                            mean_mass_fg = total_mass_fg / len(mass_values)
-                            sorted_mass = sorted(mass_values)
-                            median_mass_fg = sorted_mass[len(sorted_mass) // 2]
+        per_fg = self.calibration.counts_per_fg(element_key)
+        if per_fg and per_fg > 0 and total_counts:
+            masses = [p.get('total_counts', 0) / per_fg for p in valid_particles]
+            total_mass_fg = sum(masses)
+            mean_mass_fg = total_mass_fg / len(masses)
+            median_mass_fg = sorted(masses)[len(masses) // 2]
 
         sample = getattr(self, 'current_sample', None)
         particles_per_ml = self.particles_per_ml(sample, particle_count, element_key) if sample else 0.00000
@@ -6558,541 +6510,64 @@ class MainWindow(QMainWindow):
     # ------------------------------------calibration--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
-    @busy_while("Opening the transport rate calibration", delay=0.25)
-    def _restore_te_session_into_window(self):
-        """Fill a newly created TE window from the open project, if it holds a session."""
-        state = getattr(self, '_te_saved_state', None)
-        if not state:
-            return
-        window = self.transport_rate_window
-        widgets = getattr(window, '_method_widgets', {})
-        project_path = getattr(self, '_project_filepath', None)
-        index = getattr(self, '_te_saved_index', None) or {}
-        window.hide()
-        outer_work = None
-        if self.progress_bar.isVisible():
-            outer_work = self.progress_bar.value(), self.status_label.text()
-        self.status_label.setText("Opening transport efficiency calibration from the project…")
-        self.progress_bar.setValue(0)
-        self.progress_bar.setVisible(True)
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        QApplication.processEvents()
-
-        number = widgets.get("Number based")
-        mass = widgets.get("Mass based")
-        parts = [name for name, present in (
-            ('number', number is not None and bool(state.get('number'))),
-            ('mass', mass is not None and bool(state.get('mass')))) if present]
-
-        def stage(name):
-            """Return a progress callback mapping one method's 0–1 onto its share of the bar."""
-            share = 95.0 / max(len(parts), 1)
-            start = 5.0 + share * parts.index(name)
-
-            def report(fraction, message):
-                self.progress_bar.setValue(int(start + share * max(0.0, min(1.0, fraction))))
-                self.status_label.setText(message)
-                QApplication.processEvents()
-            return report
-
-        try:
-            liquid = widgets.get("Liquid weight")
-            if liquid is not None and state.get('liquid'):
-                liquid.restore_project_state(state['liquid'])
-            self.progress_bar.setValue(5)
-            if 'number' in parts:
-                number.restore_project_state(
-                    state['number'], project_path, index.get('number') or {},
-                    progress=stage('number'))
-            if 'mass' in parts:
-                mass.restore_project_state(
-                    state['mass'], project_path,
-                    index.get('mass') or {}, index.get('mass_ionic') or {},
-                    progress=stage('mass'))
-            method = state.get('method')
-            if method:
-                idx = window.method_combo.findText(method)
-                if idx >= 0:
-                    window.method_combo.setCurrentIndex(idx)
-            self._te_saved_state = None
-        except Exception:
-            self.logger.exception("Could not restore the transport efficiency calibration from the project")
-        finally:
-            QApplication.restoreOverrideCursor()
-            if outer_work is not None:
-                self.progress_bar.setValue(outer_work[0])
-                self.status_label.setText(outer_work[1])
-            else:
-                self.progress_bar.setValue(100)
-                self.progress_bar.setVisible(False)
-                self.status_label.setText("Transport efficiency calibration restored from the project")
-
     def open_transport_rate_calibration(self):
-        """Open transport rate calibration window."""
-        self.user_action_logger.log_dialog_open('Transport Rate Calibration', 'Calibration Window')
+        """Open the transport rate window (see :mod:`ui.dialogs.calibration`)."""
+        calibration_ui.open_transport_rate(self)
 
-        all_methods = calibration_registry.default_transport_labels()
+    def open_ionic_calibration(self):
+        """Open the sensitivity window (see :mod:`ui.dialogs.calibration`)."""
+        calibration_ui.open_sensitivity(self)
 
-        if not self.transport_rate_window:
-            self.transport_rate_window = TransportRateCalibrationWindow(
-                selected_methods=all_methods,
-                parent=self
-            )
-            self.transport_rate_window.calibration_completed.connect(self.handle_calibration_result)
-            self._restore_te_session_into_window()
-        else:
-            self.transport_rate_window.selected_methods = all_methods
-            self.transport_rate_window.method_combo.clear()
-            self.transport_rate_window.method_combo.addItems(all_methods)
-
-        self.transport_rate_window._load_flow_rate()
-        self.transport_rate_window.showMaximized()
-        self.transport_rate_window.raise_()
-
-    def show_calibration_info(parent):
-        """Display enhanced calibration information dialog.
-
-        Args:
-            parent: Parent window
-        """
-        if not hasattr(parent, 'calibration_results'):
-            parent.calibration_results = {}
-        if not hasattr(parent, 'selected_transport_rate_methods'):
-            parent.selected_transport_rate_methods = []
-        if not hasattr(parent, 'isotope_method_preferences'):
-            parent.isotope_method_preferences = {}
-
-        dialog = CalibrationInfoDialog(
-            parent.calibration_results,
-            parent.selected_transport_rate_methods,
-            parent.isotope_method_preferences,
-            parent
-        )
-
-        result = dialog.exec()
-        release_window(dialog)
-        if result == QDialog.DialogCode.Accepted:
-            parent.selected_transport_rate_methods = dialog.selected_methods
-            parent.average_transport_rate = dialog.average_transport_rate
-            parent.update_calibration_display()
-            parent.update_calculations()
-            parent._mark_results_changed()
+    def show_calibration_info(self):
+        """Show the results of every calibration, and use the methods chosen there."""
+        if calibration_ui.show_information(self):
+            self._calibration_changed()
 
     def handle_calibration_result(self, method, calibration_data):
-        """Process calibration results from calibration windows."""
-        if calibration_registry.is_ionic(method):
-            self.calibration_results["Ionic Calibration"] = calibration_data["results"]
-            self.isotope_method_preferences = calibration_data["method_preferences"]
+        """Use the result of a calibration window (see :func:`app.calibration.take_result`)."""
+        take_result(self, method, calibration_data)
+        self._calibration_changed()
 
-            if hasattr(self, 'average_transport_rate') and self.average_transport_rate > 0:
-                self.calculate_mass_limits()
+    def update_method_preferences(self, preferences):
+        """Use the fits chosen in the sensitivity window.
 
-        elif calibration_registry.is_transport_signal(method):
-            self.calibration_results[method] = {'transport_rate': calibration_data}
+        Args:
+            preferences (dict[str, str]): Name of the fit of each isotope.
+        """
+        self.calibration.chosen_fits = preferences
+        update_calibration(self)
+        self._calibration_changed()
 
-            if method not in self.selected_transport_rate_methods:
-                self.selected_transport_rate_methods.append(method)
-
-            self.calculate_average_transport_rate()
-
-            if "Ionic Calibration" in self.calibration_results:
-                self.calculate_mass_limits()
-
-                if self.current_sample and self.current_sample in self.element_thresholds:
-                    for element_key, data in self.element_thresholds[self.current_sample].items():
-                        if 'LOD_counts' in data:
-                            if "Ionic Calibration" in self.calibration_results:
-                                ionic_data = self.calibration_results["Ionic Calibration"]
-                                if element_key in ionic_data:
-                                    try:
-                                        cal_data = ionic_data[element_key]
-                                        method_data = cal_data.get('weighted',
-                                                                   cal_data.get('simple',
-                                                                                cal_data.get('zero',
-                                                                                             cal_data.get('manual',
-                                                                                                          {}))))
-                                        if method_data and 'slope' in method_data:
-                                            slope = method_data['slope']
-                                            lod_counts = data['LOD_counts']
-                                            density = cal_data.get('density')
-
-                                            conversion_factor = slope / (self.average_transport_rate * 1000)
-
-                                            mdl = lod_counts / conversion_factor
-                                            mql = mdl * (10 / 3)
-
-                                            if density and density > 0:
-                                                sdl = self.mass_to_diameter(mdl, density)
-                                                sql = self.mass_to_diameter(mql, density)
-                                            else:
-                                                sdl = float('nan')
-                                                sql = float('nan')
-
-                                            if element_key not in self.element_limits:
-                                                self.element_limits[element_key] = {}
-
-                                            self.element_limits[element_key].update({
-                                                'MDL': mdl,
-                                                'MQL': mql,
-                                                'SDL': sdl,
-                                                'SQL': sql,
-                                            })
-                                    except Exception as e:
-                                        self.logger.error(f"Error calculating limits for {element_key}: {e!s}")
-
-        self.update_calibration_display()
+    def _calibration_changed(self):
+        """Show what depends on the calibration again, and ask to save it."""
+        self._refresh_element_summary()
         self._mark_results_changed()
         self.unsaved_changes = True
 
-    @busy_while("Opening the sensitivity calibration", delay=0.25)
-    def _restore_ionic_session_into_window(self):
-        """Fill a newly created sensitivity window from the open project, if it holds a session."""
-        state = getattr(self, '_ionic_saved_state', None)
-        if not state:
-            return
-        try:
-            from save_export.calibration_store import read_ionic_data
-            data = read_ionic_data(
-                getattr(self, '_project_filepath', None),
-                getattr(self, '_ionic_saved_entries', None) or {},
-                state,
-            )
-            self.ionic_calibration_window.restore_project_state(state, data)
-            from save_export.calibration_store import ionic_fingerprint
-            window = self.ionic_calibration_window
-            self._ionic_saved_fingerprint = ionic_fingerprint(window.data, window.folder_paths)
-            self._ionic_saved_state = None
-        except Exception:
-            self.logger.exception("Could not restore the sensitivity calibration from the project")
-
-    def open_ionic_calibration(self):
-        """Open ionic calibration window for sensitivity calibration."""
-        self.user_action_logger.log_dialog_open('Ionic Calibration', 'Calibration Window')
-
-        if not self.ionic_calibration_window:
-            self.ionic_calibration_window = IonicCalibrationWindow(self)
-            self.ionic_calibration_window.calibration_completed.connect(self.handle_calibration_result)
-            self.ionic_calibration_window.method_preference_changed.connect(self.update_method_preferences)
-            self.ionic_calibration_window.isotopes_selection_changed.connect(
-                self._isotopes_chosen_in_calibration)
-            self._restore_ionic_session_into_window()
-
-        chosen = self.selected_isotopes if self._isotopes_waiting is None else self._isotopes_waiting
-        self.ionic_calibration_window.selected_isotopes = chosen.copy()
-
-        if hasattr(self, 'all_masses') and self.all_masses is not None:
-            self.ionic_calibration_window.all_masses = self.all_masses
-            self.ionic_calibration_window.update_periodic_table()
-
-        self.ionic_calibration_window.update_table_columns()
-        self.ionic_calibration_window.update_plot_isotope_combo()
-
-        if hasattr(self, 'calibration_results') and "Ionic Calibration" in self.calibration_results:
-            self.ionic_calibration_window.calibration_results = self.calibration_results["Ionic Calibration"]
-            self.ionic_calibration_window.update_element_isotope_combo()
-            if self.ionic_calibration_window.element_isotope_combo.count() > 0:
-                self.ionic_calibration_window.element_isotope_combo.setCurrentIndex(0)
-                self.ionic_calibration_window.display_selected_calibration(
-                    self.ionic_calibration_window.element_isotope_combo.currentText()
-                )
-        self.ionic_calibration_window.showMaximized()
-        self.ionic_calibration_window.raise_()
-
-    def calculate_average_transport_rate(self):
-        """Calculate average transport rate from selected methods."""
-        total_rate = 0
-        count = 0
-
-        for method in self.selected_transport_rate_methods:
-            if method in self.calibration_results and 'transport_rate' in self.calibration_results[method]:
-                total_rate += self.calibration_results[method]['transport_rate']
-                count += 1
-
-        self.average_transport_rate = total_rate / count if count > 0 else 0
-
-        if "Ionic Calibration" in self.calibration_results and self.average_transport_rate > 0:
-            self.calculate_mass_limits()
-
-            if (self.current_sample
-                    and self.current_sample in self.sample_particle_data
-                    and self.sample_particle_data[self.current_sample]):
-                update_amounts(self, self.current_sample)
-
-    def update_calibration_display(self):
-        """Update calibration information display panel."""
-        display_text = "Transport Rate Calibration:\n\n"
-
-        display_text += "{:<20} {:<20} {:<10}\n".format("Method", "Transport Rate (µL/s)", "Use")
-        display_text += "-" * 50 + "\n"
-
-        for method in calibration_registry.transport_signal_names():
-            if method in self.calibration_results and 'transport_rate' in self.calibration_results[method]:
-                rate = self.calibration_results[method]['transport_rate']
-                selected = method in self.selected_transport_rate_methods
-                display_text += "{:<20} {:<20.4f} {:<10}\n".format(
-                    method, rate, "✓" if selected else ""
-                )
-            else:
-                display_text += "{:<20} {:<20} {:<10}\n".format(
-                    method, "Not calibrated", ""
-                )
-
-        display_text += f"\nAverage Transport Rate: {self.average_transport_rate:.4f} µL/s\n"
-        flow = calibration_registry.flow_rate_summary(self)
-        if flow:
-            display_text += f"Sample Flow Rate: {flow[0]}\nTransport Efficiency: {flow[1]}\n"
-        display_text += "\n"
-
-        display_text += f"""
-        <style>{html_table_css(theme.palette)}</style>
-        <br>Ionic Calibration:<br><br>
-        <table>
-        <tr>
-            <th>Isotope</th>
-            <th>Slope (cps/conc)</th>
-            <th>BEC</th>
-            <th>LOD</th>
-            <th>LOQ</th>
-            <th>R-squared</th>
-            <th>LOD (counts)</th>
-        </tr>
-        """
-
-        ionic_data = self.calibration_results.get("Ionic Calibration", {})
-        threshold_data = self.element_thresholds.get(self.current_sample, {})
-
-        element_data = []
-        for element, isotopes in self.selected_isotopes.items():
-            for isotope in isotopes:
-                element_key = f"{element}-{isotope:.4f}"
-                display_label = self.get_formatted_label(element_key)
-                element_data.append((isotope, display_label, element_key))
-        element_data.sort()
-
-        for _, display_label, element_key in element_data:
-            cal_data = ionic_data.get(element_key, {})
-
-            preferred_method = self.isotope_method_preferences.get(element_key, 'Force through zero')
-            method_map = {
-                'Force through zero': 'zero',
-                'Simple linear': 'simple',
-                'Weighted': 'weighted',
-                'Manual': 'manual',
-            }
-            method_key = method_map.get(preferred_method, 'zero')
-
-            method_data = cal_data.get(method_key, cal_data.get('zero', {}))
-
-            thresholds = threshold_data.get(element_key, {})
-
-            r_squared = method_data.get('r_squared', 0) if method_data else 0
-            r_squared_known = r_squared == r_squared
-            row_class = ' class="warning"' if r_squared_known and r_squared < 0.9 else ''
-
-            display_text += f"<tr{row_class}>"
-            display_text += f"<td>{display_label}</td>"
-
-            if method_data:
-                display_text += f"<td>{method_data.get('slope', 'N/A'):.2e}</td>"
-                display_text += f"<td>{method_data.get('bec', 'N/A'):.2e}</td>"
-                display_text += f"<td>{method_data.get('lod', 'N/A'):.2e}</td>"
-                display_text += f"<td>{method_data.get('loq', 'N/A'):.2e}</td>"
-                display_text += f"<td>{r_squared:.4f}</td>" if r_squared_known else "<td>—</td>"
-            else:
-                display_text += "<td>Not calibrated</td>" * 5
-
-            lod_counts = thresholds.get('LOD_counts', 'N/A')
-            display_text += (f"<td>{lod_counts:.2f}</td>"
-                             if isinstance(lod_counts, (int, float))
-                             else "<td>Not calculated</td>")
-
-            display_text += "</tr>"
-
-        display_text += "</table>"
-
-        self.calibration_info_panel.setHtml(display_text)
-
-    def update_method_preferences(self, preferences):
-        """Update calibration method preferences without recalculation."""
-        self.isotope_method_preferences = preferences
-
-        self.update_calibration_display()
-        self._mark_results_changed()
-
     def calculate_mass_limits(self):
-        """Calculate mass detection limits for all elements."""
-        if not hasattr(self, 'average_transport_rate') or self.average_transport_rate <= 0:
-            self.element_limits = {}
-            return
-
-        dwell_time_sec = self.sample_dwell_times.get(self.current_sample, 0) / 1000.0
-
-        for element_key, data in self.element_thresholds.get(self.current_sample, {}).items():
-            try:
-                lod_counts = data.get('LOD_MDL')
-                if not lod_counts:
-                    lod_counts = max(0, data.get('threshold', 0) - data.get('background', 0))
-                background_counts = data.get('background', 0)
-
-                if not lod_counts or lod_counts <= 0:
-                    continue
-
-                cal_data = self.calibration_results.get("Ionic Calibration", {}).get(element_key)
-                if not cal_data:
-                    continue
-
-                preferred_method = self.isotope_method_preferences.get(element_key, 'Force through zero')
-                method_map = {
-                    'Force through zero': 'zero',
-                    'Simple linear': 'simple',
-                    'Weighted': 'weighted',
-                    'Manual': 'manual'
-                }
-                method_key = method_map.get(preferred_method, 'zero')
-
-                method_data = cal_data.get(method_key)
-                if not method_data:
-                    method_data = cal_data.get('weighted',
-                                               cal_data.get('simple',
-                                                            cal_data.get('zero',
-                                                                         cal_data.get('manual',
-                                                                                      {}))))
-
-                if not method_data:
-                    continue
-
-                slope = method_data.get('slope')
-                if not slope or slope <= 0:
-                    continue
-
-                conversion_factor = slope / (self.average_transport_rate * 1000)
-
-                if dwell_time_sec > 0:
-                    background_cps = background_counts / dwell_time_sec
-                    background_sd_cps = np.sqrt(background_counts) / dwell_time_sec
-                else:
-                    background_cps = background_counts
-                    background_sd_cps = np.sqrt(background_counts)
-
-                background_ppt = (background_cps / slope * 1000) if slope > 0 else 0
-                background_sd_ppt = (background_sd_cps / slope * 1000) if slope > 0 else 0
-
-                mdl = lod_counts / conversion_factor
-                mql = mdl * (10 / 3)
-
-                density = cal_data.get('density')
-                if density and density > 0:
-                    sdl = self.mass_to_diameter(mdl, density)
-                    sql = self.mass_to_diameter(mql, density)
-                else:
-                    sdl = float('nan')
-                    sql = float('nan')
-
-                if self.current_sample not in self.element_limits:
-                    self.element_limits[self.current_sample] = {}
-                if element_key not in self.element_limits[self.current_sample]:
-                    self.element_limits[self.current_sample][element_key] = {}
-
-                self.element_limits[self.current_sample][element_key].update({
-                    'MDL': mdl,
-                    'MQL': mql,
-                    'SDL': sdl,
-                    'SQL': sql,
-                    'background_ppt': background_ppt,
-                    'background_sd_ppt': background_sd_ppt,
-                    'background_cps': background_cps
-                })
-
-            except Exception as e:
-                self.logger.error(f"Error calculating limits for {element_key}: {e!s}")
-                continue
+        """Work out the detection limits again (see :func:`app.calibration.update_limits`)."""
+        update_limits(self)
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------mass fraction and calculation--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
     def open_mass_fraction_calculator(self):
-        """Open mass fraction calculator dialog."""
-        self.user_action_logger.log_dialog_open('Mass Fraction Calculator', 'Calculator')
-        if not self.selected_isotopes:
-            QMessageBox.warning(self, "No Elements Selected",
-                                "Please select elements from the periodic table first.")
-            return
-        if not self.compound_db.is_loaded:
-            self.compound_db.auto_load_csv()
-        try:
-            from tools.mass_fraction_calculator import MassFractionCalculator
-            calculator = MassFractionCalculator(
-                self.selected_isotopes,
-                self.periodic_table_info,
-                self.compound_db,
-                self
-            )
-            calculator.mass_fractions_updated.connect(self.handle_mass_fractions_updated)
-            calculator.exec()
-        except ImportError:
-            QMessageBox.critical(self, "Import Error",
-                                 "Mass fraction calculator not available. Please ensure mass_fraction_calculator.py is in the same directory.")
-            self.logger.error(
-                "Mass fraction calculator module not found. Please ensure it is in the same directory as mainwindow.py.")
+        """Open the mass fraction calculator (see :mod:`ui.dialogs.calibration`)."""
+        calibration_ui.open_mass_fractions(self)
 
     def handle_mass_fractions_updated(self, data):
-        """Handle mass fraction updates from calculator."""
-        mass_fractions = data['mass_fractions']
-        densities = data['densities']
-        molecular_weights = data.get('molecular_weights', {})
-        apply_to_all = data['apply_to_all']
-        selected_samples = data.get('selected_samples', [])
-
-        if apply_to_all:
-            self.mass_fraction_service.set_element_infos(mass_fractions,
-                                                         densities,
-                                                         molecular_weights)
-            if "Ionic Calibration" in self.calibration_results:
-                for element, density in densities.items():
-                    molecular_weight = molecular_weights.get(element)
-                    for element_key in self.calibration_results["Ionic Calibration"]:
-                        if element_key.startswith(element + "-"):
-                            self.calibration_results["Ionic Calibration"][element_key]['density'] = density
-                            if molecular_weight:
-                                self.calibration_results["Ionic Calibration"][element_key][
-                                    'molecular_weight'] = molecular_weight
-
-            self.status_label.setText(
-                f"Updated mass fractions and molecular weights for {len(mass_fractions)} elements (applied to all samples)")
-        else:
-            self.mass_fraction_service.set_sample_infos(mass_fractions,
-                                                        densities,
-                                                        molecular_weights,
-                                                        selected_samples)
-            sample_count = len(selected_samples)
-            self.status_label.setText(
-                f"Updated mass fractions and molecular weights for {len(mass_fractions)} elements (applied to {sample_count} selected samples)")
-
-        if hasattr(self, 'average_transport_rate') and self.average_transport_rate > 0:
-            self.calculate_mass_limits()
-
-        if (self.current_sample
-                and self.current_sample in self.sample_particle_data
-                and self.sample_particle_data[self.current_sample]):
-            update_amounts(self, self.current_sample)
-
-            self.status_label.setText("Recalculated particle masses with new mass fractions and molecular weights")
-
-        self._mark_results_changed()
-        self.unsaved_changes = True
+        """Use the compounds of the calculator (see :func:`app.calibration.take_compounds`)."""
+        take_compounds(self, data)
+        samples = data.get('selected_samples', [])
+        used_for = "all samples" if data['apply_to_all'] else f"{len(samples)} selected samples"
+        self.status_label.setText(
+            f"Mass fractions of {len(data['mass_fractions'])} elements updated for {used_for}")
+        self._calibration_changed()
 
     def mass_to_diameter(self, mass_fg, density):
-        """Convert mass to spherical particle diameter.
-
-        Returns:
-            float: Diameter in nanometers
-        """
-        if mass_fg <= 0 or density <= 0:
-            return float('nan')
-        mass_g = mass_fg * 1e-15
-        diameter_cm = ((6 * mass_g) / (np.pi * density)) ** (1 / 3)
-        return diameter_cm * 1e7
+        """Diameter of a sphere (see :func:`core.calibration.amounts.sphere_diameter`)."""
+        return sphere_diameter(mass_fg, density)
 
     def get_sample_dilution(self, sample_name):
         """
@@ -7160,15 +6635,14 @@ class MainWindow(QMainWindow):
         """Open the per sample dilution factor editor dialog."""
         tools.dilution_utils.open_dilution_factor_dialog(self)
 
-    def _on_units_changed(self, *_):
-        """Show the element summary again in the newly chosen units."""
-        last_args = getattr(self, '_last_summary_args', None)
-        if last_args is None:
+    def _refresh_element_summary(self, *_):
+        """Show the summary again, after a change of theme, units or calibration."""
+        if self._last_summary_args is None:
             return
         try:
-            self.update_element_summary(*last_args)
+            self.update_element_summary(*self._last_summary_args)
         except Exception:
-            _itk_log.exception("Could not refresh the summary in the new units")
+            _itk_log.exception("Could not refresh the summary")
 
     def open_settings(self):
         """Open the Settings window (theme, units, auto save, updates and privacy)."""
@@ -7178,9 +6652,6 @@ class MainWindow(QMainWindow):
     def maybe_prompt_dilution(self):
         """Show the one time dilution correction prompt when appropriate."""
         tools.dilution_utils.maybe_prompt_dilution(self)
-
-    def update_calculations(self):
-        """Update calculations after transport rate changes."""
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------progress and status--------------------------------------------
@@ -7534,7 +7005,7 @@ class MainWindow(QMainWindow):
         except (RuntimeError, TypeError):
             _itk_log.exception("Handled exception in closeEvent")
         try:
-            units.unitsChanged.disconnect(self._on_units_changed)
+            units.unitsChanged.disconnect(self._refresh_element_summary)
         except (RuntimeError, TypeError):
             _itk_log.exception("Handled exception in closeEvent")
 
@@ -7685,8 +7156,8 @@ class MainWindow(QMainWindow):
 
         self.plot_widget.clear()
 
-        if hasattr(self, 'summary_label'):
-            self.summary_label.setText("No samples loaded. Please import data to begin analysis.")
+        self._last_summary_args = None
+        self.summary_label.setText("No samples loaded. Please import data to begin analysis.")
 
         self.status_label.setText("No samples available. Please load data to continue.")
 

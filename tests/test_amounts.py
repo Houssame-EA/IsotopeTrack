@@ -6,9 +6,10 @@ import pickle
 import numpy as np
 import pytest
 
-from app.amounts import counts_per_fg, isotope_factors, update_amounts
+from app.amounts import isotope_factors, update_amounts
+from app.calibration import install_window_attributes
 from core.calibration.amounts import AMOUNT_FIELDS, IsotopeFactors, with_amounts
-from core.model import ParticleTable
+from core.model import Calibration, ParticleTable
 from tests import one_by_one
 
 STORES = [list, ParticleTable.from_dicts]
@@ -111,6 +112,7 @@ def test_objects_that_all_differ_stay_objects():
     assert ParticleTable.joined([table, few]).to_dicts() == held + held[:3]
 
 
+@install_window_attributes
 class Window:
     """What the calculation reads from the main window."""
 
@@ -141,6 +143,7 @@ class Window:
     def __init__(self):
         self.mass_fraction_service, self.periodic_table_info = self.Service(), self.Periodic()
         self.selected_isotopes = {"Fe": [55.9349], "Ti": [47.9479]}
+        self.calibration = Calibration()
         self.average_transport_rate = np.array([0.01])
         self.isotope_method_preferences = {"Fe-55.9349": "Weighted"}
         self.calibration_results = {"Ionic Calibration": {
@@ -156,14 +159,14 @@ class Window:
 
 def test_factors_of_a_sample():
     window = Window()
-    assert counts_per_fg(window, "Fe-55.9349") == pytest.approx(20.0 / 10)
-    assert counts_per_fg(window, "Ti-47.9479") == pytest.approx(5.0 / 10)
-    assert counts_per_fg(window, "Pb-207.9766") is None
-    assert isotope_factors(window, "A")["56Fe"].mass_fraction == 1.0
+    factors = isotope_factors(window, "A")
+    assert factors["56Fe"].counts_per_fg == pytest.approx(20.0 / 10)
+    assert factors["48Ti"].counts_per_fg == pytest.approx(5.0 / 10)
+    assert factors["56Fe"].mass_fraction == 1.0
     assert isotope_factors(window, "B")["56Fe"].mass_fraction == 0.5
     assert isotope_factors(window, "A")["48Ti"].atomic_mass == 47.9479
     window.average_transport_rate = 0
-    assert counts_per_fg(window, "Fe-55.9349") is None
+    assert isotope_factors(window, "A")["56Fe"].counts_per_fg is None
 
 
 def test_updating_a_sample():

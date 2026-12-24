@@ -68,8 +68,8 @@ def test_waiting_sample_is_not_looked_up_in_its_folder(tmp_path, monkeypatch):
     import mainwindow
     run = write_run(tmp_path / "A")
     calls = []
-    real = mainwindow.read_nu_raw_spectrum
-    monkeypatch.setattr(mainwindow, "read_nu_raw_spectrum", lambda f: calls.append(f) or real(f))
+    real = mainwindow.read_sample_spectrum
+    monkeypatch.setattr(mainwindow, "read_sample_spectrum", lambda f: calls.append(f) or real(f))
     win = window({"A": run}, on_request={"A"})
     assert win._raw_spectrum_for("A") is None
     assert calls == []

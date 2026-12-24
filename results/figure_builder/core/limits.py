@@ -59,25 +59,6 @@ def _mean_value(value) -> float | None:
     return out if np.isfinite(out) else None
 
 
-def _conversion_factors(parent_window) -> dict[str, float]:
-    """Counts-per-femtogram factors the main window uses to turn counts into mass.
-
-    They come from the ionic calibration slope of each isotope's preferred
-    method and the average transport rate, exactly as the particle masses
-    were computed.
-    """
-    build = getattr(parent_window, "_build_element_conversion_cache", None)
-    if not callable(build):
-        return {}
-    try:
-        cache = build()
-    except Exception:
-        _log.debug("Could not read the calibration conversion factors")
-        return {}
-    return {label: entry["conversion_factor"] for label, entry in (cache or {}).items()
-            if isinstance(entry, dict) and entry.get("conversion_factor")}
-
-
 def detection_limits(parent_window, samples, labels) -> dict[str, dict[str, dict[str, float]]]:
     """Read each element's detection limits per sample, as the calibration reports them.
 
@@ -111,7 +92,7 @@ def detection_limits(parent_window, samples, labels) -> dict[str, dict[str, dict
         return {}
     stored_limits = stored_limits if isinstance(stored_limits, Mapping) else {}
     keys = isotope_keys(parent_window, labels)
-    factors = _conversion_factors(parent_window)
+    calibration = getattr(parent_window, "calibration", None)
     table = getattr(parent_window, "periodic_table_info", None)
     to_diameter = getattr(parent_window, "mass_to_diameter", None)
     out: dict[str, dict[str, dict[str, float]]] = {}
@@ -135,7 +116,7 @@ def detection_limits(parent_window, samples, labels) -> dict[str, dict[str, dict
             if net and net > 0:
                 found.setdefault("counts", {})[sample] = net
             mdl = None
-            factor = factors.get(label)
+            factor = calibration.counts_per_fg(key) if calibration is not None else None
             if net and factor and factor > 0:
                 mdl = net / factor
             else:
