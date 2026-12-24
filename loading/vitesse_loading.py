@@ -137,6 +137,24 @@ def acquisition_summary(run_info: dict | None) -> dict | None:
     }
 
 
+def run_attenuation(run_info: dict | None) -> list[float]:
+    """How many times the ion beam was weakened during a run.
+
+    The attenuator of the Vitesse lets the whole beam through (1) or weakens
+    it 35 or 1000 times. The counts of two runs can only be compared when
+    this value is the same.
+
+    Args:
+        run_info (dict | None): Content of ``run.info``.
+
+    Returns:
+        list[float]: One value per segment, empty when the run does not say.
+    """
+    segments = (run_info or {}).get("SegmentInfo") or []
+    values = [segment.get("Attenuation") for segment in segments]
+    return [float(v) for v in values if isinstance(v, (int, float)) and v > 0]
+
+
 def acquisition_text(summary: dict | None) -> tuple[str, str]:
     """Short line and tooltip describing a run's acquisition.
 

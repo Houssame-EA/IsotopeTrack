@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 import numpy as np
 
+from loading.vitesse_loading import run_attenuation
 from tools.theme import theme
 from results.shared_plot_utils import release_window
 import logging
@@ -293,6 +294,22 @@ def _fmt_value(value):
     return f"{value:.3g}" if abs(value) < 1 else f"{value:.2f}"
 
 
+def attenuation_text(run_info):
+    """The attenuation of a run as shown to the user.
+
+    Args:
+        run_info (dict | None): Content of ``run.info``.
+
+    Returns:
+        str: Such as ``"×1"``, or ``"×1 / ×35"`` when the segments differ;
+        empty when the run does not say.
+    """
+    values = run_attenuation(run_info)
+    if len(set(values)) == 1:
+        values = values[:1]
+    return " / ".join(f"×{v:g}" for v in values)
+
+
 class SummaryBar(QWidget):
     """Dark top bar showing key stats at a glance."""
     def __init__(self, stats, parent=None):
@@ -300,8 +317,10 @@ class SummaryBar(QWidget):
         self.setFixedHeight(80)
         ip = info_palette()
         self.setStyleSheet(f"""
-            background: {ip.header_bg};
-            border-bottom: 1px solid {ip.header_divider};
+            SummaryBar {{
+                background: {ip.header_bg};
+                border-bottom: 1px solid {ip.header_divider};
+            }}
         """)
 
         layout = QHBoxLayout(self)
@@ -461,10 +480,13 @@ class FileInfoDialog(QDialog):
         root.setSpacing(0)
 
         title_bar = QWidget()
+        title_bar.setObjectName("infoTitleBar")
         title_bar.setFixedHeight(60)
         title_bar.setStyleSheet(f"""
-            background: {ip.header_bg};
-            border-bottom: 1px solid {ip.header_divider};
+            QWidget#infoTitleBar {{
+                background: {ip.header_bg};
+                border-bottom: 1px solid {ip.header_divider};
+            }}
         """)
         tb_layout = QHBoxLayout(title_bar)
         tb_layout.setContentsMargins(24, 0, 24, 0)
@@ -545,13 +567,16 @@ class FileInfoDialog(QDialog):
             n_points  = len(self.time_array) if self.time_array is not None else 0
             total_s   = float(self.time_array[-1] - self.time_array[0]) if n_points > 1 else 0
 
-            summary_bar = SummaryBar([
+            attenuation = attenuation_text(self.run_info)
+            stats = [
                 ("Data Points",    f"{n_points:,}",         ""),
                 ("Duration",       f"{total_s/60:.1f}",     "min"),
                 ("Dwell Time",     f"{dwell*1000:.3f}",     "ms"),
                 ("Sampling Rate",  f"{1/dwell:.1f}",        "Hz"),
-            ])
-            self.layout().insertWidget(2, summary_bar)
+            ]
+            if attenuation:
+                stats.append(("Attenuation", attenuation, ""))
+            self.layout().insertWidget(2, SummaryBar(stats))
 
             if self.method_info:
                 self._build_method_card(self.method_info["Segments"][0])
@@ -561,6 +586,8 @@ class FileInfoDialog(QDialog):
             acq_card.add_row("Total Duration",    f"{total_s:.2f} s  /  {total_s/60:.1f} min")
             acq_card.add_row("Data Points",       f"{n_points:,}")
             acq_card.add_row("Sampling Rate",     f"{1/dwell:.1f}", "Hz")
+            if attenuation:
+                acq_card.add_row("Ion Beam Attenuation", attenuation)
             self._insert_card(acq_card)
 
             if self.masses is not None and len(self.masses) > 0:
@@ -654,7 +681,11 @@ class FileInfoDialog(QDialog):
             card.add_status_row(label, bool(value))
 
     def _build_tuning_cards(self):
-        """Add the instrument tuning cards read from the run's Snapshot.tuning."""
+        """Add the instrument tuning cards read from the run's Snapshot.tuning.
+
+        The ``peltier`` registers are the cooling of the spray chamber. They
+        hold the temperature that was set, a measured one is not in the file.
+        """
         row, status = self._tuning_row, self._tuning_status
         flow = "mL/min"
 
@@ -672,6 +703,8 @@ class FileInfoDialog(QDialog):
         card.add_divider("Sample introduction")
         row(card, "Peristaltic pump speed", ["peripump_speed"])
         status(card, "Peristaltic pump", "peripump_enable")
+        row(card, "Spray chamber temperature (set)", ["peltier_targettemp"], "°C")
+        status(card, "Spray chamber cooling", "peltier_regulate")
         row(card, "Torch position X / Y / Z",
             ["torchstage_runposx", "torchstage_runposy", "torchstage_runposz"], "mm")
         self._insert_card(card)
@@ -734,7 +767,9 @@ class FileInfoDialog(QDialog):
         row(card, "Extract", ["attenuator_vextract"], "V")
         row(card, "Focus", ["attenuator_vfocus"], "V")
         row(card, "Bias 3", ["attenuator_vbias3"], "V")
-        card.add_divider("Lenses at attenuation ×1 / ×35 / ×1000")
+        used = attenuation_text(self.run_info)
+        card.add_divider("Lenses at attenuation ×1 / ×35 / ×1000"
+                         + (f"  —  this run: {used}" if used else ""))
         for n in range(3, 11):
             row(card, f"Lens {n}",
                 [f"attenuator_vlens{n}a1", f"attenuator_vlens{n}a35", f"attenuator_vlens{n}a1000"], "V")
@@ -784,6 +819,9 @@ class FileInfoDialog(QDialog):
                              f"{s['AcquisitionTriggerDelayNs']/1000:.2f}", "µs")
                 card.add_row(f"  Seg {s['Num']} — Acq. Period",
                              f"{s['AcquisitionPeriodNs']/1000:.2f}", "µs")
+                used = attenuation_text({"SegmentInfo": [s]})
+                if used:
+                    card.add_row(f"  Seg {s['Num']} — Attenuation", used)
 
         self._insert_card(card)
 

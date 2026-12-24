@@ -2,7 +2,7 @@
 
 > This file describes how the code is organised today, the structure we are
 > moving towards, and the order of the move. Each step of the migration updates
-> the "Migration status" table at the end.
+> the status table in section 5. Section 6 lists features planned for later.
 
 IsotopeTrack is a PySide6 desktop application for single-particle ICP-ToF-MS
 data: it loads raw instrument data, detects particles, calibrates them into
@@ -146,3 +146,16 @@ Each step keeps the app working, is tested, and is committed on its own.
 | `tools/particle_classifier_*` | `results/classifier/` |
 | `tools/help_dialogs.py`, `tutorial.py`, `guide_content.py`, `welcome.py` | `ui/help/` |
 | `results/` | stays; figures move onto the shared base in step 5 |
+
+## 6. Planned features
+
+Agreed, to be built after the steps of section 5.
+
+| Feature | What it does | What it needs |
+|---|---|---|
+| Settings check | Compares the instrument settings of the samples with those of the calibration runs, and of the samples with each other, and warns when they differ: attenuation, detector voltage, cell gases, nebulizer gas, torch position, spray chamber temperature. A calibration measured at another attenuation gives wrong masses and sizes. | The settings of the samples are already read (`loading/instrument_tuning.py`, and `run_attenuation` in `loading/vitesse_loading.py`); the calibration windows have to read them for their runs too. The comparison goes to `core/calibration/`, the warning to the calibration windows. |
+| Run length check | Warns when a run has clearly fewer points than its method asked for, because it was stopped early. | `run.info`: `AcquisitionCount` ÷ accumulations is what was planned, `TotalAcquisitions` what was recorded. A few points less is normal. |
+
+Still unread in a Nu run folder: the laser pulses (`.pulse`, with the image name
+and line number in `run.info`) and the two trigger times of each autoblanking
+event (`.autob`).
