@@ -12,7 +12,7 @@ MASSES = (47.948, 55.935, 106.905, 196.967)
 _SLOPE = 1e-3
 
 
-def write_run(root, name, points=2000, files=4, masses=MASSES, seed=0):
+def write_run(root, name, points=2000, files=4, masses=MASSES, seed=0, every=None):
     """Write one run folder with random signals.
 
     Args:
@@ -22,6 +22,8 @@ def write_run(root, name, points=2000, files=4, masses=MASSES, seed=0):
         files (int): Number of ``.integ`` files they are spread over.
         masses (tuple[float]): Measured masses.
         seed (int): Start of the random numbers.
+        every (int | None): A particle of 300 counts in all masses every so many
+            acquisitions; only background when None.
 
     Returns:
         str: Path of the run folder.
@@ -40,6 +42,9 @@ def write_run(root, name, points=2000, files=4, masses=MASSES, seed=0):
     data["num_results"] = len(masses)
     data["result"]["center"] = np.sqrt(np.asarray(masses)) / _SLOPE * 2
     data["result"]["signal"] = rng.poisson(2.0, (points, len(masses)))
+    if every is not None:
+        for point, counts in enumerate((75, 150, 75), every // 2 - 1):
+            data["result"]["signal"][point::every] += counts
     index = []
     for number, part in enumerate(np.array_split(data, files)):
         (folder / f"{number}.integ").write_bytes(part.tobytes())

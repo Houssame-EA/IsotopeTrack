@@ -98,7 +98,7 @@ Sample
 | Add a detection method | `core/detection/`, registered in the detection registry |
 | Add a detection setting | its default in `core/detection/settings.py` and its column in `tools/parameters_table.py`. The settings belong to the sample and the table only shows them: change one only through `change_settings()` in `app/detection.py` |
 | Know or change what Detect Peaks goes through | `waiting()`, `mark()` and `detect()` in `app/detection.py`. An isotope waits when its settings or exclusion regions are not those of its last detection |
-| Leave out a time range of a sample | `core/detection/exclusions.py`, used by the detection, the analysis time and the signal statistics |
+| Leave out a time range of a sample | `core/detection/exclusions.py`, used by the detection, the analysis time, the signal statistics and the Transport Rate windows |
 | Add a calibration method | `core/calibration/` (maths) + `ui/dialogs/` (window). Counts become amounts only through `window.calibration.counts_per_fg(isotope)`, so that tables, figures and exports agree |
 | Work something out from the calibration | `update()` in `app/calibration.py`: it runs after every change of the calibration |
 | Name an isotope | `"56Fe"` everywhere. `isotopes_of(window.selected_isotopes)` gives `Isotope` objects with `.name`, `.mass` and `.element`; `Isotope.named("56Fe")` finds one from its name. Never build or cut such a text by hand |
@@ -137,7 +137,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 | 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ⏳ In progress. Out: saturation filter, isobaric correction, amounts, calibration, sample information, reading of samples (`loading/sample_reader.py`) and of projects (`save_export/project_reader.py`), detection (`app/detection.py`, `ui/panels/detection.py`). Next: results |
 | 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
 | 4 | One isotope key everywhere | ⏳ Nearly done: parameters, detected peaks, thresholds, limits, detection states, exclusion regions, linear range limits, calibration and exports use `"56Fe"`. Left: the signals (`data_by_sample`), which are found by mass |
-| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | — |
+| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Started: both Transport Rate windows detect in `calibration_methods/te_detection.py` |
 | 6 | Remove the old dictionaries and the compatibility layer | — |
 
 ### Where today's files are expected to go

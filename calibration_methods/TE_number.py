@@ -5,12 +5,11 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
                                QGroupBox, QSpinBox, QMainWindow, QScrollArea,
                                QApplication, QCheckBox, QDialog, QFrame,
                                QListView, QTreeView, QAbstractItemView, QProgressDialog)
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from widget.periodic_table_widget import PeriodicTableWidget
 import loading.vitesse_loading
 from calibration_methods import calibration_registry
-from core.detection.exclusions import excluded_ranges
 from core.model import Isotope
 from ui.busy_lock import busy_while
 from ui.progress import run_in_background
@@ -37,6 +36,7 @@ from calibration_methods.te_common import (
     base_stylesheet,
     show_data_source_dialog,
 )
+from calibration_methods.te_detection import DetectedSamples
 from tools.theme import theme
 from results.shared_plot_utils import release_window
 import logging
@@ -145,7 +145,7 @@ class NoWheelComboBox(QComboBox):
         event.ignore()
 
 
-class NumberMethodWidget(QMainWindow):
+class NumberMethodWidget(DetectedSamples, QMainWindow):
     calibration_completed = Signal(str, float)
     
     def __init__(self, parent=None):
@@ -513,7 +513,7 @@ class NumberMethodWidget(QMainWindow):
 
         btn_row = QHBoxLayout()
         auto_fill_btn = QPushButton("Auto-fill from Detection")
-        auto_fill_btn.clicked.connect(self.auto_fill_calibration_data)
+        auto_fill_btn.clicked.connect(self.fill_calibration_table)
         calc_btn = QPushButton("Calculate Transport Rates")
         calc_btn.setObjectName("fbPrimary")
         calc_btn.clicked.connect(self.calculate_transport_rates)
@@ -1464,43 +1464,6 @@ class NumberMethodWidget(QMainWindow):
         
         self.update_sample_table()
 
-    # ── Exclusion region helpers (mirrors MainWindow logic) ──────────────
-
-    def _on_exclusion_regions_changed(self):
-        """Sync the plot's current exclusion bands into the bookkeeping store.
-
-        Called automatically whenever the user adds, removes, or resizes an
-        exclusion band in the plot widget.  The updated store is later used by
-        ``calculate_transport_rates`` to subtract excluded time from the
-        effective acquisition window before computing particles/mL.
-        """
-        sample_name = self.sample_combo.currentText()
-        if not sample_name:
-            return
-        try:
-            plot_regions = self.plot_widget.get_exclusion_regions()
-        except Exception as e:
-            _itk_log.exception("Handled exception in _on_exclusion_regions_changed")
-            _itk_log.error(f"get_exclusion_regions failed: {e}")
-            return
-
-        new_store = []
-        for lo, hi, scope in plot_regions:
-            new_store.append({
-                'bounds': (float(lo), float(hi)),
-                'scope': 'sample',
-                'element_key': None,
-            })
-        self._exclusion_regions_by_sample[sample_name] = new_store
-
-    def _rebuild_plot_exclusion_regions(self):
-        """Draw the exclusion regions of the sample that is shown."""
-        sample_name = self.sample_combo.currentText()
-        if sample_name:
-            with QSignalBlocker(self.plot_widget):
-                self.plot_widget.set_exclusion_regions(
-                    self._exclusion_regions_by_sample.get(sample_name, []))
-
     def on_detection_params_selection_changed(self):
         """
         Handle selection change in detection parameters table to show sample preview.
@@ -1754,52 +1717,9 @@ class NumberMethodWidget(QMainWindow):
                 break
             
             try:
-                params = self.get_sample_detection_parameters(i)
-                
-                signal = self.folder_data[folder_path]['isotope_signal']
-                time_array = self.folder_data[folder_path]['time_array']
-
-                threshold_signal = self.peak_detector.optimize_data_types(
-                    np.asarray(signal))
-
-                _, lambda_bkgd, threshold, mean_signal, threshold_data = self.peak_detector.detect_peaks_with_poisson(
-                    threshold_signal,
-                    alpha=params['alpha'],
-                    method=params['method'],
-                    manual_threshold=params['manual_threshold'],
-                    element_thresholds={},
-                    current_sample=None,
-                    sigma=params.get('sigma', 0.55),
-                    iterative=params.get('iterative', True),
-                    use_window_size=params.get('use_window_size', False),
-                    window_size=params.get('window_size', 5000),
-                )
-
-                particles = self.peak_detector.find_particles(
-                    time_array,
-                    signal,
-                    lambda_bkgd,
-                    threshold,
-                    min_continuous_points=params['min_continuous'],
-                    integration_method=params.get('integration_method', "Background"),
-                    split_method=params.get('split_method', "1D Watershed"),
-                    sigma=params.get('sigma', 0.55),
-                    min_valley_ratio=params.get('valley_ratio', 0.50),
-                )
-                
-                self.detection_results[folder_path] = {
-                    'sample_name': sample_name,
-                    'particles': particles,
-                    'signal': signal,
-                    'time_array': time_array,
-                    'lambda_bkgd': lambda_bkgd,
-                    'threshold': threshold,
-                    'mean_signal': mean_signal,
-                    'params': params,
-                    'particle_count': len(particles) if particles else 0
-                }
-                
+                self._detect_sample(folder_path, self.get_sample_detection_parameters(i))
             except Exception as e:
+                _itk_log.exception("Could not detect the particles of %s", sample_name)
                 QMessageBox.warning(self, "Detection Error", 
                                   f"Error processing {sample_name}: {e!s}")
                 continue
@@ -1807,7 +1727,7 @@ class NumberMethodWidget(QMainWindow):
         progress.setValue(len(valid_samples))
 
         self._show_detected_sample()
-        self.auto_fill_calibration_data()
+        self.fill_calibration_table()
 
     def _show_detected_sample(self):
         """After detection, show a sample that has results in both the plot and the table.
@@ -1895,7 +1815,7 @@ class NumberMethodWidget(QMainWindow):
 
         if hasattr(self, 'results_section'):
             n = self.results_table.rowCount()
-            total = sum(r.get('particle_count', 0) for r in self.detection_results.values())
+            total = sum(len(results['particles']) for results in self.detection_results.values())
             self.results_section.expand()
             if current is not None and len(self.detection_results) > 1:
                 self.results_section.set_status(
@@ -2088,30 +2008,26 @@ class NumberMethodWidget(QMainWindow):
             use_checkbox.setChecked(True)
             self.calibration_data_table.setCellWidget(i, 6, use_checkbox)
 
-    def auto_fill_calibration_data(self):
+    def fill_calibration_table(self):
+        """Put the particles of each detected sample in the table, with the time they are from.
+
+        What is left out on the plot is in neither of them.
         """
-        Automatically fill calibration data from detection results.
-        
-        Updates the particle count column in the calibration table with the
-        number of detected particles for each sample.
-        """
-        if not self.detection_results:
-            return
-        
         for row in range(self.calibration_data_table.rowCount()):
-            sample_item = self.calibration_data_table.item(row, 0)
-            if not sample_item:
+            name = self.calibration_data_table.item(row, 0).text()
+            folder_path = next((folder for folder, results in self.detection_results.items()
+                                if results['sample_name'] == name), None)
+            if folder_path is None:
                 continue
-                
-            sample_name = sample_item.text()
-            
-            for folder_path, results in self.detection_results.items():
-                if results['sample_name'] == sample_name:
-                    particle_count = results['particle_count']
-                    particles_item = QTableWidgetItem(str(particle_count))
-                    particles_item.setFlags(particles_item.flags() & ~Qt.ItemIsEditable)
-                    self.calibration_data_table.setItem(row, 1, particles_item)
-                    break
+            measured = self.folder_data[folder_path].get('total_acquisition_time', 0)
+            left_out = self._time_left_out(folder_path)
+            count = len(self.detection_results[folder_path]['particles'])
+            tip = f"{measured:.2f} s measured, {left_out:.2f} s left out on the plot" if left_out else ""
+            for column, text in ((1, str(count)), (4, f"{measured - left_out:.2f}")):
+                item = QTableWidgetItem(text)
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                item.setToolTip(tip)
+                self.calibration_data_table.setItem(row, column, item)
 
     def calculate_transport_rates(self):
         """
@@ -2142,14 +2058,9 @@ class NumberMethodWidget(QMainWindow):
                 acquisition_time_s = float(self.calibration_data_table.item(row, 4).text())
                 density_g_cm3 = float(self.calibration_data_table.item(row, 5).text())
 
-                excluded = excluded_ranges(
-                    self._exclusion_regions_by_sample.get(sample_name, []),
-                    0.0, acquisition_time_s)
-                effective_time = acquisition_time_s - sum(end - start for start, end in excluded)
-
                 result = number_method_transport_rate(
                     particles_detected, diameter_nm, concentration_ng_l,
-                    effective_time, density_g_cm3
+                    acquisition_time_s, density_g_cm3
                 )
                 
                 result_row = self.calibration_results_table.rowCount()

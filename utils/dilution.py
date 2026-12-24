@@ -9,7 +9,7 @@ import re
 import logging
 from collections.abc import Mapping, MutableMapping
 
-from core.detection.exclusions import excluded_ranges, regions_of
+from core.detection.exclusions import excluded_time, regions_of
 
 _itk_log = logging.getLogger("IsotopeTrack.utils.dilution")
 
@@ -198,8 +198,7 @@ def effective_acquisition_time(window, sample_name, element_key=None):
     if getattr(window, 'saturation_filter_enabled', False):
         regions += [{'bounds': bounds} for bounds
                     in getattr(window, 'saturation_windows', {}).get(sample_name, [])]
-    excluded = sum(end - start for start, end in excluded_ranges(regions, t_min, t_max))
-    return max(t_max - t_min - excluded, 0.0)
+    return max(t_max - t_min - excluded_time(regions, t_min, t_max), 0.0)
 
 
 def effective_volume_ml(window, sample_name, element_key=None):

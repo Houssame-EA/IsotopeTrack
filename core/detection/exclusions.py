@@ -61,8 +61,8 @@ def kept_points(time, regions):
     return kept
 
 
-def excluded_ranges(regions, begin, end):
-    """The time that the regions take from a measurement.
+def excluded_time(regions, begin, end):
+    """How much of a measurement is inside the regions.
 
     Args:
         regions (list[dict]): The regions that count.
@@ -70,19 +70,15 @@ def excluded_ranges(regions, begin, end):
         end (float): End of the measurement, in seconds.
 
     Returns:
-        list[tuple[float, float]]: Start and end of each range, in order.
-        Regions that overlap are one range.
+        float: Seconds. Time that is in several regions counts once.
     """
-    ranges = []
+    total, reached = 0.0, begin
     for start, stop in sorted(tuple(sorted(region["bounds"])) for region in regions):
-        start, stop = max(float(start), begin), min(float(stop), end)
-        if stop <= start:
-            continue
-        if ranges and start <= ranges[-1][1]:
-            ranges[-1] = (ranges[-1][0], max(ranges[-1][1], stop))
-        else:
-            ranges.append((start, stop))
-    return ranges
+        start, stop = max(float(start), reached), min(float(stop), end)
+        if stop > start:
+            total += stop - start
+            reached = stop
+    return total
 
 
 def without_regions(signal, time, regions):

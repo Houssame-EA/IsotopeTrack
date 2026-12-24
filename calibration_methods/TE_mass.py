@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
                                QCheckBox, QDoubleSpinBox, QGroupBox, QDialog,
                                QMenu, QListView, QAbstractItemView, QTreeView, QSpinBox,
                                QApplication, QScrollArea, QListWidget, QMainWindow, QFrame, QProgressBar, QSplitter, QStackedWidget, QProgressDialog)
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 import loading.vitesse_loading
 from calibration_methods import calibration_registry
 from core.model import Isotope
@@ -38,6 +38,7 @@ from calibration_methods.te_common import (
     show_data_source_dialog,
     run_all_fits_on_subset, compute_outlier_indices,
 )
+from calibration_methods.te_detection import DetectedSamples
 from tools.theme import theme
 from results.shared_plot_utils import release_window
 import logging
@@ -115,7 +116,7 @@ class CollapsibleSection(QWidget):
     def is_expanded(self): return self._expanded
 
 
-class MassMethodWidget(QMainWindow):
+class MassMethodWidget(DetectedSamples, QMainWindow):
     calibration_completed = Signal(str, float)
     
     def __init__(self, parent=None):
@@ -1055,32 +1056,6 @@ class MassMethodWidget(QMainWindow):
         """
         apply_global_method(self.detection_params_table, method)
 
-    # ── Exclusion region helpers — particle detection plot ───────────────
-
-    def _on_exclusion_regions_changed(self):
-        """Sync particle-detection plot bands into the bookkeeping store."""
-        sample_name = self.sample_combo.currentText()
-        if not sample_name:
-            return
-        try:
-            plot_regions = self.plot_widget.get_exclusion_regions()
-        except Exception as e:
-            _itk_log.exception("Handled exception in _on_exclusion_regions_changed")
-            _itk_log.error(f"get_exclusion_regions failed: {e}")
-            return
-        self._exclusion_regions_by_sample[sample_name] = [
-            {'bounds': (float(lo), float(hi)), 'scope': 'sample', 'element_key': None}
-            for lo, hi, _sc in plot_regions
-        ]
-
-    def _rebuild_plot_exclusion_regions(self):
-        """Draw the exclusion regions of the sample that is shown."""
-        sample_name = self.sample_combo.currentText()
-        if sample_name:
-            with QSignalBlocker(self.plot_widget):
-                self.plot_widget.set_exclusion_regions(
-                    self._exclusion_regions_by_sample.get(sample_name, []))
-
     # ── Exclusion region helpers — ionic calibration plot ────────────────
 
     def _on_ionic_calibration_exclusion_changed(self):
@@ -1261,62 +1236,9 @@ class MassMethodWidget(QMainWindow):
                 break
             
             try:
-                params = self.get_sample_detection_parameters(i)
-                
-                signal = self.folder_data[folder_path]['isotope_signal']
-                time_array = self.folder_data[folder_path]['time_array']
-
-                threshold_signal = self.peak_detector.optimize_data_types(
-                    np.asarray(signal))
-
-                _, lambda_bkgd, threshold, mean_signal, threshold_data = self.peak_detector.detect_peaks_with_poisson(
-                    threshold_signal,
-                    alpha=params['alpha'],
-                    method=params['method'],
-                    manual_threshold=params['manual_threshold'],
-                    element_thresholds={},
-                    current_sample=None,
-                    sigma=params.get('sigma', 0.55),
-                    iterative=params.get('iterative', True),
-                    use_window_size=params.get('use_window_size', False),
-                    window_size=params.get('window_size', 5000),
-                )
-                
-                particles = self.peak_detector.find_particles(
-                    time_array,
-                    signal,
-                    lambda_bkgd,
-                    threshold,
-                    min_continuous_points=params['min_continuous'],
-                    integration_method=params.get('integration_method', "Background"),
-                    split_method=params.get('split_method', "1D Watershed"),
-                    sigma=params.get('sigma', 0.55),
-                    min_valley_ratio=params.get('valley_ratio', 0.50),
-                )
-                
-                self.detection_results[folder_path] = {
-                    'sample_name': sample_name,
-                    'particles': particles,
-                    'signal': signal,
-                    'time_array': time_array,
-                    'lambda_bkgd': lambda_bkgd,
-                    'threshold': threshold,
-                    'mean_signal': mean_signal,
-                    'params': params,
-                    'particle_count': len(particles) if particles else 0
-                }
-                
-                self.detected_particles[folder_path] = particles
-                if particles:
-                    total_counts = [p['total_counts'] for p in particles if p and 'total_counts' in p and p['total_counts'] > 0]
-                    if total_counts:
-                        self.folder_avg_counts[folder_path] = np.mean(total_counts)
-                    else:
-                        self.folder_avg_counts[folder_path] = 0
-                else:
-                    self.folder_avg_counts[folder_path] = 0
-                
+                self._detect_sample(folder_path, self.get_sample_detection_parameters(i))
             except Exception as e:
+                _itk_log.exception("Could not detect the particles of %s", sample_name)
                 QMessageBox.warning(self, "Detection Error", 
                                   f"Error processing {sample_name}: {e!s}")
                 continue
@@ -1324,7 +1246,20 @@ class MassMethodWidget(QMainWindow):
         progress.setValue(len(valid_samples))
 
         self._show_detected_sample()
-        self.update_file_info_table()
+        self.fill_calibration_table()
+
+    def _detect_sample(self, folder_path, params):
+        """Detect one sample, and keep the average counts of its particles.
+
+        Args:
+            folder_path (str): Path of the sample.
+            params (dict): Its detection settings.
+        """
+        super()._detect_sample(folder_path, params)
+        particles = self.detection_results[folder_path]['particles']
+        counts = [p['total_counts'] for p in particles if p['total_counts'] > 0]
+        self.detected_particles[folder_path] = particles
+        self.folder_avg_counts[folder_path] = np.mean(counts) if counts else 0
 
     def _show_detected_sample(self):
         """After detection, show a sample that has results in both the plot and the table.
@@ -1686,13 +1621,8 @@ class MassMethodWidget(QMainWindow):
         )
         self._rebuild_plot_exclusion_regions()
 
-    def update_file_info_table(self):
-        """
-        Update file info table with improved average count display.
-        
-        Populates table with sample names, particle diameters, densities, and average counts
-        for all processed samples.
-        """
+    def fill_calibration_table(self):
+        """Put the diameter, density and average counts of each sample in the regression table."""
         self.file_info_table.blockSignals(True)
         try:
             self.file_info_table.setRowCount(len(self.particle_folder_paths))
@@ -1721,7 +1651,7 @@ class MassMethodWidget(QMainWindow):
             self.file_info_table.setAlternatingRowColors(True)
             
         except Exception as e:
-            _itk_log.exception("Handled exception in update_file_info_table")
+            _itk_log.exception("Handled exception in fill_calibration_table")
             _itk_log.error(f"Error updating file info table: {e!s}")
         finally:
             self.file_info_table.blockSignals(False)
@@ -3659,7 +3589,7 @@ class MassMethodWidget(QMainWindow):
 
         self.update_folder_list()
         self.enable_ui_elements()
-        self.update_file_info_table()
+        self.fill_calibration_table()
         if self.detection_results:
             self._show_detected_sample()
         else:

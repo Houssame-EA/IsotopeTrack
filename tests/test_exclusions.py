@@ -6,7 +6,7 @@ import pytest
 
 from core.detection.exclusions import (
     after_editing,
-    excluded_ranges,
+    excluded_time,
     kept_points,
     peaks_outside,
     regions_of,
@@ -66,8 +66,9 @@ def test_a_peak_belongs_to_a_region_by_its_middle():
 
 def test_time_in_several_regions_is_taken_once():
     regions = [{"bounds": bounds} for bounds in ((3.0, 5.0), (1.0, 2.0), (4.0, 6.0), (5.5, 5.8), (9.0, 40.0), (50, 60))]
-    assert excluded_ranges(regions, 0.0, 10.0) == [(1.0, 2.0), (3.0, 6.0), (9.0, 10.0)]
-    assert excluded_ranges([], 0.0, 10.0) == []
+    assert excluded_time(regions, 0.0, 10.0) == 1.0 + 3.0 + 1.0
+    assert excluded_time([{"bounds": (-3.0, 1.0)}, {"bounds": (0.5, 0.2)}], 0.0, 10.0) == 1.0
+    assert excluded_time([], 0.0, 10.0) == 0.0
 
 
 def test_the_files_have_the_concentration_of_the_window(project_window, tmp_path):
