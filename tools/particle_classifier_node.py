@@ -31,6 +31,7 @@ import uuid
 from PySide6.QtCore import QObject, QPointF, QSettings, QTimer, Signal
 from PySide6.QtWidgets import QCheckBox, QDialog, QMessageBox
 
+from results.particle_reader import join_particles, labels_in_order
 from results.shared_plot_utils import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.particle_classifier_node")
@@ -500,9 +501,8 @@ class ParticleClassifierNode(QObject):
         # multiple_sample_data: preserve per-sample structure, only the
         # combined particle_data list (and its filtered count) changes.
         out = dict(data)
-        combined = []
-        for s in sources:
-            combined.extend(relabeled_by_sample.get(s['name'], []))
+        combined = join_particles(
+            relabeled_by_sample.get(s['name'], []) for s in sources)
         out['particle_data'] = combined
         out['filtered_particles'] = len(combined)
         out['sample_names'] = [s['name'] for s in sources]
@@ -540,7 +540,7 @@ class ParticleClassifierNode(QObject):
         ``{'label', 'color'}`` entry is synthesized.
 
         Args:
-            particles (list): The relabeled output particle dicts.
+            particles (ParticleTable): The relabeled particles.
             upstream_selected (list | None): The upstream's own
                 ``selected_isotopes`` list, if any.
             label_colors (dict): ``{label: hex}`` for synthetic labels.
@@ -555,19 +555,15 @@ class ParticleClassifierNode(QObject):
             if lbl and lbl not in upstream_by_label:
                 upstream_by_label[lbl] = iso
 
-        out, seen = [], set()
-        for p in particles:
-            for label in (p.get('elements') or {}):
-                if label in seen:
-                    continue
-                seen.add(label)
-                if isinstance(upstream_by_label.get(label), dict):
-                    out.append(dict(upstream_by_label[label]))
-                else:
-                    entry = {'label': label}
-                    if label in label_colors:
-                        entry['color'] = label_colors[label]
-                    out.append(entry)
+        out = []
+        for label in labels_in_order(particles):
+            if isinstance(upstream_by_label.get(label), dict):
+                out.append(dict(upstream_by_label[label]))
+            else:
+                entry = {'label': label}
+                if label in label_colors:
+                    entry['color'] = label_colors[label]
+                out.append(entry)
         return out
 
     def definitions_for_sample(self, sample_name):

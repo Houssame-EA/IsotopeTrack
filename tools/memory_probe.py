@@ -15,6 +15,8 @@ import os
 import sys
 import weakref
 
+from core.model import ParticleTable
+
 _itk_log = logging.getLogger("IsotopeTrack.tools.memory_probe")
 
 DELAY_MS = 1500
@@ -128,15 +130,11 @@ def process_memory_mb():
 
 
 def _node_particles(node):
-    """Particle lists a canvas node holds: what reached it and its batch data."""
-    out = []
+    """Particles a canvas node holds: what reached it and its batch data."""
     data = getattr(node, "input_data", None)
-    if isinstance(data, dict) and isinstance(data.get("particle_data"), list):
-        out.append(data["particle_data"])
-    batch = getattr(node, "batch_particle_data", None)
-    if isinstance(batch, list):
-        out.append(batch)
-    return out
+    held = [data.get("particle_data") if isinstance(data, dict) else None,
+            getattr(node, "batch_particle_data", None)]
+    return [particles for particles in held if isinstance(particles, ParticleTable)]
 
 
 def _node_figures(node):
@@ -159,14 +157,10 @@ def canvas_snapshot(main_window, canvas_dialog=None):
         copies (not the main window's own objects), and live figure windows.
     """
     spd = getattr(main_window, "sample_particle_data", None) or {}
-    own = set()
-    main = derived = 0
-    for plist in spd.values():
-        for p in plist or ():
-            own.add(id(p))
-            main += 1
-            if "element_mass_fg" in p:
-                derived += 1
+    tables = [ParticleTable.of(particles) for particles in spd.values()]
+    own = set(map(id, tables))
+    main = sum(map(len, tables))
+    derived = sum(int(t.rows_having("element_mass_fg").sum()) for t in tables)
     snap = {"main": main, "derived": derived, "nodes": 0, "held": 0, "copies": 0, "figures": 0}
     scene = getattr(getattr(canvas_dialog, "canvas", None), "scene", None)
     seen_lists = set()
@@ -178,7 +172,7 @@ def canvas_snapshot(main_window, canvas_dialog=None):
                 continue
             seen_lists.add(id(plist))
             snap["held"] += len(plist)
-            snap["copies"] += sum(1 for p in plist if id(p) not in own)
+            snap["copies"] += 0 if id(plist) in own else len(plist)
     return snap
 
 
@@ -274,9 +268,7 @@ _FIELD_CATEGORY = {
     ("signals", "isobaric_backup"): "signals",
     ("detection", "peaks"): "peaks",
     ("detection", "saturation_filtered_peaks"): "peaks",
-    ("detection", "saturation_filtered_multi"): "peaks",
     ("particles", "particles"): "particles",
-    ("particles", "results"): "particles",
 }
 
 SAMPLE_LIMIT = 200
@@ -313,6 +305,8 @@ def estimate_size(obj, seen=None, sample_limit=SAMPLE_LIMIT):
     seen.add(id(obj))
     if isinstance(obj, np.ndarray):
         return _array_size(obj, seen)
+    if isinstance(obj, ParticleTable):
+        return obj.nbytes()
     size = sys.getsizeof(obj)
     if isinstance(obj, dict) or (hasattr(obj, "items") and hasattr(obj, "keys") and not isinstance(obj, type)):
         items = list(obj.items())

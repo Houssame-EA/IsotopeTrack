@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
 
 import hashlib
 import io
@@ -13,205 +13,30 @@ import gzip
 import zipfile
 import time
 import logging
-import numbers
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
+from PySide6.QtCore import QCoreApplication
+from app.samples import take_waiting_files
 from calibration_methods import calibration_registry
+from core.io import isotopes as isotope_names
+from core.io import sample_info
+from core.io.particles import pickled, to_project
+from core.model import ParticleTable
+from loading.sample_reader import source_kind
 from save_export.isotope_reserve import ReserveSource, write_sample_reserve, SOURCE_NONE
 from save_export.calibration_store import snapshot_state, te_snapshot_state, write_ionic_data
 from save_export.te_store import write_te_data
-from utils.garbage import no_garbage_collection
+from save_export.project_reader import MEASURED, read_project
+from ui.progress import each_in_background, run_in_background
 _itk_log = logging.getLogger("IsotopeTrack.save_export.fast_project_io")
 
 logger = logging.getLogger("IsotopeTrack.save_export.fast_project_io")
 
 
-MAX_LOAD_WORKERS = 8
-"""Samples decompressed at the same time while a project loads."""
-
 FORMAT_V2_MAGIC = b"ITPROJ_V2\n"
 FORMAT_V1_GZIP_MAGIC = b"\x1f\x8b"
-
-
-_ELEMENT_DICT_KEYS = [
-    'elements', 'element_mass_fg', 'element_moles_fmol',
-    'particle_mass_fg', 'particle_moles_fmol',
-    'element_diameter_nm', 'particle_diameter_nm',
-    'mass_fractions_used', 'densities_used', 'molar_masses',
-    'mass_fg', 'mass_percentages', 'mole_percentages',
-]
-
-_SCALAR_KEYS = [
-    'start_time', 'end_time', 'left_idx', 'right_idx',
-    'max_height', 'total_counts', 'SNR', 'threshold',
-    'background', 'element_count',
-]
-
-
-def _particles_to_columnar(particles):
-    """
-    Convert a list of particle dicts to a columnar dict of numpy arrays.
-    
-    This is 10-100x smaller and faster to serialize than a list of dicts
-    because repeated key strings are eliminated and numpy arrays compress
-    much better than pickled Python objects.
-    
-    Args:
-        particles (list): List of particle dictionaries from sample_particle_data
-        
-    Returns:
-        dict: Columnar representation with:
-            - 'n': int, number of particles
-            - 'element_labels': list of str, ordered element display labels
-            - 'scalars': dict of key -> numpy array (float64) for scalar fields
-            - 'element_arrays': dict of dict_key -> 2D numpy array (n_particles x n_elements)
-            - 'totals': dict of key -> numpy array
-            - 'extra_keys': pickled dict for any non-standard keys
-    """
-    if not particles:
-        return {'n': 0, 'element_labels': [], 'scalars': {}, 'element_arrays': {}}
-
-    n = len(particles)
-
-    all_element_labels = set()
-    for p in particles:
-        if 'elements' in p:
-            all_element_labels.update(p['elements'].keys())
-    element_labels = sorted(all_element_labels)
-    label_to_idx = {lbl: i for i, lbl in enumerate(element_labels)}
-    n_elements = len(element_labels)
-
-    scalars = {}
-    for key in _SCALAR_KEYS:
-        arr = np.zeros(n, dtype=np.float64)
-        for i, p in enumerate(particles):
-            arr[i] = p.get(key, 0.0)
-        if np.any(arr != 0):
-            scalars[key] = arr
-
-    nested_element_keys = set()
-    for dict_key in _ELEMENT_DICT_KEYS:
-        for p in particles:
-            d = p.get(dict_key)
-            if isinstance(d, dict) and any(
-                not isinstance(v, numbers.Number) or isinstance(v, bool)
-                for v in d.values()
-            ):
-                nested_element_keys.add(dict_key)
-                break
-
-    element_arrays = {}
-    for dict_key in _ELEMENT_DICT_KEYS:
-        if dict_key in nested_element_keys:
-            continue
-        mat = np.zeros((n, n_elements), dtype=np.float64)
-        has_data = False
-        for i, p in enumerate(particles):
-            d = p.get(dict_key, {})
-            if isinstance(d, dict):
-                for lbl, val in d.items():
-                    if (lbl in label_to_idx
-                            and isinstance(val, numbers.Number)
-                            and not isinstance(val, bool)):
-                        mat[i, label_to_idx[lbl]] = float(val)
-                        has_data = True
-        if has_data:
-            element_arrays[dict_key] = mat
-
-    totals = {}
-    totals_keys = set()
-    for p in particles:
-        t = p.get('totals', {})
-        if isinstance(t, dict):
-            totals_keys.update(t.keys())
-    for key in totals_keys:
-        arr = np.zeros(n, dtype=np.float64)
-        for i, p in enumerate(particles):
-            t = p.get('totals', {})
-            arr[i] = t.get(key, 0.0)
-        totals[key] = arr
-
-    extra_particles = []
-    complex_keys = set()
-    for p in particles:
-        extra = {}
-        for k, v in p.items():
-            if k in _SCALAR_KEYS or k == 'totals':
-                continue
-            if k in _ELEMENT_DICT_KEYS and k not in nested_element_keys:
-                continue
-            if k.startswith('_'):
-                continue
-            extra[k] = v
-            complex_keys.add(k)
-        extra_particles.append(extra)
-
-    has_extras = any(bool(e) for e in extra_particles)
-
-    result = {
-        'n': n,
-        'element_labels': element_labels,
-        'scalars': scalars,
-        'element_arrays': element_arrays,
-        'totals': totals,
-    }
-    if has_extras:
-        result['extras'] = extra_particles
-
-    return result
-
-
-def _columnar_to_particles(col_data):
-    """
-    Reconstruct list of particle dicts from columnar representation.
-    
-    Args:
-        col_data (dict): Columnar data from _particles_to_columnar
-        
-    Returns:
-        list: List of particle dictionaries matching the original format
-    """
-    n = col_data.get('n', 0)
-    if n == 0:
-        return []
-
-    element_labels = col_data.get('element_labels', [])
-
-    particles = [{} for _ in range(n)]
-    for key, arr in col_data.get('scalars', {}).items():
-        whole = key in ('left_idx', 'right_idx', 'element_count')
-        values = np.asarray(arr, dtype=float).tolist()
-        for p, value in zip(particles, values):
-            p[key] = int(value) if whole else value
-
-    for dict_key, mat in col_data.get('element_arrays', {}).items():
-        mat = np.asarray(mat, dtype=float)
-        rows, cols = np.nonzero(mat)
-        labels = [element_labels[j] for j in cols.tolist()]
-        values = mat[rows, cols].tolist()
-        ends = np.cumsum(np.bincount(rows, minlength=n)).tolist()
-        start = 0
-        for p, end in zip(particles, ends):
-            p[dict_key] = dict(zip(labels[start:end], values[start:end]))
-            start = end
-
-    for p in particles:
-        p.setdefault('elements', {})
-
-    totals = {key: np.asarray(arr, dtype=float).tolist()
-              for key, arr in col_data.get('totals', {}).items()}
-    if totals:
-        for p, values in zip(particles, zip(*totals.values())):
-            p['totals'] = dict(zip(totals, values))
-
-    for p, extra in zip(particles, col_data.get('extras', [])):
-        if extra:
-            p.update(extra)
-
-    return particles
 
 
 # ---------------------------------------------------------------------------
@@ -224,6 +49,9 @@ def build_metadata(mw: MainWindow):
     Contains every persisted attribute except the per-sample raw signal arrays
     and the columnar particle data, which are stored separately. Shared by the
     full project save and the lightweight autosave so the two never drift apart.
+
+    ``folder_paths`` is for version 1.15 and older, which read isotopes from
+    the runs only when it names some.
     """
     metadata = {
         'format_version': 2,
@@ -231,7 +59,6 @@ def build_metadata(mw: MainWindow):
         'sample_parameters': mw.sample_parameters,
         'sample_detected_peaks': mw.sample_detected_peaks,
         'sample_dwell_times': mw.sample_dwell_times,
-        'sample_results_data': mw.sample_results_data,
         'isotope_method_preferences': mw.isotope_method_preferences,
         'sample_analysis_dates': mw.sample_analysis_dates,
         'element_thresholds': mw.element_thresholds,
@@ -248,6 +75,7 @@ def build_metadata(mw: MainWindow):
         'sample_run_info': getattr(mw, 'sample_run_info', {}),
         'sample_method_info': getattr(mw, 'sample_method_info', {}),
         'sample_tuning_info': getattr(mw, 'sample_tuning_info', {}),
+        'sample_details': sample_info.to_project(mw.samples),
 
         'element_mass_fractions': mw.mass_fraction_service.element_mass_fractions,
         'element_densities': mw.mass_fraction_service.element_densities,
@@ -261,20 +89,17 @@ def build_metadata(mw: MainWindow):
         'detection_states': getattr(mw, 'detection_states', {}),
         'transport_rate_methods': getattr(mw, 'transport_rate_methods', calibration_registry.default_transport_labels()),
         'all_masses': getattr(mw, 'all_masses', None),
-        'folder_paths': getattr(mw, 'folder_paths', []),
-        '_display_label_to_element': getattr(mw, '_display_label_to_element', {}),
+        'folder_paths': [str(path) for path in mw.sample_to_folder_map.values()
+                         if path and source_kind(path) != "data"],
         'element_parameter_hashes': getattr(mw, 'element_parameter_hashes', {}),
         'multi_element_particles': getattr(mw, 'multi_element_particles', []),
         'needs_initial_detection': list(getattr(mw, 'needs_initial_detection', set())),
         'sidebar_width': getattr(mw, 'sidebar_width', 200),
         'sidebar_visible': getattr(mw, 'sidebar_visible', True),
-        'csv_config': getattr(mw, 'csv_config', None),
-        'pending_csv_processing': getattr(mw, 'pending_csv_processing', False),
         'saturation_filter_enabled': getattr(mw, 'saturation_filter_enabled', False),
         'saturation_remove': getattr(mw, 'saturation_remove', True),
         'saturation_limit_overrides': getattr(mw, 'saturation_limit_overrides', {}),
         'saturation_filtered_peaks': getattr(mw, 'saturation_filtered_peaks', {}),
-        'saturation_filtered_multi': getattr(mw, 'saturation_filtered_multi', {}),
         'saturation_windows': getattr(mw, 'saturation_windows', {}),
         'saturation_excluded_time_s': getattr(mw, 'saturation_excluded_time_s', {}),
         'sample_flow_rate_ul_s': getattr(mw, 'sample_flow_rate_ul_s', None),
@@ -303,7 +128,7 @@ def build_metadata(mw: MainWindow):
         except Exception as e:
             logger.warning(f"Could not serialize canvas workflow: {e}")
 
-    return metadata
+    return isotope_names.to_project(metadata, mw.selected_isotopes)
 
 
 def _read_spectrum(folder_path):
@@ -347,7 +172,7 @@ def _array_digest(arr):
     return h.hexdigest()
 
 
-def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample):
+def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample, measured=None):
     """Checksum of everything each sample stores in ``arrays/<sample>.npz``.
 
     Two saves of a sample with the same checksum write the same arrays, so
@@ -358,6 +183,8 @@ def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample
         sample_names (list[str]): Samples to fingerprint.
         data_by_sample (dict): ``{sample: {mass: signal}}``.
         time_array_by_sample (dict): ``{sample: time array}``.
+        measured (dict | None): ``{sample: {isotope: signal}}`` before an
+            isobaric correction.
 
     Returns:
         dict[str, str]: ``{sample: checksum}`` for samples whose arrays can
@@ -370,6 +197,8 @@ def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample
             jobs.append((name, '__time__', time_arr))
         for mass_key, arr in (data_by_sample.get(name) or {}).items():
             jobs.append((name, f"mass_{mass_key:.6f}", arr))
+        for isotope, arr in ((measured or {}).get(name) or {}).items():
+            jobs.append((name, f"{MEASURED}{isotope}", arr))
     if not jobs:
         return {}
     workers = max(1, min(len(jobs), os.cpu_count() or 4))
@@ -390,7 +219,7 @@ def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample
     return out
 
 
-def _write_sample_arrays(zf, entry, sample_data, time_arr):
+def _write_sample_arrays(zf, entry, sample_data, time_arr, measured=None):
     """Compress one sample's time array and signals into ``arrays/<sample>.npz``.
 
     Args:
@@ -398,6 +227,9 @@ def _write_sample_arrays(zf, entry, sample_data, time_arr):
         entry (str): Entry path inside the zip.
         sample_data (dict): ``{mass: signal}`` of the sample.
         time_arr (np.ndarray | None): Time array of the sample.
+        measured (dict | None): Signal of each isotope that has an isobaric
+            correction as it was measured. Version 1.15 and older leave these
+            out.
     """
     if not sample_data and time_arr is None:
         return
@@ -409,59 +241,13 @@ def _write_sample_arrays(zf, entry, sample_data, time_arr):
         safe_key = f"mass_{mass_key:.6f}"
         arrays_dict[safe_key] = np.asarray(arr)
         mass_keys.append((safe_key, float(mass_key)))
+    for isotope, arr in (measured or {}).items():
+        arrays_dict[f"{MEASURED}{isotope}"] = np.asarray(arr)
     arrays_dict['__mass_keys__'] = np.array([mk for _, mk in mass_keys], dtype=np.float64)
     arrays_dict['__mass_safe_keys__'] = np.array([sk for sk, _ in mass_keys], dtype='U50')
     buf = io.BytesIO()
     np.savez_compressed(buf, **arrays_dict)
     zf.writestr(entry, buf.getvalue())
-
-
-def _read_sample_arrays(stored):
-    """Decompress one sample's entry written by :func:`_write_sample_arrays`.
-
-    Args:
-        stored (bytes): The entry as it is in the project file.
-
-    Returns:
-        tuple: ``(time array or None, {mass: signal})``.
-    """
-    with np.load(io.BytesIO(stored), allow_pickle=False) as npz:
-        time_arr = npz['__time__'] if '__time__' in npz else None
-        data = {}
-        if '__mass_keys__' in npz and '__mass_safe_keys__' in npz:
-            for mass, key in zip(npz['__mass_keys__'], npz['__mass_safe_keys__']):
-                data[float(mass)] = npz[str(key)]
-    return time_arr, data
-
-
-def _read_all_arrays(zf, entries):
-    """Read the raw signals of many samples, several at a time.
-
-    Decompressing takes most of the time and can use all processor cores. Only
-    a few samples are read ahead, so the compressed data does not pile up in
-    memory.
-
-    Args:
-        zf (zipfile.ZipFile): Project archive opened for reading.
-        entries (list[tuple[str, str]]): ``(sample, entry path)`` pairs.
-
-    Yields:
-        tuple: ``(sample, time array or None, {mass: signal})``, in order.
-    """
-    workers = max(1, min(len(entries), os.cpu_count() or 4, MAX_LOAD_WORKERS))
-    pool = ThreadPoolExecutor(max_workers=workers)
-    waiting = deque()
-    try:
-        for name, path in entries:
-            waiting.append((name, pool.submit(_read_sample_arrays, zf.read(path))))
-            if len(waiting) > workers:
-                done, job = waiting.popleft()
-                yield done, *job.result()
-        while waiting:
-            done, job = waiting.popleft()
-            yield done, *job.result()
-    finally:
-        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def _archive_part_sizes(zf):
@@ -540,7 +326,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
     Save project in optimized v2 format.
 
     Uses ZIP archive with separate numpy files per sample, lz4-compressed
-    pickle for metadata, and columnar particle storage. Unless disabled, the
+    pickle for metadata, and compressed columnar particles. Unless disabled, the
     mass channels that are not selected are also kept, compressed, in the
     ``reserve/`` folder of the archive (see ``isotope_reserve``), and every
     sample's resolved spectrum is stored, read from its run folder when it
@@ -574,12 +360,12 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
 
     try:
         import lz4.frame as lz4f
-        meta_pkl = pickle.dumps(metadata, protocol=pickle.HIGHEST_PROTOCOL)
+        meta_pkl = pickled(metadata)
         meta_compressed = lz4f.compress(meta_pkl)
         compression_lib = 'lz4'
     except ImportError:
         logger.warning("lz4 not installed, falling back to gzip for metadata. Possiblity to experience lag during autosave")
-        meta_pkl = pickle.dumps(metadata, protocol=pickle.HIGHEST_PROTOCOL)
+        meta_pkl = pickled(metadata)
         buf = io.BytesIO()
         with gzip.GzipFile(fileobj=buf, mode='wb', compresslevel=1) as gz:
             gz.write(meta_pkl)
@@ -587,7 +373,12 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
         compression_lib = 'gzip'
 
     timer.mark("compress metadata")
-    sample_names = list(mw.data_by_sample.keys())
+    signals = {name: isotope_names.signals_to_project(channels, mw.selected_isotopes)
+               for name, channels in mw.data_by_sample.items()}
+    measured = {name: {isotope: signal for isotope, signal in before.items()
+                       if isotope in mw.data_by_sample.get(name, ())}
+                for name, before in mw._isobaric_raw_backup.items()}
+    sample_names = list(signals)
     total_samples = len(sample_names)
 
     tmp_path = filepath.with_suffix('.itproj.tmp')
@@ -601,7 +392,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
 
             _progress(13, "Checking which samples changed...")
             array_fingerprints = fingerprint_sample_arrays(
-                sample_names, mw.data_by_sample, mw.time_array_by_sample)
+                sample_names, signals, mw.time_array_by_sample, measured)
             timer.mark("raw signals checksum")
             array_source = ReserveSource(getattr(mw, '_project_filepath', None))
             saved_fingerprints = array_source.manifest.get('array_fingerprints') or {}
@@ -619,8 +410,9 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                         copied_arrays.append(sample_name)
                         continue
                     _progress(pct, f"Saving arrays: {sample_name}")
-                    _write_sample_arrays(zf, entry, mw.data_by_sample.get(sample_name, {}),
-                                         mw.time_array_by_sample.get(sample_name))
+                    _write_sample_arrays(zf, entry, signals[sample_name],
+                                         mw.time_array_by_sample.get(sample_name),
+                                         measured.get(sample_name))
             finally:
                 array_source.close()
             logger.info(f"Raw signals: {len(copied_arrays)} unchanged sample(s) kept as stored, "
@@ -633,13 +425,9 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
 
                 particles = mw.sample_particle_data.get(sample_name, [])
                 if particles:
-                    col_data = _particles_to_columnar(particles)
-                    
-                    buf = io.BytesIO()
-                    pickle.dump(col_data, buf, protocol=pickle.HIGHEST_PROTOCOL)
-                    
                     safe_name = sample_name.replace('/', '_').replace('\\', '_')
-                    zf.writestr(f'particles/{safe_name}.pkl', buf.getvalue())
+                    zf.writestr(f'particles/{safe_name}.pkl', pickled(to_project(particles)),
+                                compress_type=zipfile.ZIP_DEFLATED, compresslevel=1)
             timer.mark("particles")
 
             raw_spectra = {}
@@ -694,12 +482,13 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                         pct = 55 + int(38 * idx / max(total_samples, 1))
                         _progress(pct, f"Saving unselected isotopes: {sample_name}")
                         folder_path = mw.sample_to_folder_map.get(sample_name)
-                        selected = list(mw.data_by_sample.get(sample_name, {}).keys())
+                        before = mw._isobaric_raw_backup.get(sample_name, {})
+                        kept = {isotope: before.get(isotope, signal) for isotope, signal
+                                in mw.session_reserve.get(sample_name, {}).items()}
                         try:
                             written, origin = write_sample_reserve(
-                                zf, sample_name, selected, folder_path, source,
-                                kept=(getattr(mw, 'session_reserve', None) or {}).get(sample_name)
-                            )
+                                zf, sample_name, list(signals[sample_name]), folder_path, source,
+                                kept=isotope_names.signals_to_project(kept, mw.selected_isotopes))
                         except Exception:
                             logger.exception(f"Could not save unselected isotopes for {sample_name}")
                             written, origin = [], SOURCE_NONE
@@ -764,9 +553,26 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
 #  V2 LOAD
 # ---------------------------------------------------------------------------
 
+def _apply_manifest(mw: MainWindow, manifest):
+    """Give the main window what the table of contents of a project says."""
+    mw.sample_reserve_masses = {
+        name: [float(m) for m in masses]
+        for name, masses in (manifest.get('reserve') or {}).items()
+    }
+    mw.session_reserve = {}
+    mw._ionic_saved_entries = dict(manifest.get('ionic_entries') or {})
+    mw._te_saved_index = dict(manifest.get('te_entries') or {})
+    mw.sample_raw_spectrum = {}
+    mw._raw_spectrum_missing = set()
+    mw._interference_by_sample = {}
+
+
 def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
     """
     Load project from v2 format.
+
+    The file is read in a worker thread; the window gets each part in its own
+    thread and keeps answering meanwhile.
     
     Args:
         filepath (str or Path): Input file path (.itproj)
@@ -779,107 +585,63 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
     filepath = Path(filepath)
     t0 = time.time()
 
-    def _progress(pct, msg=""):
+    def _progress(step):
         if progress_callback:
-            progress_callback(pct, msg)
+            progress_callback(*step)
 
-    _progress(0, "Opening project file...")
-
-    with zipfile.ZipFile(filepath, 'r') as zf:
-        manifest = json.loads(zf.read('manifest.json'))
-        compression_lib = manifest.get('compression', 'lz4')
-        sample_names = manifest.get('sample_names', [])
-        mw.sample_reserve_masses = {
-            name: [float(m) for m in masses]
-            for name, masses in (manifest.get('reserve') or {}).items()
-        }
-        mw.session_reserve = {}
-        mw._ionic_saved_entries = dict(manifest.get('ionic_entries') or {})
-        mw._te_saved_index = dict(manifest.get('te_entries') or {})
-
-        _progress(5, "Loading metadata...")
-
-        meta_compressed = zf.read('metadata.dat')
-        
-        if compression_lib == 'lz4':
-            try:
-                import lz4.frame as lz4f
-            except ImportError:
-                raise RuntimeError(
-                    "This project was saved with lz4 compression, but the lz4 "
-                    "package is not available in this installation, so it cannot "
-                    "be opened. Install it with 'pip install lz4' (or reinstall "
-                    "IsotopeTrack) and try again."
-                ) from None
-            meta_pkl = lz4f.decompress(meta_compressed)
-        else:
-            buf = io.BytesIO(meta_compressed)
-            with gzip.GzipFile(fileobj=buf, mode='rb') as gz:
-                meta_pkl = gz.read()
-        
-        with no_garbage_collection():
-            metadata = pickle.loads(meta_pkl)
-
-        _progress(10, "Restoring settings...")
-
-        _restore_metadata(mw, metadata)
-
-        total_samples = len(sample_names)
-        stored = set(zf.namelist())
-        entries = []
-        for sample_name in sample_names:
-            safe_name = sample_name.replace('/', '_').replace('\\', '_')
-            arrays_path = f'arrays/{safe_name}.npz'
-            if arrays_path in stored:
-                entries.append((sample_name, arrays_path))
-        for idx, (sample_name, time_arr, sample_data) in enumerate(_read_all_arrays(zf, entries)):
-            _progress(15 + int(40 * idx / max(total_samples, 1)), f"Loading arrays: {sample_name}")
+    def _take(part):
+        kind, *content = part
+        if kind == "manifest":
+            _apply_manifest(mw, *content)
+        elif kind == "metadata":
+            _restore_metadata(mw, *content)
+        elif kind == "arrays":
+            name, (time_arr, signals, measured) = content
             if time_arr is not None:
-                mw.time_array_by_sample[sample_name] = time_arr
-            mw.data_by_sample[sample_name] = sample_data
+                mw.time_array_by_sample[name] = time_arr
+            take_signals(mw, name, signals)
+            if measured:
+                mw._isobaric_raw_backup[name] = measured
+        elif kind == "particles":
+            name, particles = content
+            mw.sample_particle_data[name] = particles
+        else:
+            name, spectrum = content
+            mw.sample_raw_spectrum[name] = spectrum
 
-        for idx, sample_name in enumerate(sample_names):
-            pct = 55 + int(40 * idx / max(total_samples, 1))
-            _progress(pct, f"Loading particles: {sample_name}")
-
-            safe_name = sample_name.replace('/', '_').replace('\\', '_')
-            particles_path = f'particles/{safe_name}.pkl'
-            
-            if particles_path in stored:
-                with no_garbage_collection():
-                    col_data = pickle.loads(zf.read(particles_path))
-                    mw.sample_particle_data[sample_name] = _columnar_to_particles(col_data)
-            else:
-                mw.sample_particle_data[sample_name] = []
-
-        mw.sample_raw_spectrum = {}
-        mw._raw_spectrum_missing = set()
-        mw._interference_by_sample = {}
-        names = set(zf.namelist())
-        for sample_name, n_snapshots in (manifest.get('raw_spectra') or {}).items():
-            safe_name = sample_name.replace('/', '_').replace('\\', '_')
-            entry_name = f'spectra/{safe_name}.npy'
-            if entry_name not in names:
-                continue
-            try:
-                spectrum = np.load(io.BytesIO(zf.read(entry_name)), allow_pickle=False)
-                entry = {'spectrum': spectrum, 'n_snapshots': int(n_snapshots)}
-                meta = (manifest.get('spectrum_meta') or {}).get(sample_name)
-                masses_name = f'spectra/{safe_name}.masses.npy'
-                if meta and masses_name in names:
-                    entry['masses'] = np.load(io.BytesIO(zf.read(masses_name)), allow_pickle=False)
-                    entry['windows'] = [tuple(w) for w in meta.get('windows') or []]
-                    entry['single_ion_area'] = meta.get('single_ion_area')
-                    entry['source'] = meta.get('source')
-                mw.sample_raw_spectrum[sample_name] = entry
-            except (ValueError, OSError):
-                logger.exception(f"Could not read the resolved spectrum of {sample_name}")
+    _progress((0, "Opening project file..."))
+    if not each_in_background(lambda report: read_project(filepath, report), _take, _progress):
+        return False
 
     elapsed = time.time() - t0
-    _progress(100, f"Loaded in {elapsed:.1f}s")
+    _progress((100, f"Loaded in {elapsed:.1f}s"))
     logger.info(f"Project loaded (v2) in {elapsed:.1f}s: {filepath}")
     _report_sample_memory(mw, "project loaded")
     return True
+
+
+def take_signals(mw: MainWindow, name, signals):
+    """Give a sample the signals that a project has of it.
+
+    Args:
+        mw: MainWindow instance that already has the selected isotopes.
+        name (str): Name of the sample.
+        signals (dict[float, np.ndarray]): The signals by mass.
+    """
+    mw.data_by_sample[name], others = isotope_names.signals_from_project(
+        signals, mw.selected_isotopes)
+    if others:
+        mw.session_reserve[name] = others
+
+
+def particles_as_tables(mw: MainWindow):
+    """Turn the particles of a project written before the tables into tables.
+
+    Args:
+        mw: MainWindow instance that was just given its data.
+    """
+    for name, particles in list(mw.sample_particle_data.items()):
+        mw.sample_particle_data[name] = ParticleTable.of(particles)
 
 
 def _restore_metadata(mw: MainWindow, metadata):
@@ -890,9 +652,10 @@ def _restore_metadata(mw: MainWindow, metadata):
         mw: MainWindow instance
         metadata (dict): Metadata dictionary from save
     """
+    metadata = isotope_names.from_project(metadata)
     simple_attrs = [
         'selected_isotopes', 'sample_parameters', 'sample_detected_peaks',
-        'sample_dwell_times', 'sample_results_data', 'isotope_method_preferences',
+        'sample_dwell_times', 'isotope_method_preferences',
         'sample_analysis_dates', 'element_thresholds', 'element_limits',
         'calibration_results', 'average_transport_rate',
         'selected_transport_rate_methods', 'current_sample',
@@ -903,15 +666,9 @@ def _restore_metadata(mw: MainWindow, metadata):
         'sample_status', 'detection_states',
         'transport_rate_methods',
         'all_masses',
-        'folder_paths',
-        '_display_label_to_element',
         'element_parameter_hashes',
-        'multi_element_particles',
-        'sidebar_width', 'sidebar_visible',
-        'csv_config', 'pending_csv_processing',
         'saturation_filter_enabled', 'saturation_filtered_peaks',
-        'saturation_filtered_multi', 'saturation_windows',
-        'saturation_excluded_time_s',
+        'saturation_windows', 'saturation_excluded_time_s',
         'saturation_remove', 'saturation_limit_overrides',
         'sample_flow_rate_ul_s', 'sample_flow_rate_unit',
     ]
@@ -919,6 +676,7 @@ def _restore_metadata(mw: MainWindow, metadata):
     for attr in simple_attrs:
         if attr in metadata:
             setattr(mw, attr, metadata[attr])
+    particles_as_tables(mw)
 
     mw._ionic_saved_state = metadata.get('ionic_session')
     mw._te_saved_state = metadata.get('te_session')
@@ -931,10 +689,6 @@ def _restore_metadata(mw: MainWindow, metadata):
     for attr in mass_fraction_service_attrs:
         if attr in metadata:
             setattr(mw.mass_fraction_service, attr, metadata[attr])
-
-
-    if hasattr(mw, '_sync_saturation_filter_ui'):
-        mw._sync_saturation_filter_ui()
 
     if not hasattr(mw, '_sigma_mode') or mw._sigma_mode is None:
         mw._sigma_mode = 'global'
@@ -953,9 +707,8 @@ def _restore_metadata(mw: MainWindow, metadata):
 
     folder_map = metadata.get('sample_to_folder_map', {})
     mw.sample_to_folder_map = {k: Path(v) if v else v for k, v in folder_map.items()}
-
-    mw._formatted_label_cache = {}
-    mw._element_data_cache = {}
+    sample_info.from_project(mw.samples, metadata.get('sample_details'))
+    take_waiting_files(mw, metadata)
 
     if metadata.get('canvas_workflow'):
         mw._pending_canvas_workflow = metadata['canvas_workflow']
@@ -987,8 +740,11 @@ def load_project_v1(filepath, mw: MainWindow, progress_callback=None):
     if progress_callback:
         progress_callback(10, "Loading legacy format (gzip)...")
 
-    with gzip.open(str(filepath), 'rb') as f:
-        project_data = pickle.load(f)
+    def read():
+        with gzip.open(str(filepath), 'rb') as f:
+            return pickle.load(f)
+
+    project_data = run_in_background(read) if QCoreApplication.instance() else read()
 
     if progress_callback:
         progress_callback(100, "Legacy project loaded")

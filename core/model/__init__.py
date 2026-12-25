@@ -1,9 +1,18 @@
-"""The data model: samples in a :class:`SampleStore`, particles in a :class:`ParticleTable`."""
+"""The data model of a project.
+
+Samples are in a :class:`SampleStore`, their particles in a
+:class:`ParticleTable`, and what turns counts into amounts in a
+:class:`Calibration`.
+"""
+from core.model.calibration import Calibration
+from core.model.elements import element_data
+from core.model.grouping import Group, grouped
+from core.model.isotope import SAME_MASS, Isotope, isotope_at, isotopes_by_name, isotopes_of
 from core.model.particles import (
+    GROUPED_FIELDS,
     ISOTOPE_FIELDS,
+    RAW_KEY,
     ParticleTable,
-    note_particles_changed,
-    particles_revision,
 )
 from core.model.sample import (
     LEGACY_FIELDS,
@@ -20,8 +29,14 @@ from core.model.sample import (
 )
 
 __all__ = [
+    "Calibration",
+    "GROUPED_FIELDS",
+    "Group",
     "ISOTOPE_FIELDS",
+    "Isotope",
     "LEGACY_FIELDS",
+    "RAW_KEY",
+    "SAME_MASS",
     "UNSET",
     "ParticleTable",
     "Sample",
@@ -32,7 +47,10 @@ __all__ = [
     "SampleSignals",
     "SampleStore",
     "SampleView",
+    "element_data",
+    "grouped",
     "install_legacy_attributes",
-    "note_particles_changed",
-    "particles_revision",
+    "isotope_at",
+    "isotopes_by_name",
+    "isotopes_of",
 ]

@@ -14,6 +14,7 @@ from calibration_methods.te_common import (
     base_stylesheet, return_button_style, return_button_icon_color,
 )
 from tools.theme import theme
+from utils.qt_layouts import remove_widgets
 from calibration_methods import calibration_registry
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.TE")
@@ -234,8 +235,6 @@ class TransportRateCalibrationWindow(QDialog):
                 if ual:
                     ual.log_action('ANALYSIS', 'Sample flow rate set',
                                    {'flow_rate_uL_s': flow, 'unit': unit})
-                if hasattr(main, 'update_calibration_display'):
-                    main.update_calibration_display()
         self._refresh_efficiency()
         for w in self._method_widgets.values():
             refresh = getattr(w, 'refresh_efficiency', None)
@@ -266,10 +265,7 @@ class TransportRateCalibrationWindow(QDialog):
         if ual:
             ual.log_action('CLICK', f'Transport Rate method switched: {_method_key}',
                            {'method': _method_key, 'index': index})
-        for i in reversed(range(self._content_layout.count())):
-            item = self._content_layout.itemAt(i)
-            if item and item.widget():
-                item.widget().setParent(None)
+        remove_widgets(self._content_layout, delete=False)
 
         if 0 <= index < len(self.selected_methods):
             key = self.selected_methods[index]

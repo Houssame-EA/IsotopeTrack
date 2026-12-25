@@ -14,14 +14,61 @@ import weakref
 import numpy as np
 
 import utils.isobaric_correction as isobaric
+from app import detection
+from app.window_attributes import forward_attributes
+from core.model import Isotope, isotope_at
+
+
+def measured_masses(window):
+    """The masses of the isotopes that the samples have signals of.
+
+    Args:
+        window (MainWindow): Window holding the project.
+
+    Returns:
+        list[float]: From the lightest to the heaviest.
+    """
+    return sorted({Isotope.named(name).mass for signals in window.data_by_sample.values()
+                   for name in signals})
+
+
+def measured_signals(window, sample):
+    """The signals of a sample as they were measured, without any correction.
+
+    Args:
+        window (MainWindow): Window holding the project.
+        sample (str): Its name.
+
+    Returns:
+        dict[str, np.ndarray]: The signal of each isotope.
+    """
+    signals = window.data_by_sample.get(sample) or {}
+    measured = window._isobaric_raw_backup.get(sample) or {}
+    return {name: measured.get(name, signal) for name, signal in signals.items()}
+
+
+def corrected(signals, corrections):
+    """The signals that corrections change in a sample, with the corrections applied.
+
+    Args:
+        signals (dict[str, np.ndarray]): Output of :func:`measured_signals`.
+        corrections (list): The corrections, see
+            :func:`utils.isobaric_correction.correct_sample_channels`.
+
+    Returns:
+        dict[str, np.ndarray]: The corrected signals, by isotope.
+    """
+    return isobaric.correct_sample_channels(
+        signals, corrections, lambda mass: isotope_at(mass, signals))
 
 
 class IsobaricCorrector:
     """Isobaric corrections of one main window's samples.
 
-    The raw signal of every corrected channel is kept, per sample, in the
+    The measured signal of every corrected isotope is kept, per sample, in the
     window's ``_isobaric_raw_backup`` (the samples' ``signals.isobaric_backup``)
-    so that a revert restores it exactly.
+    and in the project, so that a revert restores it exactly and a correction
+    never starts from a signal that is corrected already.
 
     A correction can be applied to some samples only; :meth:`applied_samples`
     lists the samples that currently hold corrected signals.
@@ -49,7 +96,8 @@ class IsobaricCorrector:
         w = self._window
         if w is None:
             return []
-        return [s for s, channels in w._isobaric_raw_backup.items() if channels]
+        return [sample for sample, measured in w._isobaric_raw_backup.items()
+                if any(name in (w.data_by_sample.get(sample) or ()) for name in measured)]
 
     @property
     def applied(self):
@@ -71,10 +119,9 @@ class IsobaricCorrector:
         w = self._window
         if not getattr(w, 'selected_isotopes', None):
             return []
-        all_channels = sorted({m for sd in getattr(w, "data_by_sample", {}).values() for m in sd})
         return isobaric.build_table_corrections(
             w.selected_isotopes,
-            available_masses=all_channels or None,
+            available_masses=measured_masses(w) or None,
             overrides=isobaric.load_overrides(),
         )
 
@@ -87,7 +134,7 @@ class IsobaricCorrector:
                 when None. Only enabled ones are applied.
 
         Returns:
-            dict: ``{analyte_mass: {'raw', 'corrected', 'equation', 'label'}}``;
+            dict: ``{isotope: {'raw', 'corrected', 'equation', 'label'}}``;
             empty when there is nothing to preview (no overlap, or monitor
             missing).
         """
@@ -100,32 +147,29 @@ class IsobaricCorrector:
         corrections = [c for c in corrections if c.enabled]
         if not corrections:
             return {}
-        sample_data = w.data_by_sample[sample_name]
-        corrected_channels = isobaric.correct_sample_channels(
-            sample_data, corrections, w.find_closest_isotope)
-        eqs_by_channel = {}
-        labels_by_channel = {}
+        signals = measured_signals(w, sample_name)
+        equations, labels = {}, {}
         for c in corrections:
-            akey = w.find_closest_isotope(c.analyte_mass)
-            eqs_by_channel.setdefault(akey, []).append(c.equation_text())
-            labels_by_channel[akey] = c.analyte_label
+            name = isotope_at(c.analyte_mass, signals)
+            equations.setdefault(name, []).append(c.equation_text())
+            labels[name] = c.analyte_label
         return {
-            akey: {
-                'raw': np.asarray(sample_data[akey], dtype=float),
-                'corrected': corrected,
-                'equation': "\n".join(eqs_by_channel.get(akey, [])),
-                'label': labels_by_channel.get(akey, str(akey)),
+            name: {
+                'raw': np.asarray(signals[name], dtype=float),
+                'corrected': signal,
+                'equation': "\n".join(equations[name]),
+                'label': labels[name],
             }
-            for akey, corrected in corrected_channels.items()
+            for name, signal in corrected(signals, corrections).items()
         }
 
     def apply(self, sample_names=None, corrections=None):
         """Replace the working signals with the corrected ones.
 
-        The original raw channel is kept the first time a channel is
-        corrected, so revert restores it. All loaded samples are corrected by
-        default. Detection results computed on the previous signals of the
-        corrected samples are cleared.
+        The corrections start from the measured signals, and take the place of
+        those that were applied to a sample before. All loaded samples are
+        corrected by default. Detection results computed on the previous
+        signals of the corrected samples are cleared.
 
         Args:
             sample_names (list | None): Samples to correct; all when None.
@@ -133,38 +177,28 @@ class IsobaricCorrector:
                 when None. Only enabled ones are applied.
 
         Returns:
-            tuple[int, bool]: Channels changed, and whether earlier detection
-            results were cleared.
+            tuple[int, list[str]]: Channels changed, and the samples whose
+            earlier detection results were cleared.
         """
         w = self._window
         if corrections is None:
             corrections = self.corrections()
         corrections = [c for c in corrections if c.enabled]
         if not corrections:
-            return 0, False
+            return 0, []
         if sample_names is None:
             sample_names = list(w.data_by_sample.keys())
-        changed = 0
-        for sname in sample_names:
-            sample_data = w.data_by_sample.get(sname)
-            if not sample_data:
-                continue
-            corrected_channels = isobaric.correct_sample_channels(
-                sample_data, corrections, w.find_closest_isotope)
-            if not corrected_channels:
-                continue
-            backup = w._isobaric_raw_backup.setdefault(sname, {})
-            for akey, corrected in corrected_channels.items():
-                if akey not in backup:
-                    backup[akey] = np.asarray(sample_data[akey], dtype=float).copy()
-                sample_data[akey] = corrected
-                changed += 1
-            if sname == getattr(w, 'current_sample', None):
-                w.data = sample_data
-        cleared = False
-        if changed:
-            cleared = w._invalidate_particle_detection(sample_names)
-        return changed, cleared
+        changed = {}
+        for sample in sample_names:
+            measured = measured_signals(w, sample)
+            found = corrected(measured, corrections)
+            if found:
+                changed[sample] = len(found)
+                w.data_by_sample[sample].update({**measured, **found})
+                taken_out = {name: signal for name, signal in w._isobaric_raw_backup.get(sample, {}).items()
+                             if name not in measured}
+                w._isobaric_raw_backup[sample] = {**taken_out, **{name: measured[name] for name in found}}
+        return sum(changed.values()), detection.clear(w, changed)
 
     def revert(self, sample_names=None):
         """Restore the raw signals of the samples where a correction was applied.
@@ -178,36 +212,21 @@ class IsobaricCorrector:
                 sample when None. Samples without a correction are skipped.
 
         Returns:
-            bool: Whether earlier detection results were cleared.
+            list[str]: The samples whose earlier detection results were cleared.
         """
         w = self._window
         backup = w._isobaric_raw_backup
         if sample_names is None:
             sample_names = list(backup.keys())
         reverted_samples = [s for s in sample_names if s in backup]
-        for sname in reverted_samples:
-            channels = backup.pop(sname)
-            sample_data = w.data_by_sample.get(sname)
-            if not sample_data:
-                continue
-            for akey, raw in channels.items():
-                sample_data[akey] = raw
-            if sname == getattr(w, 'current_sample', None):
-                w.data = sample_data
-        return bool(reverted_samples) and w._invalidate_particle_detection(reverted_samples)
+        for sample in reverted_samples:
+            measured = backup.pop(sample)
+            for held in (w.data_by_sample, w.session_reserve):
+                signals = held.get(sample) or {}
+                signals.update({name: signal for name, signal in measured.items() if name in signals})
+        return detection.clear(w, reverted_samples)
 
 
-def install_window_attributes(cls):
-    """Class decorator: give *cls* its old ``isobaric_applied`` attribute, backed by ``isobaric_corrector``.
-
-    Args:
-        cls (type): The main window class.
-
-    Returns:
-        type: *cls*.
-    """
-    def fget(obj):
-        return obj.isobaric_corrector.applied
-
-    cls.isobaric_applied = property(fget, doc="``isobaric_corrector.applied``.")
-    return cls
+install_window_attributes = forward_attributes(
+    "isobaric_corrector", {"isobaric_applied": "applied"})
+"""Class decorator: the main window's old ``isobaric_applied``, backed by ``isobaric_corrector``."""

@@ -7,9 +7,9 @@ description, a definition of every parameter, and a worked numerical
 example. References are given for each topic.
 
 All formulas mirror the actual implementation in
-calibration_methods/ionic_CAL.py, calibration_methods/te_common.py,
+core/calibration/regression.py, calibration_methods/te_common.py,
 calibration_methods/TE_mass.py, processing/peak_detection.py,
-loading/SIA_manager.py, mainwindow.py, utils/dilution.py,
+loading/SIA_manager.py, core/calibration/, utils/dilution.py,
 tools/mass_fraction_calculator.py and results/cluster/dialog.py.
 """
 
@@ -771,12 +771,12 @@ TOPIC_TRANSPORT = [
     ("where", [
         ("a_particle", "particle calibration slope — signal vs particle "
                        "mass (counts/fg)"),
-        ("a_ionic′", "ionic slope converted to counts·s⁻¹ per µg/L "
-                     "(ppb slopes divided by 1000)"),
+        ("a_ionic′", "ionic slope converted to counts·s⁻¹ per ng/L, "
+                     "which is 1 fg/µL (ppb slopes divided by 1000)"),
         ("η_V", "transport rate (µL/s)"),
     ]),
     ("ex", """
-     <p>a_ionic = 2 412 cps/ppb → a_ionic′ = 2.412 counts·s⁻¹ per µg/L;
+     <p>a_ionic = 2 412 cps/ppb → a_ionic′ = 2.412 counts·s⁻¹ per ng/L;
      particle standards give a_particle = 5.45 counts/fg.</p>
      <p>η_V = 2.412 / 5.45 = <b>0.443 µL/s</b> — consistent with the two
      other methods above.</p>"""),

@@ -6,7 +6,8 @@ results in its Checks window.
 
 Checks
 ------
-* :func:`slope_uncertainty` – standard error and 95 % interval of a slope
+* :func:`core.calibration.regression.slope_uncertainty` – standard error and
+  95 % interval of a slope
 * :func:`linearity_check` – does the top standard fall below the line?
 * :func:`abundance_check` – do isotopes of one element scale with abundance?
 * :func:`repeat_standard_drift` – do repeated standards agree over the run?
@@ -21,63 +22,13 @@ import os
 from collections import defaultdict
 
 import numpy as np
-from scipy import stats
+
+from core.io.isotopes import saved_name
 
 LINEARITY_LIMIT_PCT = 5.0
 ABUNDANCE_LIMIT_PCT = 10.0
 DRIFT_LIMIT_PCT = 5.0
 HISTORY_LIMIT_PCT = 20.0
-
-
-def slope_uncertainty(x, y, y_std=None, method='simple'):
-    """
-    Standard error and 95 % confidence half-width of a calibration slope.
-
-    * ``zero``: s² = SSres/(n−1), SE = √(s²/Σx²)
-    * ``simple``: s² = SSres/(n−2), SE = √(s²/Σ(x−x̄)²)
-    * ``weighted``: wᵢ = 1/σᵢ², SE = √(Σw / (Σw·Σwx² − (Σwx)²))
-
-    Args:
-        x, y: Concentrations and mean signals of the included standards.
-        y_std: Signal standard deviations (``weighted`` only).
-        method: 'zero', 'simple' or 'weighted'.
-
-    Returns:
-        dict with ``se`` and ``ci95`` (NaN when there are too few points).
-    """
-    x = np.asarray(x, float)
-    y = np.asarray(y, float)
-    n = len(x)
-    nan = {'se': float('nan'), 'ci95': float('nan')}
-    if method == 'zero':
-        dof = n - 1
-        sxx = float(np.sum(x * x))
-        if dof < 1 or sxx == 0:
-            return nan
-        slope = float(np.sum(x * y)) / sxx
-        s2 = float(np.sum((y - slope * x) ** 2)) / dof
-        se = np.sqrt(s2 / sxx)
-    elif method == 'weighted':
-        dof = n - 2
-        if y_std is None or dof < 1:
-            return nan
-        s = np.asarray(y_std, float)
-        if np.any(s <= 0):
-            return slope_uncertainty(x, y, method='simple')
-        w = 1.0 / s ** 2
-        d = float(np.sum(w) * np.sum(w * x * x) - np.sum(w * x) ** 2)
-        if d <= 0:
-            return nan
-        se = np.sqrt(float(np.sum(w)) / d)
-    else:
-        dof = n - 2
-        sxx = float(np.sum((x - x.mean()) ** 2))
-        if dof < 1 or sxx == 0:
-            return nan
-        slope, intercept = np.polyfit(x, y, 1)
-        s2 = float(np.sum((y - slope * x - intercept) ** 2)) / dof
-        se = np.sqrt(s2 / sxx)
-    return {'se': float(se), 'ci95': float(stats.t.ppf(0.975, dof) * se)}
 
 
 def linearity_check(x, y, limit_pct=LINEARITY_LIMIT_PCT):
@@ -207,6 +158,9 @@ class SensitivityHistory:
 
     One entry per isotope and day: saving again on the same day replaces
     that day's value. :meth:`previous` returns the latest earlier day.
+
+    The file is shared by every version of the app on the computer, so the
+    isotopes have their name of project files in it (``"Fe-55.9349"``).
     """
 
     def __init__(self, path=None):
@@ -229,11 +183,11 @@ class SensitivityHistory:
             return {}
 
     def record(self, slopes, day=None):
-        """Store {isotope_key: slope} for *day* (today by default) and save."""
+        """Store {isotope: slope} for *day* (today by default) and save."""
         day = day or _dt.date.today().isoformat()
         for key, slope in slopes.items():
             if slope and np.isfinite(slope) and slope > 0:
-                self.data.setdefault(key, {})[day] = float(slope)
+                self.data.setdefault(saved_name(key), {})[day] = float(slope)
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             with open(self.path, 'w', encoding='utf-8') as fh:
@@ -244,8 +198,9 @@ class SensitivityHistory:
     def previous(self, key, day=None):
         """(day, slope) of the latest entry before *day*, or None."""
         day = day or _dt.date.today().isoformat()
-        earlier = sorted(d for d in self.data.get(key, {}) if d < day)
-        return (earlier[-1], self.data[key][earlier[-1]]) if earlier else None
+        slopes = self.data.get(saved_name(key), {})
+        earlier = sorted(d for d in slopes if d < day)
+        return (earlier[-1], slopes[earlier[-1]]) if earlier else None
 
     def compare(self, key, slope, day=None, limit_pct=HISTORY_LIMIT_PCT):
         """

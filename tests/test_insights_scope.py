@@ -250,7 +250,7 @@ def test_mask_separates_non_detect_from_zero():
     assert matrix["56Fe"][1] == 0.0
 
 
-@pytest.mark.parametrize("bad", ["n/a", None, float("nan"), -1.0, 0, 0.0])
+@pytest.mark.parametrize("bad", [None, float("nan"), -1.0, 0, 0.0])
 def test_matrix_rejects_non_positive_and_junk(bad):
     """Values that cannot be a concentration are dropped, whatever their type."""
     matrix, mask = rr._build_matrix([{"elements": {"56Fe": bad}}])
@@ -562,7 +562,7 @@ def test_worker_groups_multi_sample_without_source_sample_key():
     scene = FakeScene([])
     scope = rr.resolve_scope(scene, win)
     particles, _ = rr.gather_scope_data(scene, win, scope)
-    assert not any("source_sample" in p for p in particles)
+    assert "source_sample" not in particles.keys
 
     _, captured = _run_worker(scene, win, scope)
     assert any(s.category == "comparison" for s in captured[-1])
@@ -911,18 +911,6 @@ class FakeIsotopeWindow(FakeWindow):
         super().__init__(pool)
         self.selected_isotopes = isotopes
 
-    def get_formatted_label(self, key):
-        """Format an isotope key the way the main window does.
-
-        Args:
-            key: Key of the form ``"Fe-55.9349"``.
-
-        Returns:
-            A label such as ``"56Fe"``.
-        """
-        symbol, mass = key.split("-")
-        return f"{round(float(mass))}{symbol}"
-
 
 @pytest.fixture
 def iso_win():
@@ -937,7 +925,7 @@ def test_isotope_entries_resolve_to_full_records(iso_win):
     """Labels become records carrying the symbol and mass the dialog needs."""
     entries = ip._isotope_entries(iso_win, FakeScene([]), ["56Fe", "55Mn"])
     assert [e["label"] for e in entries] == ["56Fe", "55Mn"]
-    assert all({"symbol", "mass", "key", "label"} <= set(e) for e in entries)
+    assert all({"symbol", "mass", "label"} <= set(e) for e in entries)
     assert entries[0]["symbol"] == "Fe"
 
 

@@ -10,7 +10,7 @@ one place, in four parts:
   and the spectrum.
 - :class:`SampleDetection`: detection settings and results, exclusion
   regions, interferences, the non-linearity filter.
-- :class:`SampleParticles`: the particles and their results.
+- :class:`SampleParticles`: the particles.
 
 A :class:`SampleStore` holds the samples in the order they were first seen.
 
@@ -66,20 +66,30 @@ class SampleInfo:
         run_info: Run information from the instrument.
         method_info: Acquisition method.
         tuning: Instrument tuning registers at acquisition time.
+        masses: Every mass that was measured, selected or not.
+        blanking: Masses the instrument blanked, by the method or on its own.
+        acquisition: Dwell time, accumulations, cycles and length of the run.
         analysis_date: Date and time of the analysis.
         dwell_time_ms: Dwell time, in milliseconds.
         dilution: Dilution factor.
+        setup: How a data file is read, see :mod:`loading.csv.reader`.
         status: Processing status shown for the sample.
+        source_checked: What the source tells was looked for in this session.
     """
 
     source: Any = UNSET
     run_info: Any = UNSET
     method_info: Any = UNSET
     tuning: Any = UNSET
+    masses: Any = UNSET
+    blanking: Any = UNSET
+    acquisition: Any = UNSET
     analysis_date: Any = UNSET
     dwell_time_ms: Any = UNSET
     dilution: Any = UNSET
+    setup: Any = UNSET
     status: Any = UNSET
+    source_checked: bool = False
 
 
 @dataclass
@@ -88,15 +98,16 @@ class SampleSignals:
 
     Attributes:
         time: Time array of the signals.
-        channels: ``{mass: signal}`` of the selected isotopes.
+        channels: Signal of each selected isotope, such as ``{"56Fe": [...]}``.
         reserve_masses: Masses of the unselected isotopes kept in the project.
-        session_reserve: ``{mass: signal}`` deselected during this session.
+        session_reserve: Signal of each isotope that was taken out in this
+            session.
         raw_spectrum: Resolved spectrum of the run.
         raw_spectrum_missing: The spectrum could not be found.
         raw_spectrum_on_request: The spectrum is loaded only when asked for.
         mean_signal: Mean signal of each selected isotope.
-        isobaric_backup: Signals as they were before an isobaric correction.
-        view_fitted: The signal view was fitted to this sample.
+        isobaric_backup: Signal of each corrected isotope as it was measured,
+            before the isobaric correction.
     """
 
     time: Any = UNSET
@@ -108,7 +119,6 @@ class SampleSignals:
     raw_spectrum_on_request: bool = False
     mean_signal: Any = UNSET
     isobaric_backup: Any = UNSET
-    view_fitted: bool = False
 
 
 @dataclass
@@ -119,13 +129,14 @@ class SampleDetection:
         parameters: Detection parameters per isotope.
         thresholds: Thresholds and background per isotope.
         limits: Detection limits per isotope.
-        peaks: Detected peaks per ``(element, mass)``.
-        states: Detection state per isotope.
+        peaks: Detected peaks per isotope, such as ``{"56Fe": [...]}``.
+        states: Isotopes that wait for a detection although nothing changed.
+        hashes: For each isotope, the settings and exclusion regions of its
+            last detection, as a short text.
         exclusion_regions: Time ranges left out of the analysis.
         interferences: Interferences found in the spectrum.
         saturation_windows: Time windows removed by the non-linearity filter.
         saturation_filtered_peaks: Peaks removed by that filter.
-        saturation_filtered_multi: Particles removed by that filter.
         saturation_excluded_time_s: Time removed by that filter, in seconds.
         needs_initial_detection: The sample has not been detected yet.
     """
@@ -135,26 +146,24 @@ class SampleDetection:
     limits: Any = UNSET
     peaks: Any = UNSET
     states: Any = UNSET
+    hashes: Any = UNSET
     exclusion_regions: Any = UNSET
     interferences: Any = UNSET
     saturation_windows: Any = UNSET
     saturation_filtered_peaks: Any = UNSET
-    saturation_filtered_multi: Any = UNSET
     saturation_excluded_time_s: Any = UNSET
     needs_initial_detection: bool = False
 
 
 @dataclass
 class SampleParticles:
-    """A sample's particles and their results.
+    """A sample's particles.
 
     Attributes:
         particles: The particles found by detection.
-        results: Results computed from the particles.
     """
 
     particles: Any = UNSET
-    results: Any = UNSET
 
 
 @dataclass
@@ -166,7 +175,7 @@ class Sample:
         info: Source and acquisition information.
         signals: Signals and spectrum.
         detection: Detection settings and results.
-        particles: Particles and their results.
+        particles: The particles.
     """
 
     name: str
@@ -232,21 +241,19 @@ LEGACY_FIELDS = {
     "_raw_spectrum_on_request": ("signals", "raw_spectrum_on_request"),
     "sample_mean_signal": ("signals", "mean_signal"),
     "_isobaric_raw_backup": ("signals", "isobaric_backup"),
-    "_view_fitted_samples": ("signals", "view_fitted"),
     "sample_parameters": ("detection", "parameters"),
     "element_thresholds": ("detection", "thresholds"),
     "element_limits": ("detection", "limits"),
     "sample_detected_peaks": ("detection", "peaks"),
     "detection_states": ("detection", "states"),
+    "element_parameter_hashes": ("detection", "hashes"),
     "_exclusion_regions_by_sample": ("detection", "exclusion_regions"),
     "_interference_by_sample": ("detection", "interferences"),
     "saturation_windows": ("detection", "saturation_windows"),
     "saturation_filtered_peaks": ("detection", "saturation_filtered_peaks"),
-    "saturation_filtered_multi": ("detection", "saturation_filtered_multi"),
     "saturation_excluded_time_s": ("detection", "saturation_excluded_time_s"),
     "needs_initial_detection": ("detection", "needs_initial_detection"),
     "sample_particle_data": ("particles", "particles"),
-    "sample_results_data": ("particles", "results"),
 }
 """Each old per-sample attribute of the main window -> ``(part, field)``.
 

@@ -2,13 +2,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
 
 import sys
 import numpy as np
 import pickle
 import gzip
-import datetime
 import platform
 import os
 import subprocess
@@ -16,10 +15,15 @@ from pathlib import Path
 from PySide6.QtWidgets import QMessageBox, QFileDialog, QApplication
 from PySide6.QtCore import QPointF, QThread, Signal
 from save_export.fast_project_io import (
-    save_project_v2, load_project_auto
+    particles_as_tables, save_project_v2, load_project_auto, take_signals
 )
+from app import detection, sample_info
+from app.samples import take_waiting_files
+from core.io import isotopes as isotope_names
+from core.model import ParticleTable, isotopes_by_name
 from calibration_methods import calibration_registry
 from save_export.calibration_store import refresh_calibration_snapshot
+from ui.busy_lock import busy, busy_until_done, finished
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.save_export.project_manager")
 
@@ -121,6 +125,8 @@ class SaveProjectThread(QThread):
     def run(self) -> None:
         """Write the project, emitting progress and a final success/failure signal."""
         try:
+            if self._include_reserve:
+                sample_info.complete_all(self._main_window.samples)
             save_project_v2(
                 self._filepath,
                 self._main_window,
@@ -374,12 +380,12 @@ Terminal=false
             # Silent save over the already-open project file.
             filepath = current
 
-        self.main_window.save_current_parameters()
         refresh_calibration_snapshot(self.main_window)
         self._ui_progress(pct=0, visible=True)
 
         if blocking:
-            return self._save_blocking(filepath, on_complete)
+            with busy(self.main_window, "Saving project"):
+                return self._save_blocking(filepath, on_complete)
 
         if getattr(self, '_save_thread', None) is not None and self._save_thread.isRunning():
             self._ui_progress(msg="A save is already in progress…")
@@ -393,6 +399,8 @@ Terminal=false
         self._save_thread.succeeded.connect(self._on_save_succeeded)
         self._save_thread.failed.connect(self._on_save_failed)
         self._save_thread.start()
+        self._save_job = busy_until_done(
+            self.main_window, "Saving project", self._save_thread, delay=0.3)
         return None
 
     def _ui_progress(self, pct=None, msg=None, visible=None):
@@ -438,7 +446,7 @@ Terminal=false
         if not self._ui_progress(msg=f"Project saved: {filepath}", visible=False):
             return
         self.main_window.unsaved_changes = False
-        self.main_window.update_window_title(filepath)
+        self.main_window.take_project_file(filepath)
         try:
             from save_export.te_store import apply_te_store_after_save
             apply_te_store_after_save(self.main_window, filepath)
@@ -452,13 +460,20 @@ Terminal=false
     def _on_save_succeeded(self, filepath):
         """Handle the worker thread's success signal on the UI thread."""
         self._finalize_save_success(filepath)
+        self._end_save_job()
         callback, self._save_on_complete = getattr(self, '_save_on_complete', None), None
         if callback:
             callback(True)
 
+    def _end_save_job(self):
+        """Unlock the app after a threaded save."""
+        job, self._save_job = getattr(self, '_save_job', None), None
+        finished(job)
+
     def _on_save_failed(self, message):
         """Handle the worker thread's failure signal on the UI thread."""
         self._ui_progress(visible=False)
+        self._end_save_job()
         QMessageBox.critical(
             self.main_window if _alive(self.main_window) else None, "Save Error",
             f"Error saving project: {message}"
@@ -487,6 +502,7 @@ Terminal=false
             QApplication.processEvents()
 
         try:
+            sample_info.complete_all(self.main_window.samples)
             save_project_v2(filepath, self.main_window, progress_callback)
             self._finalize_save_success(filepath)
             if on_complete:
@@ -503,12 +519,14 @@ Terminal=false
                 on_complete(False)
             return False
         
-    def load_project(self, filepath=None):
+    def load_project(self, filepath=None, recovered=False):
         """
         Load a previously saved project.
         
         Args:
             filepath: Filepath of the project. If None, user input will be taken via a file dialog
+            recovered (bool): The file is a copy that autosave kept of a session. The
+                project then has no file of its own, and saving it asks for one.
 
         Returns:
             bool: True if load was successful, False otherwise
@@ -524,6 +542,19 @@ Terminal=false
         if not filepath:
             return False
 
+        with busy(self.main_window, "Opening project", can_close=True):
+            return self._load_project(filepath, recovered)
+
+    def _load_project(self, filepath, recovered):
+        """Load a project file, reporting its progress.
+
+        Args:
+            filepath (str): Project file to open.
+            recovered (bool): See :meth:`load_project`.
+
+        Returns:
+            bool: True if load was successful, False otherwise
+        """
         try:
             self.main_window.reset_data_structures()
 
@@ -532,9 +563,8 @@ Terminal=false
             def progress_callback(pct, msg):
                 """Report load progress, aborting if the window has closed.
 
-                ``processEvents`` below lets the user act mid-load, including
-                closing this window, so the callback must verify the target
-                still exists on every tick.
+                The user can close this window mid-load, so the callback must
+                verify the target still exists on every tick.
 
                 Args:
                     pct (int): Progress percentage (0–100).
@@ -542,11 +572,10 @@ Terminal=false
                 """
                 if not self._ui_progress(pct=pct, msg=msg):
                     raise ProjectLoadCancelled()
-                QApplication.processEvents()
 
             result = load_project_auto(filepath, self.main_window, progress_callback)
 
-            if not _alive(self.main_window):
+            if not result or not _alive(self.main_window):
                 raise ProjectLoadCancelled()
 
             if isinstance(result, dict):
@@ -558,7 +587,7 @@ Terminal=false
                                      visible=False):
                 return False
             self.main_window.unsaved_changes = False
-            self.main_window.update_window_title(filepath)
+            self.main_window.take_project_file(None if recovered else filepath)
             return True
 
         except ProjectLoadCancelled:
@@ -566,6 +595,7 @@ Terminal=false
             return False
 
         except Exception as e:
+            _itk_log.exception("Could not open the project %s", filepath)
             self._ui_progress(visible=False)
             QMessageBox.critical(
                 self.main_window if _alive(self.main_window) else None,
@@ -580,59 +610,21 @@ Terminal=false
         mw._raw_spectrum_missing = set()
         mw._raw_spectrum_on_request = samples_waiting_for_spectrum(mw)
 
-        mw.update_sample_table()
-
-        if mw.current_sample and mw.current_sample in mw.data_by_sample:
-            mw.data = mw.data_by_sample[mw.current_sample].copy()
-            mw.time_array = mw.time_array_by_sample[mw.current_sample].copy()
-            if mw.current_sample in mw.sample_detected_peaks:
-                mw.detected_peaks = mw.sample_detected_peaks[mw.current_sample].copy()
+        mw.calculate_mass_limits()
+        mw.sample_table.refresh()
 
         if mw.selected_isotopes:
             mw.all_masses = merged_instrument_masses(
                 mw.all_masses, mw.selected_isotopes,
                 getattr(mw, 'sample_reserve_masses', None))
-
-            if not mw.periodic_table_widget:
-                from widget.periodic_table_widget import PeriodicTableWidget
-                mw.periodic_table_widget = PeriodicTableWidget()
-                mw.periodic_table_widget.selection_confirmed.connect(
-                    mw.handle_isotopes_selected
-                )
-            mw.periodic_table_widget.update_available_masses(mw.all_masses)
-            mw._update_periodic_table_selections()
-
-        mw.update_parameters_table()
-
-        if hasattr(mw, '_global_sigma') and hasattr(mw, 'sigma_spinbox'):
-
-            mw.sigma_spinbox.blockSignals(True)
-            mw.sigma_spinbox.setValue(mw._global_sigma)
-            mw.sigma_spinbox.blockSignals(False)
-            sia_manager = getattr(mw, 'sia_manager', None)
-            if sia_manager is not None and hasattr(sia_manager, '_refresh_source_label'):
-                sia_manager._refresh_source_label()
-        sigma_mode = getattr(mw, '_sigma_mode', 'global')
-        if hasattr(mw, 'sigma_global_radio') and hasattr(mw, 'sigma_per_isotope_radio'):
-
-            mw.sigma_global_radio.blockSignals(True)
-            mw.sigma_per_isotope_radio.blockSignals(True)
-            if sigma_mode == 'per_isotope':
-                mw.sigma_per_isotope_radio.setChecked(True)
-            else:
-                mw.sigma_global_radio.setChecked(True)
-            mw.sigma_global_radio.blockSignals(False)
-            mw.sigma_per_isotope_radio.blockSignals(False)
+            mw.isotope_chooser.prepare()
+            mw.isotope_chooser.mark_selection()
 
         self._migrate_sample_parameters()
-
-        if mw.current_sample:
-            for row in range(mw.sample_table.rowCount()):
-                item = mw.sample_table.item(row, 0)
-                if item and item.text() == mw.current_sample:
-                    mw.sample_table.selectRow(row)
-                    mw.on_sample_selected(item)
-                    break
+        detection.update_opened_project(mw)
+        mw.detection_panel.show_choices()
+        if not mw.sample_table.open():
+            mw.detection_panel.refresh()
 
         canvas_state = getattr(mw, '_pending_canvas_workflow', None)
         if canvas_state:
@@ -644,8 +636,6 @@ Terminal=false
             finally:
                 mw._pending_canvas_workflow = None
 
-        mw._build_element_lookup_cache()
-            
     def _migrate_sample_parameters(self):
         """
         Ensure all per-element parameter dicts contain every field that the
@@ -679,97 +669,20 @@ Terminal=false
                 elem_params.setdefault('integration_method', 'Background')
                 elem_params.setdefault('iterative', True)
 
-    def _collect_project_data(self, canvas_state):
-        """
-        Collect all project data for saving.
-        
-        Args:
-            canvas_state (dict): Serialized canvas state
-            
-        Returns:
-            dict: Project data dictionary
-        """
-        return {
-            'selected_isotopes': self.main_window.selected_isotopes,
-            'data_by_sample': self.main_window.data_by_sample,
-            'time_array_by_sample': self.main_window.time_array_by_sample,
-            'sample_parameters': self.main_window.sample_parameters,
-            'sample_detected_peaks': self.main_window.sample_detected_peaks,
-            'sample_dwell_times': self.main_window.sample_dwell_times,
-            'sample_results_data': self.main_window.sample_results_data,
-            'isotope_method_preferences': self.main_window.isotope_method_preferences,
-            'sample_particle_data': self.main_window.sample_particle_data,
-            'sample_analysis_dates': self.main_window.sample_analysis_dates,
-            'sample_to_folder_map': self.main_window.sample_to_folder_map,
-            'element_thresholds': self.main_window.element_thresholds,
-            'element_limits': getattr(self.main_window, 'element_limits', {}),
-            'sample_run_info': self.main_window.sample_run_info,
-            'sample_method_info': getattr(self.main_window, 'sample_method_info', {}),
-            
-            'calibration_results': self.main_window.calibration_results,
-            'average_transport_rate': self.main_window.average_transport_rate,
-            'selected_transport_rate_methods': self.main_window.selected_transport_rate_methods,
-            'transport_rate_methods': getattr(self.main_window, 'transport_rate_methods', calibration_registry.default_transport_labels()),
-
-            'element_mass_fractions': self.main_window.mass_fraction_service.element_mass_fractions,
-            'element_densities': self.main_window.mass_fraction_service.element_densities,
-            'element_molecular_weights': self.main_window.mass_fraction_service.element_molecular_weights,
-            'sample_mass_fractions': self.main_window.mass_fraction_service.sample_mass_fractions,
-            'sample_densities': self.main_window.mass_fraction_service.sample_densities,
-            'sample_molecular_weights': self.main_window.mass_fraction_service.sample_molecular_weights,
-
-            'sample_dilutions': getattr(self.main_window, 'sample_dilutions', {}),
-            
-            'overlap_threshold_percentage': getattr(self.main_window, 'overlap_threshold_percentage', 75.0),
-            '_global_sigma': getattr(self.main_window, '_global_sigma', 0.55),
-            '_sigma_mode': getattr(self.main_window, '_sigma_mode', 'global'),
-            '_exclusion_regions_by_sample': getattr(self.main_window, '_exclusion_regions_by_sample', {}),
-            'multi_element_particles': getattr(self.main_window, 'multi_element_particles', []),
-            'detection_states': getattr(self.main_window, 'detection_states', {}),
-            'needs_initial_detection': list(getattr(self.main_window, 'needs_initial_detection', set())),
-            
-            'sidebar_width': getattr(self.main_window, 'sidebar_width', 200),
-            'sidebar_visible': getattr(self.main_window, 'sidebar_visible', True),
-            'current_sample': self.main_window.current_sample,
-            
-            'csv_config': getattr(self.main_window, 'csv_config', None),
-            'saturation_filter_enabled': getattr(self.main_window, 'saturation_filter_enabled', False),
-            'saturation_remove': getattr(self.main_window, 'saturation_remove', True),
-            'saturation_limit_overrides': getattr(self.main_window, 'saturation_limit_overrides', {}),
-            'saturation_filtered_peaks': getattr(self.main_window, 'saturation_filtered_peaks', {}),
-            'saturation_filtered_multi': getattr(self.main_window, 'saturation_filtered_multi', {}),
-            'saturation_windows': getattr(self.main_window, 'saturation_windows', {}),
-            'saturation_excluded_time_s': getattr(self.main_window, 'saturation_excluded_time_s', {}),
-            'sample_flow_rate_ul_s': getattr(self.main_window, 'sample_flow_rate_ul_s', None),
-            'sample_flow_rate_unit': getattr(self.main_window, 'sample_flow_rate_unit', 'µL/min'),
-            'pending_csv_processing': getattr(self.main_window, 'pending_csv_processing', False),
-            
-            'element_parameter_hashes': getattr(self.main_window, 'element_parameter_hashes', {}),
-            '_display_label_to_element': getattr(self.main_window, '_display_label_to_element', {}),
-            
-            'all_masses': self.main_window.all_masses,
-            'folder_paths': getattr(self.main_window, 'folder_paths', []),
-            
-            'canvas_state': canvas_state,
-            
-            'version': self.project_version,
-            'save_timestamp': datetime.datetime.now().isoformat(),
-            'application_version': '1.15.0',
-        }
-    
     def _restore_project_data(self, project_data):
         """Restore project data from loaded file.
 
         Args:
             project_data (dict): Dictionary containing project data
         """
+        project_data = isotope_names.from_project(project_data)
         self.main_window.selected_isotopes = project_data.get('selected_isotopes', {})
-        self.main_window.data_by_sample = project_data.get('data_by_sample', {})
+        for name, signals in project_data.get('data_by_sample', {}).items():
+            take_signals(self.main_window, name, signals)
         self.main_window.time_array_by_sample = project_data.get('time_array_by_sample', {})
         self.main_window.sample_parameters = project_data.get('sample_parameters', {})
         self.main_window.sample_detected_peaks = project_data.get('sample_detected_peaks', {})
         self.main_window.sample_dwell_times = project_data.get('sample_dwell_times', {})
-        self.main_window.sample_results_data = project_data.get('sample_results_data', {})
         self.main_window.isotope_method_preferences = project_data.get('isotope_method_preferences', {})
         self.main_window.sample_particle_data = project_data.get('sample_particle_data', {})
         self.main_window.sample_analysis_dates = project_data.get('sample_analysis_dates', {})
@@ -798,53 +711,27 @@ Terminal=false
         self.main_window._sigma_mode = project_data.get('_sigma_mode', 'global')
         self.main_window._exclusion_regions_by_sample = project_data.get('_exclusion_regions_by_sample', {})
         self.main_window.sample_status = project_data.get('sample_status', {})
-        self.main_window.multi_element_particles = project_data.get('multi_element_particles', [])
         self.main_window.saturation_filter_enabled = project_data.get('saturation_filter_enabled', False)
         self.main_window.saturation_remove = project_data.get('saturation_remove', True)
         self.main_window.saturation_limit_overrides = project_data.get('saturation_limit_overrides', {})
         self.main_window.saturation_filtered_peaks = project_data.get('saturation_filtered_peaks', {})
-        self.main_window.saturation_filtered_multi = project_data.get('saturation_filtered_multi', {})
+        particles_as_tables(self.main_window)
         self.main_window.saturation_windows = project_data.get('saturation_windows', {})
         self.main_window.saturation_excluded_time_s = project_data.get('saturation_excluded_time_s', {})
         self.main_window.sample_flow_rate_ul_s = project_data.get('sample_flow_rate_ul_s')
         self.main_window.sample_flow_rate_unit = project_data.get('sample_flow_rate_unit', 'µL/min')
-        if hasattr(self.main_window, '_sync_saturation_filter_ui'):
-            self.main_window._sync_saturation_filter_ui()
         self.main_window.detection_states = project_data.get('detection_states', {})
         
         needs_initial_detection_list = project_data.get('needs_initial_detection', [])
         self.main_window.needs_initial_detection = set(needs_initial_detection_list)
         
-        self.main_window.sidebar_width = project_data.get('sidebar_width', 200)
-        self.main_window.sidebar_visible = project_data.get('sidebar_visible', True)
         self.main_window.current_sample = project_data.get('current_sample', None)
         
-        self.main_window.csv_config = project_data.get('csv_config', None)
-        self.main_window.pending_csv_processing = project_data.get('pending_csv_processing', False)
-        
         self.main_window.element_parameter_hashes = project_data.get('element_parameter_hashes', {})
-        self.main_window._display_label_to_element = project_data.get('_display_label_to_element', {})
-        
-        self.main_window._formatted_label_cache = {}
-        self.main_window._element_data_cache = {}
         
         self.main_window.all_masses = project_data.get('all_masses', None)
-        self.main_window.folder_paths = project_data.get('folder_paths', [])
-        
-        if self.main_window.current_sample:
-            if self.main_window.current_sample in self.main_window.data_by_sample:
-                self.main_window.data = self.main_window.data_by_sample[self.main_window.current_sample].copy()
-            if self.main_window.current_sample in self.main_window.time_array_by_sample:
-                self.main_window.time_array = self.main_window.time_array_by_sample[self.main_window.current_sample].copy()
-            if self.main_window.current_sample in self.main_window.sample_detected_peaks:
-                self.main_window.detected_peaks = self.main_window.sample_detected_peaks[self.main_window.current_sample].copy()
-            else:
-                self.main_window.detected_peaks = {}
-        else:
-            self.main_window.data = {}
-            self.main_window.time_array = None
-            self.main_window.detected_peaks = {}
-        
+        take_waiting_files(self.main_window, project_data)
+
         canvas_state = project_data.get('canvas_state', None)
         if canvas_state:
             self.main_window._pending_canvas_workflow = canvas_state
@@ -1039,24 +926,21 @@ Terminal=false
         left out but exclusion regions cannot be.
 
         Args:
-            arrays (dict): Signal arrays keyed by mass.
+            arrays (dict): Signal arrays, by isotope or, in the snapshot of an
+                older project, by mass.
             isotopes (dict): ``{element: [isotope masses]}``.
 
         Returns:
             dict: ``{isotope label: mean counts}``.
         """
+        by_mass = {key: values for key, values in arrays.items() if isinstance(key, (int, float))}
+        arrays = {**arrays, **isotope_names.signals_from_project(by_mass, isotopes)[0]}
         means = {}
-        keys = [k for k in arrays if isinstance(k, (int, float))]
-        for element, masses in isotopes.items():
-            for mass in masses:
-                key = min(keys, key=lambda k: abs(k - mass)) if keys else None
-                if key is None or abs(key - mass) > 0.5:
-                    continue
-                values = np.asarray(arrays[key], dtype=float)
-                values = values[np.isfinite(values)]
-                if values.size:
-                    label = self.main_window.get_formatted_label(f"{element}-{mass:.4f}")
-                    means[label] = float(np.mean(values))
+        for name in isotopes_by_name(isotopes):
+            values = np.asarray(arrays.get(name, ()), dtype=float)
+            values = values[np.isfinite(values)]
+            if values.size:
+                means[name] = float(np.mean(values))
         return means
 
     def _deserialize_canvas_state(self, canvas_state):
@@ -1246,134 +1130,27 @@ Terminal=false
             ]
 
         if 'batch_output_snapshot' in node_data:
-            workflow_node._saved_output_snapshot = self._batch_snapshot(
-                node_data['batch_output_snapshot'])
+            snapshot = self._batch_snapshot(node_data['batch_output_snapshot'])
+            if 'particle_data' in snapshot:
+                snapshot['particle_data'] = ParticleTable.of(snapshot['particle_data'] or [])
+            workflow_node._saved_output_snapshot = snapshot
 
-    def _reset_data_structures(self):
-        """Reset all data structures before loading a saved project.
-
-        Args:
-            None
-        """
-        data_structures = [
-            'selected_isotopes', 'data_by_sample', 'time_array_by_sample',
-            'sample_parameters', 'sample_detected_peaks', 'sample_dwell_times',
-            'sample_results_data', 'isotope_method_preferences', 'sample_particle_data',
-            'sample_analysis_dates', 'sample_to_folder_map', 'element_thresholds',
-            'element_limits', 'sample_run_info', 'sample_method_info', 'sample_tuning_info',
-            'sample_raw_spectrum', '_interference_by_sample',
-            'sample_dilutions'
-        ]
-        
-        for attr in data_structures:
-            setattr(self.main_window, attr, {})
-        self.main_window.mass_fraction_service.reset()
-
-
-        self.main_window.needs_initial_detection = set()
-        
-        self.main_window.multi_element_particles = []
-        self.main_window.saturation_filter_enabled = False
-        self.main_window.saturation_filtered_peaks = {}
-        self.main_window.saturation_filtered_multi = {}
-        self.main_window.saturation_windows = {}
-        self.main_window.saturation_excluded_time_s = {}
-        if hasattr(self.main_window, '_sync_saturation_filter_ui'):
-            self.main_window._sync_saturation_filter_ui()
-        self.main_window.folder_paths = []
-        
-        self.main_window._formatted_label_cache = {}
-        self.main_window._element_data_cache = {}
-        self.main_window._display_label_to_element = {}
-        
-        self.main_window.current_sample = None
-        self.main_window.data = {}
-        self.main_window.time_array = None
-        self.main_window.detected_peaks = {}
-        self.main_window.all_masses = None
-        self.main_window.sample_reserve_masses = {}
-        self.main_window.session_reserve = {}
-        
-        self.main_window.overlap_threshold_percentage = 50.0
-        self.main_window._global_sigma = 0.55
-        self.main_window._sigma_mode = 'global'
-        self.main_window._exclusion_regions_by_sample = {}
-        self.main_window.sample_status = {}
-        self.main_window.sidebar_width = 200
-        self.main_window.sidebar_visible = True
-        self.main_window.csv_config = None
-        self.main_window.pending_csv_processing = False
-        
-        self.main_window.calibration_results = {
-            "Liquid weight": {},
-            "Number based": {},
-            "Mass based": {},
-            "Ionic Calibration": {}
-        }
-        self.main_window.average_transport_rate = 0
-        self.main_window.selected_transport_rate_methods = []
-        self.main_window.transport_rate_methods = calibration_registry.default_transport_labels()
-        
-        self.main_window.sample_table.setRowCount(0)
-        self.main_window.parameters_table.setRowCount(0)
-        self.main_window.results_table.clear_rows()
-        self.main_window.multi_element_table.clear_rows()
-        
-        self.main_window.plot_widget.clear()
-        
-        if hasattr(self.main_window, 'summary_label'):
-            self.main_window.summary_label.setText("Select an element to view summary statistics")
-    
     def _update_ui_after_load(self):
         """Update UI components after loading project.
 
         Args:
             None
         """
-        if hasattr(self.main_window, 'sigma_spinbox'):
-            self.main_window.sigma_spinbox.blockSignals(True)
-            self.main_window.sigma_spinbox.setValue(self.main_window._global_sigma)
-            self.main_window.sigma_spinbox.blockSignals(False)
-        
-        self.main_window._build_element_lookup_cache()
-        
-        if (self.main_window.selected_isotopes and 
-            self.main_window.all_masses and 
-            not self.main_window.periodic_table_widget):
-            
-            from widget.periodic_table_widget import PeriodicTableWidget
-            self.main_window.periodic_table_widget = PeriodicTableWidget()
-            self.main_window.periodic_table_widget.selection_confirmed.connect(
-                self.main_window.handle_isotopes_selected
-            )
-        
-        if self.main_window.periodic_table_widget and self.main_window.all_masses:
-            self.main_window.periodic_table_widget.update_available_masses(self.main_window.all_masses)
-            if self.main_window.selected_isotopes:
-                self.main_window._update_periodic_table_selections()
-        
-        self.main_window.update_sample_table()
-        
-        if self.main_window.current_sample and self.main_window.sample_table.rowCount() > 0:
-            for row in range(self.main_window.sample_table.rowCount()):
-                item = self.main_window.sample_table.item(row, 0)
-                if item and item.text() == self.main_window.current_sample:
-                    self.main_window.sample_table.selectRow(row)
-                    self.main_window.on_sample_selected(item)
-                    break
-        elif self.main_window.sample_table.rowCount() > 0:
-            item = self.main_window.sample_table.item(0, 0)
-            if item:
-                self.main_window.sample_table.selectRow(0)
-                self.main_window.on_sample_selected(item)
-        
-        if hasattr(self.main_window, 'update_calibration_display'):
-            self.main_window.update_calibration_display()
-        
-        if hasattr(self.main_window, 'sidebar') and hasattr(self.main_window, 'sidebar_visible'):
-            if not self.main_window.sidebar_visible:
-                self.main_window.toggle_sidebar()
-    
+        self.main_window.detection_panel.show_choices()
+
+        if self.main_window.selected_isotopes and self.main_window.all_masses:
+            self.main_window.isotope_chooser.prepare()
+            self.main_window.isotope_chooser.mark_selection()
+
+        self.main_window.sample_table.refresh()
+        self.main_window.calculate_mass_limits()
+        self.main_window.sample_table.open()
+
     def _check_version_compatibility(self, file_version):
         """
         Check if the file version is compatible with current version.

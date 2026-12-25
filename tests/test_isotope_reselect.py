@@ -6,12 +6,14 @@ project's reserve. Reopening a project marks every saved isotope of an
 element in the periodic table, not only the last one.
 """
 
-import logging
-import types
 import zipfile
+from types import SimpleNamespace
 
 import numpy as np
 
+from app.isotopes import add_from_memory
+from core.model import Isotope
+from core.model.sample import SampleStore
 from save_export.isotope_reserve import (
     SOURCE_SESSION, read_reserve_channels, write_sample_reserve,
 )
@@ -38,51 +40,48 @@ def test_saving_keeps_isotopes_deselected_in_the_session(tmp_path):
 
 def fake_window(session_reserve):
     """The parts of the main window that add isotopes back."""
-    added = {}
-    win = types.SimpleNamespace(
-        data_by_sample={"S": {46.95177: np.ones(3)}},
-        sample_to_folder_map={"S": "/Volumes/gone/S"},
-        session_reserve=session_reserve,
-        sample_reserve_masses={},
-        _project_filepath=None,
-        logger=logging.getLogger("test"),
-        mark_element_changed=lambda *a: None,
-    )
-    win.handle_new_elements_finished = lambda data, *a: added.update(data)
-    return win, added
+    store = SampleStore()
+    sample = store.ensure("S")
+    sample.info.source = "/Volumes/gone/S"
+    sample.signals.channels = {"47Ti": np.ones(3)}
+    sample.signals.session_reserve = session_reserve
+    return SimpleNamespace(samples=store, isotopes=[]), sample.signals
 
 
 def test_reselected_isotope_comes_back_without_the_raw_data():
     """An isotope deselected earlier is taken back from memory, not from the drive."""
-    import mainwindow
     signal = np.arange(4.0)
-    win, added = fake_window({"S": {47.94795: signal}})
-    raw_needed = mainwindow.MainWindow._add_isotopes_from_reserve(win, {("Ti", 47.94795)})
-    assert raw_needed == {}
-    assert np.array_equal(added[47.94795], signal)
-    assert win.session_reserve["S"] == {}
+    win, signals = fake_window({"48Ti": signal})
+    assert add_from_memory(win, [Isotope(47.94795, "Ti")]) == {}
+    assert signals.channels["48Ti"] is signal
+    assert signals.session_reserve == {}
 
 
 def test_a_never_loaded_isotope_still_asks_for_the_raw_data():
     """An isotope that was never in memory still has to be read from the run."""
-    import mainwindow
-    win, _added = fake_window({})
-    raw_needed = mainwindow.MainWindow._add_isotopes_from_reserve(win, {("Ti", 49.94479)})
-    assert raw_needed == {"S": [("Ti", 49.94479)]}
+    win, _ = fake_window({})
+    titanium = Isotope(49.94479, "Ti")
+    assert add_from_memory(win, [titanium]) == {"S": [titanium]}
 
 
 def test_reopened_project_marks_every_isotope_of_an_element():
     """Three saved Ti isotopes are all selected again in the periodic table."""
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
-    import mainwindow
+    from ui.isotope_chooser import IsotopeChooser
     from widget.periodic_table_widget import PeriodicTableWidget
     table = PeriodicTableWidget()
     ti = next(e for e in table.get_elements() if e["symbol"] == "Ti")
     masses = [iso["mass"] for iso in ti["isotopes"] if isinstance(iso, dict)]
     table.update_available_masses(list(masses))
-    win = types.SimpleNamespace(periodic_table_widget=table, selected_isotopes={"Ti": masses[1:4]})
-    mainwindow.MainWindow._update_periodic_table_selections(win)
+
+    class Window:
+        selected_isotopes = {"Ti": masses[1:4]}
+
+    win = Window()
+    chooser = IsotopeChooser(win)
+    chooser.table = table
+    chooser.mark_selection()
     chosen = sorted(m for _s, m in table.buttons["Ti"].isotope_display.selected_isotopes)
     assert chosen == sorted(masses[1:4])
 

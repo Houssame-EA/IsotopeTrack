@@ -90,9 +90,9 @@ def test_arrays_are_counted_exactly_by_category():
 
     from core.model import SampleStore
     store = SampleStore()
-    store.view("data_by_sample")["S1"] = {1.0: np.zeros(1_000_000, dtype=np.float32)}
+    store.view("data_by_sample")["S1"] = {"56Fe": np.zeros(1_000_000, dtype=np.float32)}
     store.view("time_array_by_sample")["S1"] = np.zeros(1_000_000)
-    store.view("session_reserve")["S1"] = {2.0: np.zeros(500_000, dtype=np.float32)}
+    store.view("session_reserve")["S1"] = {"48Ti": np.zeros(500_000, dtype=np.float32)}
     store.view("sample_raw_spectrum")["S1"] = {"spectrum": np.zeros(250_000, dtype=np.float32)}
     sizes = memory_probe.sample_memory(store)["S1"]
     assert 12_000_000 <= sizes["signals"] < 12_010_000
@@ -107,6 +107,19 @@ def test_particle_estimate_is_close_to_a_full_count():
     estimate = memory_probe.estimate_size(plist)
     full = memory_probe.estimate_size(plist, sample_limit=10**9)
     assert abs(estimate - full) / full < 0.05
+
+
+def test_tables_are_counted_like_lists(canvas):
+    from core.model import ParticleTable, SampleStore
+    _, dlg, owner, _ = canvas
+    before = memory_probe.canvas_snapshot(owner, dlg)
+    owner.sample_particle_data = {k: ParticleTable.from_dicts(v)
+                                  for k, v in owner.sample_particle_data.items()}
+    assert memory_probe.canvas_snapshot(owner, dlg) == before
+    store = SampleStore()
+    table = owner.sample_particle_data["A"]
+    store.view("sample_particle_data")["A"] = table
+    assert memory_probe.sample_memory(store)["A"]["particles"] >= table.nbytes() > 0
 
 
 def test_shared_objects_are_counted_once():
@@ -124,7 +137,7 @@ def test_report_samples_writes_totals_and_largest(caplog):
         samples = SampleStore()
 
     h = Holder()
-    h.samples.view("data_by_sample")["Big"] = {1.0: np.zeros(3_000_000, dtype=np.float32)}
+    h.samples.view("data_by_sample")["Big"] = {"56Fe": np.zeros(3_000_000, dtype=np.float32)}
     h.samples.view("sample_particle_data")["Small"] = particles(100, 1)
     with caplog.at_level(logging.INFO, logger="IsotopeTrack.tools.memory_probe"):
         first, second = memory_probe.report_samples(h, "test")
@@ -136,7 +149,7 @@ def test_report_samples_writes_totals_and_largest(caplog):
 def test_save_and_load_log_the_sample_memory(tmp_path, caplog):
     from pathlib import Path
 
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     from save_export import fast_project_io as fio
     QApplication.instance() or QApplication([])
     fixture = Path(__file__).resolve().parent / "data" / "old_project_v2.itproj"
@@ -173,7 +186,7 @@ def test_views_count_the_buffer_holding_their_data_once():
 def test_loaded_project_signals_are_counted():
     from pathlib import Path
 
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     from save_export import fast_project_io as fio
     QApplication.instance() or QApplication([])
     w = MainWindow()

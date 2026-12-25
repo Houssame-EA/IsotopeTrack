@@ -145,8 +145,8 @@ def raw_source_kind(folder_path):
     if not path.exists():
         return None
     try:
-        from loading.data_thread import DataProcessThread
-        kind = DataProcessThread.detect_data_format(str(path))
+        from loading.sample_reader import SampleReader
+        kind = SampleReader.detect_data_format(str(path))
     except Exception:
         _itk_log.exception("Could not detect raw data format for %s", folder_path)
         return None

@@ -57,25 +57,24 @@ def _labels(input_data):
 def _stored_limits(window, samples, labels, kind):
     """``{label: {sample: limit}}`` of one kind, in the app's display units."""
     from results.figure_builder.core.limits import detection_limits as read_limits
-    from results.figure_builder.core.limits import isotope_keys
+    from results.figure_builder.core.limits import isotopes_named
     from utils.unit import units
     found = read_limits(window, samples, labels)
     out = {}
     if kind == 'moles':
-        keys = isotope_keys(window, labels)
+        isotopes = isotopes_named(window, labels)
         table = getattr(window, 'periodic_table_info', None)
         for label, per in found.items():
-            key = keys.get(label)
-            if not key or 'mass' not in per:
+            isotope = isotopes.get(label)
+            if isotope is None or 'mass' not in per:
                 continue
-            symbol, mass = key.split('-')
             atomic = None
             if table is not None and hasattr(table, 'get_mass_by_element'):
                 try:
-                    atomic = table.get_mass_by_element(symbol)
+                    atomic = table.get_mass_by_element(isotope.element)
                 except Exception:
                     atomic = None
-            atomic = atomic or float(mass)
+            atomic = atomic or isotope.mass
             out[label] = {s: units.convert(v / atomic, 'moles') for s, v in per['mass'].items()}
         return out
     convert = {'mass': 'mass', 'd': 'diameter'}.get(kind)

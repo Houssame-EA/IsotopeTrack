@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor
 import pyqtgraph as pg
 import numpy as np
 
+from core.model import isotopes_of
 from tools.theme import theme
 
 
@@ -611,30 +612,16 @@ class SignalSelectorDialog(QDialog):
         """
         Populate the signals list ordered by isotope mass.
         """
-        pairs = sorted(
-            (
-                (element, isotope)
-                for element, isotopes in self.main_window.selected_isotopes.items()
-                for isotope in isotopes
-            ),
-            key=lambda x: x[1],
-        )
-
-        for idx, (element, isotope) in enumerate(pairs):
-            element_key = f"{element}-{isotope:.4f}"
-            display_label = self.main_window.get_formatted_label(element_key)
-
+        for idx, isotope in enumerate(sorted(isotopes_of(self.main_window.selected_isotopes))):
             row, checkbox, color_btn = self._build_row(
-                label_text=display_label,
+                label_text=isotope.name,
                 color=DEFAULT_ELEMENT_COLORS[idx % len(DEFAULT_ELEMENT_COLORS)],
                 checked=True,
                 on_check_changed=self._update_element_count,
             )
-            self.signal_configs[element_key] = {
+            self.signal_configs[isotope.name] = {
                 'checkbox': checkbox,
                 'color_btn': color_btn,
-                'display_label': display_label,
-                'element': element,
                 'isotope': isotope,
                 '_row': row,
             }
@@ -729,50 +716,26 @@ class SignalSelectorDialog(QDialog):
             None
 
         Returns:
-            list[dict]: Each dict has keys 'key', 'color', 'display_label', 'element', 'isotope'
+            list[dict]: Each with its ``isotope`` (Isotope) and ``color``.
         """
         return [
-            {
-                'key': key,
-                'color': cfg['color_btn'].get_color(),
-                'display_label': cfg['display_label'],
-                'element': cfg['element'],
-                'isotope': cfg['isotope'],
-            }
-            for key, cfg in self.signal_configs.items()
+            {'isotope': cfg['isotope'], 'color': cfg['color_btn'].get_color()}
+            for cfg in self.signal_configs.values()
             if cfg['checkbox'].isChecked()
         ]
 
-    def _find_closest_mass(self, sample_data, target_mass):
+    def _get_detected_peaks(self, sample_name, isotope):
         """
-        Find the key in sample_data closest to target_mass.
-
-        Args:
-            sample_data (dict): Sample data keyed by mass
-            target_mass (float): Target isotope mass
-
-        Returns:
-            float or None: Closest mass key, or None if empty
-        """
-        if not sample_data:
-            return None
-        return min(sample_data.keys(), key=lambda x: abs(x - target_mass))
-
-    def _get_detected_peaks(self, sample_name, element, isotope):
-        """
-        Retrieve detected peaks for a given sample and element.
+        Retrieve detected peaks for a given sample and isotope.
 
         Args:
             sample_name (str): Name of the sample
-            element (str): Element symbol
-            isotope (float): Isotope mass
+            isotope (str): Such as ``"56Fe"``
 
         Returns:
             list: Detected particle dicts, or empty list
         """
-        return self.main_window.sample_detected_peaks.get(
-            sample_name, {}
-        ).get((element, isotope), [])
+        return self.main_window.sample_detected_peaks.get(sample_name, {}).get(isotope, [])
 
     # ── Plot ──────────────────────────────────────────────────────────────
 
@@ -809,25 +772,19 @@ class SignalSelectorDialog(QDialog):
 
         for elem_cfg in selected_elements:
             isotope = elem_cfg['isotope']
-            element = elem_cfg['element']
             element_color = elem_cfg['color']
-            display_label = elem_cfg['display_label']
+            display_label = isotope.name
 
             for sample_cfg in selected_samples:
                 sample_name = sample_cfg['name']
                 sample_color = sample_cfg['color']
 
-                sample_data = self.main_window.data_by_sample.get(sample_name, {})
+                signal = self.main_window.data_by_sample.get(sample_name, {}).get(isotope.name)
                 time_array = self.main_window.time_array_by_sample.get(sample_name)
 
-                if not sample_data or time_array is None:
+                if signal is None or time_array is None:
                     continue
 
-                closest_mass = self._find_closest_mass(sample_data, isotope)
-                if closest_mass is None:
-                    continue
-
-                signal = sample_data[closest_mass]
                 trace_color = sample_color if multi_sample else element_color
 
                 if multi_sample and not single_element:
@@ -851,7 +808,7 @@ class SignalSelectorDialog(QDialog):
                 pw.addItem(curve)
 
                 # ── Collect integration window points + peak maximum ───────
-                for particle in self._get_detected_peaks(sample_name, element, isotope):
+                for particle in self._get_detected_peaks(sample_name, display_label):
                     if particle is None:
                         continue
                     left_idx  = particle['left_idx']

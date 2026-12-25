@@ -4,7 +4,7 @@ This file contains a readonly service (info) for periodic table data.
 from enum import StrEnum, auto
 from typing import Optional
 
-from widget.periodic_table_widget import PeriodicTableWidget
+from core.model import element_data
 
 
 class _Col(StrEnum):
@@ -38,7 +38,7 @@ class PeriodicTableInfo:
     def __init__(self):
         self.elements = {element_info[_Col.SYMBOL]: element_info
                          for element_info in
-                         PeriodicTableWidget.create_elements_data()}
+                         element_data()}
 
     def element_exists(self, element: str) -> bool:
         """

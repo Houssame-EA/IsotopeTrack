@@ -13,7 +13,7 @@ import math
 import re
 
 from results.detected import detected
-from results.particle_reader import split_by_sample
+from results.particle_reader import as_dicts, split_by_sample
 from results.shared_plot_utils import copy_figure_to_clipboard
 from results.shared_plot_utils import (
     DATA_KEY_MAPPING, FontSettingsGroup,
@@ -2379,7 +2379,7 @@ def _build_combinations(particles, data_key, pml_factor=0.0):
     """Build combination dict from particles.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         data_key (str): Quantity, such as ``'elements'``.
         pml_factor (float): Multiplier converting a particle count to
             particles per mL for the sample these particles belong to.
@@ -2430,7 +2430,7 @@ def _default_row_bucket_colors_by_combo(particles, data_key, input_data):
     from results import classifier_view as cv
     grouped = {}
     key_cache = {}
-    for particle in particles:
+    for particle in as_dicts(particles, data_key, *cv.CLASSIFIER_KEYS):
         sig = _combo_signature(particle, data_key)
         if sig is None:
             continue

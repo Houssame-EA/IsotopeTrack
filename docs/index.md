@@ -24,7 +24,7 @@ If you use IsotopeTrack in your research, please cite:
 
 | Platform | Requirements | Download |
 |----------|-------------|----------|
-| **macOS — Apple Silicon** | macOS 11.0 (Big Sur) or later · 4 GB RAM (8 GB recommended) | [IsotopeTrack_M.dmg](https://github.com/Houssame-EA/IsotopeTrack/releases/latest) |
+| **macOS — Apple Silicon** | macOS 14.0 (Sonoma) or later · 4 GB RAM (8 GB recommended) | [IsotopeTrack_M.dmg](https://github.com/Houssame-EA/IsotopeTrack/releases/latest) |
 | **Windows** | Windows 10 (64-bit) or later · 4 GB RAM (8 GB recommended) | [IsotopeTrack_Setup_W.exe](https://github.com/Houssame-EA/IsotopeTrack/releases/latest) |
 ---
 

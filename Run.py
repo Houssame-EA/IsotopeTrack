@@ -12,6 +12,7 @@ The scientific stack itself is loaded before PySide6, see
 
 import sys
 import os
+import time
 import multiprocessing
 
 multiprocessing.freeze_support()
@@ -40,7 +41,10 @@ from utils.pyqtgraph_patches import apply_pyqtgraph_patches
 from utils.dialog_chrome import install_dialog_chrome
 from utils.file_dialog_memory import install_file_dialog_memory
 from utils.native_menu import install_native_menus
-from mainwindow import MainWindow
+from utils import crash_trace
+from ui.busy_lock import is_busy, keep_window_when_busy
+from utils.worker_pool import stop_worker_pool
+from ui.main_window import MainWindow
 
 apply_pyqtgraph_patches()
 install_file_dialog_memory()
@@ -73,7 +77,13 @@ class IsotopeTrackApplication(QApplication):
         return super().event(e)
 
     def _dispatch_open(self, path):
-        """Load ``path`` into a visible window. Returns False if none exists yet."""
+        """Load ``path`` into a visible window. Returns False if none exists yet.
+
+        The request is ignored while the app is busy, like every other click.
+        """
+        if is_busy():
+            _itk_log.info("Not opening %s, the app is busy", path)
+            return True
         windows = list(getattr(self, 'main_windows', []) or [])
         target = None
         for w in windows:
@@ -114,6 +124,9 @@ if __name__ == "__main__":
 
     Creates QApplication instance, initializes MainWindow, and starts event loop.
     """
+    from tools.logging_utils import LOG_DIR
+    crash_trace.start(LOG_DIR)
+
     app = IsotopeTrackApplication(sys.argv)
     app.setAttribute(Qt.AA_DontShowIconsInMenus, False)
     app.setQuitOnLastWindowClosed(True)
@@ -121,6 +134,7 @@ if __name__ == "__main__":
 
     install_dialog_chrome(app)
     install_native_menus(app)
+    keep_window_when_busy()
 
     from tools.crash_reporting import start_crash_reporting, shutdown_crash_reporting
     start_crash_reporting()
@@ -131,6 +145,7 @@ if __name__ == "__main__":
     coordinator.start()
 
     exit_code = app.exec()
+    closing_since = time.perf_counter()
 
     ai_servers = sys.modules.get('results.ai.servers')
     if ai_servers is not None:
@@ -139,7 +154,7 @@ if __name__ == "__main__":
         except Exception:
             _itk_log.exception("Could not release the AI models")
 
-    for w in app.main_windows:
+    for w in list(app.main_windows):
         try:
             w.close()
         except Exception:
@@ -147,12 +162,13 @@ if __name__ == "__main__":
     app.main_windows.clear()
 
     try:
-        from joblib.externals.loky import get_reusable_executor
-        get_reusable_executor().shutdown(wait=True)
+        stop_worker_pool()
     except Exception:
-        _itk_log.debug("No loky executor to shut down")
+        _itk_log.exception("Could not stop the worker pool")
 
     shutdown_crash_reporting()
+    _itk_log.info("App closed %.2f s after its last window", time.perf_counter() - closing_since)
+    crash_trace.stop()
     logging.shutdown()
     if sys.stdout is not None:
         sys.stdout.flush()

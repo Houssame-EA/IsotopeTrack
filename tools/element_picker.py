@@ -1,8 +1,7 @@
 """
 tools/element_picker.py
 =======================
-ElementGridPopup and ElementPicker widgets — extracted from mainwindow.py to
-keep that file smaller.
+ElementGridPopup and ElementPicker widgets, for choosing the isotope of a plot.
 """
 
 import qtawesome as qta

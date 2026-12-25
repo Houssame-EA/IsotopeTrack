@@ -6,10 +6,8 @@ change the filter's state, and refresh the window afterwards.
 """
 from __future__ import annotations
 
-import logging
-
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QBrush, QColor, QFont
+from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -27,18 +25,16 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from app import detection
 from app.saturation import (
     SOURCE_EQUATION,
     SOURCE_NONE,
     SOURCE_TYPED,
-    isotope_label,
-    isotope_text,
 )
 from core.detection.saturation import LIMIT_COEFF, LIMIT_MASS_EXP, REF_ACCUMULATIONS
+from core.model import Isotope
 from results.shared_plot_utils import release_window
 from tools.theme import theme
-
-_itk_log = logging.getLogger("IsotopeTrack.ui.dialogs.saturation")
 
 SOURCE_TEXT = {
     SOURCE_EQUATION: "equation",
@@ -110,7 +106,7 @@ def status_text(window, n):
 def refresh_all(window):
     """Bring every sample of the window up to date after the filter changed.
 
-    Each sample's multi-element particles are rebuilt from its detected
+    The particles of each sample are put together again from its detected
     peaks, so Results, exports and batch results that read this window see
     the change without detecting again; the Results button is flagged and
     the current view is redrawn.
@@ -118,15 +114,23 @@ def refresh_all(window):
     Args:
         window: The main window.
     """
-    for sname in list(window.sample_detected_peaks.keys()):
-        if sname == window.current_sample:
-            continue
-        try:
-            window.rebuild_particle_data(sname)
-        except Exception:
-            _itk_log.exception("Handled exception rebuilding the particles of %s", sname)
-    window._mark_results_changed()
-    window._refresh_after_saturation_change()
+    for sample in window.sample_detected_peaks:
+        detection.build_particles(window, sample)
+    window.results_canvas.mark()
+    window.show_open_sample()
+
+
+def apply_again(window):
+    """Follow the filter's settings after they were changed elsewhere, such as by Undo.
+
+    Args:
+        window: The main window.
+    """
+    window.saturation_filter.restore()
+    if window.saturation_filter.enabled:
+        window.saturation_filter.apply()
+    sync_button(window)
+    refresh_all(window)
 
 
 def on_toggled(window, checked):
@@ -162,23 +166,17 @@ def show_menu(window, pos):
     """
     f = window.saturation_filter
     menu = QMenu(window)
-
-    configure_action = QAction("Limits and settings…", window)
-    configure_action.triggered.connect(window.configure_saturation_filter)
-    menu.addAction(configure_action)
-
-    highlight_action = QAction("Highlight particles above the limit in the plot", window)
+    menu.addAction("Limits and settings…").triggered.connect(lambda: configure(window))
+    highlight_action = menu.addAction("Highlight particles above the limit in the plot")
     highlight_action.setCheckable(True)
     highlight_action.setChecked(f.highlight)
 
     def _set_highlight(state):
         f.highlight = bool(state)
         f.save_settings()
-        window._refresh_after_saturation_change()
+        window.show_open_sample()
 
     highlight_action.toggled.connect(_set_highlight)
-    menu.addAction(highlight_action)
-
     menu.addSeparator()
     if f.remove:
         excl_ms = f.excluded_time() * 1000.0
@@ -186,11 +184,9 @@ def show_menu(window, pos):
                 f"{excl_ms:.1f} ms of analysis time (current sample)")
     else:
         text = "Particles above the limit are kept and only highlighted"
-    info_action = QAction(text, window)
-    info_action.setEnabled(False)
-    menu.addAction(info_action)
-
+    menu.addAction(text).setEnabled(False)
     menu.exec(window.saturation_filter_button.mapToGlobal(pos))
+    menu.deleteLater()
 
 
 def _limit_text(limit):
@@ -208,10 +204,19 @@ def _parse_limit(text):
     return value if value > 0 else None
 
 
-def _sample_keys(window, sample):
-    keys = set((window.sample_detected_peaks.get(sample) or {}).keys())
-    keys |= set((window.saturation_filtered_peaks.get(sample) or {}).keys())
-    return sorted(keys, key=lambda k: (float(k[1]), str(k[0])))
+def _isotopes_in(window, sample):
+    """The isotopes detected in a sample, by mass.
+
+    Args:
+        window (MainWindow): The main window.
+        sample (str): The sample.
+
+    Returns:
+        list[str]: Their names.
+    """
+    names = set(window.sample_detected_peaks.get(sample) or {})
+    names |= set(window.saturation_filtered_peaks.get(sample) or {})
+    return sorted(names, key=Isotope.named)
 
 
 def _info_text(window, sample, info):
@@ -262,7 +267,7 @@ def _pair_table(factor_info):
         element = pair['element']
         values = [
             pair['sample'],
-            f"{round(pair['major'])}{element} / {round(pair['reference'])}{element}",
+            f"{Isotope(pair['major'], element).name} / {Isotope(pair['reference'], element).name}",
             f"{pair['measured']:,.0f}",
             f"{pair['equation']:,.0f}",
             f"{pair['measured'] / pair['equation']:.2f}",
@@ -279,20 +284,19 @@ def _fill_table(table, window, sample, info, typed):
     p = theme.palette
     table.blockSignals(True)
     table.setRowCount(len(info))
-    for row, (key, item) in enumerate(info.items()):
-        label = isotope_label(key)
-        limit = typed.get(label, item['auto'])
-        source = SOURCE_TYPED if label in typed else item['auto_source']
-        n_above = len(f.particles_above(sample, key, limit)) if limit is not None else 0
+    for row, (name, item) in enumerate(info.items()):
+        limit = typed.get(name, item['auto'])
+        source = SOURCE_TYPED if name in typed else item['auto_source']
+        n_above = len(f.particles_above(sample, name, limit)) if limit is not None else 0
         values = [
-            isotope_text(key),
+            name,
             _limit_text(limit),
             SOURCE_TEXT[source],
             f"{n_above:,}",
         ]
         for col, value in enumerate(values):
             cell = QTableWidgetItem(value)
-            cell.setData(Qt.UserRole, key)
+            cell.setData(Qt.UserRole, name)
             cell.setTextAlignment(Qt.AlignCenter if col else Qt.AlignLeft | Qt.AlignVCenter)
             if col != LIMIT_COLUMN:
                 cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
@@ -321,10 +325,10 @@ def configure(window):
     """
     f = window.saturation_filter
     sample = window.current_sample
-    keys = _sample_keys(window, sample) if sample else []
+    names = _isotopes_in(window, sample) if sample else []
     saved = dict(f.overrides)
     f.overrides = {}
-    auto = f.limit_info(sample, keys) if keys else {}
+    auto = f.limit_info(sample, names) if names else {}
     f.overrides = saved
     info = {k: {'auto': v['limit'], 'auto_source': v['source'],
                 'accumulations': v['accumulations']} for k, v in auto.items()}
@@ -368,14 +372,13 @@ def configure(window):
     def _edited(cell):
         if cell.column() != LIMIT_COLUMN:
             return
-        key = cell.data(Qt.UserRole)
-        label = isotope_label(key)
+        name = cell.data(Qt.UserRole)
         value = _parse_limit(cell.text())
-        auto_limit = info[key]['auto']
+        auto_limit = info[name]['auto']
         if value is None or (auto_limit is not None and round(value) == round(auto_limit)):
-            typed.pop(label, None)
+            typed.pop(name, None)
         else:
-            typed[label] = value
+            typed[name] = value
         _fill_table(table, window, sample, info, typed)
 
     table.itemChanged.connect(_edited)
@@ -443,4 +446,4 @@ def configure(window):
     if f.enabled or changed:
         refresh_all(window)
     else:
-        window._refresh_after_saturation_change()
+        window.show_open_sample()

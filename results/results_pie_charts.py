@@ -1383,7 +1383,7 @@ def _combination_totals(particles, data_key):
     """Particle count and summed values of each isotope combination.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         data_key (str): Quantity to add up.
 
     Returns:

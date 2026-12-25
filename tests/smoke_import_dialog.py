@@ -431,17 +431,11 @@ def main() -> int:
         results.append(check("each file carries its own parse options",
                              all('delimiter' in f for f in config['files'])))
 
-        print("Worker applies the exclusions")
-        from loading.csv import DataProcessThread
-        worker = DataProcessThread(config)
-        frame = worker._load_delimited(first['path'], config['settings'])
-        from loading.csv.exclusions import apply_exclusions
-        filtered = apply_exclusions(frame, first['excluded_columns'],
-                                    first['excluded_rows'])
-        results.append(check("Notes dropped at import",
-                             "Notes" not in filtered.columns))
-        results.append(check("signal columns kept",
-                             "Ag107" in filtered.columns))
+        print("The reader takes only the columns of the isotopes")
+        from loading.csv import masses_of, read_data_file, setups
+        path, setup = next(iter(setups(config).items()))
+        signals, _, _ = read_data_file(path, setup)
+        results.append(check("one signal for each isotope", sorted(signals) == masses_of(setup)))
 
         dialog.close()
         dialog.deleteLater()

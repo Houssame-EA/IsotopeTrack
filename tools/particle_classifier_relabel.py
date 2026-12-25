@@ -1,15 +1,15 @@
 """Particle relabeling logic for the Particle Classifier node (Stage 4).
 
 Pure Python, no Qt: given a node's definitions/groups/overlap-mode/
-unmatched-mode configuration and a list of particle dicts for one sample,
+unmatched-mode configuration and the particles of one sample,
 decide which definition (if any) each particle matches, resolve overlaps,
 and relabel matched particles' composition dicts under their assigned
 group label, as described in the particle classifier design notes §5, §6, §7.
 
 Composition-dict aggregation policy (confirmed against the app's actual
-Mass Fraction Calculator semantics — see ``mainwindow.py``'s
-``get_mass_fraction``/``get_molecular_weight`` and the per-particle
-calculation loop around ``particle['particle_mass_fg'] = ...``):
+Mass Fraction Calculator semantics — see
+``tools/mass_fraction_utils/mass_fraction_service.py`` and the per-particle
+calculation in ``core/calibration/amounts.py``):
 
 - ``elements`` (counts), ``element_mass_fg``, ``element_moles_fmol`` are
   raw, additive, MFC-independent quantities — always safely summed across
@@ -44,6 +44,11 @@ from __future__ import annotations
 
 from typing import Literal
 
+import numpy as np
+
+from core.model import Group, grouped
+from core.model.columns import MISSING
+from results.particle_reader import isotope_sets, take_particles
 from tools.particle_classifier_expr import (
     parse, ExpressionSyntaxError, evaluate, referenced_isotopes,
 )
@@ -51,47 +56,25 @@ from tools.particle_classifier_expr import (
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.particle_classifier_relabel")
 
-#: Composition dicts that are always safely summed across a matched
-#: definition's referenced isotopes, regardless of group pooling.
-_ADDITIVE_KEYS = ('elements', 'element_mass_fg', 'element_moles_fmol')
-
-#: Composition dicts that are additive too (ratios over an unchanged
-#: particle-wide total), recomputed the same way as _ADDITIVE_KEYS.
-_PERCENTAGE_KEYS = ('mass_percentages', 'mole_percentages')
-
-#: Composition/metadata dicts that depend on a per-element Mass Fraction
-#: Calculator choice and are only safe to keep when a group is backed by
-#: exactly one definition (see module docstring / GroupPoolingPolicy).
-_MFC_DEPENDENT_KEYS = (
-    'particle_mass_fg', 'particle_moles_fmol', 'mass_fg',
-    'mass_fractions_used', 'densities_used', 'molar_masses',
-)
-
 GroupPoolingPolicy = Literal["keep", "drop_mfc"]
 
-#: Every composition dict the relabel pass rewrites or drops. Their
-#: pre-relabel originals are carried through under ``RAW_KEY`` so downstream
-#: nodes that need real isotopes (rather than the collapsed bucket label)
-#: can still get at them -- see the "dual-carry" note below.
-_RELABELED_KEYS = _ADDITIVE_KEYS + _PERCENTAGE_KEYS + _MFC_DEPENDENT_KEYS
-
-#: Per-particle key holding ``{composition_key: original_dict}`` -- the
+#: ``RAW_KEY`` is the per-particle key holding ``{composition_key: original_dict}`` -- the
 #: untouched, real-isotope-keyed composition dicts as they arrived from
 #: upstream.
 #:
-#: **Dual-carry**: the destructive collapse in :func:`_relabel_composition`
-#: is preserved exactly as-is (so every downstream node that reads one
-#: composition key at a time keeps behaving identically), and the originals
-#: ride along beside it. This costs essentially nothing:
-#: :func:`_relabel_composition` *builds new dicts* and never mutates the
-#: source, so these are shared references, not copies.
+#: **Dual-carry**: the destructive collapse in :func:`core.model.grouped`
+#: gives every downstream node that reads one composition key at a time the
+#: groups, and the originals ride along beside it. This costs essentially
+#: nothing: a table never changes, so the originals are shared, not copied.
 #:
 #: The leading underscore is deliberate and load-bearing:
 #: ``save_export/fast_project_io.py`` silently drops ``_``-prefixed particle
 #: keys on save, while routing any *other* unrecognized key into a
 #: per-particle ``extras`` dict -- which would defeat the columnar save
 #: format. The underscore is what keeps dual-carry off disk.
-RAW_KEY = '_classifier_raw'
+#:
+#: In a :class:`~core.model.ParticleTable` the originals are a second table,
+#: ``table.raw``, with the same particles in the same order.
 
 #: Per-particle key holding the assigned bucket label (str), or None for a
 #: particle that passed through unclassified under ``unmatched_mode ==
@@ -111,7 +94,7 @@ SRC_INDEX_KEY = '_classifier_src_index'
 
 #: Per-particle key holding the SET of isotopes that this particle's own
 #: matched definition(s) actually reference -- i.e. exactly the isotope set
-#: :func:`_relabel_composition` used to build the bucket-collapsed entry
+#: :func:`core.model.grouped` used to build the bucket-collapsed entry
 #: above (the ``elements``/``element_mass_fg``/etc. keys). This is how a
 #: downstream reader recovers "which isotopes were summed into this bucket
 #: value" once that value is just a single collapsed number with no memory
@@ -142,27 +125,6 @@ SRC_INDEX_KEY = '_classifier_src_index'
 #: therefore always the SAME set for Unclassified, by construction, not by
 #: special-casing.
 MATCH_ISOTOPES_KEY = '_classifier_match_isotopes'
-
-
-def _raw_composition_snapshot(particle):
-    """Capture references to a particle's pre-relabel composition dicts.
-
-    Args:
-        particle (dict): The source particle, read-only here.
-
-    Returns:
-        dict: ``{composition_key: original_dict}`` for every relabeled key
-            actually present on the particle. Values are the *same* dict
-            objects, not copies -- safe because nothing in this module
-            mutates a source particle's composition dicts (they are rebuilt,
-            see :func:`_relabel_composition`).
-    """
-    snap = {}
-    for key in _RELABELED_KEYS:
-        src = particle.get(key)
-        if isinstance(src, dict):
-            snap[key] = src
-    return snap
 
 
 def group_pooling_status(definitions):
@@ -367,7 +329,7 @@ def classify_particle(particle, definitions, overlap_mode, parsed=None):
         particle (dict): A particle dict (only its ``elements`` key's
             keys are used to build the present-isotope set — matches the
             app's existing convention that presence is driven by raw
-            counts, see ``tools.particle_filter.detected_labels``).
+            counts, see ``results.filter_rules.detected_above``).
         definitions (list): Definitions to test, already filtered to the
             particle's sample and in priority order (index 0 = highest).
         overlap_mode ("double_count" | "priority"): §5 semantics.
@@ -412,6 +374,29 @@ def classify_particle(particle, definitions, overlap_mode, parsed=None):
     return matched
 
 
+def matches_per_set(particles, definitions, overlap_mode):
+    """The definitions matched by each different set of isotopes.
+
+    Classifying looks only at which isotopes a particle has, so particles with
+    the same isotopes always match the same definitions. Working them out once
+    per set is much faster than once per particle.
+
+    Args:
+        particles (ParticleTable): One sample's particles.
+        definitions (list): This sample's definitions, in priority order.
+        overlap_mode ("double_count" | "priority"): §5.
+
+    Returns:
+        tuple[list, list, np.ndarray]: The sets of isotopes, the matched
+        definitions of each, and which set each particle has.
+    """
+    parsed = _parse_definitions(definitions)
+    sets, which = isotope_sets(particles)
+    return sets, [
+        classify_particle({'elements': dict.fromkeys(held)}, definitions, overlap_mode,
+                          parsed=parsed) for held in sets], which
+
+
 def count_matches_per_definition(particles, definitions, overlap_mode):
     """Effective per-definition particle-match counts for one sample.
 
@@ -426,12 +411,8 @@ def count_matches_per_definition(particles, definitions, overlap_mode):
     what downstream viz nodes will actually show — not just "how many
     particles satisfy this expression in a vacuum."
 
-    Intended to be called only at explicit commit points (dialog OK /
-    Apply to Current/Selected Samples), never per keystroke — see the
-    dialog's ``_recompute_match_counts_for_sample``.
-
     Args:
-        particles (list): Particle dicts for one sample.
+        particles (ParticleTable): One sample's particles.
         definitions (list): This sample's definitions, in priority order.
         overlap_mode ("double_count" | "priority"): §5.
 
@@ -440,66 +421,44 @@ def count_matches_per_definition(particles, definitions, overlap_mode):
             (0 for definitions that matched nothing, including blank or
             unparseable expressions).
     """
-    parsed = _parse_definitions(definitions)
     counts = {d['id']: 0 for d in definitions}
-    for p in particles:
-        for d in classify_particle(p, definitions, overlap_mode, parsed=parsed):
-            counts[d['id']] += 1
+    _sets, matches, which = matches_per_set(particles, definitions, overlap_mode)
+    for matched, n in zip(matches, np.bincount(which, minlength=len(matches)).tolist()):
+        for d in matched:
+            counts[d['id']] += n
     return counts
 
 
-def _relabel_composition(particle, label, isotopes, keep_mfc_keys):
-    """Build the relabeled composition dicts for one matched particle.
+def _groups_per_set(sets, matches, definitions, groups, unmatched_mode, policies):
+    """What becomes of the particles with each set of isotopes.
 
     Args:
-        particle (dict): Source particle (read-only here).
-        label (str): The synthetic label to key every aggregated dict by.
-        isotopes (set): The matched definition's referenced isotopes to
-            aggregate (only these keys are pulled from each composition
-            dict — any other isotope present on the particle but outside
-            the matched definition's own vocabulary is correctly excluded,
-            same as the evaluator's partial/exact semantics already do).
-        keep_mfc_keys (bool): Whether to also aggregate/keep the
-            MFC-dependent keys (True for single-definition groups, False
-            for multi-definition groups whose policy resolved to
-            "drop_mfc").
+        sets (list[tuple[str]]): The sets of isotopes.
+        matches (list[list]): Definitions matched by each set.
+        definitions (list): This sample's definitions.
+        groups (dict): ``{group_name: color}`` registry.
+        unmatched_mode ("unclassified" | "discard" | "passthrough"): §6.
+        policies (dict): See :func:`relabel_particles`.
 
     Returns:
-        dict: ``{key: {label: value}}`` for every relabeled key that had
-            at least one matched isotope present, ready to assign onto a
-            copy of ``particle``.
+        list[list[Group]]: One particle comes out for each group listed, so
+        an empty list leaves the particles out.
     """
-    out = {}
-    for key in _ADDITIVE_KEYS:
-        src = particle.get(key) or {}
-        total = sum(v for iso, v in src.items() if iso in isotopes)
-        if any(iso in src for iso in isotopes):
-            out[key] = {label: total}
-    for key in _PERCENTAGE_KEYS:
-        src = particle.get(key) or {}
-        total = sum(v for iso, v in src.items() if iso in isotopes)
-        if any(iso in src for iso in isotopes):
-            out[key] = {label: total}
-    if keep_mfc_keys:
-        for key in _MFC_DEPENDENT_KEYS:
-            src = particle.get(key)
-            if not isinstance(src, dict):
-                continue
-            present_isotopes = [iso for iso in isotopes if iso in src]
-            if not present_isotopes:
-                continue
-            if key in ('mass_fractions_used', 'densities_used', 'molar_masses'):
-                # Per-element calculator metadata, not an additive value —
-                # keep the first matched isotope's entry as a representative
-                # snapshot rather than fabricating a combined number.
-                out.setdefault(key, {})[label] = src[present_isotopes[0]]
-            else:
-                # particle_mass_fg / particle_moles_fmol / mass_fg: safe to
-                # sum only because every referenced isotope belongs to the
-                # SAME definition, i.e. the same single particle's own
-                # already-internally-consistent composition (see module
-                # docstring) — this is the single-definition-group case.
-                out[key] = {label: sum(src[iso] for iso in present_isotopes)}
+    several = set(multi_definition_groups(definitions))
+    parsed = _parse_definitions(definitions)
+    out = []
+    for held, matched in zip(sets, matches):
+        if matched:
+            out.append([Group(
+                _bucket_label_and_color(d, groups)[0], frozenset(parsed[d['id']][1]),
+                d.get('group_name') not in several
+                or policies.get(d['group_name']) == 'keep') for d in matched])
+        elif unmatched_mode == 'discard':
+            out.append([])
+        elif unmatched_mode == 'passthrough':
+            out.append([Group(None)])
+        else:
+            out.append([Group('Unclassified', frozenset(held))])
     return out
 
 
@@ -509,8 +468,8 @@ def relabel_particles(particles, definitions, groups, overlap_mode,
     """Relabel one sample's particles per the node's classifier config.
 
     Args:
-        particles (list): Particle dicts for one sample (already filtered
-            to that sample by the caller).
+        particles (ParticleTable): One sample's particles
+            (already filtered to that sample by the caller).
         definitions (list): This sample's definitions
             (``target_sample``-filtered and in global priority order —
             see :meth:`tools.particle_classifier_node.ParticleClassifierNode.definitions_for_sample`).
@@ -533,83 +492,29 @@ def relabel_particles(particles, definitions, groups, overlap_mode,
             explicit user opt-in).
 
     Returns:
-        list: New particle dicts (shallow copies; upstream data is never
-            mutated). Double-counted particles (design §5, "double_count"
+        ParticleTable: New particles
+            (upstream data is never mutated). Double-counted particles (design §5, "double_count"
             mode with 2+ simultaneous matches) appear once per matching
             definition, each copy relabeled for that one definition/group.
     """
-    group_pooling_policies = group_pooling_policies or {}
-    multi_groups = set(multi_definition_groups(definitions))
-    parsed = _parse_definitions(definitions)
-    out = []
-    for src_index, p in enumerate(particles):
-        raw = _raw_composition_snapshot(p)
-        matches = classify_particle(p, definitions, overlap_mode, parsed=parsed)
-        if not matches:
-            if unmatched_mode == 'discard':
-                continue
-            elif unmatched_mode == 'passthrough':
-                copy = p.copy()
-                # Passthrough particles keep their real composition, so RAW_KEY
-                # is redundant for them -- set it anyway so every particle in
-                # the stream answers the same way and readers never need a
-                # special case (see results.classifier_view.composition).
-                copy[RAW_KEY] = raw
-                copy[BUCKET_KEY] = None
-                copy[SRC_INDEX_KEY] = src_index
-                out.append(copy)
-                continue
-            else:  # 'unclassified'
-                copy = p.copy()
-                all_isotopes = set((p.get('elements') or {}).keys())
-                copy.update(_relabel_composition(
-                    p, 'Unclassified', all_isotopes, keep_mfc_keys=True))
-                copy[RAW_KEY] = raw
-                copy[BUCKET_KEY] = 'Unclassified'
-                copy[SRC_INDEX_KEY] = src_index
-                # No expression to scope by, so DEFINITION and TOTAL-PARTICLE
-                # are the same set here by construction (see MATCH_ISOTOPES_KEY).
-                copy[MATCH_ISOTOPES_KEY] = all_isotopes
-                out.append(copy)
-                continue
-        for d in matches:
-            entry = parsed.get(d['id'])
-            if entry is None:
-                continue
-            _ast, isotopes = entry
-            label, _color = _bucket_label_and_color(d, groups)
-            group = d.get('group_name')
-            if group and group in multi_groups:
-                # 2+ definitions pool into this group: only keep the
-                # MFC-dependent dicts if the user explicitly opted in via
-                # the dialog's warning modal; default to the safe choice
-                # (drop) when no policy was ever recorded (design §11 —
-                # never silently fabricate a mixed-basis number).
-                keep_mfc = group_pooling_policies.get(group) == 'keep'
-            else:
-                # No group, or a group backed by exactly one definition:
-                # always safe, this is pure relabeling of one already
-                # internally-consistent particle population.
-                keep_mfc = True
-            copy = p.copy()
-            copy.update(_relabel_composition(p, label, isotopes, keep_mfc))
-            if not keep_mfc:
-                # p.copy() is shallow: the MFC-dependent keys are still
-                # present (still keyed by the ORIGINAL isotope labels,
-                # never relabeled) unless explicitly removed here.
-                for key in _MFC_DEPENDENT_KEYS:
-                    copy.pop(key, None)
-            copy[RAW_KEY] = raw
-            copy[BUCKET_KEY] = label
-            # Every copy emitted for this source particle shares one index --
-            # which is exactly the dedupe key downstream statistics need under
-            # double_count (see SRC_INDEX_KEY).
-            copy[SRC_INDEX_KEY] = src_index
-            # This copy's own DEFINITION-scoped isotope set -- see
-            # MATCH_ISOTOPES_KEY. Under double_count, each of a particle's
-            # several copies carries its OWN matched definition's isotopes
-            # here (not the union), consistent with each copy representing
-            # that one definition's claim on the particle.
-            copy[MATCH_ISOTOPES_KEY] = set(isotopes)
-            out.append(copy)
-    return out
+    sets, matches, which = matches_per_set(particles, definitions, overlap_mode)
+    per_set = _groups_per_set(sets, matches, definitions, groups, unmatched_mode,
+                              group_pooling_policies or {})
+    position = {}
+    listed = [position.setdefault(group, len(position)) for of_set in per_set for group in of_set]
+    copies = np.array([len(of_set) for of_set in per_set], dtype=np.int64)
+    first = np.concatenate(([0], np.cumsum(copies)))[:-1]
+    copies = copies[which]
+    src = np.repeat(np.arange(len(particles)), copies)
+    nth = np.arange(len(src)) - np.repeat(np.cumsum(copies) - copies, copies)
+    group_of = np.array(listed, dtype=np.int64)[first[which[src]] + nth]
+    made = list(position)
+    at = [made[g] for g in group_of.tolist()]
+    taken = take_particles(particles, src)
+    return grouped(taken, made, group_of).with_values({
+        BUCKET_KEY: [group.label for group in at],
+        SRC_INDEX_KEY: src,
+        MATCH_ISOTOPES_KEY: [
+            earlier if group.label is None else group.isotopes
+            for group, earlier in zip(at, taken.values(MATCH_ISOTOPES_KEY, MISSING))],
+    })

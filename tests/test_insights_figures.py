@@ -13,6 +13,7 @@ import random
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from core.model import Calibration
 from results.insights import engine as rr
 from results.insights import figures as F
 from results.insights import panel as ip
@@ -188,11 +189,13 @@ class _Window:
 
     selected_isotopes = {"Fe": [55.9349], "Gd": [155.9221]}
     element_thresholds = {
-        "A": {"Fe-55.9349": {"threshold": [9.0, 11.0], "background": 4.0, "LOD_MDL": [5.0, 7.0]},
-              "Gd-155.9221": {"threshold": 3.0, "background": 1.0}},
-        "B": {"Fe-55.9349": {"threshold": 12.0, "background": 4.0, "LOD_MDL": 8.0}},
+        "A": {"56Fe": {"threshold": [9.0, 11.0], "background": 4.0, "LOD_MDL": [5.0, 7.0]},
+              "156Gd": {"threshold": 3.0, "background": 1.0}},
+        "B": {"56Fe": {"threshold": 12.0, "background": 4.0, "LOD_MDL": 8.0}},
     }
-    element_limits = {"A": {"Gd-155.9221": {"MDL": 0.5}}}
+    element_limits = {"A": {"156Gd": {"MDL": 0.5}}}
+    calibration = Calibration(
+        {"Ionic Calibration": {"56Fe": {"zero": {"slope": 2000.0}}}}, transport_rate=0.01)
 
     class periodic_table_info:
         """Element densities in g/cm³."""
@@ -201,16 +204,6 @@ class _Window:
         def get_density_by_element(symbol):
             """Density of the pure element."""
             return {"Fe": 7.874, "Gd": 7.90}.get(symbol)
-
-    def get_formatted_label(self, key):
-        """Label isotopes as mass number then symbol."""
-        symbol, mass = key.split("-")
-        return f"{round(float(mass))}{symbol}"
-
-    def _build_element_conversion_cache(self):
-        """Counts per fg, as the main window derives it from the calibration."""
-        return {"56Fe": {"element_key": "Fe-55.9349", "conversion_factor": 200.0},
-                "156Gd": {"element_key": "Gd-155.9221", "conversion_factor": None}}
 
     @staticmethod
     def mass_to_diameter(mass_fg, density):

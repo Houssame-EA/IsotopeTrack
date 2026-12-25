@@ -68,6 +68,22 @@ def test_side_bump_under_the_threshold_is_not_a_particle(engine):
         assert particles[0]['right_idx'] < 1015
 
 
+@pytest.mark.parametrize("points", [2000, 400])
+@pytest.mark.parametrize("method", ["Background", "Midpoint", "Threshold"])
+def test_a_typed_threshold_and_a_background_for_each_window(engine, method, points):
+    """The threshold is one number then, and the background one for each point; it could not be detected."""
+    time, y = (part[-points:] if points < 1000 else part for part in signal_with_side_bump())
+    y = np.array(y)
+    y[100:104] = [1000.0, 2400.0, 1700.0, 900.0]
+    found = [engine.find_particles_safe(time, y, background, THRESHOLD, min_continuous_points=1,
+                                        integration_method=method, split_method="No Splitting")
+             for background in (BACKGROUND, np.full(points, BACKGROUND))]
+    assert len(found[0]) == len(found[1]) >= 1
+    for one, other in zip(*found):
+        assert one["left_idx"] == other["left_idx"] and one["right_idx"] == other["right_idx"]
+        assert one["total_counts"] == pytest.approx(other["total_counts"])
+
+
 def test_side_bump_over_the_threshold_becomes_its_own_particle(engine):
     """A second rise above the threshold is a separate particle with Midpoint."""
     time, y = signal_with_side_bump()

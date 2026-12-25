@@ -18,16 +18,26 @@ undoable.
 from __future__ import annotations
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
 
 import pickle
 import logging
 
 from PySide6.QtCore import QObject, QTimer
 
+from app import isotopes
+from ui.busy_lock import is_busy
+from ui.dialogs import saturation as saturation_ui
+
 _itk_log = logging.getLogger("IsotopeTrack.undo")
 
+_LINEAR_RANGE_FIELDS = (
+    'saturation_filter_enabled',
+    'saturation_remove',
+    'saturation_limit_overrides',
+)
 _MAIN_WINDOW_FIELDS = (
+    *_LINEAR_RANGE_FIELDS,
     'selected_isotopes',
     'sample_parameters',
     'isotope_method_preferences',
@@ -42,9 +52,6 @@ _MAIN_WINDOW_FIELDS = (
     '_global_sigma',
     '_sigma_mode',
     'detection_states',
-    'saturation_filter_enabled',
-    'saturation_remove',
-    'saturation_limit_overrides',
 )
 _MASS_FRACTION_SERVICE_FIELDS = {
     'element_mass_fractions',
@@ -83,15 +90,6 @@ class UndoManager(QObject):
         """Stop watching for input changes."""
         self._timer.stop()
 
-    def _flush_parameters(self):
-        """Commit any pending parameters-table edit into ``sample_parameters``."""
-        flush = getattr(self.mw, 'save_current_parameters', None)
-        if callable(flush):
-            try:
-                flush()
-            except Exception:
-                _itk_log.debug("Parameter flush before undo snapshot skipped")
-
     def _snapshot(self):
         """Return the current editable inputs pickled, or None on failure."""
         state = {f: getattr(self.mw, f, None) for f in _MAIN_WINDOW_FIELDS}
@@ -113,10 +111,12 @@ class UndoManager(QObject):
         return tuple(sorted(d.keys()))
 
     def _maybe_record(self):
-        """Push a new undo step when the inputs changed since the last one."""
-        if self._restoring or not self._has_data():
+        """Push a new undo step when the inputs changed since the last one.
+
+        Not while the app works: what a detection has changed so far is no step.
+        """
+        if self._restoring or is_busy() or not self._has_data():
             return
-        self._flush_parameters()
         sig = self._current_sample_sig()
         if sig != self._sample_sig:
             self._sample_sig = sig
@@ -170,10 +170,15 @@ class UndoManager(QObject):
             return
         self._restoring = True
         try:
+            linear_range = [getattr(self.mw, f) for f in _LINEAR_RANGE_FIELDS]
+            chosen = self.mw.selected_isotopes
             for f in _MAIN_WINDOW_FIELDS:
                 setattr(self.mw, f, state.get(f))
+            isotopes.follow_selection(self.mw, chosen)
             for f in _MASS_FRACTION_SERVICE_FIELDS:
                 setattr(self.mw.mass_fraction_service, f, state.get(f))
+            if linear_range != [getattr(self.mw, f) for f in _LINEAR_RANGE_FIELDS]:
+                saturation_ui.apply_again(self.mw)
             self._refresh_ui()
             self.mw.unsaved_changes = True
         finally:
@@ -184,27 +189,10 @@ class UndoManager(QObject):
         """Rebuild the input-facing UI from restored state without side effects."""
         mw = self.mw
         try:
-            if hasattr(mw, 'sigma_spinbox'):
-                mw.sigma_spinbox.blockSignals(True)
-                mw.sigma_spinbox.setValue(getattr(mw, '_global_sigma', 0.55))
-                mw.sigma_spinbox.blockSignals(False)
-            if hasattr(mw, '_build_element_lookup_cache'):
-                mw._build_element_lookup_cache()
-            if getattr(mw, 'periodic_table_widget', None) and getattr(mw, 'selected_isotopes', None):
-                mw._update_periodic_table_selections()
-            if hasattr(mw, 'update_sample_table'):
-                mw.update_sample_table()
-            cur = getattr(mw, 'current_sample', None)
-            tbl = getattr(mw, 'sample_table', None)
-            if cur and tbl is not None and tbl.rowCount() > 0:
-                for row in range(tbl.rowCount()):
-                    it = tbl.item(row, 0)
-                    if it and it.text() == cur:
-                        tbl.selectRow(row)
-                        mw.on_sample_selected(it)
-                        break
-            if hasattr(mw, 'update_calibration_display'):
-                mw.update_calibration_display()
+            mw.detection_panel.show_choices()
+            mw.isotope_chooser.mark_selection()
+            mw.sample_table.refresh()
+            mw.sample_table.open()
         except Exception:
             _itk_log.exception("Undo UI refresh failed")
 
@@ -219,12 +207,4 @@ class UndoManager(QObject):
 
     def _update_actions(self):
         """Keep the Edit-menu Undo/Redo actions' enabled state in sync."""
-        try:
-            ua = getattr(self.mw, '_undo_action', None)
-            ra = getattr(self.mw, '_redo_action', None)
-            if ua is not None:
-                ua.setEnabled(self.can_undo())
-            if ra is not None:
-                ra.setEnabled(self.can_redo())
-        except RuntimeError:
-            pass
+        self.mw.menus.allow_undo(self.can_undo(), self.can_redo())

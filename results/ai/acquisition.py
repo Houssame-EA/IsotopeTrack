@@ -21,14 +21,9 @@ import threading
 import numpy as np
 import pandas as pd
 
-_itk_log = logging.getLogger("IsotopeTrack.results.ai.acquisition")
+from core.model import isotopes_of
 
-METHOD_KEYS = {
-    'Force through zero': 'zero',
-    'Simple linear': 'simple',
-    'Weighted': 'weighted',
-    'Manual': 'manual',
-}
+_itk_log = logging.getLogger("IsotopeTrack.results.ai.acquisition")
 
 SUMMARY_COLUMNS = [
     'sample', 'run', 'element',
@@ -274,43 +269,13 @@ class WindowAcquisition(Acquisition):
         """Return the runs with raw data."""
         return list(self._runs)
 
-    def _elements(self):
-        """Return ``(element_key, label, symbol, mass)`` of the selected isotopes, by mass."""
-        out = []
-        for symbol, masses in (getattr(self._w, 'selected_isotopes', None) or {}).items():
-            for mass in masses or []:
-                try:
-                    mass = float(mass)
-                except (TypeError, ValueError):
-                    continue
-                key = f"{symbol}-{mass:.4f}"
-                try:
-                    label = self._w.get_formatted_label(key)
-                except Exception:
-                    label = f"{round(mass)}{symbol}"
-                out.append((key, label, symbol, mass))
-        out.sort(key=lambda e: e[3])
-        return out
+    def _isotopes(self):
+        """Return the selected isotopes, by mass."""
+        return sorted(isotopes_of(getattr(self._w, 'selected_isotopes', None)))
 
-    def _channels(self, run):
-        """Return the ``{mass: array}`` channels of a run."""
+    def _signals_of(self, run):
+        """Return the ``{isotope: array}`` signals of a run."""
         return (getattr(self._w, 'data_by_sample', None) or {}).get(run) or {}
-
-    def _channel(self, run, mass):
-        """Return the signal array of the channel nearest *mass*, or ``None``."""
-        channels = self._channels(run)
-        if not channels:
-            return None
-        finder = getattr(self._w, 'find_closest_isotope', None)
-        key = None
-        if finder is not None:
-            try:
-                key = finder(mass, data=channels)
-            except Exception:
-                _itk_log.exception("Channel lookup failed")
-        elif mass in channels:
-            key = mass
-        return None if key is None else channels.get(key)
 
     def _time(self, run):
         """Return the time axis of a run in s, or ``None``."""
@@ -319,41 +284,26 @@ class WindowAcquisition(Acquisition):
 
     def labels(self, run):
         """Return the labels of the selected isotopes present in *run*."""
-        return [label for _, label, _, mass in self._elements()
-                if self._channel(run, mass) is not None]
+        signals = self._signals_of(run)
+        return [isotope.name for isotope in self._isotopes() if isotope.name in signals]
 
     def trace(self, run, label):
         """Return the time axis and the signal of one channel."""
-        for _, lab, _, mass in self._elements():
-            if lab != label:
-                continue
-            y = self._channel(run, mass)
-            if y is None:
-                return None
-            t = self._time(run)
-            if t is None or len(t) != len(y):
-                dwell_s = _num((getattr(self._w, 'sample_dwell_times', None) or {}).get(run)) / 1000.0
-                step = dwell_s if dwell_s > 0 else 1.0
-                t = np.arange(len(y)) * step
-            return t, y
-        return None
+        if label not in self.labels(run):
+            return None
+        y, t = self._signals_of(run)[label], self._time(run)
+        if t is None or len(t) != len(y):
+            dwell_s = _num((getattr(self._w, 'sample_dwell_times', None) or {}).get(run)) / 1000.0
+            step = dwell_s if dwell_s > 0 else 1.0
+            t = np.arange(len(y)) * step
+        return t, y
 
-    def _slope(self, key):
+    def _slope(self, label):
         """Return ``(slope cps/ppb, method name)`` of the ionic calibration."""
-        cal = ((getattr(self._w, 'calibration_results', None) or {}).get('Ionic Calibration') or {}).get(key)
-        if not cal:
-            return float('nan'), ''
-        preferred = (getattr(self._w, 'isotope_method_preferences', None) or {}).get(key, 'Force through zero')
-        method = METHOD_KEYS.get(preferred, 'zero')
-        data = cal.get(method)
-        if data is None:
-            for alt in ('weighted', 'simple', 'zero', 'manual'):
-                if cal.get(alt):
-                    data, method = cal[alt], alt
-                    break
-        slope = _num((data or {}).get('slope'))
-        name = next((k for k, v in METHOD_KEYS.items() if v == method), method)
-        return (slope if slope > 0 else float('nan')), (name if slope > 0 else '')
+        calibration = getattr(self._w, 'calibration', None)
+        name, fit = calibration.fit(label) if calibration is not None else ('', {})
+        slope = _num(fit.get('slope'))
+        return (slope, name) if slope > 0 else (float('nan'), '')
 
     def _density(self, symbol):
         """Return the element density in g/cm3, or NaN."""
@@ -363,7 +313,7 @@ class WindowAcquisition(Acquisition):
         except Exception:
             return float('nan')
 
-    def _compound(self, key, run, symbol):
+    def _compound(self, run, symbol):
         """Return ``(mass fraction, density)`` of the compound set for an element.
 
         A pure element has a fraction of 1 and its own density, as in the
@@ -373,11 +323,11 @@ class WindowAcquisition(Acquisition):
         fraction, density = 1.0, float('nan')
         if service is not None:
             try:
-                fraction = _num(service.get_mass_fraction(key, run))
+                fraction = _num(service.get_mass_fraction(symbol, run))
             except Exception:
                 fraction = 1.0
             try:
-                density = _num(service.get_element_density(key, run))
+                density = _num(service.get_element_density(symbol, run))
             except Exception:
                 density = float('nan')
         if not fraction > 0:
@@ -395,20 +345,20 @@ class WindowAcquisition(Acquisition):
         d = d[np.isfinite(d)]
         return float(np.mean(d)) if d.size else float('nan')
 
-    def _acquisition_s(self, run, key):
+    def _acquisition_s(self, run, label):
         """Analyzed acquisition time of a run, exclusions removed."""
         try:
             from utils.dilution import effective_acquisition_time
-            return float(effective_acquisition_time(self._w, run, key))
+            return float(effective_acquisition_time(self._w, run, label))
         except Exception:
             t = self._time(run)
             return float(t[-1] - t[0]) if t is not None and len(t) > 1 else float('nan')
 
-    def _analyzed(self, run, key, y):
+    def _analyzed(self, run, label, y):
         """Signal with excluded regions and non-finite points removed."""
         try:
             from utils.signal_stats import analyzed_signal
-            return np.asarray(analyzed_signal(self._w, run, key, y), dtype=float)
+            return np.asarray(analyzed_signal(self._w, run, label, y), dtype=float)
         except Exception:
             arr = np.asarray(y, dtype=float)
             return arr[np.isfinite(arr)]
@@ -423,40 +373,38 @@ class WindowAcquisition(Acquisition):
         thresholds = getattr(w, 'element_thresholds', None) or {}
         limits = getattr(w, 'element_limits', None) or {}
         peaks = getattr(w, 'sample_detected_peaks', None) or {}
-        elements = self._elements()
+        isotopes = self._isotopes()
         for run in self._runs:
             dwell_ms = _num(dwell.get(run))
             dwell_s = dwell_ms / 1000.0 if dwell_ms > 0 else float('nan')
             dilution = _num(dilutions.get(run, 1.0))
             dilution = dilution if dilution > 0 else 1.0
-            for key, label, symbol, mass in elements:
-                y = self._channel(run, mass)
+            signals = self._signals_of(run)
+            for isotope in isotopes:
+                label, symbol = isotope.name, isotope.element
+                y = signals.get(label)
                 if y is None:
                     continue
-                acq_s = self._acquisition_s(run, key)
+                acq_s = self._acquisition_s(run, label)
                 volume = rate * acq_s / 1000.0 if acq_s == acq_s and acq_s > 0 else float('nan')
-                found = (peaks.get(run) or {}).get((symbol, mass))
-                if found is None:
-                    found = next((v for (s, m), v in (peaks.get(run) or {}).items()
-                                  if s == symbol and abs(float(m) - mass) < 1e-3), None)
-                found = [p for p in (found or []) if p is not None]
+                found = [p for p in (peaks.get(run) or {}).get(label) or [] if p is not None]
                 n = len(found)
                 per_ml = n / volume if volume > 0 else float('nan')
-                slope, method = self._slope(key)
+                slope, method = self._slope(label)
                 factor = slope / (rate * 1000.0) if slope > 0 and rate > 0 else float('nan')
                 masses = np.array([_num(p.get('total_counts')) / factor for p in found], dtype=float) \
                     if factor > 0 else np.array([], dtype=float)
                 masses = masses[np.isfinite(masses) & (masses > 0)]
                 total = float(masses.sum()) if masses.size else (0.0 if factor > 0 else float('nan'))
-                fraction, compound_rho = self._compound(key, run, symbol)
+                fraction, compound_rho = self._compound(run, symbol)
                 pmasses = masses / fraction
                 ptotal = total / fraction
-                kept = self._analyzed(run, key, y)
+                kept = self._analyzed(run, label, y)
                 mean = float(np.mean(kept)) if kept.size else float('nan')
                 sd = float(np.std(kept, ddof=1)) if kept.size > 1 else float('nan')
                 cps = mean / dwell_s if dwell_s > 0 else float('nan')
-                th = (thresholds.get(run) or {}).get(key) or {}
-                lim = (limits.get(run) or {}).get(key) or {}
+                th = (thresholds.get(run) or {}).get(label) or {}
+                lim = (limits.get(run) or {}).get(label) or {}
                 yield {
                     'sample': self.sample_of(run), 'run': run, 'element': label,
                     'particles': n,

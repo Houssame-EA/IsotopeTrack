@@ -1825,8 +1825,6 @@ class EnhancedPlotWidget(pg.PlotWidget):
         self.custom_plot_item.plot_widget = self
         self.setup_appearance()
         self.setup_interaction_features()
-        self.data_items = {}
-        self.original_range = None
         self.custom_settings = {}
         self.persistent_dialog_settings = {}
 
@@ -2393,35 +2391,6 @@ class EnhancedPlotWidget(pg.PlotWidget):
             _itk_log.exception("Handled exception in wheelEvent")
             _itk_log.error(f"Warning: wheel zoom error: {e}")
 
-    def update_plot(self, time_array, data):
-        if time_array is None or not data:
-            return
-        colors = ['#3498db','#2ecc71','#e74c3c','#9b59b6','#f1c40f','#1abc9c','#e67e22']
-        for mass in list(self.data_items.keys()):
-            if mass not in data:
-                self.removeItem(self.data_items[mass]); del self.data_items[mass]
-        for i, (mass, signals) in enumerate(data.items()):
-            try:
-                color = QColor(colors[i % len(colors)])
-                if len(signals) == 0 or len(time_array) == 0: continue
-                signals = np.nan_to_num(signals, nan=0.0)
-                # Note: a former self.smooth_data() call was removed — the
-                # method no longer exists, so raw signals were always plotted.
-                signals_smooth = signals
-                ml = min(len(time_array), len(signals_smooth))
-                tap = time_array[:ml]; ss = signals_smooth[:ml]
-                pen = pg.mkPen(color=color, width=1, style=Qt.SolidLine)
-                if mass in self.data_items:
-                    self.data_items[mass].setData(tap, ss); self.data_items[mass].setPen(pen)
-                else:
-                    pi = pg.PlotDataItem(tap, ss, pen=pen, name=f'Mass {mass}', antialias=True)
-                    self.addItem(pi); self.data_items[mass] = pi
-            except Exception as e:
-                _itk_log.exception("Handled exception in update_plot")
-                _itk_log.error(f"Warning: Error plotting mass {mass}: {e}")
-        if self.original_range is None:
-            self.original_range = self.viewRange()
-
     def mouse_moved(self, pos):
         try:
             if self.sceneBoundingRect().contains(pos):
@@ -2429,86 +2398,6 @@ class EnhancedPlotWidget(pg.PlotWidget):
                 self.vertical_line.setPos(mp.x()); self.horizontal_line.setPos(mp.y())
         except Exception:
             _itk_log.exception("Handled exception in mouse_moved")
-
-    def clear_plot(self):
-        try:
-            for item in self.data_items.values(): self.removeItem(item)
-            self.data_items.clear(); self.original_range = None
-        except Exception as e:
-            _itk_log.exception("Handled exception in clear_plot")
-            _itk_log.error(f"Warning: Error clearing plot: {e}")
-
-
-class BasicPlotWidget(pg.PlotWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setup_basic_appearance()
-        self.data_items = {}
-        self.persistent_dialog_settings = {}
-
-    def setup_basic_appearance(self):
-        self.setBackground('white')
-        pi = self.getPlotItem(); pi.showGrid(x=False, y=False)
-        pi.hideButtons()
-        ap = QPen(QColor("#000000"), 1); tc = QColor("#000000")
-        tf = QFont('Times New Roman', 20); tf.setBold(True)
-        for axis in ['left','bottom']:
-            ax = pi.getAxis(axis); ax.setPen(ap); ax.setTextPen(tc); ax.setFont(tf)
-            ax.setStyle(tickFont=tf, tickTextOffset=10, tickLength=10)
-        self.setLabel('left','Intensity (counts)',color="#000000",font='bold 20pt Times New Roman')
-        self.setLabel('bottom','Time (s)',color="#000000",font='bold 20pt Times New Roman')
-        self.setMouseEnabled(x=True, y=False)
-        self._install_autorange_button()
-
-    def _install_autorange_button(self):
-        btn = QPushButton("⤢", self)
-        btn.setFixedSize(24, 24)
-        btn.setToolTip("Auto-scale (View All)")
-        btn.setStyleSheet(
-            "QPushButton{background:rgba(50,50,50,150);color:#ccc;"
-            "border:1px solid #555;border-radius:3px;"
-            "font-size:13px;padding:0;}"
-            "QPushButton:hover{background:rgba(90,90,90,220);color:#fff;}"
-            "QPushButton:pressed{background:rgba(30,30,30,220);}"
-        )
-        btn.clicked.connect(
-            lambda: self.getPlotItem().getViewBox().autoRange())
-        btn.raise_()
-        self._autorange_btn = btn
-        self._reposition_autorange_btn()
-
-    def _reposition_autorange_btn(self):
-        if getattr(self, '_autorange_btn', None) is not None:
-            m = 6
-            self._autorange_btn.move(
-                self.width() - self._autorange_btn.width() - m, m)
-            self._autorange_btn.raise_()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._reposition_autorange_btn()
-
-    def update_plot(self, time_array, data):
-        if time_array is None or not data: return
-        colors = ['b','g','r','c','m','y']
-        for mass in list(self.data_items.keys()):
-            if mass not in data: self.removeItem(self.data_items[mass]); del self.data_items[mass]
-        for i, (mass, signals) in enumerate(data.items()):
-            c = colors[i % len(colors)]
-            if len(signals) == 0 or len(time_array) == 0: continue
-            ml = min(len(time_array), len(signals))
-            ta = time_array[:ml]; s = signals[:ml]
-            if mass in self.data_items: self.data_items[mass].setData(ta, s)
-            else:
-                pi = pg.PlotDataItem(ta, s, pen=c, name=str(mass))
-                self.addItem(pi); self.data_items[mass] = pi
-
-    def clear_plot(self):
-        for i in self.data_items.values(): self.removeItem(i)
-        self.data_items.clear()
-
-    def setTitle(self, title):
-        self.getPlotItem().setTitle(title)
 
 
 class StyledPlotWidget(EnhancedPlotWidget):
@@ -3235,10 +3124,10 @@ class SpectrumPlotWidget(pg.PlotWidget):
                                         color=fg.name(), font='bold 20pt Times New Roman')
 
     def set_spectrum(self, key, masses, intensity):
-        """Show a spectrum; nothing is redrawn when the same sample is shown again.
+        """Show a spectrum; nothing is redrawn when the same one is shown again.
 
         Args:
-            key: Identifies the spectrum (the sample name).
+            key: Any object that belongs to this spectrum alone.
             masses (np.ndarray): m/z of every point.
             intensity (np.ndarray): Intensity of every point.
         """
@@ -3247,7 +3136,7 @@ class SpectrumPlotWidget(pg.PlotWidget):
         self._action_callback = None
         self.getPlotItem().showAxis('left')
         self.getPlotItem().showAxis('bottom')
-        if key == self._sample_key and self._curve is not None:
+        if key is self._sample_key and self._curve is not None:
             return
         pen = None
         if self._curve is not None:

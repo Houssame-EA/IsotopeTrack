@@ -1,4 +1,4 @@
-"""Tests for the calibration fits in calibration_methods/te_common.py.
+"""Tests for the calibration fits in core/calibration/regression.py.
 
 The app fits three calibration models per isotope — force-through-zero, ordinary
 least squares ("simple"), and weighted least squares — and auto-selects the one
@@ -7,13 +7,13 @@ R² silently miscalibrates everything downstream.
 
 The fits used to be private methods on ``IonicCalibrationWindow`` and were
 borrowed onto a proxy object here so they could run without the GUI. They are
-now module-level functions in ``te_common`` shared by every calibration window,
+now module-level functions in ``core.calibration.regression`` shared by every calibration window,
 so they are imported and called directly.
 """
 import numpy as np
 import pytest
 
-from calibration_methods.te_common import (
+from core.calibration.regression import (
     compute_figures_of_merit,
     fit_simple,
     fit_weighted,

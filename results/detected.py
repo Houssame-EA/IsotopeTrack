@@ -1,7 +1,7 @@
 """What was detected in many particles: every isotope value above 0.
 
 Figures that count, group or sum isotopes all need the same list of values.
-:func:`detected` makes it in one pass, from dictionaries or from a table, and
+:func:`detected` makes it in one pass, and
 :class:`Detected` answers the questions the figures ask.
 """
 from __future__ import annotations
@@ -10,7 +10,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from results.particle_reader import isotope_labels, iter_compositions, stored_by_column
+from core.model import GROUPED_FIELDS
+from results.particle_reader import as_dicts, isotope_labels, table_of
 
 
 @dataclass
@@ -123,6 +124,42 @@ class Detected:
             out.setdefault(name, []).extend(values)
         return out
 
+    def _sets(self):
+        """Which particles hold the same isotopes.
+
+        Returns:
+            tuple: Positions of the particles with values, where the values of
+            each start, the position in that list for each value, a particle
+            of each different set, and the set of each particle.
+        """
+        held, starts, at = np.unique(self.particle, return_index=True, return_inverse=True)
+        present = np.zeros((len(held), len(self.labels)), dtype=bool)
+        present[at, self.isotope] = True
+        packed = np.ascontiguousarray(np.packbits(present, axis=1))
+        _, first, which = np.unique(packed.view(f'V{packed.shape[1]}').ravel(),
+                                    return_index=True, return_inverse=True)
+        return held, starts, at, first, which
+
+    def names_per_particle(self, separator=' + '):
+        """The isotopes of each particle as text, in alphabetical order.
+
+        Args:
+            separator (str): Text between two isotopes.
+
+        Returns:
+            tuple[np.ndarray, np.ndarray]: The text, empty for the particles
+            without values, and the number of isotopes.
+        """
+        names = np.full(self.count, '', dtype=object)
+        if len(self.value):
+            held, starts, _, first, which = self._sets()
+            ends = np.append(starts[1:], len(self.value))
+            texts = np.empty(len(first), dtype=object)
+            texts[:] = [separator.join(sorted(self.labels[i] for i in self.isotope[a:b].tolist()))
+                        for a, b in zip(starts[first].tolist(), ends[first].tolist())]
+            names[held] = texts[which]
+        return names, np.bincount(self.particle, minlength=self.count)
+
     def combinations(self):
         """The particles grouped by the set of isotopes they hold.
 
@@ -132,12 +169,7 @@ class Detected:
         """
         if not len(self.value):
             return []
-        held, starts, at = np.unique(self.particle, return_index=True, return_inverse=True)
-        present = np.zeros((len(held), len(self.labels)), dtype=bool)
-        present[at, self.isotope] = True
-        packed = np.ascontiguousarray(np.packbits(present, axis=1))
-        _, first, which = np.unique(packed.view(f'V{packed.shape[1]}').ravel(),
-                                    return_index=True, return_inverse=True)
+        held, starts, at, first, which = self._sets()
         sums = np.bincount(at, weights=self.value)
         totals = np.bincount(which, weights=sums).tolist()
         counts = np.bincount(which).tolist()
@@ -169,23 +201,22 @@ def detected(particles, field, raw=False):
     """Every value above 0 of one quantity.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         field (str): Quantity, such as ``'elements'`` or ``'element_mass_fg'``.
         raw (bool): Read the real isotopes behind a Particle Classifier's groups.
 
     Returns:
         Detected: The values.
     """
-    if stored_by_column(particles, field, raw):
-        return Detected(len(particles), particles.labels, *particles.values_in_order(field))
-    return _from_pairs(d.items() for d in iter_compositions(particles, field, raw))
+    table = table_of(particles, raw)
+    return Detected(len(table), table.labels, *table.values_in_order(field))
 
 
 def detected_for_role(particles, field, role, scope):
     """Every value above 0, under the names a classifier role gives them.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         field (str): Quantity.
         role (str): Role of the classifier in the figure, see
             :mod:`results.classifier_view`.
@@ -197,14 +228,17 @@ def detected_for_role(particles, field, role, scope):
     from results import classifier_view as cv
     if role == cv.ROLE_OFF:
         return detected(particles, field, raw=True)
-    return _from_pairs(cv.composition_items_for_role(p, field, role, scope) for p in particles)
+    if scope == cv.SCOPE_DEFINITION and field in GROUPED_FIELDS:
+        return detected(particles, field)
+    return _from_pairs(cv.composition_items_for_role(p, field, role, scope)
+                       for p in as_dicts(particles, field, *cv.CLASSIFIER_KEYS))
 
 
 def labels_for_role(particles, field, role, scope):
     """Every name that occurs under a classifier role, whatever its value.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         field (str): Quantity.
         role (str): Role of the classifier in the figure.
         scope (str): What a classifier group adds up.
@@ -215,7 +249,9 @@ def labels_for_role(particles, field, role, scope):
     from results import classifier_view as cv
     if role == cv.ROLE_OFF:
         return isotope_labels(particles, field, raw=True)
-    return {label for p in particles
+    if scope == cv.SCOPE_DEFINITION and field in GROUPED_FIELDS:
+        return isotope_labels(particles, field)
+    return {label for p in as_dicts(particles, field, *cv.CLASSIFIER_KEYS)
             for label, _ in cv.composition_items_for_role(p, field, role, scope)}
 
 

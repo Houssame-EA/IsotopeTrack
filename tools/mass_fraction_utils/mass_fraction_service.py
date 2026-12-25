@@ -61,14 +61,12 @@ class MassFractionService:
             self.sample_densities[sample_name].update(densities.copy())
             self.sample_molecular_weights[sample_name].update(molecular_weights.copy())
 
-    def get_mass_fraction(self, element_key, sample_name=None):
+    def get_mass_fraction(self, element, sample_name=None):
         """Get mass fraction for element in compound.
 
         Returns:
             float: Mass fraction (0.0-1.0), defaults to 1.0 for pure element
         """
-        element = element_key.split('-')[0]
-
         if sample_name and sample_name in self.sample_mass_fractions:
             fraction = self.sample_mass_fractions[sample_name].get(element)
             if fraction is not None:
@@ -80,15 +78,13 @@ class MassFractionService:
         return 1.0
 
     def get_molecular_weight(self,
-                             element_key: str,
+                             element: str,
                              sample_name: str | None = None) -> float | None:
         """Get molecular weight for element compound.
 
         Returns:
             float or None: Molecular weight in g/mol
         """
-        element = element_key.split('-')[0]
-
         if sample_name and sample_name in self.sample_molecular_weights:
             molecular_weight = self.sample_molecular_weights[sample_name].get(element)
             if molecular_weight and molecular_weight > 0:
@@ -102,15 +98,13 @@ class MassFractionService:
         return self.periodic_table_info.get_mass_by_element(element)
 
     def get_element_density(self,
-                            element_key: str,
+                            element: str,
                             sample_name: str | None = None) -> float | None:
         """Get density for element compound.
 
         Returns:
             float or None: Density in g/cm³
         """
-        element = element_key.split('-')[0]
-
         if sample_name and sample_name in self.sample_densities:
             density = self.sample_densities[sample_name].get(element)
             if density:

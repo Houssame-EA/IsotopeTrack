@@ -75,7 +75,7 @@ def mw(app, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     w = MainWindow()
     w.unsaved_changes = False
     yield w
@@ -86,12 +86,12 @@ def mw(app, monkeypatch):
 def test_reset_lets_go_of_isobaric_backups_and_detections(mw):
     """Removing all samples, or loading a project, drops what belonged to the old samples."""
     mw._isobaric_raw_backup = {"S1": {"56Fe": [1.0] * 1000}}
-    mw.multi_element_particles = [{"elements": {"56Fe": 1.0}}]
+    mw.sample_particle_data = {"S1": [{"elements": {"56Fe": 1.0}}]}
     mw.saturation_filtered_peaks = {"S1": {}}
     mw.detection_states = {"S1": {}}
     mw.reset_data_structures()
     assert mw._isobaric_raw_backup == {}
-    assert mw.multi_element_particles == []
+    assert mw.sample_particle_data == {}
     assert mw.saturation_filtered_peaks == {}
     assert mw.detection_states == {}
 
@@ -101,7 +101,7 @@ def test_removing_a_sample_drops_its_isobaric_backup(mw):
     mw.sample_to_folder_map = {"S1": "/a", "S2": "/b"}
     mw._isobaric_raw_backup = {"S1": {"56Fe": [1.0]}, "S2": {"56Fe": [2.0]}}
     mw.sample_dilutions = {"S1": 10.0, "S2": 5.0}
-    mw.remove_sample("S1")
+    mw.sample_table.remove("S1")
     assert "S1" not in mw._isobaric_raw_backup and "S2" in mw._isobaric_raw_backup
     assert "S1" not in mw.sample_dilutions
 

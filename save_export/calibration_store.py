@@ -16,6 +16,8 @@ import logging
 
 import numpy as np
 
+from core.calibration.standards import Standard
+
 _itk_log = logging.getLogger("IsotopeTrack.save_export.calibration_store")
 
 IONIC_DIR = "ionic"
@@ -33,7 +35,7 @@ def ionic_entry(index):
     return f"{IONIC_DIR}/{index:03d}.npz"
 
 
-def ionic_fingerprint(data, folders):
+def ionic_fingerprint(standards):
     """Return a cheap identity of the standards held in memory.
 
     Two fingerprints are equal when the same signal arrays are loaded for the
@@ -41,17 +43,12 @@ def ionic_fingerprint(data, folders):
     project can be copied instead of compressed again.
 
     Args:
-        data (dict): Folder -> {'masses', 'signals', 'run_info'}.
-        folders (iterable): Folder order used by the window.
+        standards (dict[str, Standard]): The standards of the window, by path.
 
     Returns:
         tuple: Fingerprint.
     """
-    return tuple(
-        (folder, id(data[folder].get('signals')), np.shape(data[folder].get('signals')))
-        for folder in folders
-        if folder in data
-    )
+    return tuple((path, id(standard.signals), np.shape(standard.signals)) for path, standard in standards.items())
 
 
 def refresh_calibration_snapshot(mw):
@@ -65,11 +62,11 @@ def refresh_calibration_snapshot(mw):
         mw: MainWindow instance.
     """
     window = getattr(mw, 'ionic_calibration_window', None)
-    snapshot = {'state': None, 'data': None, 'fingerprint': None}
-    if window is not None and getattr(window, 'folder_paths', None):
+    snapshot = {'state': None, 'standards': None, 'fingerprint': None}
+    if window is not None and window.standards:
         try:
             snapshot['state'] = window.export_project_state()
-            fingerprint = ionic_fingerprint(window.data, window.folder_paths)
+            fingerprint = ionic_fingerprint(window.standards)
             snapshot['fingerprint'] = fingerprint
             stored = getattr(mw, '_ionic_saved_entries', None) or {}
             unchanged = (
@@ -77,7 +74,7 @@ def refresh_calibration_snapshot(mw):
                 and all(folder in stored for folder, _id, _shape in fingerprint)
             )
             if not unchanged:
-                snapshot['data'] = dict(window.data)
+                snapshot['standards'] = dict(window.standards)
         except Exception:
             _itk_log.exception("Could not capture the sensitivity calibration state")
     elif getattr(mw, '_ionic_saved_state', None):
@@ -141,18 +138,11 @@ def write_ionic_data(zf, mw, old_source):
     folders = list(state.get('folder_paths') or [])
     entries = {}
 
-    data = snapshot.get('data')
-    if data is not None:
+    standards = snapshot.get('standards')
+    if standards is not None:
         for index, folder in enumerate(folders):
-            record = data.get(folder)
-            if not record or record.get('signals') is None:
-                continue
             buf = io.BytesIO()
-            np.savez_compressed(
-                buf,
-                masses=np.asarray(record['masses']),
-                signals=np.asarray(record['signals']),
-            )
+            np.savez_compressed(buf, masses=standards[folder].masses, signals=standards[folder].signals)
             entry = ionic_entry(index)
             zf.writestr(entry, buf.getvalue())
             entries[folder] = entry
@@ -180,24 +170,19 @@ def read_ionic_data(project_path, entries, state):
         state (dict): Saved session state (provides each standard's run info).
 
     Returns:
-        dict: Folder -> {'masses', 'signals', 'run_info'}, the structure the
-        calibration window keeps in ``data``.
+        dict[str, Standard]: The standards by path.
     """
     import zipfile
 
     run_infos = (state or {}).get('run_info') or {}
-    data = {}
+    standards = {}
     if not project_path or not entries:
-        return data
+        return standards
     with zipfile.ZipFile(project_path, 'r') as zf:
         for folder, entry in entries.items():
             try:
                 npz = np.load(io.BytesIO(zf.read(entry)), allow_pickle=False)
-                data[folder] = {
-                    'masses': npz['masses'],
-                    'signals': npz['signals'],
-                    'run_info': run_infos.get(folder) or {},
-                }
+                standards[folder] = Standard(folder, npz['masses'], npz['signals'], run_infos.get(folder) or {})
             except Exception:
                 _itk_log.exception("Could not read calibration standard %s", folder)
-    return data
+    return standards

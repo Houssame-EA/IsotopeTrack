@@ -10,41 +10,26 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 
+from core.model import Isotope, isotopes_of
+from results.particle_reader import particle_values
+
 _log = logging.getLogger(__name__)
 
 
-def isotope_keys(parent_window, labels) -> dict[str, str]:
-    """Map isotope labels such as ``"56Fe"`` to the main window's keys such as ``"Fe-55.9349"``.
+def isotopes_named(parent_window, labels) -> dict[str, Isotope]:
+    """The selected isotopes that have one of these names.
 
     Args:
-        parent_window: Main window exposing ``selected_isotopes`` and
-            ``get_formatted_label``.
-        labels: Labels to resolve.
+        parent_window: Main window exposing ``selected_isotopes``.
+        labels: Names, such as ``"56Fe"``.
 
     Returns:
-        The labels that could be matched, with their keys.
+        The isotopes by name; a name that is not selected is left out.
     """
-    available = getattr(parent_window, "selected_isotopes", None)
-    if not isinstance(available, dict):
-        return {}
-    formatter = getattr(parent_window, "get_formatted_label", None)
     wanted = set(labels or ())
-    out: dict[str, str] = {}
-    for symbol, masses in available.items():
-        for mass in masses or ():
-            try:
-                key = f"{symbol}-{float(mass):.4f}"
-            except (TypeError, ValueError):
-                continue
-            label = key
-            if callable(formatter):
-                try:
-                    label = formatter(key) or key
-                except Exception:
-                    _log.debug("Label lookup failed for %s", key)
-            if label in wanted:
-                out[label] = key
-    return out
+    return {isotope.name: isotope
+            for isotope in isotopes_of(getattr(parent_window, "selected_isotopes", None))
+            if isotope.name in wanted}
 
 
 def _mean_value(value) -> float | None:
@@ -55,25 +40,6 @@ def _mean_value(value) -> float | None:
     except (TypeError, ValueError):
         return None
     return out if np.isfinite(out) else None
-
-
-def _conversion_factors(parent_window) -> dict[str, float]:
-    """Counts-per-femtogram factors the main window uses to turn counts into mass.
-
-    They come from the ionic calibration slope of each isotope's preferred
-    method and the average transport rate, exactly as the particle masses
-    were computed.
-    """
-    build = getattr(parent_window, "_build_element_conversion_cache", None)
-    if not callable(build):
-        return {}
-    try:
-        cache = build()
-    except Exception:
-        _log.debug("Could not read the calibration conversion factors")
-        return {}
-    return {label: entry["conversion_factor"] for label, entry in (cache or {}).items()
-            if isinstance(entry, dict) and entry.get("conversion_factor")}
 
 
 def detection_limits(parent_window, samples, labels) -> dict[str, dict[str, dict[str, float]]]:
@@ -108,21 +74,20 @@ def detection_limits(parent_window, samples, labels) -> dict[str, dict[str, dict
     if not isinstance(thresholds, Mapping) or not labels:
         return {}
     stored_limits = stored_limits if isinstance(stored_limits, Mapping) else {}
-    keys = isotope_keys(parent_window, labels)
-    factors = _conversion_factors(parent_window)
+    calibration = getattr(parent_window, "calibration", None)
     table = getattr(parent_window, "periodic_table_info", None)
     to_diameter = getattr(parent_window, "mass_to_diameter", None)
     out: dict[str, dict[str, dict[str, float]]] = {}
-    for label, key in keys.items():
+    for label, isotope in isotopes_named(parent_window, labels).items():
         found: dict[str, dict[str, float]] = {}
         density = None
         if table is not None and hasattr(table, "get_density_by_element"):
             try:
-                density = table.get_density_by_element(str(key).split("-")[0])
+                density = table.get_density_by_element(isotope.element)
             except Exception:
                 density = None
         for sample in samples:
-            entry = (thresholds.get(sample) or {}).get(key)
+            entry = (thresholds.get(sample) or {}).get(label)
             net = None
             if isinstance(entry, dict):
                 net = _mean_value(entry.get("LOD_MDL"))
@@ -133,11 +98,11 @@ def detection_limits(parent_window, samples, labels) -> dict[str, dict[str, dict
             if net and net > 0:
                 found.setdefault("counts", {})[sample] = net
             mdl = None
-            factor = factors.get(label)
+            factor = calibration.counts_per_fg(label) if calibration is not None else None
             if net and factor and factor > 0:
                 mdl = net / factor
             else:
-                saved = (stored_limits.get(sample) or {}).get(key)
+                saved = (stored_limits.get(sample) or {}).get(label)
                 if isinstance(saved, dict):
                     mdl = _mean_value(saved.get("MDL"))
             if mdl and mdl > 0:
@@ -163,9 +128,11 @@ def attach_limits(table, parent_window) -> None:
     """
     members: dict[str, set] = {}
     single = getattr(table, "_single_sample", None)
-    for p in getattr(table, "particles", None) or ():
-        shown = p.get("source_sample") or single or "Sample"
-        members.setdefault(shown, set()).add(p.get("original_sample") or shown)
+    particles = getattr(table, "particles", None) or []
+    for shown, original in set(zip(particle_values(particles, "source_sample"),
+                                   particle_values(particles, "original_sample"))):
+        shown = shown or single or "Sample"
+        members.setdefault(shown, set()).add(original or shown)
     table.sample_members = {k: sorted(v) for k, v in members.items()}
     originals = sorted({s for v in members.values() for s in v})
     try:

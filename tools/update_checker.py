@@ -23,7 +23,8 @@ import ssl
 import sys
 import urllib.request
 
-from PySide6.QtCore import (QThread, Signal, QObject, QSettings, QUrl,
+import shiboken6
+from PySide6.QtCore import (QThread, Signal, QObject, QSettings, QTimer, QUrl,
                             QStandardPaths, QProcess, Qt)
 from PySide6.QtWidgets import QMessageBox, QProgressDialog
 from PySide6.QtGui import QDesktopServices
@@ -371,6 +372,10 @@ class _DownloadCancelled(Exception):
     """Raised inside the download thread when the user presses Cancel."""
 
 
+_running = set()
+"""Checks that are not finished; a thread must not be deleted while it runs."""
+
+
 class UpdateChecker(QObject):
     """
     Usage (from the main window):
@@ -391,12 +396,35 @@ class UpdateChecker(QObject):
         self._info = {}
         self._silent = True
 
+    def check_later(self, delay_ms):
+        """Check quietly after a while, unless the window is closed before that.
+
+        Args:
+            delay_ms (int): Milliseconds to wait.
+        """
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(self.check)
+        timer.start(delay_ms)
+
     def check(self, silent=True):
+        """Ask GitHub for the latest release in the background.
+
+        Does nothing once the window is closed: the answer would go to an
+        object that is gone, which crashes the app.
+
+        Args:
+            silent (bool): Only speak up when there is an update.
+        """
+        if not shiboken6.isValid(self):
+            return
         self._silent = silent
-        self._worker = _UpdateWorker()
-        self._worker.finished_ok.connect(self._on_result)
-        self._worker.failed.connect(self._on_failed)
-        self._worker.start()
+        self._worker = worker = _UpdateWorker()
+        worker.finished_ok.connect(self._on_result)
+        worker.failed.connect(self._on_failed)
+        _running.add(worker)
+        worker.finished.connect(lambda: _running.discard(worker))
+        worker.start()
 
     def _on_failed(self, message):
         if not self._silent:

@@ -35,7 +35,7 @@ def test_canvas_data_is_converted_without_touching_the_main_window():
     unit_mod.units.set(ExportUnits(mass_unit="pg", diameter_unit="µm", moles_unit="amol"))
     source = {"type": "sample_data", "particle_data": [particle()]}
     shown = unit_mod.units.convert_input(source)
-    p = shown["particle_data"][0]
+    p = shown["particle_data"].to_dicts()[0]
     assert p["element_mass_fg"]["56Fe"] == pytest.approx(2.0)
     assert p["particle_mass_fg"]["56Fe"] == pytest.approx(4.0)
     assert p["element_diameter_nm"]["56Fe"] == pytest.approx(0.05)
@@ -71,7 +71,7 @@ def test_figure_nodes_receive_the_chosen_units(qapp):
     unit_mod.units.set(ExportUnits(mass_unit="ng"))
     node = BoxPlotNode()
     node.process_data({"type": "sample_data", "particle_data": [particle(2e6)]})
-    assert node.input_data["particle_data"][0]["element_mass_fg"]["56Fe"] == pytest.approx(2.0)
+    assert node.input_data["particle_data"].to_dicts()[0]["element_mass_fg"]["56Fe"] == pytest.approx(2.0)
 
 
 def test_canvas_redraws_every_figure_when_units_change(qapp):

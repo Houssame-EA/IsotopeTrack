@@ -13,6 +13,7 @@ import math
 import re
 import pandas as pd
 
+from core.model import element_data, isotopes_of
 from results.utils_sort import extract_mass_and_element, sort_isotopes_by_mass
 
 from results.particle_reader import isotope_values, sample_names, split_by_sample
@@ -194,21 +195,8 @@ class InsetColorBarItem(pg.GraphicsWidget):
 
 
 def get_overall_mean_signal(parent_window, formatted_label: str) -> float | None:
-    if not parent_window or not hasattr(parent_window, 'data'):
-        return None
-    if not hasattr(parent_window, 'selected_isotopes'):
-        return None
-
-    for el, isos in parent_window.selected_isotopes.items():
-        for iso in isos:
-            ek = f"{el}-{iso:.4f}"
-            if hasattr(parent_window, 'get_formatted_label'):
-                if parent_window.get_formatted_label(ek) == formatted_label:
-                    if hasattr(parent_window, 'find_closest_isotope'):
-                        isotope_key = parent_window.find_closest_isotope(iso)
-                        if isotope_key and isotope_key in parent_window.data:
-                            return float(np.mean(parent_window.data[isotope_key]))
-    return None
+    signal = (getattr(parent_window, 'data', None) or {}).get(formatted_label)
+    return None if signal is None else float(np.mean(signal))
 
 
 def compute_ratio_from_mean_signals(
@@ -234,15 +222,7 @@ def compute_ratio_from_mean_signals(
 def get_all_isotope_labels(parent_window) -> list:
     if not parent_window or not hasattr(parent_window, 'selected_isotopes'):
         return []
-    labels = []
-    for el, isos in parent_window.selected_isotopes.items():
-        for iso in isos:
-            ek = f"{el}-{iso:.4f}"
-            if hasattr(parent_window, 'get_formatted_label'):
-                labels.append(parent_window.get_formatted_label(ek))
-            else:
-                labels.append(f"{round(iso)}{el}")
-    return sort_isotopes_by_mass(labels)
+    return sort_isotopes_by_mass([i.name for i in isotopes_of(parent_window.selected_isotopes)])
 
 
 def compute_exponential_correction(
@@ -1126,8 +1106,7 @@ class IsotopicRatioDisplayDialog(QDialog):
             if not e1 or not e2:
                 return
 
-            from widget.periodic_table_widget import PeriodicTableWidget
-            elements = PeriodicTableWidget.create_elements_data()
+            elements = element_data()
 
             a1 = a2 = None
             for elem in elements:
@@ -1153,39 +1132,10 @@ class IsotopicRatioDisplayDialog(QDialog):
             if not e1 or not e2:
                 return
 
-            ionic = pw.calibration_results.get("Ionic Calibration", {})
-            if not ionic:
+            if not pw.calibration.sensitivity:
                 return
 
-            def _find_key(label):
-                if not hasattr(pw, 'selected_isotopes'):
-                    return None
-                for el, isos in pw.selected_isotopes.items():
-                    for iso in isos:
-                        k = f"{el}-{iso:.4f}"
-                        if hasattr(pw, 'get_formatted_label') and pw.get_formatted_label(k) == label:
-                            return k
-                return None
-
-            def _get_slope(cal, key):
-                prefs = getattr(pw, 'isotope_method_preferences', {})
-                pref = prefs.get(key, 'Force through zero')
-                mmap = {'Force through zero': 'zero', 'Simple linear': 'simple',
-                        'Weighted': 'weighted', 'Manual': 'manual'}
-                mk = mmap.get(pref, 'zero')
-                md = cal.get(mk)
-                if md and 'slope' in md:
-                    return md['slope']
-                for fb in ['weighted', 'simple', 'zero', 'manual']:
-                    md = cal.get(fb)
-                    if md and 'slope' in md:
-                        return md['slope']
-                return None
-
-            k1, k2 = _find_key(e1), _find_key(e2)
-            if not k1 or not k2:
-                return
-            s1, s2 = _get_slope(ionic.get(k1, {}), k1), _get_slope(ionic.get(k2, {}), k2)
+            s1, s2 = (pw.calibration.fit(name)[1].get('slope') for name in (e1, e2))
             if s1 and s2 and s1 > 0 and s2 > 0:
                 self.node.config['standard_ratio'] = s1 / s2
         except Exception:
@@ -2058,42 +2008,15 @@ class IsotopicRatioDisplayDialog(QDialog):
             return result
 
         for w in windows_to_search:
-            if not hasattr(w, 'data_by_sample') or not hasattr(w, 'selected_isotopes'):
-                continue
-            for data_attr in ('data_by_sample', 'sample_data'):
-                data_dict = getattr(w, data_attr, None)
-                if not isinstance(data_dict, dict):
-                    continue
-                for try_name in names_to_try:
-                    sample_ts = data_dict.get(try_name)
-                    if sample_ts:
-                        result = self._ratio_from_time_series(
-                            w, sample_ts, ref_num_label, ref_den_label)
-                        if result is not None:
-                            return result
+            signals_of = getattr(w, 'data_by_sample', None) or {}
+            for try_name in names_to_try:
+                signals = signals_of.get(try_name) or {}
+                if ref_num_label in signals and ref_den_label in signals:
+                    num, den = (float(np.mean(signals[name]))
+                                for name in (ref_num_label, ref_den_label))
+                    if den > 0:
+                        return num / den
 
-        return None
-
-    def _ratio_from_time_series(self, pw, sample_ts, ref_num_label, ref_den_label):
-        if not hasattr(pw, 'selected_isotopes'):
-            return None
-        num_key = den_key = None
-        for el, isos in pw.selected_isotopes.items():
-            for iso in isos:
-                ek = f"{el}-{iso:.4f}"
-                lbl = (pw.get_formatted_label(ek)
-                       if hasattr(pw, 'get_formatted_label') else f"{round(iso)}{el}")
-                if lbl == ref_num_label:
-                    if hasattr(pw, 'find_closest_isotope'):
-                        num_key = pw.find_closest_isotope(iso)
-                if lbl == ref_den_label:
-                    if hasattr(pw, 'find_closest_isotope'):
-                        den_key = pw.find_closest_isotope(iso)
-        if num_key and den_key and num_key in sample_ts and den_key in sample_ts:
-            mn = float(np.mean(sample_ts[num_key]))
-            md = float(np.mean(sample_ts[den_key]))
-            if md > 0:
-                return mn / md
         return None
 
     def _build_labels(self, cfg, sample_name=None):

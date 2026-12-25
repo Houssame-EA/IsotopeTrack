@@ -97,6 +97,25 @@ def expand_nu_run_folders(selected_paths) -> list[str]:
     return expanded
 
 
+def read_run_info(folder) -> dict | None:
+    """Read the ``run.info`` file of a Nu run folder.
+
+    Args:
+        folder (str | Path): Nu run folder.
+
+    Returns:
+        dict | None: The run information, None when it cannot be read.
+    """
+    path = Path(folder) / "run.info"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fp:
+            info = json.load(fp)
+    except (OSError, ValueError) as exc:
+        _itk_log.warning("Could not read %s: %s", path, exc)
+        return None
+    return info if isinstance(info, dict) else None
+
+
 def acquisition_summary(run_info: dict | None) -> dict | None:
     """Dwell time, accumulations, cycles and length of a run, from its run info.
 
@@ -135,6 +154,24 @@ def acquisition_summary(run_info: dict | None) -> dict | None:
         "cycles": int(cycles) if cycles else None,
         "duration_s": float(points) * dwell_s if points else None,
     }
+
+
+def run_attenuation(run_info: dict | None) -> list[float]:
+    """How many times the ion beam was weakened during a run.
+
+    The attenuator of the Vitesse lets the whole beam through (1) or weakens
+    it 35 or 1000 times. The counts of two runs can only be compared when
+    this value is the same.
+
+    Args:
+        run_info (dict | None): Content of ``run.info``.
+
+    Returns:
+        list[float]: One value per segment, empty when the run does not say.
+    """
+    segments = (run_info or {}).get("SegmentInfo") or []
+    values = [segment.get("Attenuation") for segment in segments]
+    return [float(v) for v in values if isinstance(v, (int, float)) and v > 0]
 
 
 def acquisition_text(summary: dict | None) -> tuple[str, str]:

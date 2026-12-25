@@ -13,9 +13,14 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
+
+from results.detected import detected
+from results.particle_reader import as_dicts, particle_totals, particle_values
+from tools.particle_classifier_relabel import BUCKET_KEY
 
 _itk_log = logging.getLogger("IsotopeTrack.results.ai.data")
 
@@ -84,13 +89,36 @@ def _float(v):
     return out if out == out else float('nan')
 
 
-def _class_lookup():
-    """Return the classifier's particle-to-class function, or ``None``."""
-    try:
-        from results.classifier_view import bucket_of
-        return bucket_of
-    except Exception:
-        return None
+class ParticleDicts(Sequence):
+    """The particles as dictionaries, made only when something looks at them.
+
+    Generated code may walk the particles one by one, but it nearly always
+    uses the table instead, so the dictionaries are not made in advance.
+    """
+
+    def __init__(self, particles):
+        """Remember the particles.
+
+        Args:
+            particles (ParticleTable): The particles.
+        """
+        self._particles = particles
+        self._made = None
+
+    def _dicts(self):
+        """The dictionaries, made on first use."""
+        if self._made is None:
+            self._made = list(as_dicts(self._particles))
+        return self._made
+
+    def __len__(self):
+        return len(self._particles)
+
+    def __getitem__(self, index):
+        return self._dicts()[index]
+
+    def __iter__(self):
+        return iter(self._dicts())
 
 
 def particle_frame(particles, default_sample='Sample'):
@@ -108,7 +136,7 @@ def particle_frame(particles, default_sample='Sample'):
         main window does for a pure element.
 
     Args:
-        particles (list): Particle dictionaries from the canvas.
+        particles (ParticleTable): Particles from the canvas.
         default_sample (str): Sample name for particles that carry none.
 
     Returns:
@@ -116,68 +144,44 @@ def particle_frame(particles, default_sample='Sample'):
         they are detected.
     """
     n = len(particles)
+
+    def objects(values):
+        column = np.empty(n, dtype=object)
+        column[:] = values
+        return column
+
+    samples = [a or b or default_sample for a, b in zip(
+        particle_values(particles, 'source_sample'), particle_values(particles, '_source_sample'))]
     base = {
-        'sample': np.empty(n, dtype=object),
-        'run': np.empty(n, dtype=object),
-        't_start': np.full(n, np.nan),
-        't_end': np.full(n, np.nan),
-        'total_mass_fg': np.full(n, np.nan),
-        'total_moles_fmol': np.full(n, np.nan),
-        'total_particle_mass_fg': np.full(n, np.nan),
+        'sample': objects(samples),
+        'run': objects([o or s for o, s in zip(
+            particle_values(particles, 'original_sample'), samples)]),
+        't_start': np.array([_float(v) for v in particle_values(particles, 'start_time')]),
+        't_end': np.array([_float(v) for v in particle_values(particles, 'end_time')]),
+        'total_mass_fg': particle_totals(particles, 'total_element_mass_fg', np.nan),
+        'total_moles_fmol': particle_totals(particles, 'total_element_moles_fmol', np.nan),
+        'total_particle_mass_fg': particle_totals(particles, 'total_particle_mass_fg', np.nan),
     }
-    per_q = {q: {} for q in QUANTITIES}
+    per_q = {}
     detect = {}
-    combos = np.empty(n, dtype=object)
-    n_el = np.zeros(n, dtype=int)
-    bucket_of = _class_lookup()
-    classes = np.empty(n, dtype=object) if bucket_of else None
-    any_class = False
-    for i, p in enumerate(particles):
-        sample = p.get('source_sample') or p.get('_source_sample') or default_sample
-        base['sample'][i] = sample
-        base['run'][i] = p.get('original_sample') or sample
-        base['t_start'][i] = _float(p.get('start_time'))
-        base['t_end'][i] = _float(p.get('end_time'))
-        totals = p.get('totals') or {}
-        if isinstance(totals, dict):
-            base['total_mass_fg'][i] = _float(totals.get('total_element_mass_fg'))
-            base['total_moles_fmol'][i] = _float(totals.get('total_element_moles_fmol'))
-            base['total_particle_mass_fg'][i] = _float(totals.get('total_particle_mass_fg'))
-        found = []
-        for q, field in QUANTITIES.items():
-            d = p.get(field)
-            if not isinstance(d, dict):
-                continue
-            store = per_q[q]
-            for el, v in d.items():
-                v = _float(v)
-                if not (v > 0):
-                    continue
-                arr = store.get(el)
-                if arr is None:
-                    arr = np.full(n, np.nan)
-                    store[el] = arr
-                arr[i] = v
-                if q == 'counts':
-                    found.append(el)
-        for el in found:
-            detect[el] = detect.get(el, 0) + 1
-        found.sort()
-        combos[i] = ' + '.join(found)
-        n_el[i] = len(found)
-        if classes is not None:
-            try:
-                c = bucket_of(p)
-            except Exception:
-                c = None
-            classes[i] = c
-            any_class = any_class or bool(c)
+    for q, field in QUANTITIES.items():
+        found = detected(particles, field)
+        store = per_q[q] = {}
+        order = np.argsort(found.isotope, kind='stable')
+        ends = np.cumsum(np.bincount(found.isotope, minlength=len(found.labels)))
+        for el, mine in zip(found.labels, np.split(order, ends[:-1])):
+            store[el] = np.full(n, np.nan)
+            store[el][found.particle[mine]] = found.value[mine]
+        if q == 'counts':
+            detect = found.particles_per_isotope()
+            combos, n_el = found.names_per_particle()
+    classes = objects(particle_values(particles, BUCKET_KEY))
     order = sorted(detect, key=lambda e: (-detect[e], e))
     cols = dict(base)
     cols['duration_ms'] = (base['t_end'] - base['t_start']) * 1000.0
     cols['n_elements'] = n_el
     cols['combo'] = combos
-    if any_class:
+    if any(classes.tolist()):
         cols['class'] = np.where(pd.isna(classes), 'Unclassified', classes)
     for q in ('mass_fg', 'diameter_nm'):
         element_store, particle_store = per_q[q], per_q[f'particle_{q}']
@@ -207,7 +211,7 @@ class Dataset:
     question in a conversation reuses them.
 
     Attributes:
-        particles (list): Raw particle dictionaries.
+        particles (Sequence[dict]): Raw particle dictionaries.
         kind (str): ``sample_data`` or ``multiple_sample_data``.
         sample_names (list): Samples in canvas order.
     """
@@ -220,7 +224,8 @@ class Dataset:
             parent_window: The main window, used only to read detection limits.
         """
         self.data_context = data_context or {}
-        self.particles = list(self.data_context.get('particle_data') or [])
+        self._stream = self.data_context.get('particle_data') or []
+        self.particles = ParticleDicts(self._stream)
         self.kind = self.data_context.get('type', '')
         self._parent_window = parent_window or self.data_context.get('parent_window')
         self._df = None
@@ -249,7 +254,7 @@ class Dataset:
         if self._df is None:
             with self._lock:
                 if self._df is None:
-                    self._df = particle_frame(self.particles, self.default_sample)
+                    self._df = particle_frame(self._stream, self.default_sample)
         return self._df
 
     @property

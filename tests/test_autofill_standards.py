@@ -2,7 +2,7 @@
 import pytest
 from PySide6.QtWidgets import QApplication, QTableWidgetItem
 
-from calibration_methods.te_common import elements_in_sample_name, standards_in_sample_name
+from core.calibration.concentrations import elements_in_sample_name, standards_in_sample_name
 
 PRESETS = {'71A': ['Fe', 'Ce', 'Pb', 'B'], '68A-B': ['Ag', 'Sn'], '68B-C': ['Au', 'Pt'],
            'CMS-1 Rare Earth': ['Ce', 'La']}
@@ -70,15 +70,14 @@ def qapp():
 def test_autofill_fills_only_named_elements(qapp):
     from calibration_methods.ionic_CAL import IonicCalibrationWindow
     w = IonicCalibrationWindow()
-    w.selected_isotopes = {'Fe': [55.9349, 56.9354], 'Ce': [139.9054, 141.9092]}
-    w.update_table_columns()
+    w.use_isotopes({'Fe': [55.9349, 56.9354], 'Ce': [139.9054, 141.9092]})
     samples = ['Blank', 'Fe_10ppb', '140Ce_1ppb', 'FeCe 5ppb', 'Mix 20 ppb', 'Au_4ppb', 'Fe_kept_2ppb',
                '71A_2ppb', '68B-C_1ppb']
     w.table.setRowCount(len(samples))
     for r, name in enumerate(samples):
         w.table.setItem(r, 0, QTableWidgetItem(name))
     cols = {w.table.horizontalHeaderItem(c).data(0x0100): c for c in range(1, w.table.columnCount())}
-    w.table.setItem(6, cols['Ce-139.9054'], QTableWidgetItem('7'))
+    w.table.setItem(6, cols['140Ce'], QTableWidgetItem('7'))
 
     w.auto_fill_concentrations()
 
@@ -86,14 +85,14 @@ def test_autofill_fills_only_named_elements(qapp):
         return {k: w.table.item(r, c).text() for k, c in cols.items()}
 
     assert set(row(0).values()) == {'0'}
-    assert row(1) == {'Fe-55.9349': '10.0', 'Fe-56.9354': '10.0', 'Ce-139.9054': '-1', 'Ce-141.9092': '-1'}
-    assert row(2) == {'Fe-55.9349': '-1', 'Fe-56.9354': '-1', 'Ce-139.9054': '1.0', 'Ce-141.9092': '1.0'}
+    assert row(1) == {'56Fe': '10.0', '57Fe': '10.0', '140Ce': '-1', '142Ce': '-1'}
+    assert row(2) == {'56Fe': '-1', '57Fe': '-1', '140Ce': '1.0', '142Ce': '1.0'}
     assert set(row(3).values()) == {'5.0'}
     assert set(row(4).values()) == {'20.0'}
     assert set(row(5).values()) == {'4.0'}
-    assert row(6)['Ce-139.9054'] == '7'
-    assert row(6)['Ce-141.9092'] == '-1'
-    assert row(6)['Fe-55.9349'] == '2.0'
+    assert row(6)['140Ce'] == '7'
+    assert row(6)['142Ce'] == '-1'
+    assert row(6)['56Fe'] == '2.0'
     assert set(row(7).values()) == {'2.0'}
     assert set(row(8).values()) == {'-1'}
     w.data_modified = False
@@ -119,13 +118,12 @@ def test_list_loaded_in_periodic_table_is_recognised(qapp, tmp_path, monkeypatch
     assert ptw.named_element_lists()['71A'] == ptw.PRESET_LISTS['71A']
 
     w = IonicCalibrationWindow()
-    w.selected_isotopes = {'Fe': [55.9349, 56.9354], 'Ce': [139.9054]}
-    w.update_table_columns()
+    w.use_isotopes({'Fe': [55.9349, 56.9354], 'Ce': [139.9054]})
     w.table.setRowCount(1)
     w.table.setItem(0, 0, QTableWidgetItem('68b_a 1ppb'))
     w.auto_fill_concentrations()
     values = {w.table.horizontalHeaderItem(c).data(0x0100): w.table.item(0, c).text()
               for c in range(1, w.table.columnCount())}
-    assert values == {'Fe-55.9349': '1.0', 'Fe-56.9354': '1.0', 'Ce-139.9054': '-1'}
+    assert values == {'56Fe': '1.0', '57Fe': '1.0', '140Ce': '-1'}
     w.data_modified = False
     w.deleteLater()

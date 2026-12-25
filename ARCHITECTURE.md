@@ -2,7 +2,7 @@
 
 > This file describes how the code is organised today, the structure we are
 > moving towards, and the order of the move. Each step of the migration updates
-> the "Migration status" table at the end.
+> the status table in section 5. Section 6 lists features planned for later.
 
 IsotopeTrack is a PySide6 desktop application for single-particle ICP-ToF-MS
 data: it loads raw instrument data, detects particles, calibrates them into
@@ -12,7 +12,8 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 
 | Folder | What is in it |
 |---|---|
-| `Run.py`, `mainwindow.py` | Start-up and the main window. `MainWindow` (≈8,900 lines, 233 methods) also holds most of the data and much of the logic. |
+| `Run.py` | Start-up: the splash screen, then the main window. |
+| `core/`, `app/`, `ui/` | The structure of section 2, with the parts that have moved so far. `MainWindow` (`ui/main_window.py`, ≈600 lines) holds the open project and puts the parts together. |
 | `loading/` | Readers for Nu Vitesse and TOFWERK data, CSV import (`loading/csv/`), blanking, tuning, raw spectrum, single-ion distribution (SIA). |
 | `processing/` | Peak detection and the registry of detection methods. |
 | `calibration_methods/` | Transport efficiency (number, mass, input) and sensitivity (ionic) calibration windows and maths. |
@@ -21,21 +22,19 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 | `widget/` | Reusable widgets, and the canvas itself (`canvas_widgets.py`). |
 | `tools/` | A mix: theme, logging, help and tutorial, particle classifier, mass-fraction calculator, update checker, dialogs. |
 | `utils/` | Small helpers: units, dilution, interferences, isobaric correction, number formatting. |
-| `tests/` | pytest suite (≈2,800 tests). |
+| `tests/` | pytest suite (≈4,400 tests). |
 
 **What makes it hard to work on today**
 
-1. **One sample's data is spread over ~25 dictionaries on `MainWindow`**
+1. **One sample's data still goes by ~25 names on `MainWindow`**
    (`data_by_sample`, `time_array_by_sample`, `sample_detected_peaks`,
-   `sample_particle_data`, `sample_run_info`, …). Removing a sample means
-   cleaning all of them.
+   `sample_particle_data`, `sample_run_info`, …). The data itself is in one
+   `Sample` object per sample since step 1; the names are views on it.
 2. **The same information exists in several forms**: peaks per isotope,
    particles built from them, filtered copies, mass fields stored inside each
    particle, copies made by the canvas.
-3. **An isotope has several names**: `55.934942` (mass) in signals,
-   `"Fe-55.9349"` in parameters, `"56Fe"` in particles, plus display labels.
-4. **Interface, logic and data are mixed**: to change detection you must read
-   the main window, because its UI, logic and data live together there.
+3. **Interface, logic and data are mixed** in some files outside the main
+   window, such as the nodes of the results canvas (`widget/canvas_widgets.py`).
 
 ## 2. Where we are going
 
@@ -49,7 +48,9 @@ IsotopeTrack/
 ├─ app/                  coordinates the work: "load these folders",
 │                        "detect sample X", "apply the saturation filter"
 ├─ ui/                   display and user input only
-│   ├─ main_window.py    the shell: menus, sidebar, layout
+│   ├─ main_window.py    holds the open project and puts the parts together
+│   ├─ menu_bar.py, sidebar.py, status_bar.py, results_canvas.py
+│   ├─ session.py        how a window begins and ends
 │   ├─ panels/           sample list, parameters, results tables, signal plot, spectrum
 │   └─ dialogs/          calibration, dilution, units, saturation, help, …
 ├─ results/              canvas and figures, all on one shared base
@@ -77,11 +78,11 @@ IsotopeTrack/
 ```
 Project
  ├─ isotopes      {"56Fe": Isotope(mass, element, label)}
- ├─ calibration   transport efficiency, sensitivity
+ ├─ calibration   transport rate, sensitivity, the fit chosen for each isotope
  └─ samples       {"2709a_1": Sample}
 
 Sample
- ├─ info          run info, method, tuning, analysis date, dwell time, dilution, source folder
+ ├─ info          run info, method, tuning, measured masses, blanking, analysis date, dwell time, dilution, source folder
  ├─ signals       time + {isotope → signal}, unselected isotopes kept in reserve
  ├─ detection     {isotope → parameters + peaks}
  └─ particles     ParticleTable: one row per particle, sparse per-isotope columns
@@ -91,12 +92,40 @@ Sample
 
 | I want to… | Put it in |
 |---|---|
-| Read a new instrument format | `core/io/` (reader) + register it in `app/samples.py` |
+| Read a new instrument format | a reader in `loading/`, its kind in `source_kind()`, what it tells about a run in `DETAIL_READERS` and its signals in `SampleReader` (`loading/sample_reader.py`), and its button in `SOURCES` (`ui/dialogs/open_data.py`) |
+| Change what happens when samples are imported or isotopes are chosen | `ui/importing.py` has the steps in their order, `ui/dialogs/open_data.py` the questions and messages. What is kept of a sample goes through `app/samples.py`; `app/isotopes.py` finds the signals of an isotope in memory, in the project or in the runs |
+| Read a data file (CSV, text, Excel) in another way | `loading/csv/reader.py`. A *setup* says how one file is read; the import window makes it and the sample keeps it |
+| Open a sample, or list the samples again after a change | `window.sample_table.open(name)` and `window.sample_table.refresh()` (`ui/panels/samples.py`) |
 | Add a detection method | `core/detection/`, registered in the detection registry |
-| Add a calibration method | `core/calibration/` (maths) + `ui/dialogs/` (window) |
+| Add a detection setting | its default in `core/detection/settings.py` and its column in `tools/parameters_table.py`. The settings belong to the sample and the table only shows them: change one only through `change_settings()` in `app/detection.py` |
+| Know or change what Detect Peaks goes through | `waiting()`, `mark()` and `detect()` in `app/detection.py`. An isotope waits when its settings or exclusion regions are not those of its last detection |
+| Leave out a time range of a sample | `core/detection/exclusions.py`, used by the detection, the analysis time, the signal statistics and the Transport Rate windows |
+| Change something in the Transport Rate windows of the number and the mass method | what both do in `ParticleMethod` (`calibration_methods/te_window.py`), the rest in `TE_number.py` or `TE_mass.py`. A sample or an ionic standard is a `Run` (`te_runs.py`): its signal, its times that are left out and its particles go with it. The ionic standards are in `te_standards.py`, the table with the detection settings in `te_parameters.py` |
+| Change something in the Sensitivity window | The standards are `Standard` objects (`core/calibration/standards.py`): the signals of all masses of a run, and its times that are left out. The fits, the slopes typed by hand and the checks are in `SensitivityFits` (`core/calibration/sensitivity_fits.py`), without a window. The window is `calibration_methods/ionic_CAL.py`; its table of concentrations is in `ionic_table.py`, the reading in `ionic_runs.py`, its tabs in `ionic_manual.py` and `ionic_results.py` |
+| Read a concentration or an element in the name of a standard, or change a unit | `core/calibration/concentrations.py` |
+| Change how a line is fitted through standards, or its LOD and LOQ | `core/calibration/regression.py`, for the Sensitivity and the Transport Rate windows |
+| Add a calibration method | `core/calibration/` (maths) + `ui/dialogs/` (window). Counts become amounts only through `window.calibration.counts_per_fg(isotope)`, so that tables, figures and exports agree |
+| Work something out from the calibration | `update()` in `app/calibration.py`: it runs after every change of the calibration |
+| Show another number about the detected particles | `summary_of()` in `app/results.py` works it out, `ui/panels/summary.py` shows it |
+| Change what the Time, Count or Spectrum view shows | `ui/panels/signal_plot.py`, `count_plot.py` or `spectrum_plot.py`. Each has a `refresh()` that draws the open isotope of the open sample; `window.plot_panel.refresh()` is enough after any change |
+| Add a view next to Time, Count and Spectrum | a plot with a `refresh()`, and its button in `VIEWS` (`ui/panels/plots.py`) |
+| Draw the signal of an isotope with its peaks | `trace_of()` in `app/signals.py` gives the signal, its time, peaks and levels; `draw_detection()` in `ui/widgets/signal_curves.py` draws them, in the main window and in the Transport Rate windows |
+| Use the resolved spectrum of a sample | `spectrum_of()` and `check_peak()` in `app/spectrum.py` |
+| Use the sample that is open | `window.data`, `time_array`, `detected_peaks` and `multi_element_particles` are its signals, times, peaks and particles. They cannot be assigned: change what the sample holds, then call `window.show_open_sample()` |
+| Name an isotope | `"56Fe"` everywhere. `isotopes_of(window.selected_isotopes)` gives `Isotope` objects with `.name`, `.mass` and `.element`; `Isotope.named("56Fe")` finds one from its name. Never build or cut such a text by hand |
+| Use the signal of an isotope | `window.data_by_sample[sample]["56Fe"]`; an isotope that is not in it was not measured. `isotope_at(mass, signals)` (`core/model`) gives the isotope that is measured at a mass, such as one that interferes. An isobaric correction replaces the signal; `measured_signals()` in `app/isobaric.py` gives the one from before |
+| Keep one more thing about each isotope in a project | a dictionary by name. A project file has the names of version 1.15, `"Fe-55.9349"`, and the mass for a signal: `core/io/isotopes.py` changes them when a project is saved or opened, and is the only place that knows them. Add an entry to its `BY_ISOTOPE` or `BY_SAMPLE` only when an older version must read it |
+| Read a mass, an abundance or a density | `element_data()` in `core/model/elements.py`, the periodic table of the app |
 | Add a figure to the canvas | `results/`, as a subclass of the shared figure base |
 | Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly |
+| Add a command to a menu, or a button to the sidebar | `MENUS` (`ui/menu_bar.py`); `CALIBRATION` or `SAMPLES` (`ui/sidebar.py`). Each entry has a name, an icon and what is called with the window |
+| Tell the user something | `window.set_status(text)` and `window.set_progress(percent)` for the status bar, `window.notify(text)` for a message that goes away by itself |
+| Change particles or their amounts | call `window.results_canvas.mark(samples)` after it: the Results button stands out, and the canvas reads these samples again when it is opened |
+| Change what happens when a window opens or closes, or after a crash | `ui/session.py`; what is kept for a crash in `save_export/autosave.py` |
 | Change what is saved in a project | `core/io/project.py`, and keep old projects loading |
+| Keep one more thing about a sample | a field of `SampleInfo`; how to read it in `DETAIL_READERS` (`loading/sample_reader.py`), and its name in `SAVED_FIELDS` (`core/io/sample_info.py`). It is then read at import, saved, and read again for older projects |
+| Run something that takes time | wrap it in `busy(window, "…")` from `ui/busy_lock.py`: clicks are ignored meanwhile and the "please wait" card shows |
+| Read many files or samples | a generator without Qt, run by `each_in_background` from `ui/progress.py`; add `beside=WHILE_LOADING` to the `busy` job so that Sensitivity and Transport Rate can be used meanwhile |
 
 ## 4. Conventions
 
@@ -109,6 +138,11 @@ Sample
   tests; `core/` needs no display to test.
 - **Style**: `ruff check .` (settings to be added to the repository).
 - **Files** stay under ~1,000 lines; a file that grows past that is split.
+- **Qt traps**: take widgets out of a layout with `remove_widgets()`
+  (`utils/qt_layouts.py`), never with `itemAt()` and a delete, which can crash.
+  Never connect a signal to a method of a plain `QWidget`, such as
+  `box.setFixedWidth`: after that no plain widget in the app gets its background
+  from a style sheet any more. Connect it to a method of your own class.
 - **Errors**: always log them (`_itk_log.exception(...)`), never hide them.
   New code catches the specific exception when you know it; the existing
   `except Exception` blocks are narrowed gradually, as their files are touched.
@@ -120,19 +154,18 @@ Each step keeps the app working, is tested, and is committed on its own.
 | # | Step | Status |
 |---|---|---|
 | 0 | Safety net: test baseline, ruff baseline, memory and save-time logs | ✅ Done |
-| 1 | `Sample` object grouping today's per-sample dictionaries (first pointing at the existing data, nothing moves) | ⏳ Next |
-| 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | — |
-| 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ⏳ Table added in `core/model/particles.py`; not used by the app yet |
-| 4 | One isotope key everywhere | — |
-| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | — |
+| 1 | `Sample` object grouping today's per-sample dictionaries (first pointing at the existing data, nothing moves) | ✅ Done: `core/model/sample.py`; the old attributes of `MainWindow` are views on it |
+| 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ✅ Done: `mainwindow.py` is gone. The window is `ui/main_window.py`, with the menus, the sidebar, the status bar, the results canvas and the session in files of their own next to it; the panels are in `ui/panels/`, the steps behind the buttons in `app/`, the reading of samples in `loading/sample_reader.py` and of projects in `save_export/project_reader.py` |
+| 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
+| 4 | One isotope key everywhere | ✅ Done: signals, parameters, detected peaks, thresholds, limits, detection states, exclusion regions, linear range limits, calibration, particles and exports use `"56Fe"` |
+| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Started: the Transport Rate windows of the number and the mass method have one base, `ParticleMethod` (`calibration_methods/te_window.py`), and read their runs with the readers of the main window. The Sensitivity window reads, fills in, draws and fits with the same code; it was one file of 4,500 lines |
 | 6 | Remove the old dictionaries and the compatibility layer | — |
 
 ### Where today's files are expected to go
 
 | Today | Target |
 |---|---|
-| `mainwindow.py` | split into `ui/main_window.py`, `ui/panels/*`, `app/*` (see step 2) |
-| `loading/*_loading.py`, `loading/nu_*.py`, `loading/csv/` (non-UI parts) | `core/io/` |
+| `loading/*_loading.py`, `loading/nu_*.py`, `loading/csv/reader.py` | `core/io/` |
 | `loading/csv/dialog.py`, `loading/SIA_manager.py` (window part) | `ui/dialogs/` |
 | `processing/` | `core/detection/` |
 | `calibration_methods/` (maths) / (windows) | `core/calibration/` / `ui/dialogs/` |
@@ -144,3 +177,18 @@ Each step keeps the app working, is tested, and is committed on its own.
 | `tools/particle_classifier_*` | `results/classifier/` |
 | `tools/help_dialogs.py`, `tutorial.py`, `guide_content.py`, `welcome.py` | `ui/help/` |
 | `results/` | stays; figures move onto the shared base in step 5 |
+
+## 6. Planned features
+
+Agreed, to be built after the steps of section 5.
+
+| Feature | What it does | What it needs |
+|---|---|---|
+| Settings check | Compares the instrument settings of the samples with those of the calibration runs, and of the samples with each other, and warns when they differ: attenuation, detector voltage, cell gases, nebulizer gas, torch position, spray chamber temperature. A calibration measured at another attenuation gives wrong masses and sizes. | The settings of the samples are already read (`loading/instrument_tuning.py`, and `run_attenuation` in `loading/vitesse_loading.py`); the calibration windows have to read them for their runs too. The comparison goes to `core/calibration/`, the warning to the calibration windows. |
+| Run length check | Warns when a run has clearly fewer points than its method asked for, because it was stopped early. | `run.info`: `AcquisitionCount` ÷ accumulations is what was planned, `TotalAcquisitions` what was recorded. A few points less is normal. |
+| Names of the isotopes | The user controls the name of the isotopes that are analysed, by one rule for the whole app: settings, plots, results, canvas, figures and exports show the same name. Still open, to be chosen when it is built: (1) one way of writing for all isotopes, such as ⁵⁶Fe, 56Fe, Fe-56 or Fe; (2) an own name for one isotope, such as "TiO₂" for 48Ti; (3) an own signal from an equation, such as "Ag total" = 107Ag + 109Ag. | `"56Fe"` stays the only name in the data and in projects, the name of the user is only shown. One function next to `Isotope.superscript` (`core/model/isotope.py`) gives it, and everything that shows an isotope asks it. Today `superscript`, `format_element_label()` (`results/shared_plot_utils.py`) and `pretty()` (Figure Builder) each write it in their own way. The chosen names are saved in the project. For (3) the equation makes a new signal in the sample, which is detected and calibrated as an isotope of its own. |
+| Signal drift message | A message pops up when a signal drifts, with the isotope, the sample and how much it changed, so that the user can decide what to do before trusting the results. Still open: drift during a run, from one sample to the next, or both; and which signal shows it, such as the background, the particles or an internal standard. | The signals of all samples are in memory after the import (`window.data_by_sample`). One function in `core/` says how much a signal drifts. Two places look for drift already and are to use it too: the checks of the Sensitivity window (`repeat_standard_drift()` in `calibration_methods/sensitivity_checks.py`) and Insights (`analyse_time()` in `results/insights/discovery.py`). |
+
+Still unread in a Nu run folder: the laser pulses (`.pulse`, with the image name
+and line number in `run.info`) and the two trigger times of each autoblanking
+event (`.autob`).

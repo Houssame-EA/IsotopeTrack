@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from results.cluster.dialog import ClusteringDisplayDialog
-from results.isotope_values import IsotopeValues
+from results.particle_reader import isotope_values
 
 ELEMENTS = [f"{i}X" for i in range(9)] + ["absent"]
 
@@ -88,6 +88,6 @@ def test_cluster_without_signal():
 @pytest.mark.parametrize("label", ["1X", "absent"])
 def test_isotope_values_column(label):
     particles = make_particles(50)
-    values = IsotopeValues((p["elements"] for p in particles), ELEMENTS)
+    values = isotope_values(particles, "elements", ELEMENTS)
     assert values.count == 50
     assert values.column(label).tolist() == [p["elements"].get(label, 0) for p in particles]

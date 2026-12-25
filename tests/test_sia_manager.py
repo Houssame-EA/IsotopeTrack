@@ -37,13 +37,12 @@ def mw(monkeypatch, tmp_path):
     """Main window with message boxes silenced and a temporary history file."""
     QApplication.instance() or QApplication([])
     monkeypatch.setattr(sia_stats, "default_history_path", lambda: str(tmp_path / "sia_history.json"))
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     w = MainWindow()
     mgr = w.sia_manager
     mgr._history = None
     mgr._themed_msgbox = lambda *a, **k: None
-    w.sample_parameters = {"S1": {"Fe-55.9349": {"sigma": 0.55}, "Tb-158.9254": {"sigma": 0.55}}}
-    w.mark_element_changed = lambda *a, **k: None
+    w.sample_parameters = {"S1": {"56Fe": {"sigma": 0.55}, "159Tb": {"sigma": 0.55}}}
     yield w
     w.unsaved_changes = False
     w.close()
@@ -57,24 +56,24 @@ def test_loading_applies_sigma_everywhere(mw):
     _load(mw)
     mgr = mw.sia_manager
     sig = mgr.single_ion_info["calculated_sigma"]
-    assert mw.sigma_spinbox.value() == pytest.approx(sig, abs=1e-3)
-    assert mw._global_sigma == pytest.approx(mw.sigma_spinbox.value())
+    assert mw.detection_panel.sigma_spinbox.value() == pytest.approx(sig, abs=1e-3)
+    assert mw._global_sigma == pytest.approx(mw.detection_panel.sigma_spinbox.value())
     for el in mw.sample_parameters["S1"].values():
-        assert el["sigma"] == pytest.approx(mw.sigma_spinbox.value())
+        assert el["sigma"] == pytest.approx(mw.detection_panel.sigma_spinbox.value())
     assert mgr.sigma_source_label.text().startswith("SIA SIA_test · 2026-10-01")
 
 
 def test_exclude_outliers_updates_sigma_and_back(mw):
     _load(mw)
     mgr = mw.sia_manager
-    overall = mw.sigma_spinbox.value()
+    overall = mw.detection_panel.sigma_spinbox.value()
     mgr.set_exclude_outliers(True)
     expected = np.mean([v for k, v in SIGMAS.items() if k != 159.0])
-    assert mw.sigma_spinbox.value() == pytest.approx(expected, abs=1e-3)
-    assert mw.sample_parameters["S1"]["Fe-55.9349"]["sigma"] == pytest.approx(mw.sigma_spinbox.value())
+    assert mw.detection_panel.sigma_spinbox.value() == pytest.approx(expected, abs=1e-3)
+    assert mw.sample_parameters["S1"]["56Fe"]["sigma"] == pytest.approx(mw.detection_panel.sigma_spinbox.value())
     assert "1 outlier excluded" in mgr.sigma_source_label.text()
     mgr.set_exclude_outliers(False)
-    assert mw.sigma_spinbox.value() == pytest.approx(overall)
+    assert mw.detection_panel.sigma_spinbox.value() == pytest.approx(overall)
 
 
 def test_per_isotope_mode_skips_outlier_mass(mw):
@@ -82,19 +81,19 @@ def test_per_isotope_mode_skips_outlier_mass(mw):
     mgr = mw.sia_manager
     mw._sigma_mode = "per_isotope"
     mgr._assign_per_mass_sigma(quiet=True)
-    assert mw.sample_parameters["S1"]["Tb-158.9254"]["sigma"] == pytest.approx(0.75)
+    assert mw.sample_parameters["S1"]["159Tb"]["sigma"] == pytest.approx(0.75)
     mgr.set_exclude_outliers(True)
     params = mw.sample_parameters["S1"]
-    assert params["Fe-55.9349"]["sigma"] == pytest.approx(0.50)
-    assert params["Fe-55.9349"]["_sigma_from_sia"]
-    assert params["Tb-158.9254"]["sigma"] == pytest.approx(mgr.get_effective_sigma())
-    assert not params["Tb-158.9254"]["_sigma_from_sia"]
+    assert params["56Fe"]["sigma"] == pytest.approx(0.50)
+    assert params["56Fe"]["_sigma_from_sia"]
+    assert params["159Tb"]["sigma"] == pytest.approx(mgr.get_effective_sigma())
+    assert not params["159Tb"]["_sigma_from_sia"]
     assert mgr.get_per_mass_sigma(158.93) == pytest.approx(mgr.get_effective_sigma())
 
 
 def test_hand_edit_is_reported(mw):
     _load(mw)
-    mw.sigma_spinbox.setValue(0.6)
+    mw.detection_panel.sigma_spinbox.setValue(0.6)
     assert mw.sia_manager.sigma_source_label.text().startswith("σ edited by hand")
 
 
@@ -103,7 +102,7 @@ def test_clear_resets_sigma_and_label(mw):
     mgr = mw.sia_manager
     mgr.set_exclude_outliers(True)
     mgr._clear_sia_data()
-    assert mw.sigma_spinbox.value() == pytest.approx(DEFAULT_SIGMA)
+    assert mw.detection_panel.sigma_spinbox.value() == pytest.approx(DEFAULT_SIGMA)
     assert all(el["sigma"] == DEFAULT_SIGMA for el in mw.sample_parameters["S1"].values())
     assert not mgr._exclude_outliers
     assert not mgr.sigma_source_label.isVisible()
@@ -125,7 +124,7 @@ def test_dialog_mass_selector_and_outlier_checkbox(mw):
     assert mgr.outlier_checkbox.isEnabled()
     mgr.outlier_checkbox.setChecked(True)
     assert mgr._exclude_outliers
-    assert mw.sigma_spinbox.value() < mgr.single_ion_info["calculated_sigma"] + 0.05
+    assert mw.detection_panel.sigma_spinbox.value() < mgr.single_ion_info["calculated_sigma"] + 0.05
 
 
 def test_history_records_once_per_sia(mw):
@@ -213,3 +212,24 @@ def test_build_result_leaves_out_masses_blanked_by_the_method():
     kept = sorted(d["mass"] for d in res["per_mass_distributions"].values())
     assert kept == [30.0, 63.0]
     assert res["single_ion_info"]["num_blanked_masses"] == 1
+
+
+def test_reading_many_files_deletes_each_worker_once(mw, monkeypatch):
+    """The thread and the reader end together again and again without a crash."""
+    from PySide6.QtCore import QEventLoop, QTimer
+
+    from loading.SIA_manager import SIAWorker
+
+    monkeypatch.setattr(SIAWorker, "process_sia_data",
+                        lambda worker, *_: worker.finished.emit(_result()))
+    manager = mw.sia_manager
+    loop = QEventLoop()
+    poll = QTimer()
+    poll.timeout.connect(lambda: manager.sia_thread is None and loop.quit())
+    poll.start(0)
+    for _ in range(40):
+        manager._start_sia_processing("folder", "nu")
+        QTimer.singleShot(5000, loop.quit)
+        loop.exec()
+        assert manager.sia_thread is None and manager.sia_worker is None
+    assert manager.single_ion_info["sample_name"] == "SIA_test"

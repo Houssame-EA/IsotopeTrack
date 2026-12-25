@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QWidget, QGridLayout, QPushButton, QVBoxLayout,
 from PySide6.QtCore import Qt, Signal, QPropertyAnimation, QEasingCurve, QRect, QPoint
 from PySide6.QtGui import QColor, QPainter, QLinearGradient
 
+from core.model import Isotope, element_data
 from tools.theme import theme as _app_theme
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.results.results_periodic")
@@ -355,8 +356,7 @@ class CompactIsotopeDisplay(QFrame):
                 abundance = isotope.get('abundance', 0)
             else:
                 mass = isotope
-                mass_number = round(mass)
-                label = f"{element['symbol']}-{mass_number}"
+                label = Isotope(mass, element['symbol']).name
                 abundance = 0
                 
             is_available = mass in self.available_isotopes
@@ -1044,7 +1044,7 @@ class CompactPeriodicTableWidget(QWidget):
         """
         Get the periodic table elements data.
     
-        Single source of truth: PeriodicTableWidget.create_elements_data()
+        Single source of truth: :func:`core.model.elements.element_data`
         in widget/periodic_table_widget.py. This delegation replaced a
         duplicated 617-line copy of the element table (2026-06).
     
@@ -1052,8 +1052,7 @@ class CompactPeriodicTableWidget(QWidget):
             list: List of element data dictionaries (118 elements with
             symbol, name, mass, isotopes, category, density, etc.).
         """
-        from widget.periodic_table_widget import PeriodicTableWidget
-        return PeriodicTableWidget.create_elements_data()
+        return element_data()
 
 
 class IsotopeChipSelector(QWidget):
@@ -1201,11 +1200,10 @@ class IsotopeChipSelector(QWidget):
             seen.add((sym, mass))
             elem = elem_lookup.get(sym, {})
             cat = elem.get('category', 'other')
-            lbl = f"{sym}-{round(mass)}"
+            lbl = Isotope(mass, sym).name
             abund = 0
             for iso in elem.get('isotopes', []):
                 if isinstance(iso, dict) and abs(iso['mass'] - mass) < 0.001:
-                    lbl = iso.get('label', lbl)
                     abund = iso.get('abundance', 0)
                     break
             self._available.append((sym, mass, lbl, abund, cat))

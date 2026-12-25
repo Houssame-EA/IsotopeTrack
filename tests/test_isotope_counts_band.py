@@ -117,8 +117,7 @@ class _Stub:
         from results import results_isotope as ri
         self.node = types.SimpleNamespace(config=config)
         cls = ri.IsotopicRatioDisplayDialog
-        for name in ("_prepare_sample", "_correct_per_replicate", "_compute_replicate_ref_ratio",
-                     "_ratio_from_time_series"):
+        for name in ("_prepare_sample", "_correct_per_replicate", "_compute_replicate_ref_ratio"):
             setattr(self, name, types.MethodType(getattr(cls, name), self))
 
 
@@ -161,6 +160,16 @@ def test_node_per_replicate_reference_uses_co_detected_counts():
     k1 = exponential_factor("206Pb", "207Pb", "205Tl", "203Tl", 2.3871, 2.33)
     k2 = exponential_factor("206Pb", "207Pb", "205Tl", "203Tl", 2.3871, 2.352)
     assert np.allclose(np.unique(np.round(f, 8)), sorted([round(k1, 8), round(k2, 8)]))
+
+
+def test_node_reference_of_a_dissolved_standard():
+    """Without particles of the reference, the mean signals of the sample give the ratio."""
+    node = _Stub({})
+    node.parent_window = types.SimpleNamespace(sample_particle_data={}, data_by_sample={
+        "S": {"205Tl": np.full(4, 7.0), "203Tl": np.full(4, 3.0)}, "T": {"205Tl": np.ones(4)}})
+    assert node._compute_replicate_ref_ratio("S", "205Tl", "203Tl") == pytest.approx(7 / 3)
+    assert node._compute_replicate_ref_ratio("S [W1]", "205Tl", "203Tl") == pytest.approx(7 / 3)
+    assert node._compute_replicate_ref_ratio("T", "205Tl", "203Tl") is None
 
 
 def test_node_log_x_keeps_corrected_values_aligned():

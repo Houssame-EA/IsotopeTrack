@@ -33,11 +33,12 @@ pytest --cov=processing --cov=tools    # with coverage
 | `test_detection_threshold.py` | `processing/peak_detection.py` | `get_threshold` (the count above which a signal is called a particle), its cached variant, and peak-region splitting (`_assignments_to_regions`). |
 | `test_isobaric_correction.py` | `tools/isobaric_correction.py` | Overlap-correction arithmetic **and** the security whitelist of the free-text equation evaluator (rejects imports, attribute access, arbitrary calls). |
 | `test_transport_rate.py` | `calibration_methods/te_common.py` | Transport-efficiency math: sphere mass/volume, particle-number method, liquid-weight method. |
+| `test_transport_rate_windows.py` | `calibration_methods/te_window.py`, `TE_number.py`, `TE_mass.py` | The windows of the number and the mass method: the same rate in every unit, nothing left of another isotope, left-out times, and projects. |
 | `test_concentration.py` | `tools/dilution_utils.py` | The acquisition-time → volume → particles/mL chain, including dilution. |
 | `test_dilution_utils.py` | `tools/dilution_utils.py` | Dilution-factor coercion and filename auto-detection (`*_50x`). |
 | `test_formula_parsing.py` | `tools/mass_fraction_calculator.py` | Chemical-formula parsing (nested groups), GCD reduction, canonicalisation. |
 | `test_particle_filter.py` | `tools/particle_filter.py` | Which particles pass a filter: AND/OR/EXACT composition, count operators, threshold gating. |
-| `test_ionic_calibration.py` | `calibration_methods/ionic_CAL.py` | The three regression fits (force-zero, OLS, weighted), R², LOD/LOQ/BEC, and the best-R² model selection. |
+| `test_ionic_calibration.py` | `core/calibration/regression.py` | The three regression fits (force-zero, OLS, weighted), R², LOD/LOQ/BEC, and the best-R² model selection. |
 | `test_project_io.py` | `save_export/fast_project_io.py`, `save_export/ionic_session.py` | Save/load round-trip of particle data (columnar ↔ dicts) and numpy→JSON conversion. |
 | `test_units.py` | `tools/unit.py` | Unit conversion factors and number formatting for exported masses, moles and sizes. |
 | `test_utils_sort.py` | `results/utils_sort.py` | Isotope ordering by mass and by symbol. |

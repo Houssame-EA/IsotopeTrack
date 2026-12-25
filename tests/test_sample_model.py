@@ -21,15 +21,19 @@ from core.model.sample import is_flag_field
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_every_old_attribute_exists_in_the_main_window():
-    src = (ROOT / "mainwindow.py").read_text(encoding="utf-8")
-    missing = [n for n in LEGACY_FIELDS if not re.search(rf"self\.{re.escape(n)}\b", src)]
-    assert missing == []
+def test_every_old_attribute_is_still_used():
+    """One that no code uses any more can leave ``LEGACY_FIELDS``."""
+    files = []
+    for folder in ("app", "ui", "save_export", "widget", "calibration_methods", "results"):
+        files += (ROOT / folder).rglob("*.py")
+    src = "\n".join(f.read_text(encoding="utf-8") for f in files)
+    unused = [n for n in LEGACY_FIELDS if not re.search(rf"\b{re.escape(n)}\b", src)]
+    assert unused == []
 
 
 def test_each_field_is_used_by_exactly_one_old_attribute():
     targets = list(LEGACY_FIELDS.values())
-    assert len(targets) == len(set(targets)) == 32
+    assert len(targets) == len(set(targets)) == 30
 
 
 def test_views_are_dicts_or_sets_by_field_kind():
@@ -60,11 +64,11 @@ def test_storing_unset_is_refused():
 def test_one_sample_holds_all_its_fields():
     store = SampleStore()
     signal = np.arange(5.0)
-    store.view("data_by_sample")["S1"] = {55.93: signal}
+    store.view("data_by_sample")["S1"] = {"56Fe": signal}
     store.view("sample_run_info")["S1"] = {"NumAccumulations1": 10}
     store.view("sample_particle_data")["S1"] = [{"elements": {"56Fe": 3.0}}]
     s = store["S1"]
-    assert s.signals.channels[55.93] is signal
+    assert s.signals.channels["56Fe"] is signal
     assert s.info.run_info == {"NumAccumulations1": 10}
     assert s.particles.particles[0]["elements"] == {"56Fe": 3.0}
 
@@ -73,10 +77,10 @@ def test_nested_changes_go_to_the_sample():
     store = SampleStore()
     data = store.view("data_by_sample")
     data["S1"] = {}
-    data["S1"][107.9] = np.ones(3)
-    assert 107.9 in store["S1"].signals.channels
-    data.setdefault("S2", {})[1.0] = np.zeros(2)
-    assert 1.0 in store["S2"].signals.channels
+    data["S1"]["108Pd"] = np.ones(3)
+    assert "108Pd" in store["S1"].signals.channels
+    data.setdefault("S2", {})["56Fe"] = np.zeros(2)
+    assert "56Fe" in store["S2"].signals.channels
 
 
 def test_order_is_the_order_samples_were_first_seen():

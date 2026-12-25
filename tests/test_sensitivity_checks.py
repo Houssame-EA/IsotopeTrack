@@ -1,8 +1,10 @@
-"""Tests for calibration_methods/sensitivity_checks.py and the Checks window data."""
+"""Tests for core/calibration/sensitivity_checks.py and the Checks window data."""
 import numpy as np
 import pytest
 
-from calibration_methods import sensitivity_checks as sc
+from core.calibration import regression
+from core.calibration import sensitivity_checks as sc
+from core.calibration.sensitivity_fits import SensitivityFits
 
 
 class TestSlopeUncertainty:
@@ -10,22 +12,22 @@ class TestSlopeUncertainty:
         from scipy import stats
         x = np.array([0.0, 1.0, 5.0, 10.0, 20.0])
         y = 1000 * x + 50 + np.array([30.0, -20.0, 40.0, -50.0, 10.0])
-        res = sc.slope_uncertainty(x, y, method='simple')
+        res = regression.slope_uncertainty(x, y, method='simple')
         assert res['se'] == pytest.approx(stats.linregress(x, y).stderr)
         assert res['ci95'] == pytest.approx(stats.t.ppf(0.975, 3) * res['se'])
 
     def test_perfect_line_has_zero_error(self):
         x = np.array([1.0, 2.0, 3.0])
         for method in ('zero', 'simple'):
-            assert sc.slope_uncertainty(x, 4 * x, method=method)['se'] == pytest.approx(0.0, abs=1e-9)
+            assert regression.slope_uncertainty(x, 4 * x, method=method)['se'] == pytest.approx(0.0, abs=1e-9)
 
     def test_too_few_points_is_nan(self):
-        assert np.isnan(sc.slope_uncertainty([1.0, 2.0], [1.0, 2.0])['se'])
+        assert np.isnan(regression.slope_uncertainty([1.0, 2.0], [1.0, 2.0])['se'])
 
     def test_weighted_uses_known_sigma(self):
         x = np.array([0.0, 1.0, 2.0])
         s = np.array([1.0, 1.0, 1.0])
-        res = sc.slope_uncertainty(x, 2 * x, s, method='weighted')
+        res = regression.slope_uncertainty(x, 2 * x, s, method='weighted')
         assert res['se'] == pytest.approx(np.sqrt(3 / (3 * 5 - 9)))
 
 
@@ -49,16 +51,16 @@ class TestLinearity:
 class TestAbundance:
     def test_isotope_with_extra_signal_is_flagged(self):
         res = sc.abundance_check({
-            'Ce-139.9054': ('Ce', 884.5, 88.45),
-            'Ce-141.9092': ('Ce', 111.1 * 1.3, 11.11),
-            'Ce-137.9060': ('Ce', 2.51, 0.251),
+            '140Ce': ('Ce', 884.5, 88.45),
+            '142Ce': ('Ce', 111.1 * 1.3, 11.11),
+            '138Ce': ('Ce', 2.51, 0.251),
         })
-        assert res['Ce-141.9092']['flag']
-        assert res['Ce-141.9092']['deviation_pct'] == pytest.approx(30.0, abs=0.1)
-        assert not res['Ce-139.9054']['flag']
+        assert res['142Ce']['flag']
+        assert res['142Ce']['deviation_pct'] == pytest.approx(30.0, abs=0.1)
+        assert not res['140Ce']['flag']
 
     def test_single_isotope_elements_are_skipped(self):
-        assert sc.abundance_check({'Au-196.9666': ('Au', 500.0, 100.0)}) == {}
+        assert sc.abundance_check({'197Au': ('Au', 500.0, 100.0)}) == {}
 
 
 class TestDrift:
@@ -87,10 +89,10 @@ class TestBlank:
 class TestHistory:
     def test_compare_with_latest_earlier_day(self, tmp_path):
         h = sc.SensitivityHistory(str(tmp_path / 'h.json'))
-        h.record({'Fe-55.9349': 1000.0}, day='2026-10-01')
-        h.record({'Fe-55.9349': 1100.0}, day='2026-10-05')
-        h.record({'Fe-55.9349': 700.0}, day='2026-10-09')
-        res = sc.SensitivityHistory(str(tmp_path / 'h.json')).compare('Fe-55.9349', 700.0, day='2026-10-09')
+        h.record({'56Fe': 1000.0}, day='2026-10-01')
+        h.record({'56Fe': 1100.0}, day='2026-10-05')
+        h.record({'56Fe': 700.0}, day='2026-10-09')
+        res = sc.SensitivityHistory(str(tmp_path / 'h.json')).compare('56Fe', 700.0, day='2026-10-09')
         assert res['day'] == '2026-10-05'
         assert res['change_pct'] == pytest.approx(-36.36, abs=0.01)
         assert res['flag']
@@ -103,33 +105,29 @@ class TestHistory:
         assert h.compare('K', 2.0, day='2026-10-09') is None
 
 
-def test_window_checks(tmp_path):
-    """The Ionic window runs every check and counts the warnings per isotope."""
-    from PySide6.QtWidgets import QApplication
-    QApplication.instance() or QApplication([])
-    from calibration_methods.ionic_CAL import IonicCalibrationWindow
-    from calibration_methods.te_common import run_all_fits_on_subset
+def fits_of(points, isotopes=("140Ce",)):
+    """The fits of isotopes that were measured with the same standards."""
+    fits = SensitivityFits()
+    fits.calculate({isotope: points[isotope] for isotope in isotopes}, "abcdefgh", "Simple linear")
+    return fits
 
-    w = IonicCalibrationWindow()
-    w._sensitivity_history = sc.SensitivityHistory(str(tmp_path / 'h.json'))
-    w.selected_isotopes = {'Ce': [139.9054, 141.9092]}
-    x = np.array([0.0, 1.0, 5.0, 10.0, 20.0])
-    for key, slope in (('Ce-139.9054', 884.5), ('Ce-141.9092', 111.1 * 1.4)):
-        y = slope * x + 20.0
-        rec = run_all_fits_on_subset(x, y, np.full(5, 5.0), np.ones(5, bool), 6.77)
-        rec['folders'] = [f's{i}' for i in range(5)]
-        w.calibration_results[key] = rec
-        w.isotope_method_preferences[key] = 'Simple linear'
-    assert np.isfinite(w.calibration_results['Ce-139.9054']['simple']['slope_se'])
 
-    rows = {r['key']: r for r in w.run_checks(record_history=True)}
-    assert rows['Ce-141.9092']['abundance']['flag']
-    assert rows['Ce-141.9092']['warnings'] == 1
-    assert rows['Ce-139.9054']['blank']['is_blank']
-    assert w.checks_action.text() == 'Checks (2)'
-    assert 'Ce-139.9054' in w._sensitivity_history.data
-    w.data_modified = False
-    w.deleteLater()
+def test_every_check_of_a_calibration(tmp_path):
+    """The warnings are counted for each isotope."""
+    history = sc.SensitivityHistory(str(tmp_path / 'h.json'))
+    points = {name: [(path, x, slope * x + 20.0, 5.0) for path, x in zip("abcde", (0.0, 1.0, 5.0, 10.0, 20.0))]
+              for name, slope in (("142Ce", 111.1 * 1.4), ("140Ce", 884.5))}
+    fits = fits_of(points, points)
+    assert np.isfinite(fits.results['140Ce']['simple']['slope_se'])
+    rows = fits.checks(history)
+    assert [row["isotope"] for row in rows] == ["140Ce", "142Ce"]
+    assert rows[1]['abundance']['flag'] and [row['warnings'] for row in rows] == [1, 1]
+    assert rows[0]['blank']['is_blank'] and rows[0]["method"] == "simple"
+    fits.toggle("140Ce", 0)
+    fits.type_slope("142Ce", 111.1)
+    rows = fits.checks(history)
+    assert rows[0]["blank"] == {"x": 1.0, "is_blank": False}
+    assert rows[1]["method"] == "manual" and np.isnan(rows[1]["ci95"]) and not rows[1]["abundance"]["flag"]
 
 
 class TestDriftFactors:
@@ -158,27 +156,19 @@ class TestDriftFactors:
         assert sc.drift_factors([0, 1, 5], [0, 1, 5]) is None
 
 
-def test_window_drift_toggle():
-    from PySide6.QtWidgets import QApplication
-    QApplication.instance() or QApplication([])
-    from calibration_methods.ionic_CAL import IonicCalibrationWindow
-
-    w = IonicCalibrationWindow()
+def test_a_calibration_with_and_without_drift_correction(tmp_path):
     x = np.array([5.0, 1.0, 10.0, 5.0, 20.0, 5.0])
-    decay = np.linspace(1.0, 0.85, x.size)
-    y = 100.0 * x * decay
-    s = np.full(x.size, 2.0)
-    mask = np.ones(x.size, bool)
-    plain = w._fit_with_drift(x, y, s, mask, 1.0)
-    assert 'drift_factors' not in plain
-    w.drift_action.blockSignals(True)
-    w.drift_action.setChecked(True)
-    w.drift_action.blockSignals(False)
-    fixed = w._fit_with_drift(x, y, s, mask, 1.0)
-    assert fixed['simple']['slope'] == pytest.approx(100.0)
-    assert fixed['y_raw'] == pytest.approx(y.tolist())
-    w.calibration_results['K-38.9637'] = dict(fixed, folders=[f's{i}' for i in range(6)])
-    drift = w._drift_check(w.calibration_results['K-38.9637'], mask)
+    y = 100.0 * x * np.linspace(1.0, 0.85, x.size)
+    points = {"39K": list(zip("abcdef", x, y, np.full(x.size, 2.0)))}
+    history = sc.SensitivityHistory(str(tmp_path / 'h.json'))
+    fits = fits_of(points, points)
+    assert 'drift_factors' not in fits.results["39K"] and fits.checks(history)[0]["drift"]["flag"]
+    fits.corrects_drift = True
+    fits.calculate(points, "abcdef", "Simple linear")
+    found = fits.results["39K"]
+    assert found['simple']['slope'] == pytest.approx(100.0) and found['y_raw'] == pytest.approx(y.tolist())
+    drift = fits.checks(history)[0]["drift"]
     assert drift['corrected'] and not drift['flag'] and drift['max_drift_pct'] < -10
-    w.data_modified = False
-    w.deleteLater()
+    fits.toggle("39K", 1)
+    assert fits.results["39K"]['y_raw'] == pytest.approx(y.tolist())
+    assert fits.results["39K"]['simple']['slope'] == pytest.approx(100.0)

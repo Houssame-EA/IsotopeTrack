@@ -19,6 +19,8 @@ without a display server — see ``tests/test_calibration_registry.py``.
 """
 from __future__ import annotations
 
+from core.calibration.sensitivity import SENSITIVITY
+
 
 class TransportMethod:
     """One transport-rate calibration method.
@@ -55,7 +57,7 @@ register_transport(TransportMethod("Mass based", "Mass Method"))
 
 
 #: The ionic calibration method name (stored/emitted verbatim).
-IONIC = "Ionic Calibration"
+IONIC = SENSITIVITY
 
 
 def transport_methods():

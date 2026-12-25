@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import math
+from bisect import bisect_right
 
 import numpy as np
 
@@ -376,17 +377,17 @@ def find_saturation_windows(detected, time_arr, limits):
     """Time windows of the particles above the linear range, on any isotope.
 
     Args:
-        detected (dict): ``{(element, mass): [particle, ...]}``.
+        detected (dict): ``{isotope: [particle, ...]}``.
         time_arr (ndarray): Sample time axis, in seconds.
-        limits (dict): ``{(element, mass): counts per point or None}``.
+        limits (dict): ``{isotope: counts per point or None}``.
 
     Returns:
         list: Merged ``(t0, t1)`` windows, in seconds.
     """
     n = len(time_arr)
     windows = []
-    for key, particles in detected.items():
-        limit = limits.get(key)
+    for isotope, particles in detected.items():
+        limit = limits.get(isotope)
         if limit is None:
             continue
         for p in particles or []:
@@ -407,39 +408,14 @@ def split_by_windows(particles, windows, time_arr):
     Returns:
         tuple[list, list]: ``(kept, removed)``.
     """
+    windows = merge_time_windows(windows)
+    starts = [start for start, _ in windows]
     kept, removed = [], []
     for p in particles:
         if p is None:
             continue
         t_apex = particle_apex_time(p, time_arr)
-        if any(t0 <= t_apex <= t1 for t0, t1 in windows):
-            removed.append(p)
-        else:
-            kept.append(p)
-    return kept, removed
-
-
-def split_multi_by_windows(multi_particles, windows):
-    """Split multi-element particles into those outside or overlapping the windows.
-
-    Args:
-        multi_particles (list): Multi-element particle dictionaries with
-            ``start_time`` and ``end_time``.
-        windows (list): ``(t0, t1)`` windows, in seconds.
-
-    Returns:
-        tuple[list, list]: ``(kept, removed)``.
-    """
-    kept, removed = [], []
-    for mp in multi_particles:
-        try:
-            s = float(mp.get('start_time', 0.0))
-            e = float(mp.get('end_time', s))
-        except (TypeError, ValueError):
-            _itk_log.exception("Handled exception in split_multi_by_windows")
-            s = e = 0.0
-        if any(s <= t1 and e >= t0 for t0, t1 in windows):
-            removed.append(mp)
-        else:
-            kept.append(mp)
+        last_before = bisect_right(starts, t_apex) - 1
+        inside = last_before >= 0 and t_apex <= windows[last_before][1]
+        (removed if inside else kept).append(p)
     return kept, removed

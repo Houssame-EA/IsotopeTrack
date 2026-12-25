@@ -122,7 +122,7 @@ SECTION_MAIN_WINDOW = dict(
                 <b>status</b>. <b>Click</b> a sample to make it active — the
                 plot, summary statistics and parameters follow.
                 <b>Right-click</b> a sample for <b>Show Method
-                Information</b> (run info, method, tuning, blanking and
+                Information</b> (run info, method, tuning, blanking or notch filter, and
                 acquisition date), <b>Remove Sample</b> or <b>Remove All
                 Samples</b>; navigate with the arrow keys.</p>
                 """),
@@ -1819,8 +1819,9 @@ SECTION_CALIBRATION = dict(
                     <p>One row per loaded standard, one column per isotope.
                     Enter each standard's concentration for every isotope.
                     Enter <code>-1</code> to exclude a sample from that
-                    isotope's calibration. Right-click for additional
-                    options.</p>
+                    isotope's calibration. A dash means that the sample was
+                    not measured with that isotope. Right-click for
+                    additional options.</p>
                     """),
                 dict(
                     id="fill_buttons",
@@ -1841,7 +1842,8 @@ SECTION_CALIBRATION = dict(
                     <p>Displays the raw counts of the selected standard over
                     time so you can verify signal stability before
                     calibrating (dropdown switches the displayed
-                    quantity).</p>
+                    quantity). Right-click to leave out a time range; the
+                    next calculation is without it.</p>
                     """),
                 dict(
                     id="back",

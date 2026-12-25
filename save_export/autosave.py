@@ -29,7 +29,7 @@ reload the most recent one.
 from __future__ import annotations
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
 
 import os
 import time
@@ -40,6 +40,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, QStandardPaths, QSettings, QThread
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QCheckBox,
                                 QSpinBox, QLabel, QPushButton, QFrame)
+from ui.busy_lock import is_busy
 import logging
 
 _itk_log = logging.getLogger("IsotopeTrack.save_export.autosave")
@@ -64,6 +65,7 @@ _FINGERPRINT_FIELDS = (
     '_global_sigma',
     '_sigma_mode',
     'detection_states',
+    '_exclusion_regions_by_sample',
     'saturation_filter_enabled',
     'saturation_remove',
     'saturation_limit_overrides',
@@ -86,12 +88,14 @@ def recovery_dir() -> Path:
 def _pid_alive(pid: int) -> bool:
     """Best-effort check whether ``pid`` belongs to a still-running process.
 
-    Used to avoid offering to recover a session that is currently open in
-    another running instance. Where this cannot be determined we err toward
-    'not alive' so a genuine crash is still recoverable.
+    Used to avoid offering to recover a session that is currently open, in
+    another window or in another running instance. Where this cannot be
+    determined we err toward 'not alive' so a genuine crash is still recoverable.
     """
     if pid <= 0:
         return False
+    if pid == os.getpid():
+        return True
     if os.name == "nt":
         return False
     try:
@@ -172,23 +176,11 @@ class AutosaveManager(QObject):
     def _has_data(self) -> bool:
         return bool(getattr(self.main_window, "data_by_sample", None))
 
-    def _sample_sig(self):
-        """Signature of the loaded sample set; a change forces a heavy rewrite."""
-        d = getattr(self.main_window, "data_by_sample", None) or {}
-        return tuple(sorted(d.keys()))
-
-    def _flush_parameters(self):
-        """Commit any pending parameters-table edit into ``sample_parameters``.
-
-        The table only writes back to ``sample_parameters`` on certain events,
-        so flush first to be sure the snapshot reflects the visible edits.
-        """
-        flush = getattr(self.main_window, "save_current_parameters", None)
-        if callable(flush):
-            try:
-                flush()
-            except Exception:
-                _itk_log.debug("Parameter flush before autosave skipped")
+    def _signals_sig(self):
+        """Signature of the loaded signals; a change forces a heavy rewrite."""
+        signals = getattr(self.main_window, "data_by_sample", None) or {}
+        return {sample: {isotope: id(signal) for isotope, signal in mine.items()}
+                for sample, mine in signals.items()}
 
     def _fingerprint(self) -> bytes:
         """Cheap signature of the editable inputs and result counts.
@@ -207,7 +199,7 @@ class AutosaveManager(QObject):
 
         mw.mass_fraction_service.add_fingerprint_to(h)
 
-        for attr in ('sample_particle_data', 'sample_detected_peaks', 'sample_results_data'):
+        for attr in ('sample_particle_data', 'sample_detected_peaks'):
             d = getattr(mw, attr, None) or {}
             try:
                 for k in sorted(d.keys()):
@@ -219,10 +211,14 @@ class AutosaveManager(QObject):
         return h.digest()
 
     def _poll(self):
-        """Decide, on each tick, whether enough has changed and settled to save."""
-        if self._writing or not self._has_data():
+        """Decide, on each tick, whether enough has changed and settled to save.
+
+        Nothing is written while the app is busy: a project that is still
+        opening, or signals that a detection masks for a moment, are not a
+        session worth recovering.
+        """
+        if self._writing or is_busy() or not self._has_data():
             return
-        self._flush_parameters()
         if not getattr(self.main_window, "unsaved_changes", False):
             return
         fp = self._fingerprint()
@@ -238,14 +234,14 @@ class AutosaveManager(QObject):
             self._write(fp)
 
     def _write(self, fp):
-        """Write a heavy snapshot if the sample set changed, else a light one."""
+        """Write a heavy snapshot if the signals changed, else a light one."""
         self._pending_fp = fp
         try:
             from save_export.calibration_store import refresh_calibration_snapshot
             refresh_calibration_snapshot(self.main_window)
         except Exception:
             _itk_log.exception("Autosave could not capture the calibration state")
-        sig = self._sample_sig()
+        sig = self._signals_sig()
         if sig != self._heavy_sig or not self._heavy_path().exists():
             self._write_heavy(sig)
         elif self._write_light():
@@ -332,6 +328,24 @@ class AutosaveManager(QObject):
             except OSError:
                 _itk_log.exception("Could not remove recovery file %s", p)
 
+    def take_over(self, heavy_path):
+        """Keep the copy of a session that was recovered in this window as its own.
+
+        So it goes away with the window's own copies, once the project is saved
+        or the window is closed, and is offered again after another crash.
+
+        Args:
+            heavy_path (str | Path): The heavy recovery file.
+        """
+        self.clear()
+        for own in (self._heavy_path(), self._light_path()):
+            kept = Path(heavy_path).with_suffix(own.suffix)
+            try:
+                if kept.exists():
+                    os.replace(kept, own)
+            except OSError:
+                _itk_log.exception("Could not take over the recovery file %s", kept)
+
     @staticmethod
     def apply_light_overlay(mw: MainWindow, heavy_path):
         """Overlay the newer light snapshot onto a just-loaded heavy recovery file."""
@@ -345,12 +359,13 @@ class AutosaveManager(QObject):
             _itk_log.exception("Could not read light recovery overlay")
             return
         try:
-            from save_export.fast_project_io import _restore_metadata
+            from save_export.fast_project_io import _restore_metadata, particles_as_tables
             meta = payload.get('metadata')
             if meta:
                 _restore_metadata(mw, meta)
             if 'sample_particle_data' in payload:
                 mw.sample_particle_data = payload['sample_particle_data']
+                particles_as_tables(mw)
             pm = getattr(mw, 'project_manager', None)
             if pm is not None and hasattr(pm, '_update_ui_after_load'):
                 pm._update_ui_after_load()

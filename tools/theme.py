@@ -857,18 +857,6 @@ def sidebar_list_label_qss(p: Palette) -> str:
     """
 
 
-def calibration_panel_qss(p: Palette, glass: bool = False) -> str:
-    bg = _rgba(p.bg_sidebar_alt, _glass_alpha(p)[1]) if glass else p.bg_sidebar_alt
-    return f"""
-        QTextEdit {{
-            background-color: {bg};
-            color: {p.text_on_sidebar};
-            border: none;
-            padding: 10px;
-        }}
-    """
-
-
 def sample_table_qss(p: Palette, glass: bool = False) -> str:
     bg = _rgba(p.bg_sidebar_alt, _glass_alpha(p)[1]) if glass else p.bg_sidebar_alt
     head = "transparent" if glass else p.bg_sidebar
@@ -1022,6 +1010,22 @@ def secondary_action_button_qss(p: Palette) -> str:
     """
 
 
+def element_chip_qss(p: Palette) -> str:
+    """Stylesheet for one element in the list of the plots' element picker.
+
+    The checked one is the element that the plot shows.
+    """
+    return (
+        f"QPushButton{{"
+        f"background:{p.bg_tertiary};color:{p.text_primary};"
+        f"border:1px solid {p.border};border-radius:6px;"
+        f"padding:4px 8px;font-weight:600;font-size:12px;}}"
+        f"QPushButton:hover{{border-color:{p.accent};background:{p.bg_hover};}}"
+        f"QPushButton:checked{{background:{p.accent};color:{p.text_inverse};"
+        f"border:1px solid {p.accent};}}"
+    )
+
+
 def view_switch_qss(p: Palette) -> str:
     """Segmented two-way switch (e.g. Time | m/z): one track, the active side
     raised. Applied to a ``QFrame#viewSwitch`` holding checkable buttons."""
@@ -1115,16 +1119,6 @@ def results_container_qss(p: Palette) -> str:
     """
 
 
-def results_header_qss(p: Palette) -> str:
-    return f"""
-        QWidget {{
-            background-color: {p.bg_secondary};
-            border-radius: 6px;
-            border: 1px solid {p.border_subtle};
-        }}
-    """
-
-
 def results_tabs_qss(p: Palette) -> str:
     """Underline tabs that switch between the Single Element and Multi-Element tables."""
     return f"""
@@ -1187,88 +1181,19 @@ def perf_tip_qss(p: Palette) -> str:
     """
 
 
-def enhanced_checkbox_qss(p: Palette) -> str:
-    check_svg_b64 = (
-        "PHN2ZyB3aWR0aD0iMTIiIGhlaWdodD0iOSIgdmlld0JveD0iMCAwIDEyIDkiIGZpbGw9"
-        "Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9"
-        "Ik0xIDQuNUw0LjUgOEwxMSAxIiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjIi"
-        "IHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgo8"
-        "L3N2Zz4K"
-    )
-    return f"""
-        QCheckBox {{
-            font-size: 14px;
-            font-weight: 500;
-            padding: 8px 12px;
-            color: {p.text_primary};
-            background-color: {p.bg_secondary};
-            border: 2px solid {p.border_subtle};
-            border-radius: 8px;
-            spacing: 8px;
-        }}
-        QCheckBox:hover {{
-            background-color: {p.bg_hover};
-            border: 2px solid {p.accent};
-            color: {p.text_primary};
-        }}
-        QCheckBox:checked {{
-            background-color: {p.accent_soft};
-            border: 2px solid {p.accent};
-            color: {p.text_primary};
-        }}
-        QCheckBox::indicator {{
-            width: 20px;
-            height: 20px;
-            border-radius: 4px;
-        }}
-        QCheckBox::indicator:unchecked {{
-            border: 2px solid {p.border};
-            background-color: {p.bg_secondary};
-        }}
-        QCheckBox::indicator:unchecked:hover {{
-            border: 2px solid {p.accent};
-            background-color: {p.bg_hover};
-        }}
-        QCheckBox::indicator:checked {{
-            border: 2px solid {p.accent};
-            background-color: {p.accent};
-            image: url(data:image/svg+xml;base64,{check_svg_b64});
-        }}
-        QCheckBox::indicator:checked:hover {{
-            background-color: {p.accent_hover};
-            border: 2px solid {p.accent_hover};
-        }}
-    """
-
-
-def table_header_label_qss(p: Palette, bg_color: str, text_color: str) -> str:
-    """The create_table_header helper takes explicit colors; this keeps that API
-    but funnels through the theme-aware border.
-    """
-    return f"""
-        QLabel {{
-            font-size: 16px;
-            font-weight: bold;
-            color: {text_color};
-            padding: 12px 15px;
-            background-color: {bg_color};
-            border-radius: 6px;
-            border: 1px solid {p.border_subtle};
-        }}
-    """
-
-
 def context_menu_qss(p: Palette) -> str:
+    """The menu that a right click opens."""
     return f"""
         QMenu {{
             background-color: {p.bg_secondary};
             color: {p.text_primary};
             border: 1px solid {p.border};
+            border-radius: 4px;
             padding: 4px;
         }}
         QMenu::item {{
-            padding: 6px 24px 6px 12px;
-            border-radius: 4px;
+            padding: 8px 20px;
+            border-radius: 3px;
         }}
         QMenu::item:selected {{
             background-color: {p.accent_soft};
@@ -1276,16 +1201,14 @@ def context_menu_qss(p: Palette) -> str:
         }}
         QMenu::separator {{
             height: 1px;
-            background: {p.border_subtle};
-            margin: 4px 8px;
+            background-color: {p.border_subtle};
+            margin: 4px 0px;
         }}
     """
 
 
 def results_table_qss(p: Palette) -> str:
-    """Styling for results_table and multi_element_table (data tables under
-    the Results Display section).
-    """
+    """Styling for the tables of the results panel."""
     return f"""
         QTableWidget, QTableView {{
             gridline-color: {p.border};

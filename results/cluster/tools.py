@@ -911,7 +911,7 @@ class Preprocessor:
         """Initialise the cache and the fixed kept-row mask.
 
         Args:
-            particle_data (list[dict] | ParticleTable): The particles.
+            particle_data (ParticleTable): The particles.
             elements (list[str]): Active element columns, in order.
             filter_zeros (bool): Drop all-zero rows to match the host pipeline.
             tsne_random_state (int): Seed for reproducible t-SNE.

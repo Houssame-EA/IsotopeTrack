@@ -27,7 +27,7 @@ from results.shared_plot_utils import (
     MplDraggableCanvas, LABEL_MODES, format_element_label,
     Renderer, get_display_name, download_matplotlib_figure,
     pick_color_hex, release_window)
-from results.particle_reader import isotope_labels, isotope_values, split_by_sample
+from results.particle_reader import as_dicts, isotope_labels, isotope_values, split_by_sample
 from results.utils_sort import sort_elements_by_mass
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
@@ -214,7 +214,7 @@ def _isotope_columns(particles, labels, data_key, raw=False):
     """One value column per isotope, 0 for the particles without it.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         labels (list): Isotopes to return; others are ignored.
         data_key (str): Particle key the values come from. Negative and NaN
             values become 0 for every key except ``elements``, as in
@@ -340,7 +340,7 @@ def _compute_correlation_matrix(particles, elements, data_key, min_particles=5,
 _UNSUMMABLE_KEYS = ('element_diameter_nm', 'particle_diameter_nm')
 
 
-def _merge_copies_by_identity(particles):
+def _merge_copies_by_identity(particles, data_key='elements'):
     """Group a particle list into one entry per REAL particle.
 
     Under ``double_count`` the classifier emits a particle matching several
@@ -358,6 +358,7 @@ def _merge_copies_by_identity(particles):
     Args:
         particles (list): Particle dicts, possibly containing several copies
             of the same source particle.
+        data_key (str): Quantity that will be read from them.
 
     Returns:
         list[list]: One inner list of copies per real particle, in first-
@@ -366,7 +367,7 @@ def _merge_copies_by_identity(particles):
     """
     from results import classifier_view as cv
     order, groups_by_key = [], {}
-    for p in particles:
+    for p in as_dicts(particles, data_key, *cv.CLASSIFIER_KEYS):
         ident = cv.particle_identity(p)
         key = ident if ident is not None else id(p)
         if key not in groups_by_key:
@@ -374,6 +375,21 @@ def _merge_copies_by_identity(particles):
             order.append(key)
         groups_by_key[key].append(p)
     return [groups_by_key[k] for k in order]
+
+
+def group_axis_names(groups, isotopes):
+    """What each classifier group is called on the axes.
+
+    Args:
+        groups (list): Classifier group names.
+        isotopes (list): Isotopes on the same axes.
+
+    Returns:
+        dict: Group name to axis label. A group named exactly like one of the
+        isotopes gets ``" (group)"`` added, so the two stay apart.
+    """
+    taken = set(isotopes)
+    return {g: f"{g} (group)" if g in taken else g for g in groups}
 
 
 def build_mixed_columns(particles, isotopes, groups, data_key, scope):
@@ -410,11 +426,13 @@ def build_mixed_columns(particles, isotopes, groups, data_key, scope):
         ``{label: [values]}`` parallel across labels, and ``contributing`` is
         ``{group: set(isotopes that actually fed its value)}`` -- the input
         to the triviality masks, since a group correlated against one of its
-        own contributing isotopes is arithmetic rather than evidence.
+        own contributing isotopes is arithmetic rather than evidence. Groups
+        go by their name from :func:`group_axis_names` in both.
     """
     from results import classifier_view as cv
-    columns = {lbl: [] for lbl in list(isotopes) + list(groups)}
-    contributing = {g: set() for g in groups}
+    names = group_axis_names(groups, isotopes)
+    columns = {lbl: [] for lbl in [*isotopes, *names.values()]}
+    contributing = {name: set() for name in names.values()}
     group_set = set(groups)
 
     # One row per REAL particle, not per emitted copy. Under ``double_count``
@@ -427,7 +445,7 @@ def build_mixed_columns(particles, isotopes, groups, data_key, scope):
     # 2026-08-26.) Merging also stops a doubly-matched particle contributing
     # its isotope values twice and double-weighting every isotope x isotope
     # correlation.
-    for copies in _merge_copies_by_identity(particles):
+    for copies in _merge_copies_by_identity(particles, data_key):
         raw = cv.composition(copies[0], data_key, collapsed=False)
         for iso in isotopes:
             columns[iso].append(_clean_value(raw.get(iso, 0), data_key))
@@ -445,9 +463,9 @@ def build_mixed_columns(particles, isotopes, groups, data_key, scope):
             value_for_bucket = sum(
                 _clean_value(v, data_key) for lbl, v in items if lbl == bucket)
             per_group[bucket] = value_for_bucket
-            contributing[bucket] |= (cv.scope_isotopes(p, scope) & set(raw))
+            contributing[names[bucket]] |= (cv.scope_isotopes(p, scope) & set(raw))
         for g in groups:
-            columns[g].append(per_group[g])
+            columns[names[g]].append(per_group[g])
 
     return columns, contributing
 
@@ -1536,12 +1554,13 @@ class CorrelationMatrixNode(QObject):
             # Blocked, not interleaved: isotopes first, then groups, so the
             # three regions of the matrix (isotope x isotope, isotope x
             # group, group x group) are visually separable.
-            labels = list(isotopes) + list(groups)
-            if len(labels) < 2:
+            if len(isotopes) + len(groups) < 2:
                 return None
             scope = self.classifier_scope()
             columns, contributing = build_mixed_columns(
                 particles, isotopes, groups, data_key, scope)
+            groups = list(group_axis_names(groups, isotopes).values())
+            labels = list(isotopes) + groups
             mat, p_mat, counts = correlate_columns(
                 columns, labels, min_particles, zero_mode)
             if mat is None:
@@ -1642,7 +1661,7 @@ class CorrelationMatrixNode(QObject):
             """
             plist = cv.dedupe_particles(plist)
             eligible = set()
-            for p in plist:
+            for p in as_dicts(plist, *cv.CLASSIFIER_KEYS):
                 eligible |= (cv.scope_isotopes(p, scope)
                              & set(cv.composition(p, 'elements', collapsed=False)))
             labels = sort_elements_by_mass(list(eligible))

@@ -40,10 +40,6 @@ class FakeWindow(QWidget):
         self.sample_to_folder_map = {s: s for s in SAMPLES}
         OPEN_WINDOWS.append(self)
 
-    def get_formatted_label(self, key):
-        """Label for an isotope key."""
-        return key
-
 
 def test_counts_and_group_suggestion():
     """Counts come from the window or a batch; names suggest their shared root."""

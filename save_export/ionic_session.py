@@ -1,301 +1,114 @@
-import json
+"""Session files of the Sensitivity window.
+
+A session is one row of a CSV file, with JSON in its cells. A second file, whose
+name ends with ``_summary_5sec``, has the signal of each isotope in the first
+five seconds of each standard.
+"""
+from __future__ import annotations
+
 import csv
-import numpy as np
-from typing import Dict, Any
+import json
 from pathlib import Path
-import logging
-_itk_log = logging.getLogger("IsotopeTrack.save_export.ionic_session")
+
+import numpy as np
+
+SECONDS = 5.0
+"""How much of a standard is in the second file."""
+
+IN_JSON = ("selected_isotopes", "calibration_results", "table_data", "isotope_method_preferences",
+           "sensitivity_overrides", "drift_correction")
+"""What a session file has in JSON. Version 1.15 has no use for the last two, and reads the others."""
+
+LONGEST_CELL = 2 ** 31 - 1
+
 
 class NumpyEncoder(json.JSONEncoder):
-    """
-    Custom JSON encoder for NumPy data types.
-    
-    Converts NumPy arrays and numeric types to JSON-serializable Python types.
-    """
+    """Writes the numbers and arrays of numpy as those of Python."""
+
     def default(self, obj):
-        """Default encoder for NumPy types.
+        """The Python value of a numpy one.
+
+        Args:
+            obj: What JSON does not know.
 
         Returns:
-            Any: JSON-serializable representation of the object
+            Any: The same as a type that it knows.
         """
-        if isinstance(obj, np.ndarray):
+        if isinstance(obj, (np.ndarray, np.generic)):
             return obj.tolist()
-        if isinstance(obj, np.integer):
-            return int(obj)
-        if isinstance(obj, np.floating):
-            return float(obj)
-        if isinstance(obj, (np.bool_, bool)):
-            return bool(obj)
         return super().default(obj)
 
-def convert_numpy_types(obj):
-    """Recursively convert NumPy types to Python native types.
+
+def save_session_to_csv(path, session, standards=(), isotopes=()):
+    """Write a session file, and the one with the first seconds of the standards.
+
+    Args:
+        path (str): Path of the session file.
+        session (dict): The session, with the isotopes as
+            :func:`core.io.isotopes.session_to_file` names them.
+        standards (Iterable[core.calibration.standards.Standard]): The
+            standards.
+        isotopes (Iterable[Isotope]): The chosen isotopes.
+    """
+    cells = {"session_type": "ionic_calibration", "concentration_unit": session["concentration_unit"],
+             **{name: json.dumps(session.get(name), cls=NumpyEncoder) for name in IN_JSON}}
+    _write(Path(path), [cells])
+    isotopes, rows = list(isotopes), []
+    for standard in standards:
+        points = int(np.count_nonzero(standard.time <= SECONDS))
+        rows += [found for isotope in isotopes if (found := _beginning(standard, isotope, points))]
+    if rows:
+        _write(Path(path).with_name(f"{Path(path).stem}_summary_5sec.csv"), rows)
+
+
+def _write(path, rows):
+    with open(path, "w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=rows[0])
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _beginning(standard, isotope, points):
+    """The first points of an isotope in a standard, by the titles of the columns.
 
     Returns:
-        Any: Object with NumPy types converted to Python native types
+        dict | None: None when the run was not measured with this isotope.
     """
-    if isinstance(obj, dict):
-        return {key: convert_numpy_types(value) for key, value in obj.items()}
-    elif isinstance(obj, list):
-        return [convert_numpy_types(item) for item in obj]
-    elif isinstance(obj, np.ndarray):
-        return obj.tolist()
-    elif isinstance(obj, np.integer):
-        return int(obj)
-    elif isinstance(obj, np.floating):
-        return float(obj)
-    elif isinstance(obj, (np.bool_, bool)):
-        return bool(obj)
-    else:
-        return obj
+    signal = standard.signal_of(isotope)
+    if signal is None or not points:
+        return None
+    counts = signal[:points]
+    rates = counts / standard.dwell
+    mean, spread = np.mean(rates), np.std(rates)
+    numbers = {"mean_counts": np.mean(counts), "std_counts": np.std(counts),
+               "min_counts": np.min(counts), "max_counts": np.max(counts),
+               "mean_cps": mean, "std_cps": spread, "min_cps": np.min(rates), "max_cps": np.max(rates),
+               "median_cps": np.median(rates), "rsd_percent": spread / mean * 100 if mean > 0 else 0.0,
+               "total_counts": np.sum(counts)}
+    return {"sample_name": standard.name, "folder_name": Path(standard.path).name,
+            "isotope_key": isotope.name, "isotope_label": isotope.name, "element": isotope.element,
+            "isotope_mass": isotope.mass, "actual_mass": standard.measured_mass(isotope),
+            "dwell_time_sec": standard.dwell, "five_sec_points": points,
+            **{f"{name}_5sec": float(value) for name, value in numbers.items()}, "data_points_5sec": len(counts)}
 
-def save_session_to_csv(file_path: str, session_data: dict[str, Any], ionic_window=None) -> None:
-    """Save session data to CSV format including summary statistics for first 5 seconds.
+
+def load_session_from_csv(path):
+    """Read a session file.
 
     Args:
-        file_path (str): Path to save the CSV file
-        session_data (Dict[str, Any]): Session data dictionary
-        ionic_window (object, optional): Ionic window object for extracting statistics
-    """
-    try:
-        session_data_clean = convert_numpy_types(session_data)
-        
-        summary_stats_5sec = {}
-        if ionic_window and hasattr(ionic_window, 'data') and hasattr(ionic_window, 'selected_isotopes'):
-            summary_stats_5sec = extract_5sec_summary_stats(ionic_window)
-            summary_stats_5sec = convert_numpy_types(summary_stats_5sec)
-        
-        main_data = {
-            'session_type': 'ionic_calibration',
-            'selected_isotopes': json.dumps(session_data_clean['selected_isotopes'], cls=NumpyEncoder),
-            'concentration_unit': session_data_clean['concentration_unit'],
-            'calibration_results': json.dumps(session_data_clean['calibration_results'], cls=NumpyEncoder),
-            'table_data': json.dumps(session_data_clean['table_data'], cls=NumpyEncoder),
-            'isotope_method_preferences': json.dumps(session_data_clean.get('isotope_method_preferences', {}), cls=NumpyEncoder),
-            'header_internal_data': json.dumps(session_data_clean.get('header_internal_data', {}), cls=NumpyEncoder),
-            'summary_stats_5sec': json.dumps(summary_stats_5sec, cls=NumpyEncoder)
-        }
-        
-        main_csv_path = file_path
-        if not main_csv_path.endswith('.csv'):
-            main_csv_path += '.csv'
-            
-        with open(main_csv_path, 'w', newline='', encoding='utf-8') as csvfile:
-            writer = csv.DictWriter(csvfile, fieldnames=main_data.keys())
-            writer.writeheader()
-            writer.writerow(main_data)
-        
-        if summary_stats_5sec:
-            save_summary_csv(file_path, summary_stats_5sec)
-            
-        _itk_log.debug(f"Session saved successfully to {main_csv_path}")
-        
-    except Exception as e:
-        raise Exception(f"Failed to save session: {e!s}")
+        path (str): Its path.
 
-def extract_5sec_summary_stats(ionic_window) -> dict[str, Any]:
-    """
-    Extract summary statistics for first 5 seconds for each selected isotope.
-    
-    Args:
-        ionic_window (object): Ionic window object containing data and selected isotopes
-        
     Returns:
-        Dict[str, Any]: Dictionary of summary statistics by sample
-    """
-    summary_stats = {}
-    
-    try:
-        if not ionic_window.data or not ionic_window.selected_isotopes:
-            return summary_stats
-        
-        for folder_path, folder_data in ionic_window.data.items():
-            folder_name = Path(folder_path).name
-            summary_stats[folder_name] = {
-                'sample_info': {},
-                'isotope_stats': {}
-            }
-            
-            run_info = folder_data['run_info']
-            sample_name = run_info.get("SampleName", folder_name)
-            
-            seg = run_info["SegmentInfo"][0]
-            acqtime = seg["AcquisitionPeriodNs"] * 1e-9
-            accumulations = run_info["NumAccumulations1"] * run_info["NumAccumulations2"]
-            dwell_time = acqtime * accumulations
-            
-            total_points = len(folder_data['signals'])
-            time_array = np.arange(total_points) * dwell_time
-            five_sec_mask = time_array <= 5.0
-            five_sec_points = int(np.sum(five_sec_mask))
-            
-            summary_stats[folder_name]['sample_info'] = {
-                'sample_name': sample_name,
-                'dwell_time': float(dwell_time),
-                'total_points': int(total_points),
-                'five_sec_points': five_sec_points,
-                'five_sec_duration': 5.0
-            }
-            
-            masses = folder_data['masses']
-            signals = folder_data['signals']
-            
-            for element, isotopes in ionic_window.selected_isotopes.items():
-                for isotope_mass in isotopes:
-                    mass_index = np.argmin(np.abs(masses - isotope_mass))
-                    actual_mass = float(masses[mass_index])
-                    
-                    isotope_key = f"{element}-{isotope_mass:.4f}"
-                    isotope_label = ionic_window.get_isotope_label(element, isotope_mass)
-                    
-                    counts_5sec = signals[five_sec_mask, mass_index]
-                    cps_5sec = counts_5sec / dwell_time
-                    
-                    summary_stats[folder_name]['isotope_stats'][isotope_key] = {
-                        'element': element,
-                        'isotope_mass': float(isotope_mass),
-                        'actual_mass': actual_mass,
-                        'isotope_label': isotope_label,
-                        'mean_counts': float(np.mean(counts_5sec)),
-                        'std_counts': float(np.std(counts_5sec)),
-                        'min_counts': float(np.min(counts_5sec)),
-                        'max_counts': float(np.max(counts_5sec)),
-                        'mean_cps': float(np.mean(cps_5sec)),
-                        'std_cps': float(np.std(cps_5sec)),
-                        'min_cps': float(np.min(cps_5sec)),
-                        'max_cps': float(np.max(cps_5sec)),
-                        'median_cps': float(np.median(cps_5sec)),
-                        'rsd_percent': float(np.std(cps_5sec) / np.mean(cps_5sec) * 100) if np.mean(cps_5sec) > 0 else 0.0,
-                        'total_counts_5sec': float(np.sum(counts_5sec)),
-                        'data_points_5sec': len(counts_5sec)
-                    }
-        
-    except Exception as e:
-        _itk_log.exception("Handled exception in extract_5sec_summary_stats")
-        _itk_log.error(f"Error extracting summary statistics: {e!s}")
-        return {}
-    
-    return summary_stats
+        dict: The session, as :func:`save_session_to_csv` took it. What an older
+        version did not write is not in it.
 
-def save_summary_csv(base_file_path: str, summary_stats: dict[str, Any]) -> None:
-    """Save summary statistics to a separate CSV file.
-
-    Args:
-        base_file_path (str): Base file path for the summary CSV
-        summary_stats (Dict[str, Any]): Summary statistics dictionary
+    Raises:
+        ValueError: It is no session file.
     """
-    try:
-        base_path = Path(base_file_path).with_suffix('')
-        summary_csv_path = base_path.parent / f"{base_path.name}_summary_5sec.csv"
-        
-        summary_rows = []
-        for sample_name, sample_data in summary_stats.items():
-            sample_info = sample_data['sample_info']
-            
-            for isotope_key, isotope_stats in sample_data['isotope_stats'].items():
-                row = {
-                    'sample_name': sample_info['sample_name'],
-                    'folder_name': sample_name,
-                    'isotope_key': isotope_key,
-                    'isotope_label': isotope_stats['isotope_label'],
-                    'element': isotope_stats['element'],
-                    'isotope_mass': isotope_stats['isotope_mass'],
-                    'actual_mass': isotope_stats['actual_mass'],
-                    'dwell_time_sec': sample_info['dwell_time'],
-                    'five_sec_points': sample_info['five_sec_points'],
-                    'mean_counts_5sec': isotope_stats['mean_counts'],
-                    'std_counts_5sec': isotope_stats['std_counts'],
-                    'min_counts_5sec': isotope_stats['min_counts'],
-                    'max_counts_5sec': isotope_stats['max_counts'],
-                    'mean_cps_5sec': isotope_stats['mean_cps'],
-                    'std_cps_5sec': isotope_stats['std_cps'],
-                    'min_cps_5sec': isotope_stats['min_cps'],
-                    'max_cps_5sec': isotope_stats['max_cps'],
-                    'median_cps_5sec': isotope_stats['median_cps'],
-                    'rsd_percent_5sec': isotope_stats['rsd_percent'],
-                    'total_counts_5sec': isotope_stats['total_counts_5sec'],
-                    'data_points_5sec': isotope_stats['data_points_5sec']
-                }
-                summary_rows.append(row)
-        
-        if summary_rows:
-            with open(summary_csv_path, 'w', newline='', encoding='utf-8') as csvfile:
-                writer = csv.DictWriter(csvfile, fieldnames=summary_rows[0].keys())
-                writer.writeheader()
-                writer.writerows(summary_rows)
-            _itk_log.debug(f"Saved summary statistics: {summary_csv_path}")
-        
-    except Exception as e:
-        _itk_log.exception("Handled exception in save_summary_csv")
-        _itk_log.error(f"Error saving summary statistics: {e!s}")
-
-def load_session_from_csv(file_path: str) -> dict[str, Any]:
-    """
-    Load session data from CSV format.
-    
-    Args:
-        file_path (str): Path to the CSV file to load
-        
-    Returns:
-        Dict[str, Any]: Loaded session data dictionary
-    """
-    try:
-        if not file_path.endswith('.csv'):
-            file_path += '.csv'
-        
-        csv.field_size_limit(1000000) 
-        
-        with open(file_path, 'r', encoding='utf-8') as csvfile:
-            reader = csv.DictReader(csvfile)
-            row = next(reader)
-        
-        session_data = {
-            'selected_isotopes': json.loads(row['selected_isotopes']),
-            'concentration_unit': row['concentration_unit'],
-            'calibration_results': json.loads(row['calibration_results']),
-            'table_data': json.loads(row['table_data']),
-            'isotope_method_preferences': json.loads(row.get('isotope_method_preferences', '{}')),
-            'header_internal_data': json.loads(row.get('header_internal_data', '{}')),
-            'summary_stats_5sec': json.loads(row.get('summary_stats_5sec', '{}'))
-        }
-        
-        return session_data
-        
-    except Exception as e:
-        raise Exception(f"Failed to load session: {e!s}")
-
-def load_summary_stats_from_csv(base_file_path: str) -> dict[str, Any]:
-    """
-    Load summary statistics from CSV file.
-    
-    Args:
-        base_file_path (str): Base file path for the summary CSV
-        
-    Returns:
-        Dict[str, Any]: Dictionary of summary statistics organized by sample
-    """
-    try:
-        base_path = Path(base_file_path).with_suffix('')
-        summary_csv_path = base_path.parent / f"{base_path.name}_summary_5sec.csv"
-        
-        if not summary_csv_path.exists():
-            return {}
-        
-        summary_data = {}
-        
-        with open(summary_csv_path, 'r', encoding='utf-8') as csvfile:
-            reader = csv.DictReader(csvfile)
-            summary_rows = list(reader)
-            
-        for row in summary_rows:
-            folder_name = row['folder_name']
-            if folder_name not in summary_data:
-                summary_data[folder_name] = {'summary': []}
-            summary_data[folder_name]['summary'].append(row)
-        
-        return summary_data
-        
-    except Exception as e:
-        _itk_log.exception("Handled exception in load_summary_stats_from_csv")
-        _itk_log.error(f"Error loading summary statistics: {e!s}")
-        return {}
+    csv.field_size_limit(LONGEST_CELL)
+    with open(path, "r", encoding="utf-8", newline="") as file:
+        cells = next(csv.DictReader(file), None)
+    if not cells or not cells.get("selected_isotopes"):
+        raise ValueError("This is not a session file of the Sensitivity window.")
+    return {"concentration_unit": cells["concentration_unit"],
+            **{name: json.loads(cells[name]) for name in IN_JSON if cells.get(name)}}

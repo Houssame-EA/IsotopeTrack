@@ -9,11 +9,6 @@ Instrument data readers: Nu Vitesse, TOFWERK, CSV, and background threads.
 
 **2** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **75** methods
 
-### [`data_thread.py`](data-thread.md)
-
-
-**1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **8** methods
-
 ### [`nu_blanking.py`](nu-blanking.md)
 Blanker windows and autoblank periods of a Nu Vitesse acquisition.
 
@@ -28,6 +23,11 @@ Resolved mass spectrum rebuilt from the ``.raw`` snapshots of a Nu run.
 Reader for the instrument tuning snapshot written by Nu Instruments software.
 
 **0** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **0** methods
+
+### [`sample_reader.py`](sample-reader.md)
+Read the samples of Nu Vitesse folders and TOFWERK files.
+
+**2** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **8** methods
 
 ### [`sia_stats.py`](sia-stats.md)
 Statistics and history for single-ion area (SIA) distributions.

@@ -9,7 +9,7 @@ table.
 
 import math
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableView
 
 
@@ -175,6 +175,9 @@ class ResultsTableModel(QAbstractTableModel):
 class ResultsTableView(QTableView):
     """Read-only, sortable results table backed by :class:`ResultsTableModel`."""
 
+    clickedAgain = Signal()
+    """The user clicked on the row that is selected already."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._model = ResultsTableModel(self)
@@ -237,6 +240,14 @@ class ResultsTableView(QTableView):
     def cell_value(self, row, col):
         """Return the raw value of a cell."""
         return self._model.raw(row, col)
+
+    def mousePressEvent(self, event):
+        """Select the row under the mouse, and tell when it was selected already."""
+        before = self.selected_row()
+        super().mousePressEvent(event)
+        row = self.indexAt(event.position().toPoint()).row()
+        if before is not None and before == row == self.selected_row():
+            self.clickedAgain.emit()
 
     def selected_row(self):
         """Return the first selected row, or None."""
