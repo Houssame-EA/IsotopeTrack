@@ -210,6 +210,16 @@ def test_the_first_text_of_a_job(window):
         wait_until(lambda: card.detail.text() == "Processed 1 of 3 elements")
 
 
+def test_a_job_that_cannot_say_how_far_it_is_has_no_bar(window):
+    """Also when the bar of the window moves for something else."""
+    with busy(window, "Reading the spectrum", percent=False):
+        card, = cards(window)
+        assert not card.bar.isVisible() and window.progress_bar.value() == 40
+        window.progress_bar.setValue(60)
+        busy_lock.busy_lock()._refresh()
+        assert not card.bar.isVisible()
+
+
 def test_both_bars_always_show_the_same(window):
     """The card moves with the bar of the window at once, also when a second job starts."""
     window.progress_bar.setValue(100)

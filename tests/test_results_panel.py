@@ -5,6 +5,7 @@ import re
 
 import numpy as np
 import pytest
+from plotted import legend
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
@@ -137,11 +138,10 @@ def test_the_plot_goes_back_to_the_isotope_with_its_tab(window):
     panel = window.results_panel
     panel.particles_tab.setChecked(True)
     panel.particles_table.selectRow(0)
-    assert window._plot_shows_multi_particle
+    assert window.plot_widget.shows_particle
     panel.peaks_tab.setChecked(True)
-    assert not window._plot_shows_multi_particle
-    legend = [label.text for _, label in window.plot_widget.getPlotItem().legend.items]
-    assert "Detection Threshold" in legend
+    assert not window.plot_widget.shows_particle
+    assert "Detection Threshold" in legend(window.plot_widget)
 
 
 def test_an_isotope_that_is_left_out_has_no_column(window):

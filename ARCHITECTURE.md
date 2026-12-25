@@ -12,7 +12,7 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 
 | Folder | What is in it |
 |---|---|
-| `Run.py`, `mainwindow.py` | Start-up and the main window. `MainWindow` (≈5,000 lines) also holds much of the logic: the plots and the import. |
+| `Run.py`, `mainwindow.py` | Start-up and the main window. `MainWindow` (≈3,600 lines) also holds much of the logic: the import of samples and isotopes. |
 | `core/`, `app/`, `ui/` | The structure of section 2, with the parts that have moved so far. |
 | `loading/` | Readers for Nu Vitesse and TOFWERK data, CSV import (`loading/csv/`), blanking, tuning, raw spectrum, single-ion distribution (SIA). |
 | `processing/` | Peak detection and the registry of detection methods. |
@@ -37,8 +37,9 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
    an isotope by its name, `"56Fe"`. A project file keeps the names of version
    1.15 (`"Fe-55.9349"`): `core/io/isotopes.py` changes them when a project is
    saved or opened, and is the only place that knows them.
-4. **Interface, logic and data are mixed**: to change the plots you must read
-   the main window, because their drawing, logic and data live together there.
+4. **Interface, logic and data are mixed**: to change how samples and isotopes
+   are imported you must read the main window, because the dialogs, the logic
+   and the data live together there.
 
 ## 2. Where we are going
 
@@ -102,6 +103,10 @@ Sample
 | Add a calibration method | `core/calibration/` (maths) + `ui/dialogs/` (window). Counts become amounts only through `window.calibration.counts_per_fg(isotope)`, so that tables, figures and exports agree |
 | Work something out from the calibration | `update()` in `app/calibration.py`: it runs after every change of the calibration |
 | Show another number about the detected particles | `summary_of()` in `app/results.py` works it out, `ui/panels/summary.py` shows it |
+| Change what the Time, Count or Spectrum view shows | `ui/panels/signal_plot.py`, `count_plot.py` or `spectrum_plot.py`. Each has a `refresh()` that draws the open isotope of the open sample; `window.plot_panel.refresh()` is enough after any change |
+| Add a view next to Time, Count and Spectrum | a plot with a `refresh()`, and its button in `VIEWS` (`ui/panels/plots.py`) |
+| Draw the signal of an isotope with its peaks | `trace_of()` in `app/signals.py` gives the signal, its time, peaks and levels; `draw_detection()` in `ui/widgets/signal_curves.py` draws them, in the main window and in the Transport Rate windows |
+| Use the resolved spectrum of a sample | `spectrum_of()` and `check_peak()` in `app/spectrum.py` |
 | Use the sample that is open | `window.data`, `time_array`, `detected_peaks` and `multi_element_particles` are its signals, times, peaks and particles. They cannot be assigned: change what the sample holds, then call `window.show_open_sample()` |
 | Name an isotope | `"56Fe"` everywhere. `isotopes_of(window.selected_isotopes)` gives `Isotope` objects with `.name`, `.mass` and `.element`; `Isotope.named("56Fe")` finds one from its name. Never build or cut such a text by hand |
 | Keep one more thing about each isotope in a project | a dictionary by name; add its entry to `BY_ISOTOPE` or `BY_SAMPLE` in `core/io/isotopes.py` only when an older version must read it |
@@ -136,10 +141,10 @@ Each step keeps the app working, is tested, and is committed on its own.
 |---|---|---|
 | 0 | Safety net: test baseline, ruff baseline, memory and save-time logs | ✅ Done |
 | 1 | `Sample` object grouping today's per-sample dictionaries (first pointing at the existing data, nothing moves) | ✅ Done: `core/model/sample.py`; the old attributes of `MainWindow` are views on it |
-| 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ⏳ In progress. Out: saturation filter, isobaric correction, amounts, calibration, sample information, reading of samples (`loading/sample_reader.py`) and of projects (`save_export/project_reader.py`), detection (`app/detection.py`, `ui/panels/detection.py`), results (`app/results.py`, `ui/panels/results.py`, `ui/panels/summary.py`). Next: the signal plot and the spectrum, then the import |
+| 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ⏳ In progress. Out: saturation filter, isobaric correction, amounts, calibration, sample information, reading of samples (`loading/sample_reader.py`) and of projects (`save_export/project_reader.py`), detection (`app/detection.py`, `ui/panels/detection.py`), results (`app/results.py`, `ui/panels/results.py`, `ui/panels/summary.py`), plots (`app/signals.py`, `app/spectrum.py`, `ui/panels/plots.py` and its three views). Next: the import of samples and isotopes |
 | 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
 | 4 | One isotope key everywhere | ⏳ Nearly done: parameters, detected peaks, thresholds, limits, detection states, exclusion regions, linear range limits, calibration and exports use `"56Fe"`. Left: the signals (`data_by_sample`), which are found by mass |
-| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Started: both Transport Rate windows detect in `calibration_methods/te_detection.py` |
+| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Started: both Transport Rate windows detect in `calibration_methods/te_detection.py`, and draw a signal as the main window does (`ui/widgets/signal_curves.py`) |
 | 6 | Remove the old dictionaries and the compatibility layer | — |
 
 ### Where today's files are expected to go

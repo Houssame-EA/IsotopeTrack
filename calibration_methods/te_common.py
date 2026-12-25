@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 from tools.theme import theme, LIGHT, app_qss
 from processing import detection_registry
 from results.shared_plot_utils import release_window
+from ui.widgets.signal_curves import add_legend, add_line, draw_detection, label_plot
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.te_common")
 
@@ -268,18 +269,6 @@ def show_data_source_dialog(parent=None):
 # ──────────────────────────────────────────────────────────────────────────────
 # Plot Style Constants
 # ──────────────────────────────────────────────────────────────────────────────
-
-PLOT_STYLES = {
-    "raw_signal": pg.mkPen(color=(30, 144, 255), width=1),
-    "background": pg.mkPen(color=(128, 128, 128), style=Qt.DashLine, width=1),
-    "threshold": pg.mkPen(color=(220, 20, 60), style=Qt.DashLine, width=1),
-    "integrated": {"symbol": "o", "size": 5,
-                   "brush": pg.mkBrush(255, 165, 0, 200)},
-    "peaks": {"symbol": "o", "size": 9,
-              "brush": pg.mkBrush(46, 204, 113, 240)},
-    "grid_alpha": 0.2,
-    "highlight": pg.mkPen(color=(255, 0, 0), width=1),
-}
 
 HISTOGRAM_COLORS = [
     (30, 144, 255, 180),
@@ -745,182 +734,39 @@ def apply_global_method(table, method_name):
 # Sample-result plotting  (shared by TE_number & TE_mass)
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _style_plot_axes(plot_widget, title=None):
-    """Apply the main-window plot appearance to *plot_widget*.
-
-    Mirrors the tail of ``MainWindow.plot_results``: themed background/axes
-    (no grid), 'Counts' / 'Time (s)' labels and free mouse interaction.
-
-    Args:
-        plot_widget (pg.PlotWidget): Target plot widget.
-        title (str | None): Optional plot title.
-    """
-    plot_widget.setLabel("left", "Counts")
-    plot_widget.setLabel("bottom", "Time (s)")
-    if title is not None:
-        plot_widget.setTitle(title)
-    if hasattr(plot_widget, "apply_theme"):
-        plot_widget.apply_theme()
-    else:
-        plot_widget.setBackground(theme.palette.plot_bg)
-    plot_widget.setMouseEnabled(x=True, y=True)
-
-
 def plot_raw_signal(plot_widget, sample_name, signal, time_array):
-    """Plot a raw signal preview using the main-window plot settings.
+    """Show the signal of a sample that is not detected yet.
 
     Args:
-        plot_widget (pg.PlotWidget): Target plot widget.
+        plot_widget (EnhancedPlotWidget): Target plot widget.
         sample_name (str): Sample display name (used in the title).
         signal (np.ndarray): Raw signal array.
         time_array (np.ndarray): Time array (seconds).
     """
     plot_widget.clear()
-
-    pen = PLOT_STYLES["raw_signal"]
-    pen.setCosmetic(True)
-    plot_widget.addItem(pg.PlotCurveItem(
-        x=np.asarray(time_array), y=np.asarray(signal),
-        pen=pen, name="Raw Signal", skipFiniteCheck=True,
-    ))
-
-    _add_styled_legend(plot_widget)
-    _style_plot_axes(plot_widget, f"Raw Signal Preview - {sample_name}")
+    add_line(plot_widget, np.asarray(time_array), np.asarray(signal), "Raw Signal")
+    add_legend(plot_widget)
+    label_plot(plot_widget, f"Raw Signal Preview - {sample_name}")
     plot_widget.enableAutoRange()
 
 
-def _add_styled_legend(plot_widget):
-    """Add a legend styled exactly like the main window's (20 pt labels)."""
-    legend = plot_widget.addLegend(offset=(10, 10))
-    legend.setParentItem(plot_widget.graphicsItem())
-    plot_widget.legend = legend
-    if hasattr(plot_widget, "_style_legend"):
-        plot_widget._style_legend(legend)
-    return legend
-
-
 def plot_detection_results(plot_widget, sample_name, signal,
-                           particles, lambda_bkgd, threshold, time_array,
-                           peak_detector=None):
-    """Render the particle-detection visualisation on *plot_widget*.
-
-    This is a direct transcription of ``MainWindow.plot_results`` so the TE
-    windows show detection exactly the way the main window does: raw signal,
-    background and threshold lines, orange dots on every integrated point and
-    a green dot on each peak maximum.
+                           particles, lambda_bkgd, threshold, time_array):
+    """Show what was detected in a sample, in the way of the main window.
 
     Args:
-        plot_widget (pg.PlotWidget): Target pyqtgraph plot widget.
+        plot_widget (EnhancedPlotWidget): Target plot widget.
         sample_name (str): Sample display name (used in the title).
         signal (np.ndarray): Raw signal array.
-        particles (list[dict]): List of particle dicts from PeakDetection.
+        particles (list[dict | None]): Particle dicts from PeakDetection.
         lambda_bkgd (float | np.ndarray): Background level (scalar or per-point).
         threshold (float | np.ndarray): Detection threshold (scalar or per-point).
         time_array (np.ndarray): Time array (seconds).
-        peak_detector (PeakDetection | None): Unused, kept for API compatibility.
     """
     plot_widget.clear()
-
-    signal = np.asarray(signal)
-    time_array = np.asarray(time_array)
-
-    if isinstance(lambda_bkgd, np.ndarray):
-        background_line = lambda_bkgd
-    else:
-        background_line = np.full_like(time_array, lambda_bkgd, dtype=float)
-    if isinstance(threshold, np.ndarray):
-        threshold_line = threshold
-    else:
-        threshold_line = np.full_like(time_array, threshold, dtype=float)
-
-    plot_data = [
-        (time_array, signal, PLOT_STYLES["raw_signal"], "Raw Signal"),
-        (time_array, background_line, PLOT_STYLES["background"],
-         "Background Level"),
-        (time_array, threshold_line, PLOT_STYLES["threshold"],
-         "Detection Threshold"),
-    ]
-
-    for x, y, pen, name in plot_data:
-        keep = np.diff(y, n=2, append=np.inf, prepend=np.inf) != 0
-        pen.setCosmetic(True)
-        plot_widget.addItem(pg.PlotCurveItem(
-            x=x[keep], y=y[keep], pen=pen, name=name, skipFiniteCheck=True,
-        ))
-
-    _add_styled_legend(plot_widget)
-
-    if particles:
-        integ_times, integ_heights = [], []
-        peak_times, peak_heights = [], []
-
-        for p in particles:
-            if p is None:
-                continue
-            left_idx = int(p["left_idx"])
-            right_idx = int(p["right_idx"])
-            end = min(right_idx + 1, len(signal), len(time_array))
-            start = min(left_idx, end)
-            if start >= end:
-                continue
-
-            p_method = p.get("integration_method", "Background")
-            if np.isscalar(lambda_bkgd):
-                bkgd_l = lambda_bkgd
-                thresh_l = threshold
-            else:
-                bkgd_l = lambda_bkgd[start:end]
-                thresh_l = (threshold[start:end]
-                            if not np.isscalar(threshold) else threshold)
-            if p_method == "Threshold":
-                integ_level = thresh_l
-            elif p_method == "Midpoint":
-                integ_level = (np.asarray(bkgd_l) + np.asarray(thresh_l)) / 2.0
-            else:
-                integ_level = bkgd_l
-
-            s_region = signal[start:end]
-            above = s_region > integ_level
-            valid = np.arange(start, end)[above]
-            integ_times.extend(time_array[valid].tolist())
-            integ_heights.extend(signal[valid].tolist())
-
-            peak_global = start + int(np.argmax(s_region))
-            peak_times.append(float(time_array[peak_global]))
-            peak_heights.append(float(signal[peak_global]))
-
-        if integ_times:
-            scatter_integ = pg.ScatterPlotItem(
-                x=np.array(integ_times), y=np.array(integ_heights),
-                symbol=PLOT_STYLES["integrated"]["symbol"],
-                size=PLOT_STYLES["integrated"]["size"],
-                brush=PLOT_STYLES["integrated"]["brush"],
-                pen=pg.mkPen(None),
-                name="Integrated points",
-            )
-            scatter_integ._role = "particle_integration"
-            scatter_integ._legend_representative = True
-            plot_widget.addItem(scatter_integ)
-
-        if peak_times:
-            scatter_peak = pg.ScatterPlotItem(
-                x=np.array(peak_times), y=np.array(peak_heights),
-                symbol=PLOT_STYLES["peaks"]["symbol"],
-                size=PLOT_STYLES["peaks"]["size"],
-                brush=PLOT_STYLES["peaks"]["brush"],
-                pen=pg.mkPen(None),
-                name="Peak Maximum",
-            )
-            scatter_peak._role = "peak_maximum"
-            scatter_peak._legend_representative = True
-            plot_widget.addItem(scatter_peak)
-
-    legend = getattr(plot_widget, "legend", None)
-    if legend is not None:
-        for _sample, label in legend.items:
-            label.setText(label.text, size="20pt")
-
-    _style_plot_axes(plot_widget, f"Particle Detection Results – {sample_name}")
+    draw_detection(plot_widget, np.asarray(time_array), np.asarray(signal), particles,
+                   lambda_bkgd, threshold, "Raw Signal")
+    label_plot(plot_widget, f"Particle Detection Results – {sample_name}", legend_size="20pt")
     plot_widget.enableAutoRange()
 
 
@@ -947,7 +793,7 @@ def highlight_particle(plot_widget, particle, time_array, signal,
     sl = slice(particle["left_idx"], particle["right_idx"] + 1)
     curve = pg.PlotCurveItem(
         x=time_array[sl], y=signal[sl],
-        pen=PLOT_STYLES["highlight"],
+        pen=pg.mkPen("r", width=1),
         name="Highlighted Peak",
     )
     plot_widget.addItem(curve)

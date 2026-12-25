@@ -1,0 +1,136 @@
+"""Draw a signal over time, with what was detected in it.
+
+The main window and the Transport Rate windows draw it in the same way. A
+colour, size or symbol that the user gave a line or its points in the plot's
+own dialogs is used again when they are drawn again.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pyqtgraph as pg
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+
+from core.detection.points import highest_points, integrated_points, peaks_in
+from widget.custom_plot_widget import LINE_STYLE_MAP, SCATTER_SYMBOLS, make_trace_pen
+
+SIGNAL = (30, 144, 255)
+BACKGROUND = (128, 128, 128)
+THRESHOLD = (220, 20, 60)
+INTEGRATED = (255, 165, 0, 200)
+HIGHEST = (46, 204, 113, 240)
+
+
+def add_line(plot, time, counts, name, color=SIGNAL, style=Qt.PenStyle.SolidLine):
+    """Draw a line, without the points in the middle of its straight parts.
+
+    Args:
+        plot (EnhancedPlotWidget): Plot to draw on.
+        time (np.ndarray): Time of each point, in seconds.
+        counts (np.ndarray): Counts of each point.
+        name (str): Its name in the legend.
+        color: Any colour of pyqtgraph.
+        style (Qt.PenStyle): Style of the line.
+    """
+    own = getattr(plot, "_trace_settings", {}).get(name)
+    if own:
+        pen = make_trace_pen(QColor(own["color"]), own.get("width", 1),
+                             LINE_STYLE_MAP.get(own.get("style"), Qt.PenStyle.SolidLine))
+    else:
+        pen = make_trace_pen(color, 1, style)
+    bends = np.diff(counts, n=2, append=np.inf, prepend=np.inf) != 0
+    plot.addItem(pg.PlotCurveItem(x=time[bends], y=counts[bends], pen=pen, name=name,
+                                  skipFiniteCheck=True, antialias=False))
+
+
+def add_points(plot, x, y, name, role, brush, size, pen=None, **options):
+    """Draw points; nothing when there are none.
+
+    Args:
+        plot (EnhancedPlotWidget): Plot to draw on.
+        x (np.ndarray): Their times, in seconds.
+        y (np.ndarray): Their counts.
+        name (str): Their name in the legend.
+        role (str): What they are, for the plot's dialogs.
+        brush: Any brush of pyqtgraph.
+        size (int): Size in pixels.
+        pen (QPen | None): Outline of the points.
+        **options: Passed on to ``pyqtgraph.ScatterPlotItem``.
+
+    Returns:
+        pg.ScatterPlotItem | None: The points.
+    """
+    if not len(x):
+        return None
+    points = pg.ScatterPlotItem(x=x, y=y, symbol="o", size=size, brush=pg.mkBrush(brush),
+                                pen=pg.mkPen(pen), name=name, **options)
+    points._role = role
+    points._legend_representative = True
+    own = getattr(plot, "_scatter_settings", {}).get(name)
+    if own:
+        color = QColor(own["color"])
+        points.setSymbol(SCATTER_SYMBOLS.get(own.get("symbol"), "o"))
+        points.setSize(own.get("size", size))
+        points.setBrush(pg.mkBrush(color))
+        points.setPen(pg.mkPen(color.darker(120), width=1))
+    plot.addItem(points)
+    return points
+
+
+def add_legend(plot):
+    """Give a plot its legend, in the colours of the theme.
+
+    Args:
+        plot (EnhancedPlotWidget): Plot to draw on.
+    """
+    plot.legend = plot.addLegend(offset=(10, 10))
+    plot.legend.setParentItem(plot.graphicsItem())
+    plot._style_legend(plot.legend)
+
+
+def draw_detection(plot, time, signal, peaks, background, threshold, name):
+    """Draw a signal, its background and threshold, and the points of its peaks.
+
+    Args:
+        plot (EnhancedPlotWidget): An empty plot.
+        time (np.ndarray): Time of each point, in seconds.
+        signal (np.ndarray): Counts of each point.
+        peaks (list[dict | None]): Its peaks.
+        background (float | np.ndarray): Background, one value or one per point.
+        threshold (float | np.ndarray): Detection threshold, likewise.
+        name (str): Name of the signal in the legend.
+    """
+    add_line(plot, time, signal, name)
+    for level, label, color in ((background, "Background Level", BACKGROUND),
+                                (threshold, "Detection Threshold", THRESHOLD)):
+        line = level if np.ndim(level) else np.full(len(time), level, dtype=float)
+        add_line(plot, time, line, label, color, Qt.PenStyle.DashLine)
+
+    add_legend(plot)
+
+    peaks = peaks_in(signal, peaks)
+    summed = integrated_points(signal, peaks, background, threshold)
+    add_points(plot, time[summed], signal[summed], "Integrated points",
+               "particle_integration", INTEGRATED, 5)
+    highest = highest_points(signal, peaks)
+    add_points(plot, time[highest], signal[highest], "Peak Maximum", "peak_maximum", HIGHEST, 9)
+
+
+def label_plot(plot, title=None, legend_size=None):
+    """Label the axes of a plot that was drawn, in the colours of the theme.
+
+    Args:
+        plot (EnhancedPlotWidget): The plot.
+        title (str | None): A new title; None keeps the one that it has.
+        legend_size (str | None): Size of the text in the legend, such as
+            ``"20pt"``; None keeps it.
+    """
+    if legend_size is not None:
+        for _, label in plot.legend.items:
+            label.setText(label.text, size=legend_size)
+    plot.setLabel("left", "Counts")
+    plot.setLabel("bottom", "Time (s)")
+    if title is not None:
+        plot.setTitle(title)
+    plot.apply_theme()
+    plot.setMouseEnabled(x=True, y=True)

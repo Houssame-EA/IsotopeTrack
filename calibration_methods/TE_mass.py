@@ -1616,9 +1616,7 @@ class MassMethodWidget(DetectedSamples, QMainWindow):
         self.current_highlighted_particle = None
         plot_detection_results(
             self.plot_widget, sample_name, signal,
-            particles, lambda_bkgd, threshold, time_array,
-            peak_detector=self.peak_detector
-        )
+            particles, lambda_bkgd, threshold, time_array)
         self._rebuild_plot_exclusion_regions()
 
     def fill_calibration_table(self):

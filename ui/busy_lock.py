@@ -111,13 +111,16 @@ class Job:
         thread (QThread | None): The job ends by itself when this thread does.
         beside (tuple[Beside]): Windows the user may use meanwhile.
         text (str): What the card says until *window* shows a text of this job.
+        percent (bool): The bar of *window* shows how far the job is. Without
+            it the card has no bar.
     """
 
     def __init__(self, window, title, can_close=False, delay=0.0,
-                 own_progress=False, thread=None, beside=(), text=""):
+                 own_progress=False, thread=None, beside=(), text="", percent=True):
         self.window = window
         self.title = title
         self.text = text
+        self.percent = percent
         self.can_close = can_close
         self.own_progress = own_progress
         self.thread = thread
@@ -135,7 +138,7 @@ class Job:
         label = getattr(self.window, 'status_label', None)
         bar = getattr(self.window, 'progress_bar', None)
         text = label.text() if _alive(label) else ""
-        if not _alive(bar) or bar.maximum() <= bar.minimum():
+        if not self.percent or not _alive(bar) or bar.maximum() <= bar.minimum():
             return text, None
         share = (bar.value() - bar.minimum()) / (bar.maximum() - bar.minimum())
         return text, max(0, min(100, round(100 * share)))
@@ -159,7 +162,7 @@ class Job:
 
     def bar(self):
         """The bar of the window that shows how far the job is, or None."""
-        bar = None if self.own_progress or not _alive(self.window) else getattr(
+        bar = None if self.own_progress or not self.percent or not _alive(self.window) else getattr(
             self.window, 'progress_bar', None)
         return bar if _alive(bar) else None
 

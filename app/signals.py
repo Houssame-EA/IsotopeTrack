@@ -1,0 +1,75 @@
+"""The signal of an isotope in a sample, with what was detected in it."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from core.detection.points import peaks_in
+from core.model import Isotope
+
+
+@dataclass(frozen=True)
+class Trace:
+    """What a plot needs to show an isotope of a sample.
+
+    Attributes:
+        isotope (Isotope): The isotope.
+        time (np.ndarray | None): Time of each point in seconds, None when the
+            sample has no time axis that fits the signal.
+        signal (np.ndarray): Counts of each point.
+        peaks (list[dict] | None): Its peaks, None when it was not detected yet.
+        background (float | np.ndarray): Background, one value or one per point.
+        threshold (float | np.ndarray): Detection threshold, likewise.
+    """
+
+    isotope: Isotope
+    time: np.ndarray | None
+    signal: np.ndarray
+    peaks: list | None
+    background: float | np.ndarray
+    threshold: float | np.ndarray
+
+    def peaks_between(self, start, end):
+        """The peaks that have a part in a time range.
+
+        Args:
+            start (float): Its start, in seconds.
+            end (float): Its end.
+
+        Returns:
+            list[dict]: In the order of the peaks.
+        """
+        first = np.searchsorted(self.time, start)
+        after = np.searchsorted(self.time, end, side="right")
+        return [peak for peak in self.peaks or ()
+                if peak["left_idx"] < after and peak["right_idx"] >= first]
+
+
+def trace_of(window, sample, isotope):
+    """The signal of an isotope in a sample.
+
+    Args:
+        window (MainWindow): Window holding the project.
+        sample (str | None): Its name.
+        isotope (Isotope | None): The isotope.
+
+    Returns:
+        Trace | None: None when the sample was measured without the isotope.
+    """
+    channels = window.data_by_sample.get(sample) or {}
+    channel = None if isotope is None else window.find_closest_isotope(isotope.mass, channels)
+    if channel is None:
+        return None
+    signal = channels[channel]
+    time = window.time_array_by_sample.get(sample)
+    detected = window.sample_detected_peaks.get(sample) or {}
+    levels = (window.element_thresholds.get(sample) or {}).get(isotope.name) or {}
+    return Trace(
+        isotope=isotope,
+        time=time if time is not None and len(time) == len(signal) else None,
+        signal=signal,
+        peaks=peaks_in(signal, detected[isotope.name]) if isotope.name in detected else None,
+        background=levels.get("background", 0),
+        threshold=levels.get("threshold", 0),
+    )

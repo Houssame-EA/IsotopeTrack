@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from processing import detection_registry
-from utils.signal_stats import mean_signal
+from utils.signal_stats import mean_signal, mean_std_signal
 
 
 @dataclass(frozen=True)
@@ -79,6 +79,30 @@ def summary_of(window, sample, isotope):
         method=detection_registry.method_text(levels),
         share=100 * len(counts) / everything if everything else 0.0,
     )
+
+
+def mean_counts(window, sample):
+    """The mean signal of every selected isotope in a sample, and its spread.
+
+    Exclusion regions and blanked points are left out, as in :func:`summary_of`.
+
+    Args:
+        window (MainWindow): Window holding the project.
+        sample (str | None): Its name.
+
+    Returns:
+        list[tuple[Isotope, float, float]]: The isotope, the mean and the
+        standard deviation in counts, by mass; without the isotopes that the
+        sample was not measured with.
+    """
+    channels = window.data_by_sample.get(sample) or {}
+    found = []
+    for isotope in sorted(window.isotopes):
+        channel = window.find_closest_isotope(isotope.mass, channels)
+        if channel is not None:
+            found.append((isotope, *mean_std_signal(
+                window, sample, isotope.name, channels[channel])))
+    return found
 
 
 def mean_signals(window):

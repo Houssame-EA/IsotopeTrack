@@ -3,21 +3,14 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from plotted import drawn, legend
 
-from core.model import ParticleTable
-from mainwindow import superscript_mass
+from core.model import Isotope, ParticleTable
 
 
-def shown(window):
-    """Names of the curves on the signal plot.
-
-    Args:
-        window (MainWindow): The main window.
-
-    Returns:
-        list[str]: In the order of the legend.
-    """
-    return [label.text for _, label in window.plot_widget.getPlotItem().legend.items]
+def test_the_name_of_an_isotope_on_a_plot():
+    assert Isotope(106.905, "Ag").superscript == "¹⁰⁷Ag"
+    assert Isotope.named("56Fe").superscript == "⁵⁶Fe"
 
 
 def test_a_click_opens_the_isotope(project_window):
@@ -28,7 +21,7 @@ def test_a_click_opens_the_isotope(project_window):
         window.parameters_table_clicked(row, 0)
         isotope = window.isotope_named(window.parameters_table.item(row, 0).text())
         assert window.open_isotope == isotope
-        assert shown(window)[0] == f"Mass {superscript_mass(isotope.name)}"
+        assert legend(window.plot_widget)[0] == f"Mass {isotope.superscript}"
     assert window.isotope_named("999Xx") is None
 
 
@@ -38,11 +31,8 @@ def test_a_chosen_particle_is_highlighted(project_window):
     table = window.results_panel.peaks_table
     window.parameters_table_clicked(window.parameters_table.currentRow(), 0)
     table.selectRow(2)
-    window.highlight_selected_particle()
-    curve = next(item for item in window.plot_widget.getPlotItem().listDataItems()
-                 if item.name() == "Highlighted Peak")
     start, end = (float(table.cell_value(2, column)) for column in (0, 1))
-    times, _ = curve.getData()
+    times, _ = drawn(window.plot_widget, "Highlighted Peak")
     step = window.time_array[1] - window.time_array[0]
     assert abs(times[0] - start) <= step and abs(times[-1] - end) <= step
 
@@ -55,7 +45,7 @@ def test_a_particle_of_several_isotopes_shows_them_all(project_window):
         {"start_time": 0.2, "end_time": 0.203, "elements": {"56Fe": 80.0, "197Au": 41.0}}])
     window.results_panel.particles_tab.setChecked(True)
     window.results_panel.particles_table.selectRow(1)
-    assert shown(window) == ["⁵⁶Fe (80 counts)", "¹⁹⁷Au (41 counts)"]
+    assert legend(window.plot_widget) == ["⁵⁶Fe (80 counts)", "¹⁹⁷Au (41 counts)"]
 
 
 @pytest.mark.parametrize("name", ["56Fe", "197Au"])
@@ -64,16 +54,15 @@ def test_the_spectrum_view_names_the_isotope(project_window, name):
     window = project_window
     axis = np.linspace(20, 215, 60_000)
     masses = [isotope.mass for isotope in window.isotopes]
-    window._raw_spectrum_for = lambda sample: {
+    window.sample_raw_spectrum[window.current_sample] = {
         "source": "tofwerk", "masses": axis, "single_ion_area": 1.0,
         "spectrum": sum(2000 * np.exp(-((axis - mass) / 0.05) ** 2) for mass in masses) + 5,
         "windows": [(mass - 0.3, mass + 0.3, mass) for mass in masses]}
-    names = [window.parameters_table.item(r, 0).text()
-             for r in range(window.parameters_table.rowCount())]
-    window.parameters_table_clicked(names.index(name), 0)
-    window.switch_plot_view("spectrum")
-    plot = window._spec_plot
-    assert plot._target == window.isotope_named(name).mass
-    assert plot._info_rows[0] == ("Isotope", superscript_mass(name), False)
+    window.open_isotope_named(name)
+    window.plot_panel.show_view("spectrum")
+    plot = window.plot_panel.spectrum_plot
+    isotope = window.isotope_named(name)
+    assert plot._target == isotope.mass
+    assert plot._info_rows[0] == ("Isotope", isotope.superscript, False)
     assert plot._info_rows[1] == ("Peak in window", "yes", False)
     assert len(plot._info_rows) > 2

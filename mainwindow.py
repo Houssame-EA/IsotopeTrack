@@ -16,21 +16,13 @@ from PySide6.QtCore import (Qt, QTimer, QParallelAnimationGroup, QPropertyAnimat
 from PySide6.QtGui import QGuiApplication
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtGui import QColor, QAction, QKeySequence
-from PySide6.QtWidgets import QWidget, QFrame, QStackedWidget
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import QWidget
 import tools.dilution_utils
 import utils.dilution
-import utils.signal_stats
 from utils.unit import units
 from tools.periodic_table_utils.periodic_table_info import PeriodicTableInfo
 from widget.periodic_table_widget import PeriodicTableWidget
-from widget.custom_plot_widget import (EnhancedPlotWidget, MzBarPlotWidget, SpectrumPlotWidget,
-                                       make_trace_pen)
-from loading.spectrum import (
-    read_sample_spectrum, can_have_spectrum, has_axis, entry_masses, entry_single_ion_area,
-    entry_window)
-from loading.nu_raw_spectrum import peak_check
-from utils import interference_detection
 from calibration_methods import calibration_registry
 from loading.sample_reader import (
     SampleReader,
@@ -45,7 +37,6 @@ from core.calibration.amounts import sphere_diameter
 from core.model import (
     Calibration,
     Isotope,
-    element_data,
     install_legacy_attributes,
     isotopes_by_name,
     isotopes_of,
@@ -75,8 +66,8 @@ from ui.busy_lock import (
     when_free,
 )
 from ui.native_picker import run_native_import
-from ui.panels import exclusion_regions
 from ui.panels.detection import DetectionPanel, install_window_attributes as install_detection_attributes
+from ui.panels.plots import PlotPanel, install_window_attributes as install_plot_attributes
 from ui.panels.results import ResultsPanel
 from ui.panels.summary import SummaryPanel
 from ui.progress import each_in_background, run_in_background
@@ -88,7 +79,6 @@ from tools.signal_selector_dialog import SignalSelectorDialog
 from tools.logging_utils import logging_manager, log_user_action, set_current_window
 from results.shared_plot_utils import release_window
 import logging
-from widget.colors import element_colors
 from tools import window_glass
 from tools.theme import (
     theme,
@@ -99,34 +89,12 @@ from tools.theme import (
     sidebar_list_label_qss,
     sample_table_qss,
     sidebar_toggle_button_qss,
-    view_switch_qss,
     progress_bar_qss,
-    groupbox_qss,
-    results_table_qss,
     dialog_qss,
 )
 
 _itk_log = logging.getLogger("IsotopeTrack.mainwindow")
 
-
-def element_chip_qss(p) -> str:
-    """Stylesheet for a single element chip in the quick-selector.
-
-    p is a theme Palette. The :checked state marks the element
-    currently shown in the plot.
-    """
-    return (
-        f"QPushButton{{"
-        f"background:{p.bg_tertiary};color:{p.text_primary};"
-        f"border:1px solid {p.border};border-radius:6px;"
-        f"padding:4px 8px;font-weight:600;font-size:12px;}}"
-        f"QPushButton:hover{{border-color:{p.accent};background:{p.bg_hover};}}"
-        f"QPushButton:checked{{background:{p.accent};color:{p.text_inverse};"
-        f"border:1px solid {p.accent};}}"
-    )
-
-
-from tools.element_picker import ElementPicker
 
 try:
     from loading.csv import CSVStructureDialog, CSVDataProcessThread, show_csv_structure_dialog
@@ -137,43 +105,15 @@ except ImportError:
     show_csv_structure_dialog = None
 
 
-_SUPERSCRIPT_DIGITS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
-
-
-def superscript_mass(label):
-    """Write the leading mass number of an isotope label as superscript, e.g. 115In → ¹¹⁵In.
-
-    Args:
-        label (str): Isotope label.
-
-    Returns:
-        str: The label with its leading digits in superscript.
-    """
-    digits = len(label) - len(label.lstrip("0123456789"))
-    return label[:digits].translate(_SUPERSCRIPT_DIGITS) + label[digits:]
-
-
-class PlotStack(QStackedWidget):
-    """Stack of the Time, Count and Spectrum plots with a fixed preferred size.
-
-    A plot's own preferred size follows its current size, so inside the
-    scrolling page the frame grew a little every time the view was switched.
-    """
-
-    def sizeHint(self):
-        """Return a constant preferred size so switching views never resizes the frame."""
-        return QSize(640, 500)
-
-
 @install_legacy_attributes
 @install_saturation_attributes
 @install_isobaric_attributes
 @install_calibration_attributes
 @install_detection_attributes
+@install_plot_attributes
 class MainWindow(QMainWindow):
     _periodic_table_waiting = False
     _isotopes_waiting = None
-    _plot_shows_multi_particle = False
 
     def __init__(self):
         """Initialize the MainWindow for IsotopeTrack application."""
@@ -231,7 +171,6 @@ class MainWindow(QMainWindow):
         self.isobaric_corrector = IsobaricCorrector(self)
         self.sia_manager = SingleIonDistributionManager(self)
         self.canvas_results_dialog = None
-        self._current_plot_mode = 'time'
         self.project_manager = ProjectManager(self)
         self._results_attention = False
         self._results_changed_all = False
@@ -465,7 +404,6 @@ class MainWindow(QMainWindow):
         self.sample_table.setRowCount(0)
         self.parameters_table.setRowCount(0)
         self._show_results()
-        self.plot_widget.clear()
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------UI creation - main layout --------------------------------------------
@@ -553,10 +491,10 @@ class MainWindow(QMainWindow):
         plot_container_layout.setContentsMargins(0, 0, 0, 0)
         plot_container_layout.setSpacing(0)
 
-        plot_widget = self.create_plot_widget()
-        plot_widget.setSizePolicy(QSizePolicy.Policy.Expanding,
-                                  QSizePolicy.Policy.Expanding)
-        plot_container_layout.addWidget(plot_widget)
+        self.plot_panel = PlotPanel(self)
+        self.plot_panel.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                      QSizePolicy.Policy.Expanding)
+        plot_container_layout.addWidget(self.plot_panel)
 
         page_content = QWidget()
         page_content.setObjectName("pageContent")
@@ -1031,16 +969,8 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(main_window_qss(p) + (glass_window_qss(p) if glass else ""))
 
         # --- pyqtgraph global background / foreground -----------------------
-        try:
-            pg.setConfigOption('background', p.plot_bg)
-            pg.setConfigOption('foreground', p.plot_fg)
-            if hasattr(self, 'plot_widget') and self.plot_widget is not None:
-                self.plot_widget.setBackground(p.plot_bg)
-        except Exception as e:
-            self.logger.debug(f"Could not apply pyqtgraph theme: {e}")
-        if getattr(self, '_last_plot_theme', p.name) != p.name:
-            QTimer.singleShot(0, self._redraw_plot_for_theme)
-        self._last_plot_theme = p.name
+        pg.setConfigOption('background', p.plot_bg)
+        pg.setConfigOption('foreground', p.plot_fg)
 
         # --- Sidebar and its members ---------------------------------------
         if hasattr(self, 'sidebar'):
@@ -1072,131 +1002,16 @@ class MainWindow(QMainWindow):
         for item, icon_name in getattr(self, '_menu_icon_items', []):
             item.setIcon(qta.icon(icon_name, color=p.text_primary))
 
-        if hasattr(self, '_view_btn_time') and hasattr(self, '_view_btn_mz'):
-            if hasattr(self, '_view_switch'):
-                self._view_switch.setStyleSheet(view_switch_qss(p))
-            if hasattr(self, '_mz_pg_widget'):
-                self._mz_pg_widget.setBackground(p.plot_bg)
-                if getattr(self, '_current_plot_mode', 'time') == 'mz':
-                    self._update_mz_plot()
-            self._refresh_spectrum_view()
-
         if hasattr(self, 'progress_bar'):
             self.progress_bar.setStyleSheet(progress_bar_qss(p))
 
-        for gb in getattr(self, '_themed_groupboxes', []):
-            gb.setStyleSheet(groupbox_qss(p))
-
-        for panel in (self.summary_panel, self.detection_panel, self.results_panel):
+        for panel in (self.plot_panel, self.summary_panel, self.detection_panel, self.results_panel):
             panel.apply_theme()
-
-        if hasattr(self, '_dataviz_title'):
-            self._dataviz_title.setStyleSheet(
-                f"font-weight: bold; font-size: 14px; color: {p.text_secondary};"
-            )
-
-        if hasattr(self, 'element_picker'):
-            self.element_picker.set_chip_style(element_chip_qss(p))
-            self.element_picker.apply_button_style(p)
 
         if not _was_maximized:
             self.resize(_saved_size)
 
         self.logger.info(f"Theme applied: {p.name}")
-
-    def create_plot_widget(self):
-        """Create plot widget for data visualization with an inline Time / m/z toggle.
-
-        Returns:
-            QGroupBox: Plot widget container
-        """
-        wrapper = QWidget()
-        wrapper_layout = QVBoxLayout(wrapper)
-        wrapper_layout.setContentsMargins(0, 0, 0, 0)
-        wrapper_layout.setSpacing(4)
-
-        header = QHBoxLayout()
-        header.setContentsMargins(14, 0, 8, 0)
-        header.setSpacing(8)
-
-        self._dataviz_title = QLabel("Data Visualization")
-        self._dataviz_title.setObjectName("dataVizTitle")
-        self._dataviz_title.setStyleSheet(
-            f"font-weight: bold; font-size: 14px; color: {theme.palette.text_secondary};"
-        )
-        header.addWidget(self._dataviz_title,
-                         0,
-                         Qt.AlignmentFlag.AlignVCenter)
-        header.addStretch()
-        self.element_picker = ElementPicker(columns=7)
-        self.element_picker.setFixedHeight(28)
-        self.element_picker.set_chip_style(element_chip_qss(theme.palette))
-        self.element_picker.apply_button_style(theme.palette)
-        self.element_picker.elementActivated.connect(
-            self._on_element_selector_activated
-        )
-        header.addWidget(self.element_picker,
-                         0,
-                         Qt.AlignmentFlag.AlignVCenter)
-
-        self._view_switch = QFrame()
-        self._view_switch.setObjectName("viewSwitch")
-        self._view_switch.setFixedHeight(30)
-        view_switch_layout = QHBoxLayout(self._view_switch)
-        view_switch_layout.setContentsMargins(2, 2, 2, 2)
-        view_switch_layout.setSpacing(2)
-        self._view_btn_time = QPushButton("Time")
-        self._view_btn_mz = QPushButton("Count")
-        self._view_btn_mz.setToolTip("Mean counts of each selected isotope")
-        self._view_btn_spectrum = QPushButton("Spectrum")
-        self._view_btn_spectrum.setToolTip(
-            "Resolved mass spectrum from the instrument's raw snapshots, "
-            "with the integration window of the selected isotope")
-        for btn in (self._view_btn_time, self._view_btn_mz, self._view_btn_spectrum):
-            btn.setCheckable(True)
-            btn.setFixedHeight(24)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            view_switch_layout.addWidget(btn)
-        self._view_btn_time.setChecked(True)
-        self._view_btn_time.clicked.connect(lambda: self.switch_plot_view('time'))
-        self._view_btn_mz.clicked.connect(lambda: self.switch_plot_view('mz'))
-        self._view_btn_spectrum.clicked.connect(lambda: self.switch_plot_view('spectrum'))
-        header.addWidget(self._view_switch, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        wrapper_layout.addLayout(header)
-
-        group_box = QGroupBox("")
-        group_box.setObjectName("plotCard")
-        self._themed_groupboxes = getattr(self, '_themed_groupboxes', [])
-        self._themed_groupboxes.append(group_box)
-        layout = QVBoxLayout(group_box)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(4)
-
-        self._plot_stack = PlotStack()
-
-        self.plot_widget = EnhancedPlotWidget(self)
-        self.plot_widget.setSizePolicy(QSizePolicy.Policy.Expanding,
-                                       QSizePolicy.Policy.Expanding)
-        self.plot_widget.setMinimumHeight(400)
-        self.plot_widget.exclusionRegionsChanged.connect(self._exclusion_regions_edited)
-        self._plot_stack.addWidget(self.plot_widget)
-
-        self._mz_pg_widget = MzBarPlotWidget(self)
-        self._mz_pg_widget.setSizePolicy(QSizePolicy.Policy.Expanding,
-                                         QSizePolicy.Policy.Expanding)
-        self._mz_pg_widget.setMinimumHeight(400)
-        self._plot_stack.addWidget(self._mz_pg_widget)
-
-        self._spec_plot = SpectrumPlotWidget(self)
-        self._spec_plot.setSizePolicy(QSizePolicy.Policy.Expanding,
-                                      QSizePolicy.Policy.Expanding)
-        self._spec_plot.setMinimumHeight(400)
-        self._plot_stack.addWidget(self._spec_plot)
-
-        layout.addWidget(self._plot_stack)
-        wrapper_layout.addWidget(group_box)
-        return wrapper
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------UI creation - Tables --------------------------------------------
@@ -2501,7 +2316,6 @@ class MainWindow(QMainWindow):
         self.current_sample = sample_name
         self._refresh_periodic_table_sample()
         self.detection_panel.refresh()
-        exclusion_regions.show(self)
 
         row = -1
         if sample_name in self.data_by_sample and self.parameters_table.rowCount() > 0:
@@ -2509,7 +2323,6 @@ class MainWindow(QMainWindow):
             row = max(self.parameters_table.row_of(shown.name), 0) if shown is not None else 0
             self.parameters_table.selectRow(row)
         self._show_results(row)
-        self._refresh_spectrum_view()
 
     def update_sample_table(self):
         """Update sample table with all loaded samples."""
@@ -3194,107 +3007,27 @@ class MainWindow(QMainWindow):
     # ------------------------------------detection parameters--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
-    def _on_element_selector_activated(self, name):
-        """Switch the plotted element when a chip in the quick-selector is
-        activated (clicked or reached with the arrow keys).
+    def open_isotope_named(self, name):
+        """Open an isotope, and select its row in the detection settings.
 
         Args:
-            name (str): The isotope of the chip, such as ``"56Fe"``.
+            name (str): Such as ``"56Fe"``.
         """
         row = self.parameters_table.row_of(name)
         if row >= 0:
             self.parameters_table.selectRow(row)
             self.parameters_table_clicked(row, 0)
 
-    def parameters_table_clicked(self, row, column):
-        """Handle click on parameters table row."""
-        if row >= 0:
-            current_x_range = None
-            current_y_range = None
-            if hasattr(self.plot_widget, 'viewRect'):
-                try:
-                    view_rect = self.plot_widget.viewRect()
-                    current_x_range = [view_rect.left(), view_rect.right()]
-                    current_y_range = [view_rect.top(), view_rect.bottom()]
-                except Exception:
-                    _itk_log.exception("Handled exception in parameters_table_clicked")
-
-            if self.current_sample not in self._view_fitted_samples:
-                current_x_range = current_y_range = None
-
-            element_item = self.parameters_table.item(row, 0)
-            if element_item:
-                chosen = self.isotope_named(element_item.text())
-
-                if chosen is not None:
-                    name = chosen.name
-                    self.open_isotope = chosen
-
-                    if hasattr(self, 'element_picker'):
-                        self.element_picker.set_current_key(name, emit=False)
-                    self._refresh_spectrum_view()
-
-                    self.results_panel.show_peaks()
-                    self.summary_panel.refresh()
-
-                    isotope_key = self.find_closest_isotope(chosen.mass)
-                    if isotope_key is not None and isotope_key in self.data:
-                        if self.current_sample:
-                            self._view_fitted_samples.add(self.current_sample)
-
-                        signal = self.data[isotope_key]
-
-                        if name in self.detected_peaks:
-                            detected_particles = self.detected_peaks[name]
-
-                            try:
-                                stored_values = self.element_thresholds[self.current_sample][name]
-                                lambda_bkgd = stored_values.get('background', 0)
-                                threshold = stored_values.get('threshold', 0)
-                            except KeyError:
-                                _itk_log.exception("Handled exception in parameters_table_clicked")
-                                lambda_bkgd = 0
-                                threshold = 0
-
-                            self.plot_results(
-                                name,
-                                signal,
-                                detected_particles,
-                                lambda_bkgd,
-                                threshold,
-                                preserve_view_range=(current_x_range, current_y_range)
-                            )
-                        else:
-                            self.plot_widget.clear()
-                            time_axis = self._time_axis_for(signal)
-                            if time_axis is None:
-                                self.status_label.setText(
-                                    "No time axis is loaded for this sample yet; select the sample again to plot it.")
-                                return
-                            self.plot_widget.plot(
-                                time_axis,
-                                signal,
-                                pen='b',
-                                name=f'Raw Signal {superscript_mass(name)}',
-                                antialias=False
-                            )
-
-                            if current_x_range and current_y_range:
-                                try:
-                                    self.plot_widget.setXRange(current_x_range[0], current_x_range[1], padding=0)
-                                    self.plot_widget.setYRange(current_y_range[1], current_y_range[0], padding=0)
-                                except Exception:
-                                    _itk_log.exception("Handled exception in parameters_table_clicked")
-                                    self._fit_plot_view()
-                            else:
-                                self._fit_plot_view()
-
-                            exclusion_regions.show(self)
-                    return
-
-    def _exclusion_regions_edited(self):
-        """Store the exclusion regions after the user changed one on the plot."""
-        exclusion_regions.keep(self)
+    def parameters_table_clicked(self, row, _column):
+        """Open the isotope in a row of the detection settings."""
+        item = self.parameters_table.item(row, 0) if row >= 0 else None
+        isotope = self.isotope_named(item.text()) if item else None
+        if isotope is None:
+            return
+        self.open_isotope = isotope
+        self.results_panel.show_peaks()
+        self.summary_panel.refresh()
+        self.plot_panel.refresh()
 
     def detect_particles(self):
         """Detect the isotopes that wait, see :meth:`ui.panels.detection.DetectionPanel.detect`."""
@@ -3317,74 +3050,7 @@ class MainWindow(QMainWindow):
         else:
             self.results_panel.show_peaks()
             self.summary_panel.refresh()
-
-    def _redraw_plot_for_theme(self):
-        """Redraw the time plot so every line, marker and label uses the new theme.
-
-        Items drawn earlier keep the colours they were created with, so the
-        current view (an element, a selected peak, or a multi-element particle)
-        is drawn again with the same zoom.
-        """
-        try:
-            if getattr(self, '_current_plot_mode', 'time') != 'time':
-                return
-            if self._plot_shows_multi_particle:
-                if self.results_panel.particles_table.selected_row() is not None:
-                    self.highlight_multi_element_particle()
-                return
-            view = None
-            try:
-                vr = self.plot_widget.viewRect()
-                view = ([vr.left(), vr.right()], [vr.top(), vr.bottom()])
-            except Exception:
-                view = None
-            if self._replot_current_element(preserve_view_range=view):
-                if (self.results_panel.peaks_tab.isChecked()
-                        and self.results_panel.peaks_table.selected_row() is not None):
-                    self.highlight_selected_particle()
-                    if view is not None:
-                        self.plot_widget.setXRange(view[0][0], view[0][1], padding=0)
-                        self.plot_widget.setYRange(view[1][1], view[1][0], padding=0)
-        except Exception:
-            _itk_log.exception("Could not redraw the plot after a theme change")
-
-    def _replot_current_element(self, preserve_view_range=None):
-        """Redraw the selected element's signal, peaks and thresholds.
-
-        Used when the plot is still showing a multi-element particle, so
-        returning to single-element results puts the element view back, and
-        after a theme switch.
-
-        Args:
-            preserve_view_range: Optional ``([x0, x1], [top, bottom])`` zoom to keep.
-
-        Returns:
-            bool: True if the element was drawn.
-        """
-        self._plot_shows_multi_particle = False
-        isotope = self.open_isotope
-        if isotope is None or isotope.name not in self.detected_peaks:
-            return False
-        isotope_key = self.find_closest_isotope(isotope.mass)
-        if isotope_key is None or isotope_key not in self.data:
-            return False
-        try:
-            stored = self.element_thresholds[self.current_sample][isotope.name]
-            lambda_bkgd = stored.get('background', 0)
-            threshold = stored.get('threshold', 0)
-        except KeyError:
-            lambda_bkgd = 0
-            threshold = 0
-        self.plot_results(isotope.name, self.data[isotope_key],
-                          self.detected_peaks[isotope.name],
-                          lambda_bkgd, threshold,
-                          preserve_view_range=preserve_view_range)
-        return True
-
-    def leave_particle_view(self):
-        """Show the open isotope again when the plot shows a multi-element particle."""
-        if self._plot_shows_multi_particle:
-            self._replot_current_element()
+            self.plot_panel.refresh()
 
     @log_user_action('CLICK', 'Opened results dialog')
     def show_results(self):
@@ -3414,1093 +3080,6 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------visualization--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
-
-    def _time_axis_for(self, signal):
-        """Return the time axis that belongs to *signal*, or None when there is none.
-
-        ``self.time_array`` is cleared while samples change (removing the shown
-        sample sets it to None before the next one is selected), so a click in
-        that gap used to plot against None and raise ``TypeError``. The current
-        sample's stored time axis is used as a fallback, and an axis is only
-        returned when its length matches the signal.
-
-        Args:
-            signal: The signal about to be plotted.
-
-        Returns:
-            np.ndarray | None: The matching time axis, or None.
-        """
-        n = len(signal) if signal is not None else -1
-        for candidate in (self.time_array,
-                          self.time_array_by_sample.get(self.current_sample)):
-            if candidate is not None and len(candidate) == n:
-                return candidate
-        return None
-
-    def plot_results(self, name, signal, particles, lambda_bkgd, threshold, preserve_view_range=None):
-        """Plot detection results with peaks and thresholds.
-
-        Uses collinear point removal for fast rendering of large signals.
-
-        Args:
-            name (str): The isotope, such as ``"56Fe"``.
-            signal (np.ndarray): Its signal in the open sample.
-            particles (list[dict]): Its peaks.
-            lambda_bkgd (float | np.ndarray): Background, one value or one per point.
-            threshold (float | np.ndarray): Threshold, one value or one per point.
-            preserve_view_range: Optional ``([x0, x1], [top, bottom])`` zoom to keep.
-        """
-        self._plot_shows_multi_particle = False
-        self.plot_widget.clear()
-        time_array = self._time_axis_for(signal)
-        if time_array is None:
-            self.status_label.setText("No time axis is loaded for this sample yet; select the sample again to plot it.")
-            return
-
-        STYLES = {
-            'raw_signal': pg.mkPen(color=(30, 144, 255),
-                                   width=1),
-            'background': pg.mkPen(color=(128, 128, 128),
-                                   style=Qt.PenStyle.DashLine,
-                                   width=1),
-            'threshold': pg.mkPen(color=(220, 20, 60),
-                                  style=Qt.PenStyle.DashLine,
-                                  width=1),
-            'peaks': {'symbol': 'o', 'size': 18, 'brush': 'r', 'pen': 'match'},
-        }
-
-        if isinstance(lambda_bkgd, np.ndarray):
-            background_line = lambda_bkgd
-            threshold_line = threshold
-        else:
-            background_line = np.full_like(time_array, lambda_bkgd)
-            threshold_line = np.full_like(time_array, threshold)
-
-        plot_data = [
-            (time_array, signal, STYLES['raw_signal'], f'Mass {superscript_mass(name)}'),
-            (time_array, background_line, STYLES['background'], 'Background Level'),
-            (time_array, threshold_line, STYLES['threshold'], 'Detection Threshold'),
-        ]
-
-        _STYLE_MAP = {
-            'Solid': Qt.PenStyle.SolidLine,
-            'Dash': Qt.PenStyle.DashLine,
-            'Dot': Qt.PenStyle.DotLine,
-            'Dash-Dot': Qt.PenStyle.DashDotLine,
-            'Dash-Dot-Dot': Qt.PenStyle.DashDotDotLine,
-        }
-        _SYM_MAP = {
-            'Circle': 'o', 'Square': 's', 'Triangle Up': 't',
-            'Triangle Down': 't1', 'Diamond': 'd', 'Plus': '+',
-            'Cross': 'x', 'Star': 'star', 'Pentagon': 'p', 'Hexagon': 'h',
-        }
-        _saved_traces = getattr(self.plot_widget, '_trace_settings', {})
-        _saved_scatter = getattr(self.plot_widget, '_scatter_settings', {})
-
-        for x, y, pen, name in plot_data:
-            keep = np.diff(y, n=2, append=np.inf, prepend=np.inf) != 0
-            pen.setCosmetic(True)
-            curve = pg.PlotCurveItem(
-                x=x[keep],
-                y=y[keep],
-                pen=pen,
-                name=name,
-                skipFiniteCheck=True,
-                antialias=False,
-            )
-            if name in _saved_traces:
-                s = _saved_traces[name]
-                _p = make_trace_pen(
-                    QColor(s['color']),
-                    s.get('width', 1),
-                    _STYLE_MAP.get(s.get('style', 'Solid'),
-                                   Qt.PenStyle.SolidLine),
-                )
-                curve.setPen(_p)
-            self.plot_widget.addItem(curve)
-
-        legend = self.plot_widget.addLegend(offset=(10, 10))
-        legend.setParentItem(self.plot_widget.graphicsItem())
-        self.plot_widget.legend = legend
-        if hasattr(self.plot_widget, '_style_legend'):
-            self.plot_widget._style_legend(legend)
-
-        if particles:
-            integ_times = []
-            integ_heights = []
-            peak_times = []
-            peak_heights = []
-
-            for p in particles:
-                if p is None:
-                    continue
-                left_idx = p['left_idx']
-                right_idx = p['right_idx']
-                end = min(right_idx + 1, len(signal), len(time_array))
-                start = min(left_idx, end)
-                if start >= end:
-                    continue
-
-                p_method = p.get('integration_method', 'Background')
-                if np.isscalar(lambda_bkgd):
-                    bkgd_l = lambda_bkgd
-                    thresh_l = threshold
-                else:
-                    bkgd_l = lambda_bkgd[start:end]
-                    thresh_l = (threshold[start:end]
-                                if not np.isscalar(threshold) else threshold)
-                if p_method == 'Threshold':
-                    integ_level = thresh_l
-                elif p_method == 'Midpoint':
-                    integ_level = (np.asarray(bkgd_l) + np.asarray(thresh_l)) / 2.0
-                else:
-                    integ_level = bkgd_l
-
-                s_region = signal[start:end]
-                above = s_region > integ_level
-                valid = np.arange(start, end)[above]
-                integ_times.extend(time_array[valid].tolist())
-                integ_heights.extend(signal[valid].tolist())
-
-                peak_local = int(np.argmax(s_region))
-                peak_global = start + peak_local
-                peak_times.append(float(time_array[peak_global]))
-                peak_heights.append(float(signal[peak_global]))
-
-            if integ_times:
-                scatter_integ = pg.ScatterPlotItem(
-                    x=np.array(integ_times),
-                    y=np.array(integ_heights),
-                    symbol='o',
-                    size=5,
-                    brush=pg.mkBrush(255, 165, 0, 200),
-                    pen=pg.mkPen(None),
-                    name='Integrated points',
-                )
-                scatter_integ._role = 'particle_integration'
-                scatter_integ._legend_representative = True
-                if 'Integrated Points' in _saved_scatter:
-                    ss = _saved_scatter['Integrated Points']
-                    scatter_integ.setSymbol(_SYM_MAP.get(ss.get('symbol', 'Circle'), 'o'))
-                    scatter_integ.setSize(ss.get('size', 5))
-                    scatter_integ.setBrush(pg.mkBrush(QColor(ss['color'])))
-                self.plot_widget.addItem(scatter_integ)
-
-            if peak_times:
-                scatter_peak = pg.ScatterPlotItem(
-                    x=np.array(peak_times),
-                    y=np.array(peak_heights),
-                    symbol='o',
-                    size=9,
-                    brush=pg.mkBrush(46, 204, 113, 240),
-                    pen=pg.mkPen(None),
-                    name='Peak Maximum',
-                )
-                scatter_peak._role = 'peak_maximum'
-                scatter_peak._legend_representative = True
-                if 'Peak Maximum' in _saved_scatter:
-                    ss = _saved_scatter['Peak Maximum']
-                    scatter_peak.setSymbol(_SYM_MAP.get(ss.get('symbol', 'Circle'), 'o'))
-                    scatter_peak.setSize(ss.get('size', 9))
-                    scatter_peak.setBrush(pg.mkBrush(QColor(ss['color'])))
-                self.plot_widget.addItem(scatter_peak)
-
-        # --- Saturation filter highlight ------------------------------
-        if (getattr(self, 'saturation_filter_enabled', False)
-                and getattr(self, 'saturation_highlight', True)):
-            own, others = [], []
-            if self.open_isotope is not None:
-                own, others = self.saturation_filter.highlight_groups(
-                    self.current_sample, self.open_isotope.name)
-
-            def _apex_points(group):
-                xs, ys, tips = [], [], []
-                for p, reason in group:
-                    left = int(p.get('left_idx', 0))
-                    right = int(p.get('right_idx', left))
-                    end = min(right + 1, len(signal), len(time_array))
-                    start = min(max(left, 0), end)
-                    if start >= end:
-                        continue
-                    peak_global = start + int(np.argmax(signal[start:end]))
-                    xs.append(float(time_array[peak_global]))
-                    ys.append(float(signal[peak_global]))
-                    tips.append(reason)
-                return xs, ys, tips
-
-            def _tip(x, y, data):
-                return str(data) if data else ""
-
-            for group, name, role, brush, pen, z in (
-                    (own, 'Above linear range', 'saturation_filtered',
-                     pg.mkBrush(220, 20, 60, 255), pg.mkPen('w', width=1), 10),
-                    (others, 'Removed with another isotope', 'saturation_removed_other',
-                     pg.mkBrush(None), pg.mkPen(156, 163, 175, 255, width=2), 9)):
-                fx, fy, tips = _apex_points(group)
-                if not fx:
-                    continue
-                scatter_filt = pg.ScatterPlotItem(
-                    x=np.array(fx),
-                    y=np.array(fy),
-                    data=tips,
-                    symbol='o',
-                    size=12,
-                    brush=brush,
-                    pen=pen,
-                    name=name,
-                    hoverable=True,
-                    tip=_tip,
-                )
-                scatter_filt.setZValue(z)
-                scatter_filt._role = role
-                scatter_filt._legend_representative = True
-                self.plot_widget.addItem(scatter_filt)
-
-        for sample, label in legend.items:
-            label.setText(label.text, size='20pt')
-        self.plot_widget.setLabel('left', 'Counts')
-        self.plot_widget.setLabel('bottom', 'Time (s)')
-        if hasattr(self.plot_widget, 'apply_theme'):
-            self.plot_widget.apply_theme()
-        self.plot_widget.setMouseEnabled(x=True, y=True)
-
-        if preserve_view_range and preserve_view_range[0] and preserve_view_range[1]:
-            try:
-                x_range, y_range = preserve_view_range
-                self.plot_widget.setXRange(x_range[0], x_range[1], padding=0)
-                self.plot_widget.setYRange(y_range[1], y_range[0], padding=0)
-            except Exception as e:
-                self.logger.debug(f"Error restoring view range: {e}")
-                self._fit_plot_view()
-        else:
-            self._fit_plot_view()
-
-        exclusion_regions.show(self)
-
-        if getattr(self, '_current_plot_mode', 'time') == 'mz':
-            try:
-                self._update_mz_plot()
-            except Exception as e:
-                self.logger.debug(f"Could not refresh m/z view: {e}")
-
-    def _raw_spectrum_for(self, sample_name):
-        """Return the resolved spectrum of a sample, reading its .raw files once.
-
-        Args:
-            sample_name (str): Sample name.
-
-        A sample from a project saved without its spectrum is not looked up
-        in its run folder until the user asks for it (see
-        :meth:`load_raw_spectrum_on_request`): the folder may be on a drive
-        that is gone, and reading every snapshot of a run takes a while.
-
-        Returns:
-            dict | None: ``{'spectrum', 'n_snapshots'}``, or None when the
-            sample has no usable raw snapshots.
-        """
-        entry = self.sample_raw_spectrum.get(sample_name)
-        if entry is None and sample_name in self._raw_spectrum_on_request:
-            return None
-        if entry is None and sample_name not in self._raw_spectrum_missing:
-            folder = self.sample_to_folder_map.get(sample_name)
-            entry = read_sample_spectrum(folder)
-            if entry:
-                self.sample_raw_spectrum[sample_name] = entry
-            elif folder and Path(str(folder)).exists():
-                self._raw_spectrum_missing.add(sample_name)
-        return entry
-
-    def load_raw_spectrum_on_request(self, sample_name):
-        """Read the spectrum of a sample from an older project from its run folder, when asked.
-
-        Args:
-            sample_name (str): Sample name.
-
-        Returns:
-            bool: True when the spectrum was read.
-        """
-        self._raw_spectrum_on_request.discard(sample_name)
-        self._raw_spectrum_missing.discard(sample_name)
-        self._interference_by_sample.pop(sample_name, None)
-        folder = self.sample_to_folder_map.get(sample_name)
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            self.status_label.setText(f"Reading the spectrum of {sample_name}…")
-            QApplication.processEvents()
-            entry = self._raw_spectrum_for(sample_name)
-        except Exception:
-            self.logger.exception(f"Could not read the spectrum of {sample_name}")
-            entry = None
-        finally:
-            QApplication.restoreOverrideCursor()
-        if entry:
-            self.status_label.setText(f"Spectrum of {sample_name} loaded")
-        elif not folder or not Path(str(folder)).exists():
-            self._raw_spectrum_on_request.add(sample_name)
-            self.status_label.setText(f"Run folder of {sample_name} not found")
-        else:
-            self.status_label.setText(f"No spectrum in the run folder of {sample_name}")
-        self._refresh_spectrum_view()
-        return bool(entry)
-
-    def _spectrum_request_message(self, sample):
-        """The message and button the Spectrum view shows for a sample whose spectrum waits for the user."""
-        folder = self.sample_to_folder_map.get(sample)
-        found = bool(folder) and Path(str(folder)).exists()
-        kind = "file" if str(folder or '').lower().endswith('.h5') else "run folder"
-        text = ("This project was saved without the resolved spectrum.\n\n"
-                f"It can be read from the sample's {kind}:\n"
-                f"{folder or 'no folder recorded'}")
-        if not found and folder:
-            text += f"\n\nThe {kind} is not reachable now; connect its drive, then try again."
-        return text, (f"Load spectrum from the {kind}",
-                      lambda s=sample: self.load_raw_spectrum_on_request(s))
-
-    def _fit_plot_view(self):
-        """Fit the time plot to its data now, not at the next repaint.
-
-        A plot redrawn straight after reads the fitted view instead of the
-        empty default range.
-        """
-        self.plot_widget.enableAutoRange()
-        self.plot_widget.getPlotItem().getViewBox().autoRange()
-
-    def _refresh_spectrum_view(self):
-        """Redraw the Spectrum view when it is shown, after the sample or element changed."""
-        if getattr(self, '_current_plot_mode', 'time') == 'spectrum':
-            try:
-                self._update_spectrum_plot()
-            except Exception as e:
-                self.logger.debug(f"Could not refresh spectrum view: {e}")
-
-    _PEAK_CHECK_ROWS = ("Share of ", "from ", "Best match")
-
-    def _update_spectrum_plot(self):
-        """Show the resolved spectrum of the current sample, zoomed onto the selected isotope.
-
-        The isotope is the element selected in the main window, so choosing an
-        element or a sample changes the Spectrum view too. The peak check is
-        shown in a box inside the plot.
-        """
-        plot = self._spec_plot
-        sample = self.current_sample
-        entry = self._raw_spectrum_for(sample) if sample else None
-        run_info = self.sample_run_info.get(sample) if sample else None
-        folder = self.sample_to_folder_map.get(sample) if sample else None
-        if (not entry and sample in self._raw_spectrum_on_request
-                and can_have_spectrum(folder, run_info)):
-            plot.show_message(*self._spectrum_request_message(sample))
-            return
-        if not has_axis(entry, run_info):
-            plot.show_message(
-                "No resolved spectrum for this sample.\n\nIt needs the .raw snapshot files "
-                "written by Nu instruments,\nor the full spectra saved in a TOFWERK file.\n"
-                "CSV data do not have them.")
-            return
-
-        spectrum = np.asarray(entry['spectrum'], dtype=np.float64)
-        masses = entry_masses(entry, run_info)
-        single_ion_area = entry_single_ion_area(entry, run_info)
-        if single_ion_area and single_ion_area > 0:
-            plot.set_units('ions / bin')
-            intensity = spectrum / float(single_ion_area)
-        else:
-            plot.set_units('a.u.')
-            intensity = spectrum
-        plot.set_spectrum(sample, masses, intensity)
-
-        isotopes = self.isotopes
-        shown = self.open_isotope
-        if shown not in isotopes:
-            shown = isotopes[0] if isotopes else None
-        if shown is None:
-            plot.set_isotope(None, [], [])
-            return
-        target = shown.mass
-
-        window = entry_window(entry, run_info, target)
-        regions = []
-        if window:
-            regions = [(*window['window'], 'window')]
-            regions += [(*window[k], 'baseline') for k in ('baseline1', 'baseline2') if window.get(k)]
-        check = peak_check(masses, spectrum, target, window['window'] if window else None,
-                           single_ion_area=single_ion_area)
-
-        rows = [("Isotope", superscript_mass(shown.name), False)]
-        if check is None:
-            rows.append(("Peak centre", "no peak in the snapshots", True))
-        elif check['inside'] is True:
-            rows.append(("Peak in window", "yes", False))
-        elif check['inside'] is False:
-            rows.append(("Peak in window", "NO — check the window", True))
-        markers = []
-        if shown:
-            try:
-                ident, blank = self._interference_identification(
-                    sample, masses, spectrum, run_info, single_ion_area)
-                result = interference_detection.check_isotope(
-                    shown.element, target, ident, self._interference_elements(),
-                    raw=(masses, spectrum, single_ion_area))
-                rows.extend(row for row in result['rows']
-                            if row[2] or row[0].startswith(self._PEAK_CHECK_ROWS))
-                if result['verdict']:
-                    alert = {'clean': False, 'minor': 'warn', 'major': True}.get(
-                        result['severity'], 'warn')
-                    rows.append(("", result['verdict'], alert))
-                markers = result['markers']
-            except Exception:
-                self.logger.exception("Interference check failed")
-        plot.set_isotope(target, regions, rows, markers)
-
-    def _interference_elements(self):
-        """Return the element data the interference check uses, read once."""
-        if getattr(self, '_interference_element_data', None) is None:
-            self._interference_element_data = element_data()
-        return self._interference_element_data
-
-    def _interference_identification(self, sample, masses, spectrum, run_info, single_ion_area):
-        """Identify the elements of a sample from its resolved spectrum, once per sample.
-
-        When a blank run is loaded, the sample is compared with the blank
-        closest in time (see ``interference_detection.pick_blank``).
-
-        Args:
-            sample (str): Sample name.
-            masses (np.ndarray): m/z of every spectrum point.
-            spectrum (np.ndarray): Summed raw signal.
-            run_info (dict): Nu run.info of the sample.
-            single_ion_area (float | None): Area of one ion.
-
-        Returns:
-            tuple: ``(Identification | None, blank name | None)``.
-        """
-        cache = self._interference_by_sample
-        if sample not in cache:
-            if getattr(self, '_interference_reference', None) is None:
-                self._interference_reference = interference_detection.load_reference()
-            tofwerk = str(self.sample_to_folder_map.get(sample) or '').lower().endswith('.h5')
-            candidates = {n: self.sample_run_info.get(n) or {} for n, path in self.sample_to_folder_map.items()
-                          if str(path or '').lower().endswith('.h5') == tofwerk
-                          and (tofwerk or self.sample_run_info.get(n))}
-            candidates[sample] = run_info
-            blank_name = interference_detection.pick_blank(sample, candidates)
-            blank_entry = self._raw_spectrum_for(blank_name) if blank_name else None
-            if not blank_entry:
-                blank_name = None
-            ident = interference_detection.identify_run(
-                self._raw_spectrum_for(sample), run_info, self._interference_elements(),
-                self._interference_reference, blank_entry,
-                self.sample_run_info.get(blank_name) if blank_name else None)
-            cache[sample] = (ident, blank_name)
-        return cache[sample]
-
-    def show_mass_spectrum_popup(self):
-        """Open a floating window showing the mean signal intensity for every
-        selected isotope in the current sample as a bar chart (mass spectrum).
-
-        Each bar represents one isotope; bar height = mean signal over the
-        entire acquisition.  Bars are coloured per-element using the same
-        palette as the main time-scan plot.  Clicking a bar (or its label)
-        jumps the main plot to that isotope's time scan.
-
-        Args:
-            None  (reads self.selected_isotopes / self.data / self.current_sample)
-        """
-        self.user_action_logger.log_dialog_open('Mass Spectrum', 'Mass Spectrum Popup')
-        if not self.current_sample or not self.data or not self.selected_isotopes:
-            QMessageBox.information(
-                self,
-                "No Data",
-                "Please load data and select elements before viewing the mass spectrum."
-            )
-            return
-
-        masses, mean_cts, std_cts, labels = [], [], [], []
-
-        for isotope in self.isotopes:
-            closest = self.find_closest_isotope(isotope.mass)
-            if closest is None or closest not in self.data:
-                continue
-            sig = np.asarray(self.data[closest], dtype=float)
-            mean_sig, std_sig = utils.signal_stats.mean_std_signal(
-                self, self.current_sample, isotope.name, sig)
-            masses.append(float(isotope.mass))
-            mean_cts.append(mean_sig)
-            std_cts.append(std_sig)
-            labels.append(isotope.name)
-
-        if not masses:
-            QMessageBox.information(
-                self,
-                "No Signal Data",
-                "No signal data found for the selected elements."
-            )
-            return
-
-        order = np.argsort(masses)
-        mean_cts = np.array(mean_cts)[order]
-        std_cts = np.array(std_cts)[order]
-        labels = [labels[i] for i in order]
-        x = np.arange(len(labels), dtype=float)
-
-        from widget.colors import element_colors as _ec
-        bar_colors = [
-            _ec[i % len(_ec)][0] for i in range(len(labels))
-        ]
-
-        p = theme.palette
-        dialog = QDialog(self)
-        dialog.setWindowTitle(f"Mass Spectrum — {self.current_sample}")
-        dialog.setMinimumSize(700, 460)
-        dialog.setStyleSheet(dialog_qss(p))
-
-        dlg_layout = QVBoxLayout(dialog)
-        dlg_layout.setContentsMargins(12, 12, 12, 12)
-        dlg_layout.setSpacing(8)
-
-        title_label = QLabel(
-            f"Mean Signal Intensity per isotope   ·   sample: <b>{self.current_sample}</b>"
-        )
-        title_label.setStyleSheet(
-            f"font-size:13px; color:{p.text_primary}; padding:2px 0;"
-        )
-        dlg_layout.addWidget(title_label)
-
-        pg_widget = pg.PlotWidget()
-        pg_widget.setBackground(p.plot_bg)
-        pg_widget.setMinimumHeight(340)
-        dlg_layout.addWidget(pg_widget)
-
-        for i, (xi, height, color) in enumerate(zip(x, mean_cts, bar_colors)):
-            bar = pg.BarGraphItem(
-                x=[xi], height=[height], width=0.65,
-                brush=pg.mkBrush(color),
-                pen=pg.mkPen(p.plot_fg, width=0.6)
-            )
-            pg_widget.addItem(bar)
-
-            err_pen = pg.mkPen(p.plot_fg, width=1.2)
-            cap_w = 0.12
-            top = height + std_cts[i]
-            pg_widget.plot([xi - cap_w, xi + cap_w], [top, top], pen=err_pen)
-            pg_widget.plot([xi, xi], [height, top], pen=err_pen)
-
-        ax = pg_widget.getAxis('bottom')
-        ax.setTicks([list(zip(x, labels))])
-        ax.setStyle(tickFont=pg.QtGui.QFont("Arial", 9))
-        pg_widget.setLabel('left', 'Mean Signal (counts)', color=p.plot_fg)
-        pg_widget.setLabel('bottom', 'Isotope', color=p.plot_fg)
-        pg_widget.getAxis('left').setTextPen(p.plot_fg)
-        pg_widget.getAxis('bottom').setTextPen(p.plot_fg)
-        pg_widget.enableAutoRange()
-
-        hint = QLabel(
-            "💡  Click an isotope label in the main parameters table to jump to its time scan."
-        )
-        hint.setStyleSheet(
-            f"font-size:11px; color:{p.text_secondary}; padding:2px 0;"
-        )
-        dlg_layout.addWidget(hint)
-
-        stats = QTableWidget(len(labels), 3)
-        stats.setHorizontalHeaderLabels(["Isotope", "Mean (cts)", "Std (cts)"])
-        stats.horizontalHeader().setStretchLastSection(True)
-        stats.verticalHeader().setVisible(False)
-        stats.setMaximumHeight(160)
-        stats.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        stats.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        stats.setStyleSheet(results_table_qss(p))
-
-        for row_i, (lbl, mn, sd) in enumerate(zip(labels, mean_cts, std_cts)):
-            stats.setItem(row_i, 0, QTableWidgetItem(lbl))
-            stats.setItem(row_i, 1, QTableWidgetItem(f"{mn:.2f}"))
-            stats.setItem(row_i, 2, QTableWidgetItem(f"{sd:.2f}"))
-
-        dlg_layout.addWidget(stats)
-
-        close_btn = QPushButton("Close")
-        close_btn.setFixedWidth(100)
-        close_btn.clicked.connect(dialog.accept)
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        btn_row.addWidget(close_btn)
-        dlg_layout.addLayout(btn_row)
-
-        dialog.exec()
-        release_window(dialog)
-
-    # ------------------------------------------------------------------
-    # Inline m/z view helpers
-    # ------------------------------------------------------------------
-
-    def switch_plot_view(self, mode: str):
-        """Switch the main plot area between the time-domain trace ('time'),
-        the isotope count bars ('mz') and the resolved spectrum ('spectrum').
-
-        Args:
-            mode (str): 'time', 'mz' or 'spectrum'
-        """
-        self.user_action_logger.log_action(
-            'CLICK', f'Switched plot view to {mode!r}',
-            {'mode': mode, 'sample': self.current_sample})
-        self._current_plot_mode = mode
-        self._view_btn_time.setChecked(mode == 'time')
-        self._view_btn_mz.setChecked(mode == 'mz')
-        self._view_btn_spectrum.setChecked(mode == 'spectrum')
-
-        if mode == 'mz':
-            self._plot_stack.setCurrentIndex(1)
-            self._update_mz_plot()
-        elif mode == 'spectrum':
-            self._plot_stack.setCurrentIndex(2)
-            self._update_spectrum_plot()
-        else:
-            self._plot_stack.setCurrentIndex(0)
-
-    def _update_mz_plot(self):
-        """"
-        Double-click editing is handled entirely by MzBarPlotWidget:
-          • Double-click title       → TitleEditorDialog
-          • Double-click left axis   → AxisLabelEditorDialog('left')
-          • Double-click bottom axis → AxisLabelEditorDialog('bottom')
-          • Double-click a bar       → BarEditorDialog (fill color)
-          • Double-click empty area  → BackgroundEditorDialog
-          • Right-click              → 'Plot Settings…'
-
-        Args:
-            None
-        """
-        pw = self._mz_pg_widget
-        pw.clear()
-
-        p = theme.palette
-        pw.setBackground(p.plot_bg)
-
-        if not self.current_sample or not self.data or not self.selected_isotopes:
-            placeholder = pg.TextItem(
-                "No data — load a sample and select elements first",
-                color=p.text_secondary,
-                anchor=(0.5, 0.5),
-            )
-            pw.addItem(placeholder)
-            placeholder.setPos(0, 0)
-            pw.setXRange(-1, 1, padding=0.5)
-            pw.setYRange(-1, 1, padding=0.5)
-            pw.set_bar_meta([])
-            return
-
-        masses, mean_cts, std_cts, labels = [], [], [], []
-
-        for isotope in self.isotopes:
-            closest = self.find_closest_isotope(isotope.mass)
-            if closest is None or closest not in self.data:
-                continue
-            sig = np.asarray(self.data[closest], dtype=float)
-            mean_sig, std_sig = utils.signal_stats.mean_std_signal(
-                self, self.current_sample, isotope.name, sig)
-            masses.append(float(isotope.mass))
-            mean_cts.append(mean_sig)
-            std_cts.append(std_sig)
-            labels.append(isotope.name)
-
-        if not masses:
-            pw.set_bar_meta([])
-            return
-
-        order = np.argsort(masses)
-        mean_cts = np.array(mean_cts)[order]
-        std_cts = np.array(std_cts)[order]
-        labels = [labels[i] for i in order]
-        x = np.arange(len(labels), dtype=float)
-
-        from widget.colors import element_colors as _ec
-        default_colors = [_ec[i % len(_ec)][0] for i in range(len(labels))]
-
-        saved_colors = {m['label']: m['color'] for m in pw._bar_meta}
-
-        # ── Draw bars + error caps ───────────────────────────────────────
-        err_pen = pg.mkPen(p.plot_fg, width=1.2)
-        cap_w = 0.12
-        new_meta = []
-
-        for i, (xi, height, std) in enumerate(zip(x, mean_cts, std_cts)):
-            label = labels[i]
-            color = saved_colors.get(label, default_colors[i])
-
-            bar = pg.BarGraphItem(
-                x=[xi], height=[height], width=0.65,
-                brush=pg.mkBrush(color),
-                pen=pg.mkPen(p.plot_fg, width=0.6),
-            )
-            pw.addItem(bar)
-
-            top = height + std
-            pw.plot([xi - cap_w, xi + cap_w],
-                    [top, top],
-                    pen=err_pen)
-            pw.plot([xi, xi],
-                    [height, top],
-                    pen=err_pen)
-
-            new_meta.append({
-                'x': float(xi),
-                'height': float(height),
-                'label': label,
-                'color': color,
-                'bar_item': bar,
-            })
-
-        pw.set_bar_meta(new_meta)
-
-        # ── Axes ─────────────────────────────────────────────────────────
-        tick_font = pg.QtGui.QFont("Times New Roman", 11)
-        tick_font.setBold(True)
-
-        ax_bottom = pw.getAxis('bottom')
-        ax_bottom.setTicks([list(zip(x, [superscript_mass(lab) for lab in labels]))])
-        ax_bottom.setStyle(tickFont=tick_font, tickTextOffset=8, tickLength=8)
-        ax_bottom.setTextPen(p.plot_fg)
-        ax_bottom.setPen(p.plot_fg)
-
-        ax_left = pw.getAxis('left')
-        ax_left.setStyle(tickFont=tick_font, tickTextOffset=8, tickLength=8)
-        ax_left.setTextPen(p.plot_fg)
-        ax_left.setPen(p.plot_fg)
-        ax_left.enableAutoSIPrefix(False)
-
-        pw.setLabel('left', 'Mean Signal', units='counts',
-                    color=p.plot_fg, font='bold 16pt Times New Roman')
-        pw.setLabel('bottom', 'Isotope',
-                    color=p.plot_fg, font='bold 16pt Times New Roman')
-        pw.enableAutoRange()
-
-    def highlight_selected_particle(self):
-        """Highlight the peak that is chosen in the results."""
-        table = self.results_panel.peaks_table
-        row = table.selected_row()
-        if row is None:
-            return
-        self.leave_particle_view()
-
-        start_time = float(table.cell_value(row, 0))
-        end_time = float(table.cell_value(row, 1))
-
-        for item in self.plot_widget.items():
-            if isinstance(item, pg.PlotDataItem) and item.name() in ['Highlighted Peak']:
-                self.plot_widget.removeItem(item)
-
-        chosen = self.open_isotope
-        closest_mass = self.find_closest_isotope(chosen.mass) if chosen else None
-        if closest_mass is not None and closest_mass in self.data:
-            signal = self.data[closest_mass]
-            start_index = np.argmin(np.abs(self.time_array - start_time))
-            end_index = np.argmin(np.abs(self.time_array - end_time))
-
-            self.plot_widget.plot(
-                self.time_array[start_index:end_index + 1],
-                signal[start_index:end_index + 1],
-                pen=pg.mkPen('r', width=1),
-                name='Highlighted Peak',
-                antialias=False
-            )
-
-            particle_duration = end_time - start_time
-            padding = 0.5 * particle_duration
-            self.plot_widget.setXRange(start_time - padding, end_time + padding)
-
-            y_min = np.min(signal[start_index:end_index + 1])
-            y_max = np.max(signal[start_index:end_index + 1])
-            y_range = y_max - y_min
-            self.plot_widget.setYRange(y_min - 0.1 * y_range, y_max + 0.1 * y_range)
-
-    def highlight_multi_element_particle(self):
-        """Show the particle that is chosen in the results."""
-        table = self.results_panel.particles_table
-        row = table.selected_row()
-        if row is None:
-            return
-
-        self.plot_widget.clear()
-        self._plot_shows_multi_particle = True
-
-        start_time = float(table.cell_value(row, 1))
-        end_time = float(table.cell_value(row, 2))
-
-        particle_duration = end_time - start_time
-        padding = max(0.3 * particle_duration, 0.05)
-        view_start = start_time - padding
-        view_end = end_time + padding
-
-        region = pg.LinearRegionItem(
-            [start_time, end_time],
-            movable=False,
-            brush=pg.mkBrush(100, 150, 200, 30),
-            pen=pg.mkPen(100, 150, 200, 80,
-                         width=1,
-                         style=Qt.PenStyle.DashLine)
-        )
-        self.plot_widget.addItem(region)
-
-        _edge = QColor(theme.palette.plot_fg)
-        _edge.setAlpha(150)
-        start_line = pg.InfiniteLine(
-            pos=start_time,
-            angle=90,
-            pen=pg.mkPen(_edge, width=1.5, style=Qt.PenStyle.DashLine)
-        )
-        end_line = pg.InfiniteLine(
-            pos=end_time,
-            angle=90,
-            pen=pg.mkPen(_edge, width=1.5, style=Qt.PenStyle.DashLine)
-        )
-        self.plot_widget.addItem(start_line)
-        self.plot_widget.addItem(end_line)
-
-        max_signal = float('-inf')
-        min_signal = float('inf')
-
-        start_index = max(0, np.argmin(np.abs(self.time_array - view_start)))
-        end_index = min(len(self.time_array) - 1, np.argmin(np.abs(self.time_array - view_end)))
-
-        legend = self.plot_widget.addLegend(offset=(15, 120))
-        self.plot_widget.legend = legend
-        if hasattr(self.plot_widget, '_style_legend'):
-            self.plot_widget._style_legend(legend)
-
-        color_index = 0
-        hover_tooltips = []
-
-        for col in range(3, table.columnCount()):
-            display_label = table.header_text(col)
-            if not display_label:
-                continue
-
-            value = table.cell_value(row, col)
-            try:
-                counts = float(value)
-            except (TypeError, ValueError):
-                continue
-            if counts <= 0:
-                continue
-
-            chosen = self.isotope_named(display_label)
-            if chosen is None:
-                continue
-            color_info = element_colors.get(color_index % len(element_colors),
-                                            ('#2E86AB', '#87CEEB', 'Steel Blue'))
-            primary_color, light_color, color_name = color_info
-            color_index += 1
-
-            closest_mass = self.find_closest_isotope(chosen.mass)
-
-            if closest_mass in self.data:
-                signal = self.data[closest_mass]
-
-                view_section = signal[start_index:end_index + 1]
-                time_section = self.time_array[start_index:end_index + 1]
-
-                section_max = np.max(view_section)
-                section_min = np.min(view_section)
-                max_signal = max(max_signal, section_max)
-                min_signal = min(min_signal, section_min)
-
-                stored = (self.element_thresholds.get(self.current_sample) or {}).get(display_label, {})
-                background_val = stored.get('background', 0)
-                threshold_val = stored.get('threshold', 0)
-
-                self.plot_widget.plot(
-                    time_section,
-                    view_section,
-                    pen=pg.mkPen(primary_color, width=1),
-                    name=f"{superscript_mass(display_label)} ({counts:.0f} counts)",
-                    antialias=False
-                )
-
-                if display_label in self.detected_peaks:
-                    peak_data = {'x': [], 'y': [], 'info': []}
-                    integ_data = {'x': [], 'y': []}
-
-                    for particle in self.detected_peaks[display_label]:
-                        if particle is None:
-                            continue
-
-                        particle_start = self.time_array[particle['left_idx']]
-                        particle_end = self.time_array[particle['right_idx']]
-
-                        if (particle_start <= end_time
-                                and particle_end >= start_time):
-                            peak_idx = particle['left_idx'] + np.argmax(
-                                signal[particle['left_idx']:particle['right_idx'] + 1])
-                            peak_x = self.time_array[peak_idx]
-                            peak_y = signal[peak_idx]
-
-                            peak_data['x'].append(peak_x)
-                            peak_data['y'].append(peak_y)
-
-                            # ── Collect integrated points for this particle ──
-                            p_left = particle['left_idx']
-                            p_right = particle['right_idx']
-                            p_method = particle.get('integration_method', 'Background')
-                            end_i = min(p_right + 1, len(signal), len(self.time_array))
-                            start_i = min(p_left, end_i)
-                            if start_i < end_i:
-                                if p_method == 'Threshold':
-                                    integ_level = threshold_val
-                                elif p_method == 'Midpoint':
-                                    integ_level = (background_val + threshold_val) / 2.0
-                                else:
-                                    integ_level = background_val
-                                s_region = signal[start_i:end_i]
-                                above = s_region > integ_level
-                                valid = np.arange(start_i, end_i)[above]
-                                integ_data['x'].extend(self.time_array[valid].tolist())
-                                integ_data['y'].extend(signal[valid].tolist())
-
-                            snr = particle.get('SNR', peak_y / particle.get('threshold', 1))
-                            hover_info = (
-                                f"Element: {superscript_mass(display_label)}\n"
-                                f"Peak Height: {peak_y:.0f} counts\n"
-                                f"SNR: {snr:.2f}\n"
-                                f"Background: {background_val:.1f} counts\n"
-                                f"Threshold: {threshold_val:.1f} counts"
-                            )
-                            peak_data['info'].append(hover_info)
-
-                    # ── Integrated points (element colour, small, under peak markers) ──
-                    if integ_data['x']:
-                        _qc = QColor(light_color)
-                        scatter_integ = pg.ScatterPlotItem(
-                            x=np.array(integ_data['x']),
-                            y=np.array(integ_data['y']),
-                            symbol='o',
-                            size=5,
-                            brush=pg.mkBrush(_qc.red(), _qc.green(), _qc.blue(), 180),
-                            pen=pg.mkPen(None),
-                        )
-                        self.plot_widget.addItem(scatter_integ)
-
-                    if peak_data['x']:
-                        class HoverScatter(pg.ScatterPlotItem):
-                            def __init__(self, parent_widget, hover_texts, border_color, *args, **kwargs):
-                                super().__init__(*args, **kwargs)
-                                self.parent_widget = parent_widget
-                                self.hover_texts = hover_texts
-                                self.border_color = border_color
-                                self.hover_label = None
-
-                            def hoverEvent(self, ev):
-                                if ev.isExit():
-                                    if self.hover_label:
-                                        self.parent_widget.removeItem(self.hover_label)
-                                        self.hover_label = None
-                                    return
-
-                                pos = ev.pos()
-                                pts = self.pointsAt(pos)
-
-                                if len(pts) > 0:
-                                    point_index = 0
-                                    for i, point in enumerate(self.data):
-                                        if point in pts:
-                                            point_index = i
-                                            break
-
-                                    if point_index < len(self.hover_texts):
-                                        if self.hover_label:
-                                            self.parent_widget.removeItem(self.hover_label)
-
-                                        _tp = theme.palette
-                                        self.hover_label = pg.TextItem(
-                                            html=f"""
-                                            <div style='
-                                                background: {_tp.bg_secondary};
-                                                padding: 8px 12px;
-                                                border: 2px solid {self.border_color};
-                                                border-radius: 6px;
-                                                font-family: "Segoe UI", Arial, sans-serif;
-                                                font-size: 10px;
-                                                color: {_tp.text_primary};
-                                                box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-                                            '>
-                                                {self.hover_texts[point_index].replace(chr(10), '<br>')}
-                                            </div>
-                                            """,
-                                            anchor=(0, 1)
-                                        )
-
-                                        point_pos = pts[0].pos()
-                                        self.hover_label.setPos(point_pos.x(), point_pos.y() + 50)
-                                        self.parent_widget.addItem(self.hover_label)
-
-                        scatter = HoverScatter(
-                            self.plot_widget,
-                            peak_data['info'],
-                            primary_color,
-                            x=peak_data['x'],
-                            y=peak_data['y'],
-                            symbol='o',
-                            size=12,
-                            brush=pg.mkBrush(primary_color),
-                            pen=pg.mkPen(255, 255, 255, 200, width=1),
-                            hoverable=True,
-                            hoverPen=pg.mkPen(255, 255, 255, 255, width=3),
-                            hoverBrush=pg.mkBrush(primary_color)
-                        )
-                        self.plot_widget.addItem(scatter)
-
-                try:
-                    if (display_label in self.detected_peaks
-                            and self.current_sample in self.element_thresholds
-                            and display_label in self.element_thresholds[self.current_sample]):
-
-                        thresholds = self.element_thresholds[self.current_sample][display_label]
-                        threshold = thresholds.get('threshold', 0)
-
-                        if threshold > 0:
-                            self.plot_widget.plot(
-                                [view_start, view_end],
-                                [threshold, threshold],
-                                pen=pg.mkPen(
-                                    primary_color,
-                                    width=1,
-                                    style=Qt.PenStyle.DotLine),
-                                alpha=0.6,
-                                antialias=False
-                            )
-                except Exception as e:
-                    _itk_log.exception("Handled exception in highlight_multi_element_particle")
-
-        self.plot_widget.setXRange(view_start, view_end, padding=0)
-
-        if max_signal > min_signal:
-            y_range = max_signal - min_signal
-            y_padding = 0.1 * y_range
-            y_min = max(0, min_signal - y_padding)
-            y_max = max_signal + y_padding
-            self.plot_widget.setYRange(y_min, y_max, padding=0)
-        else:
-            self.plot_widget.enableAutoRange()
-
-        self.plot_widget.showGrid(x=False, y=False)
-        self.plot_widget.setLabel('left', 'Counts')
-        self.plot_widget.setLabel('bottom', 'Time (s)')
-        if hasattr(self.plot_widget, 'apply_theme'):
-            self.plot_widget.apply_theme()
-
-        self.plot_widget.setMouseEnabled(x=True, y=True)
-        self.plot_widget.enableAutoRange(enable=False)
-
-        try:
-            highlight_region = pg.LinearRegionItem(
-                [start_time, end_time],
-                movable=False,
-                brush=pg.mkBrush(255, 215, 0, 80)
-            )
-            self.plot_widget.addItem(highlight_region)
-
-            QTimer.singleShot(1500, lambda: self.plot_widget.removeItem(highlight_region))
-        except Exception:
-            _itk_log.exception("Handled exception in highlight_multi_element_particle")
 
     def show_signal_selector(self):
         """Display signal selector dialog for multi-signal view."""
@@ -5042,7 +3621,6 @@ class MainWindow(QMainWindow):
         """Clear all display elements when no samples available."""
         self.parameters_table.setRowCount(0)
         self._show_results()
-        self.plot_widget.clear()
         self.status_label.setText("No samples available. Please load data to continue.")
 
 

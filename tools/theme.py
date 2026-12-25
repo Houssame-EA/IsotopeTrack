@@ -1010,6 +1010,22 @@ def secondary_action_button_qss(p: Palette) -> str:
     """
 
 
+def element_chip_qss(p: Palette) -> str:
+    """Stylesheet for one element in the list of the plots' element picker.
+
+    The checked one is the element that the plot shows.
+    """
+    return (
+        f"QPushButton{{"
+        f"background:{p.bg_tertiary};color:{p.text_primary};"
+        f"border:1px solid {p.border};border-radius:6px;"
+        f"padding:4px 8px;font-weight:600;font-size:12px;}}"
+        f"QPushButton:hover{{border-color:{p.accent};background:{p.bg_hover};}}"
+        f"QPushButton:checked{{background:{p.accent};color:{p.text_inverse};"
+        f"border:1px solid {p.accent};}}"
+    )
+
+
 def view_switch_qss(p: Palette) -> str:
     """Segmented two-way switch (e.g. Time | m/z): one track, the active side
     raised. Applied to a ``QFrame#viewSwitch`` holding checkable buttons."""

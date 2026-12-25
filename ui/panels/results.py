@@ -1,7 +1,8 @@
 """The panel with the results of the open sample, in two tables.
 
 One has the peaks of the open isotope, the other one the particles with the
-counts of all isotopes. The table that is not shown is empty.
+counts of all isotopes. The table that is not shown is empty. What the user
+chooses in them is shown on the signal plot.
 """
 from __future__ import annotations
 
@@ -38,6 +39,8 @@ PARTICLE_FORMATS = ["d", ".6f", ".6f"]
 
 class ResultsPanel(QWidget):
     """The peaks of the open isotope and the particles of the open sample."""
+
+    _filling_peaks = False
 
     def __init__(self, window):
         """Build the panel, still without results.
@@ -111,10 +114,22 @@ class ResultsPanel(QWidget):
             table.setStyleSheet(results_table_qss(p))
 
     def _peak_chosen(self):
-        self._window().highlight_selected_particle()
+        """Show the chosen peak on the plot."""
+        row = self.peaks_table.selected_row()
+        if row is not None and not self._filling_peaks:
+            self._window().plot_widget.show_peak(
+                *(self.peaks_table.cell_value(row, column) for column in (0, 1)))
 
     def _particle_chosen(self):
-        self._window().highlight_multi_element_particle()
+        """Show the chosen particle on the plot."""
+        table = self.particles_table
+        row = table.selected_row()
+        if row is None:
+            return
+        counts = {table.header_text(column): table.cell_value(row, column)
+                  for column in range(len(PARTICLE_HEADERS), table.columnCount())}
+        self._window().plot_widget.show_particle(
+            table.cell_value(row, 1), table.cell_value(row, 2), counts)
 
     def _tab_changed(self, peaks):
         """Show the other table.
@@ -125,13 +140,17 @@ class ResultsPanel(QWidget):
         self.peaks_table.setVisible(peaks)
         self.particles_table.setVisible(not peaks)
         if peaks:
-            self._window().leave_particle_view()
+            self._window().plot_widget.leave_particle()
             self.show_peaks()
+            self._peak_chosen()
         else:
             self.show_particles()
 
     def show_peaks(self):
-        """Show the peaks of the open isotope, after another one was opened."""
+        """Show the peaks of the open isotope, after another one was opened.
+
+        The chosen row stays chosen, but the plot does not move to its peak.
+        """
         self._show_counts()
         if not self.peaks_tab.isChecked():
             self.peaks_table.clear_rows()
@@ -142,11 +161,18 @@ class ResultsPanel(QWidget):
                  float(peak["total_counts"]), float(peak["max_height"]),
                  float(peak.get("SNR", peak["max_height"] / peak.get("threshold", 1)))]
                 for peak in self._open_peaks() or () if peak]
-        self.peaks_table.set_table(PEAK_HEADERS, rows, PEAK_FORMATS)
+        self._filling_peaks = True
+        try:
+            self.peaks_table.set_table(PEAK_HEADERS, rows, PEAK_FORMATS)
+        finally:
+            self._filling_peaks = False
         self.peaks_table.resizeColumnsToContents()
 
     def show_particles(self):
-        """Show the particles of the open sample, after they or the sample changed."""
+        """Show the particles of the open sample, after they or the sample changed.
+
+        The chosen row stays chosen, and the plot shows its particle.
+        """
         self._show_counts()
         if not self.particles_tab.isChecked():
             self.particles_table.clear_rows()

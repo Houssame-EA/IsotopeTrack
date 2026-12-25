@@ -1,0 +1,293 @@
+"""The Time view: the signal of an isotope over time, or one particle of the sample."""
+from __future__ import annotations
+
+import weakref
+
+import numpy as np
+import pyqtgraph as pg
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtGui import QColor
+
+from app.signals import trace_of
+from core.detection.exclusions import after_editing, regions_of
+from core.detection.points import highest_points, integrated_points, peaks_in
+from tools.theme import theme
+from ui.widgets.signal_curves import add_line, add_points, draw_detection, label_plot
+from widget.colors import element_colors
+from widget.custom_plot_widget import EnhancedPlotWidget
+
+NO_TIME_AXIS = "No time axis is loaded for this sample yet; select the sample again to plot it."
+FLASH_MS = 1500
+
+
+class SignalPlot(EnhancedPlotWidget):
+    """Shows the open isotope of the open sample, or a particle with all its isotopes.
+
+    The user also draws the exclusion regions of the sample here, see
+    :mod:`core.detection.exclusions`.
+    """
+
+    _edges = ()
+    _peak = None
+    shows_particle = False
+
+    def __init__(self, window):
+        """Build the plot, still empty.
+
+        Args:
+            window (MainWindow): Window that the plot is part of; held weakly.
+        """
+        super().__init__()
+        self._window = weakref.ref(window)
+        self.exclusionRegionsChanged.connect(self._keep_regions)
+
+    def refresh(self, keep_view=True):
+        """Show the open isotope of the open sample, or nothing when there is none.
+
+        Args:
+            keep_view (bool): Keep the part that is in view. A sample that is
+                shown for the first time is always shown as a whole.
+        """
+        window = self._window()
+        sample = window.current_sample
+        view = None
+        if keep_view and sample in window._view_fitted_samples:
+            view = self.getPlotItem().viewRange()
+        self._empty()
+        trace = trace_of(window, sample, window.open_isotope)
+        if trace is not None and trace.time is None:
+            window.status_label.setText(NO_TIME_AXIS)
+            trace = None
+        if trace is not None:
+            window._view_fitted_samples.add(sample)
+            self._draw(trace)
+            if view is None:
+                self.enableAutoRange()
+                self.getPlotItem().getViewBox().autoRange()
+            else:
+                self._zoom(*view)
+        self._show_regions()
+
+    def _empty(self):
+        self.clear()
+        self.getPlotItem().getViewBox().setToolTip("")
+        self._edges = ()
+        self._peak = None
+        self.shows_particle = False
+
+    def _zoom(self, across, up):
+        self.setXRange(*across, padding=0)
+        self.setYRange(*up, padding=0)
+
+    def _draw(self, trace):
+        """Draw a signal, with its peaks when it was detected."""
+        if trace.peaks is None:
+            add_line(self, trace.time, trace.signal,
+                     f"Raw Signal {trace.isotope.superscript}", "b")
+            return
+        draw_detection(self, trace.time, trace.signal, trace.peaks, trace.background,
+                       trace.threshold, f"Mass {trace.isotope.superscript}")
+        self._mark_out_of_range(trace)
+        label_plot(self, legend_size="20pt")
+
+    def _mark_out_of_range(self, trace):
+        """Mark the peaks that the linear-range filter found."""
+        window = self._window()
+        if not (window.saturation_filter_enabled and window.saturation_highlight):
+            return
+        own, others = window.saturation_filter.highlight_groups(
+            window.current_sample, trace.isotope.name)
+        for group, name, role, brush, pen, z in (
+                (own, "Above linear range", "saturation_filtered",
+                 (220, 20, 60, 255), pg.mkPen("w", width=1), 10),
+                (others, "Removed with another isotope", "saturation_removed_other",
+                 None, pg.mkPen(156, 163, 175, 255, width=2), 9)):
+            reasons = {id(peak): reason for peak, reason in group}
+            peaks = peaks_in(trace.signal, [peak for peak, _ in group])
+            tops = highest_points(trace.signal, peaks)
+            points = add_points(
+                self, trace.time[tops], trace.signal[tops], name, role, brush, 12, pen,
+                data=[reasons[id(peak)] for peak in peaks], hoverable=True, tip=_text_of_point)
+            if points is not None:
+                points.setZValue(z)
+
+    def show_peak(self, start, end):
+        """Zoom to a peak of the open isotope and draw it in red.
+
+        Args:
+            start (float): Its first point, in seconds.
+            end (float): Its last point.
+        """
+        self.leave_particle()
+        if self._peak is not None:
+            self.removeItem(self._peak)
+            self._peak = None
+        window = self._window()
+        trace = trace_of(window, window.current_sample, window.open_isotope)
+        if trace is None or trace.time is None:
+            return
+        first, last = (_closest(trace.time, moment) for moment in (start, end))
+        time, counts = trace.time[first:last + 1], trace.signal[first:last + 1]
+        self._peak = pg.PlotDataItem(time, counts, pen=pg.mkPen("r", width=1),
+                                     name="Highlighted Peak", antialias=False)
+        self.addItem(self._peak)
+        beside = 0.5 * (end - start)
+        self.setXRange(start - beside, end + beside)
+        low, high = float(np.min(counts)), float(np.max(counts))
+        self.setYRange(low - 0.1 * (high - low), high + 0.1 * (high - low))
+
+    def leave_particle(self):
+        """Show the open isotope again when the plot shows a particle."""
+        if self.shows_particle:
+            self.refresh(keep_view=False)
+
+    def show_particle(self, start, end, counts):
+        """Show a particle of the open sample, with the signals of all its isotopes.
+
+        Args:
+            start (float): Where it starts, in seconds.
+            end (float): Where it ends.
+            counts (dict[str, float]): Its counts by isotope, such as ``{"56Fe": 80.0}``.
+        """
+        window = self._window()
+        self._empty()
+        self.shows_particle = True
+        around = max(0.3 * (end - start), 0.05)
+        view = start - around, end + around
+        first, last = (_closest(window.time_array, moment) for moment in view)
+        part = slice(first, last + 1)
+        self._mark_particle(start, end)
+        self.legend = self.addLegend(offset=(15, 120))
+        self._style_legend(self.legend)
+
+        low, high = np.inf, -np.inf
+        shown = [(window.isotope_named(name), value) for name, value in counts.items() if value > 0]
+        for number, (isotope, value) in enumerate(entry for entry in shown if entry[0]):
+            trace = trace_of(window, window.current_sample, isotope)
+            if trace is None or trace.time is None:
+                continue
+            dark, light, _ = element_colors[number % len(element_colors)]
+            signal = trace.signal[part]
+            self.plot(trace.time[part], signal, pen=pg.mkPen(dark, width=1),
+                      name=f"{isotope.superscript} ({value:.0f} counts)", antialias=False)
+            signal = signal[np.isfinite(signal)]
+            if len(signal):
+                low, high = min(low, float(signal.min())), max(high, float(signal.max()))
+            if trace.peaks is not None:
+                self._draw_peaks(trace, trace.peaks_between(start, end), dark, light)
+                self._draw_threshold(trace, part, view, dark)
+
+        self.setXRange(*view, padding=0)
+        if high > low:
+            self.setYRange(max(0, low - 0.1 * (high - low)), high + 0.1 * (high - low), padding=0)
+        else:
+            self.enableAutoRange()
+        self.showGrid(x=False, y=False)
+        label_plot(self)
+        self.enableAutoRange(enable=False)
+        self._flash(start, end)
+
+    def _mark_particle(self, start, end):
+        """Show where a particle starts and ends."""
+        pen = pg.mkPen(100, 150, 200, 80, width=1, style=Qt.PenStyle.DashLine)
+        self.addItem(pg.LinearRegionItem([start, end], movable=False,
+                                         brush=pg.mkBrush(100, 150, 200, 30), pen=pen))
+        self._edges = tuple(pg.InfiniteLine(pos=moment, angle=90) for moment in (start, end))
+        for edge in self._edges:
+            self.addItem(edge)
+
+    def _flash(self, start, end):
+        """Make a particle light up for a moment."""
+        flash = pg.LinearRegionItem([start, end], movable=False, brush=pg.mkBrush(255, 215, 0, 80))
+        self.addItem(flash)
+        QTimer.singleShot(FLASH_MS, self, lambda: self.removeItem(flash))
+
+    def _draw_peaks(self, trace, peaks, dark, light):
+        """Draw the points of an isotope's peaks in a particle, and say what each peak is."""
+        brush = QColor(light)
+        brush.setAlpha(180)
+        summed = integrated_points(trace.signal, peaks, trace.background, trace.threshold)
+        if len(summed):
+            self.addItem(pg.ScatterPlotItem(
+                x=trace.time[summed], y=trace.signal[summed], symbol="o", size=5,
+                brush=pg.mkBrush(brush), pen=pg.mkPen(None)))
+        if peaks:
+            tops = highest_points(trace.signal, peaks)
+            self.addItem(pg.ScatterPlotItem(
+                x=trace.time[tops], y=trace.signal[tops], symbol="o", size=12,
+                brush=pg.mkBrush(dark), pen=pg.mkPen(255, 255, 255, 200, width=1),
+                hoverable=True, hoverPen=pg.mkPen(255, 255, 255, 255, width=3),
+                hoverBrush=pg.mkBrush(dark), tip=_text_of_point,
+                data=[_about(trace, peak, top) for peak, top in zip(peaks, tops)]))
+
+    def _draw_threshold(self, trace, part, view, color):
+        """Draw the detection threshold of an isotope next to a particle."""
+        pen = pg.mkPen(color, width=1, style=Qt.PenStyle.DotLine)
+        if np.ndim(trace.threshold):
+            self.plot(trace.time[part], trace.threshold[part], pen=pen, antialias=False)
+        elif trace.threshold > 0:
+            self.plot(list(view), [trace.threshold] * 2, pen=pen, antialias=False)
+
+    def apply_theme(self, *args):
+        """Use the colours of the current theme, also for the edges of a particle."""
+        super().apply_theme(*args)
+        color = QColor(theme.palette.plot_fg)
+        color.setAlpha(150)
+        for edge in self._edges:
+            edge.setPen(pg.mkPen(color, width=1.5, style=Qt.PenStyle.DashLine))
+
+    def _open_isotope(self):
+        isotope = self._window().open_isotope
+        return isotope.name if isotope else None
+
+    def _show_regions(self):
+        """Draw the exclusion regions of the open sample that count for the open isotope."""
+        window = self._window()
+        regions = window._exclusion_regions_by_sample.get(window.current_sample)
+        with QSignalBlocker(self):
+            self.set_exclusion_regions(regions_of(regions, self._open_isotope()))
+
+    def _keep_regions(self):
+        """Give the sample its exclusion regions, after the user changed one on the plot."""
+        window = self._window()
+        sample = window.current_sample
+        if sample not in window.data_by_sample:
+            return
+        before = window._exclusion_regions_by_sample.get(sample) or []
+        regions = after_editing(before, self.get_exclusion_regions(), self._open_isotope())
+        if sorted(regions, key=str) != sorted(before, key=str):
+            window._exclusion_regions_by_sample[sample] = regions
+            window.unsaved_changes = True
+            window.detection_panel.update_attention()
+
+
+def _closest(time, moment):
+    """Index of the point closest to a moment, both in seconds."""
+    return int(np.argmin(np.abs(time - moment)))
+
+
+def _text_of_point(x, y, data):
+    """The text shown when the mouse is over a point that has one."""
+    return data or ""
+
+
+def _about(trace, peak, top):
+    """What a peak is, for the user who points at it.
+
+    Args:
+        trace (Trace): The signal that it is in.
+        peak (dict): The peak.
+        top (int): Index of its highest point.
+
+    Returns:
+        str: Isotope, height, height over threshold, background and threshold.
+    """
+    background, threshold = (level[top] if np.ndim(level) else level
+                             for level in (trace.background, trace.threshold))
+    height = trace.signal[top]
+    ratio = peak.get("SNR", height / peak.get("threshold", 1))
+    return (f"Element: {trace.isotope.superscript}\n"
+            f"Peak Height: {height:.0f} counts\n"
+            f"SNR: {ratio:.2f}\n"
+            f"Background: {background:.1f} counts\n"
+            f"Threshold: {threshold:.1f} counts")

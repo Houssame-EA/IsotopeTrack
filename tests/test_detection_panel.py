@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from plotted import drawn, legend
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QMessageBox
 
@@ -219,13 +220,14 @@ def test_batch_edit_shows_the_method_and_leaves_the_alpha_automatic(window, monk
 
 def test_after_batch_edit_the_plot_follows_the_detection(window, monkeypatch):
     """The open isotope stays open, so its new peaks are shown."""
-    window._on_element_selector_activated("56Fe")
-    drawn = []
-    monkeypatch.setattr(window, "plot_results", lambda name, *a, **k: drawn.append(name))
+    window.open_isotope_named("56Fe")
+    before = len(window.detected_peaks["56Fe"])
     Dialog(monkeypatch, window, ["56Fe"], lambda dialog: dialog.min_points.setValue(2))
     assert window.parameters_table.currentRow() == window.parameters_table.row_of("56Fe")
     window.detect_particles()
-    assert drawn[-1] == "56Fe"
+    marked, _ = drawn(window.plot_widget, "Peak Maximum")
+    assert len(marked) == len(window.detected_peaks["56Fe"]) < before
+    assert legend(window.plot_widget)[0] == "Mass ⁵⁶Fe"
 
 
 def test_the_sigma_of_one_isotope(window):

@@ -14,6 +14,7 @@ from functools import lru_cache
 from core.model.elements import element_data
 
 _NAME = re.compile(r"(\d+)([A-Z][a-z]?)")
+_SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 
 
 @dataclass(frozen=True, order=True)
@@ -32,6 +33,11 @@ class Isotope:
     def name(self):
         """str: Mass number and symbol, such as ``"56Fe"``."""
         return f"{round(self.mass)}{self.element}"
+
+    @property
+    def superscript(self):
+        """str: The name as it is written on plots, such as ``"⁵⁶Fe"``."""
+        return str(round(self.mass)).translate(_SUPERSCRIPT) + self.element
 
     @staticmethod
     def named(name):

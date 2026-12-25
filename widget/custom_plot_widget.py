@@ -3235,10 +3235,10 @@ class SpectrumPlotWidget(pg.PlotWidget):
                                         color=fg.name(), font='bold 20pt Times New Roman')
 
     def set_spectrum(self, key, masses, intensity):
-        """Show a spectrum; nothing is redrawn when the same sample is shown again.
+        """Show a spectrum; nothing is redrawn when the same one is shown again.
 
         Args:
-            key: Identifies the spectrum (the sample name).
+            key: Any object that belongs to this spectrum alone.
             masses (np.ndarray): m/z of every point.
             intensity (np.ndarray): Intensity of every point.
         """
@@ -3247,7 +3247,7 @@ class SpectrumPlotWidget(pg.PlotWidget):
         self._action_callback = None
         self.getPlotItem().showAxis('left')
         self.getPlotItem().showAxis('bottom')
-        if key == self._sample_key and self._curve is not None:
+        if key is self._sample_key and self._curve is not None:
             return
         pen = None
         if self._curve is not None:
