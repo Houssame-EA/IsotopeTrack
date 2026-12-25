@@ -1,24 +1,32 @@
+"""Looks, small widgets and formulas that the calibration windows share."""
 import csv
-import numpy as np
-import pyqtgraph as pg
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QScrollArea, QFrame, QTableWidgetItem, QMessageBox,
-    QFileDialog, QComboBox, QSpinBox, QDoubleSpinBox, QStyledItemDelegate,
-    QLineEdit
-)
-from PySide6.QtGui import QColor, QDoubleValidator
-from PySide6.QtCore import Qt
-
-from tools.theme import theme, LIGHT, app_qss
-from processing import detection_registry
-from results.shared_plot_utils import release_window
-from ui.widgets.signal_curves import add_legend, add_line, draw_detection, label_plot
 import logging
+
+import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QDoubleValidator
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QFrame,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QStyledItemDelegate,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from results.shared_plot_utils import release_window
+from tools.theme import app_qss, theme
+
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.te_common")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Shared Stylesheet — palette-aware
+# Shared stylesheet, palette-aware
 # ──────────────────────────────────────────────────────────────────────────────
 
 def base_stylesheet(p) -> str:
@@ -112,9 +120,6 @@ def section_stylesheet(p) -> str:
     """
 
 
-BASE_STYLESHEET = base_stylesheet(LIGHT)
-
-
 # ──────────────────────────────────────────────────────────────────────────────
 # Preview Label Styles  (used in TE_input live preview) — palette-aware
 # ──────────────────────────────────────────────────────────────────────────────
@@ -134,10 +139,6 @@ def preview_styles(p) -> dict:
         "warning": f"{card} color: {p.text_primary}; border-left: 3px solid {p.warning};",
         "success": f"{card} color: {p.success}; font-weight: 600; border-left: 3px solid {p.success};",
     }
-
-
-# Backward-compatible constant.
-PREVIEW_STYLES = preview_styles(LIGHT)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -173,153 +174,131 @@ def return_button_icon_color(p) -> str:
     return p.text_secondary
 
 
-RETURN_BUTTON_STYLE = return_button_style(LIGHT)
+# ──────────────────────────────────────────────────────────────────────────────
+# Tables
+# ──────────────────────────────────────────────────────────────────────────────
 
-
-def show_data_source_dialog(parent=None):
-    """Show the "Select Data Source" popup and return the user's choice.
-
-    The dialog presents three radio options — NU folders, generic data
-    files, and TOFWERK .h5 — each with a short explanatory caption.
-    Visually it follows the current theme (light or dark) automatically.
+def hint_label(text):
+    """A small grey text that explains a part of a window.
 
     Args:
-        parent (QWidget | None): Parent for modality.
+        text (str): The text.
 
     Returns:
-        str | None: ``'folder'``, ``'csv'``, or ``'tofwerk'`` for the user's
-        selection, or ``None`` if they cancelled.
+        QLabel: The label, which wraps long lines.
     """
-
-    from PySide6.QtWidgets import (
-        QDialog, QVBoxLayout, QHBoxLayout, QLabel, QRadioButton, QPushButton,
-    )
-
-    dlg = QDialog(parent)
-    dlg.setWindowTitle("Select Data Source")
-    dlg.setMinimumWidth(500)
-    dlg.setMinimumHeight(400)
-    # Apply the current theme so the popup picks up dark mode.
-    dlg.setStyleSheet(base_stylesheet(theme.palette))
-
-    layout = QVBoxLayout(dlg)
-
-    instruction = QLabel("Choose your data source type:")
-    instruction.setObjectName("dialogInstruction")
-    layout.addWidget(instruction)
-
-    folder_radio = QRadioButton("NU Folders (with run.info files)", dlg)
-    csv_radio = QRadioButton("Data Files (*.csv *.txt *.xls *.xlsx *.xlsm *.xlsb)", dlg)
-    tofwerk_radio = QRadioButton("TOFWERK Files (*.h5)", dlg)
-    folder_radio.setChecked(True)
-
-    radio_layout = QVBoxLayout()
-    radio_layout.addWidget(folder_radio)
-    radio_layout.addWidget(csv_radio)
-    radio_layout.addWidget(tofwerk_radio)
-    layout.addLayout(radio_layout)
-
-    for text in (
-        "• Select folders containing NU instrument data with run.info files\n"
-        "• Supports multiple folders for batch processing\n"
-        "• A run folder holding several sample folders loads each sample\n"
-        "• ⚠️ Mass ranges must match main analysis",
-
-        "• Select Data Files with mass spectrometry data\n"
-        "• Configure column mappings and time settings\n"
-        "• ✅ No mass range validation required",
-
-        "• Select TOFWERK .h5 files from TofDAQ acquisitions\n"
-        "• Supports multiple files for batch processing\n"
-        "• ✅ No mass range validation required",
-    ):
-        desc = QLabel(text)
-        desc.setObjectName("helpMuted")
-        layout.addWidget(desc)
-
-    layout.addStretch()
-
-    button_row = QHBoxLayout()
-    ok_btn = QPushButton("Continue", dlg)
-    ok_btn.setObjectName("primaryBtn")
-    cancel_btn = QPushButton("Cancel", dlg)
-    cancel_btn.setObjectName("secondaryBtn")
-    button_row.addStretch()
-    button_row.addWidget(ok_btn)
-    button_row.addWidget(cancel_btn)
-    layout.addLayout(button_row)
-
-    ok_btn.clicked.connect(dlg.accept)
-    cancel_btn.clicked.connect(dlg.reject)
-
-    result = dlg.exec()
-    release_window(dlg)
-    if result != QDialog.Accepted:
-        return None
-
-    if folder_radio.isChecked():
-        return "folder"
-    if csv_radio.isChecked():
-        return "csv"
-    if tofwerk_radio.isChecked():
-        return "tofwerk"
-    return None
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setObjectName("hintLabel")
+    return label
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Plot Style Constants
-# ──────────────────────────────────────────────────────────────────────────────
-
-HISTOGRAM_COLORS = [
-    (30, 144, 255, 180),
-    (50, 205, 50, 180),
-    (255, 69, 0, 180),
-    (147, 112, 219, 180),
-    (255, 215, 0, 180),
-    (0, 191, 255, 180),
-    (255, 127, 80, 180),
-    (32, 178, 170, 180),
-]
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# SNR → QColor mapping for particle row colouring
-# ──────────────────────────────────────────────────────────────────────────────
-
-def snr_to_color(ratio, palette=None):
-    """
-    Map a signal-to-noise ratio to a QColor for table row highlighting.
+def panel_header(text):
+    """The title of a part of a section.
 
     Args:
-        ratio (float): Height-to-threshold ratio of a detected particle.
-        palette: Optional theme Palette.  If omitted, uses the current
-            theme.palette — so dark mode automatically gets muted
-            tiers that read on dark backgrounds.
+        text (str): The title.
 
     Returns:
-        QColor: Green (>=3), light yellow (>=2), peach (>=1), or pink (<1)
-        in light mode; muted equivalents in dark mode.
+        QLabel: The label.
     """
-    p = palette or theme.palette
-    if p.name == "dark":
-        # Use the severity tiers the main theme already defines — these
-        # are the same colors used in the results table.
-        if ratio >= 3.0: return QColor(p.tier_low)       # muted green
-        if ratio >= 2.0: return QColor(p.tier_medium)    # muted yellow
-        if ratio >= 1.0: return QColor(p.tier_high)      # muted orange
-        return QColor(p.tier_critical)                   # muted red
-    if ratio >= 3.0:
-        return QColor(144, 238, 144)
-    elif ratio >= 2.0:
-        return QColor(255, 255, 224)
-    elif ratio >= 1.0:
-        return QColor(255, 239, 213)
-    return QColor(255, 200, 200)
+    label = QLabel(text)
+    label.setObjectName("panelHeader")
+    return label
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# NumericDelegate  (was duplicated in TE_mass and ionic_CAL)
-# ──────────────────────────────────────────────────────────────────────────────
+def show_status(label, text, done=True):
+    """Show how far a step is: in green when it is done, or else in grey.
+
+    Args:
+        label (QLabel): The label of the step.
+        text (str): What it says.
+        done (bool): The step is done.
+    """
+    label.setText(text)
+    label.setObjectName("statusOk" if done else "statusMuted")
+    label.style().unpolish(label)
+    label.style().polish(label)
+
+
+def action_button(text, slot, main=False, height=0, width=0, tip=""):
+    """A button of a calibration window.
+
+    Args:
+        text (str): Text on the button.
+        slot (callable): Called when it is clicked.
+        main (bool): It is what the user does next, in the accent colour.
+        height (int): Lowest height in pixels, 0 for that of the style.
+        width (int): Largest width in pixels, 0 for no limit.
+        tip (str): Its tooltip.
+
+    Returns:
+        QPushButton: The button.
+    """
+    button = QPushButton(text)
+    button.clicked.connect(slot)
+    button.setToolTip(tip)
+    if main:
+        button.setObjectName("fbPrimary")
+    if height:
+        button.setMinimumHeight(height)
+    if width:
+        button.setMaximumWidth(width)
+    return button
+
+
+def fixed_item(text, data=None):
+    """A cell of a table that the user cannot edit.
+
+    Args:
+        text (str): Its text.
+        data: What the cell stands for, kept as ``UserRole``.
+
+    Returns:
+        QTableWidgetItem: The cell.
+    """
+    item = QTableWidgetItem(text)
+    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+    if data is not None:
+        item.setData(Qt.ItemDataRole.UserRole, data)
+    return item
+
+
+def theme_plot(plot):
+    """Give a plot the background and the title colour of the theme.
+
+    Args:
+        plot (EnhancedPlotWidget): The plot.
+    """
+    plot.setBackground(theme.palette.plot_bg)
+    plot.setTitle(plot.getPlotItem().titleLabel.text or None)
+
+
+def add_row(table, texts):
+    """Add a row to a table.
+
+    Args:
+        table (QTableWidget): The table.
+        texts (Iterable[str]): The texts of the row.
+    """
+    row = table.rowCount()
+    table.insertRow(row)
+    for column, text in enumerate(texts):
+        table.setItem(row, column, QTableWidgetItem(text))
+
+
+def texts_of(table):
+    """The texts in a table.
+
+    Args:
+        table (QTableWidget): The table.
+
+    Returns:
+        list[list[str]]: The texts of each row, empty where a cell has none.
+    """
+    return [[item.text() if (item := table.item(row, column)) else "" for column in range(table.columnCount())]
+            for row in range(table.rowCount())]
+
 
 class NumericDelegate(QStyledItemDelegate):
     """Custom delegate that restricts table-cell editing to numeric values."""
@@ -376,7 +355,7 @@ def create_scrollable_container(parent_layout=None, spacing=15):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# CSV Export  (was duplicated identically in TE_number and TE_mass)
+# CSV export
 # ──────────────────────────────────────────────────────────────────────────────
 
 def export_table_to_csv(table, parent_widget, dialog_title="Export Detection Results"):
@@ -442,112 +421,8 @@ def export_table_to_csv(table, parent_widget, dialog_title="Export Detection Res
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Detection-parameter table builder  (shared by TE_number & TE_mass)
+# Removing samples
 # ──────────────────────────────────────────────────────────────────────────────
-
-DEFAULT_DETECTION_PARAMS = {
-    "method": "Automatic",
-    "manual_threshold": 10.0,
-    "min_continuous": 1,
-    "alpha": 0.000001,
-}
-
-DETECTION_METHODS = detection_registry.selectable_labels()
-
-
-def populate_detection_row(table, row, sample_name, element_label,
-                           defaults=None):
-    """Populate a single row in a detection-parameters QTableWidget.
-
-    Inserts read-only sample/element labels and configurable spin-box/combo
-    widgets for detection method, threshold etc.
-
-    Args:
-        table (QTableWidget): Target table (must have ≥9 columns).
-        row (int): Row index to populate.
-        sample_name (str): Display name for the sample.
-        element_label (str): Isotope label (e.g. '208Pb').
-        defaults (dict | None): Override keys from DEFAULT_DETECTION_PARAMS.
-    """
-    cfg = {**DEFAULT_DETECTION_PARAMS, **(defaults or {})}
-
-    # Column 0 – sample name (read-only)
-    name_item = QTableWidgetItem(sample_name)
-    name_item.setFlags(name_item.flags() & ~Qt.ItemIsEditable)
-    table.setItem(row, 0, name_item)
-
-    # Column 1 – element (read-only)
-    elem_item = QTableWidgetItem(element_label)
-    elem_item.setFlags(elem_item.flags() & ~Qt.ItemIsEditable)
-    table.setItem(row, 1, elem_item)
-
-    # Column 2 – detection method
-    method_combo = QComboBox()
-    method_combo.addItems(DETECTION_METHODS)
-    method_combo.setCurrentText(cfg["method"])
-    table.setCellWidget(row, 2, method_combo)
-
-    # Column 3 – manual threshold
-    threshold_spin = QDoubleSpinBox()
-    threshold_spin.setRange(0.0, 1e9)
-    threshold_spin.setDecimals(2)
-    threshold_spin.setValue(cfg["manual_threshold"])
-    threshold_spin.setEnabled(detection_registry.get(cfg["method"]).is_manual)
-    table.setCellWidget(row, 3, threshold_spin)
-
-    # Column 4 – min continuous points
-    min_pts_spin = QSpinBox()
-    min_pts_spin.setRange(1, 50)
-    min_pts_spin.setValue(cfg["min_continuous"])
-    table.setCellWidget(row, 4, min_pts_spin)
-
-    # Column 5 – alpha
-    alpha_spin = QDoubleSpinBox()
-    alpha_spin.setRange(1e-8, 0.1)
-    alpha_spin.setDecimals(8)
-    alpha_spin.setValue(cfg["alpha"])
-    alpha_spin.setSingleStep(1e-6)
-    table.setCellWidget(row, 5, alpha_spin)
-
-    # Wire enable/disable logic
-    method_combo.currentTextChanged.connect(
-        lambda text, r=row: table.cellWidget(r, 3).setEnabled(
-            detection_registry.get(text).is_manual)
-    )
-
-
-
-def read_detection_row(table, row):
-    """
-    Read all detection parameters from a single row of the detection table.
-
-    Args:
-        table (QTableWidget): The detection parameters table.
-        row (int): Row index to read.
-
-    Returns:
-        dict: Keys match DEFAULT_DETECTION_PARAMS. Falls back to defaults
-        if widgets are missing.
-    """
-    try:
-        method_w = table.cellWidget(row, 2)
-        thresh_w = table.cellWidget(row, 3)
-        minpts_w = table.cellWidget(row, 4)
-        alpha_w = table.cellWidget(row, 5)
-
-        if not all([method_w, thresh_w, minpts_w, alpha_w]):
-            raise ValueError(f"Missing widgets in row {row}")
-
-        return {
-            "method": method_w.currentText(),
-            "manual_threshold": thresh_w.value(),
-            "min_continuous": minpts_w.value(),
-            "alpha": alpha_w.value(),
-        }
-    except (ValueError, AttributeError, RuntimeError) as exc:
-        _itk_log.exception("Handled exception in read_detection_row")
-        _itk_log.error(f"Warning: falling back to defaults for row {row}: {exc}")
-        return dict(DEFAULT_DETECTION_PARAMS)
 
 
 REMOVE_SAMPLES_TEXT = " Remove Selected Samples"
@@ -581,11 +456,7 @@ def make_remove_button(slot, tooltip):
     Returns:
         QPushButton: The button.
     """
-    from PySide6.QtWidgets import QPushButton
-
-    button = QPushButton(REMOVE_SAMPLES_TEXT)
-    button.setToolTip(tooltip)
-    button.clicked.connect(slot)
+    button = action_button(REMOVE_SAMPLES_TEXT, slot, tip=tooltip)
     style_remove_button(button)
     return button
 
@@ -639,20 +510,6 @@ def confirm_remove_samples(parent, names, consequence):
     return box.clickedButton() is remove_btn
 
 
-def quiet_progress(widget, progress):
-    """Keep a progress dialog hidden while the widget is restored from a project.
-
-    Restoring runs several loading and detection steps in a row; without this
-    each one flashes its own progress window. Outside a restore nothing changes.
-
-    Args:
-        widget (QWidget): The TE method widget.
-        progress (QProgressDialog): Dialog just created.
-    """
-    if getattr(widget, '_restoring', False):
-        progress.setMinimumDuration(2 ** 31 - 1)
-
-
 def mark_project_unsaved(widget):
     """Flag the main window's project as having unsaved changes.
 
@@ -662,142 +519,6 @@ def mark_project_unsaved(widget):
     main = widget.window().parent() if widget.window() is not None else None
     if main is not None and hasattr(main, 'unsaved_changes'):
         main.unsaved_changes = True
-
-
-def remove_rows_by_name(table, names, column=0):
-    """Remove the rows of a table whose text in one column is in ``names``.
-
-    Args:
-        table (QTableWidget): Table to edit.
-        names (set[str]): Names to remove.
-        column (int): Column holding the name.
-    """
-    for row in reversed(range(table.rowCount())):
-        item = table.item(row, column)
-        if item is not None and item.text() in names:
-            table.removeRow(row)
-
-
-def set_detection_row_params(table, row, params):
-    """Write saved detection parameters into one row of a TE detection table.
-
-    Covers the shared columns (method, threshold, minimum points, alpha) and
-    the extra columns used by the Number and Mass methods (sigma, iterative,
-    window size, integration, split method, valley ratio).
-
-    Args:
-        table (QTableWidget): The detection parameters table.
-        row (int): Row index.
-        params (dict): Parameters as read back from the same table.
-    """
-    from PySide6.QtWidgets import QCheckBox, QSpinBox
-
-    method_w = table.cellWidget(row, 2)
-    if method_w is not None and params.get('method'):
-        method_w.setCurrentText(params['method'])
-    for col, key in ((3, 'manual_threshold'), (4, 'min_continuous'),
-                     (5, 'alpha'), (6, 'sigma'), (11, 'valley_ratio')):
-        widget = table.cellWidget(row, col)
-        if widget is not None and params.get(key) is not None:
-            widget.setValue(params[key])
-    iter_w = table.cellWidget(row, 7)
-    if iter_w is not None and params.get('iterative') is not None:
-        iter_w.setChecked(bool(params['iterative']))
-    ws_container = table.cellWidget(row, 8)
-    if ws_container is not None:
-        ws_cb = ws_container.findChild(QCheckBox)
-        ws_sb = ws_container.findChild(QSpinBox)
-        if ws_cb is not None:
-            ws_cb.setChecked(bool(params.get('use_window_size', False)))
-        if ws_sb is not None and params.get('window_size') is not None:
-            ws_sb.setValue(int(params['window_size']))
-    for col, key in ((9, 'integration_method'), (10, 'split_method')):
-        widget = table.cellWidget(row, col)
-        if widget is not None and params.get(key):
-            widget.setCurrentText(params[key])
-
-
-def apply_global_method(table, method_name):
-    """Set the detection method combo box on every row to *method_name*.
-
-    Args:
-        table (QTableWidget): The detection parameters table.
-        method_name (str): Method string to set (e.g. 'Currie').
-    """
-    for row in range(table.rowCount()):
-        combo = table.cellWidget(row, 2)
-        if combo:
-            combo.setCurrentText(method_name)
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# Sample-result plotting  (shared by TE_number & TE_mass)
-# ──────────────────────────────────────────────────────────────────────────────
-
-def plot_raw_signal(plot_widget, sample_name, signal, time_array):
-    """Show the signal of a sample that is not detected yet.
-
-    Args:
-        plot_widget (EnhancedPlotWidget): Target plot widget.
-        sample_name (str): Sample display name (used in the title).
-        signal (np.ndarray): Raw signal array.
-        time_array (np.ndarray): Time array (seconds).
-    """
-    plot_widget.clear()
-    add_line(plot_widget, np.asarray(time_array), np.asarray(signal), "Raw Signal")
-    add_legend(plot_widget)
-    label_plot(plot_widget, f"Raw Signal Preview - {sample_name}")
-    plot_widget.enableAutoRange()
-
-
-def plot_detection_results(plot_widget, sample_name, signal,
-                           particles, lambda_bkgd, threshold, time_array):
-    """Show what was detected in a sample, in the way of the main window.
-
-    Args:
-        plot_widget (EnhancedPlotWidget): Target plot widget.
-        sample_name (str): Sample display name (used in the title).
-        signal (np.ndarray): Raw signal array.
-        particles (list[dict | None]): Particle dicts from PeakDetection.
-        lambda_bkgd (float | np.ndarray): Background level (scalar or per-point).
-        threshold (float | np.ndarray): Detection threshold (scalar or per-point).
-        time_array (np.ndarray): Time array (seconds).
-    """
-    plot_widget.clear()
-    draw_detection(plot_widget, np.asarray(time_array), np.asarray(signal), particles,
-                   lambda_bkgd, threshold, "Raw Signal")
-    label_plot(plot_widget, f"Particle Detection Results – {sample_name}", legend_size="20pt")
-    plot_widget.enableAutoRange()
-
-
-def highlight_particle(plot_widget, particle, time_array, signal,
-                       current_item_ref=None):
-    """
-    Draw a red highlight over a single particle in *plot_widget*.
-
-    Args:
-        plot_widget (pg.PlotWidget): Target plot.
-        particle (dict): Particle dict with 'left_idx' / 'right_idx'.
-        time_array (np.ndarray): Time array.
-        signal (np.ndarray): Raw signal array.
-        current_item_ref (pg.PlotCurveItem | None): Previously highlighted item
-            to remove before adding the new one.
-
-    Returns:
-        pg.PlotCurveItem: The newly added highlight curve (store it so it can
-        be removed on the next call).
-    """
-    if current_item_ref is not None:
-        plot_widget.removeItem(current_item_ref)
-
-    sl = slice(particle["left_idx"], particle["right_idx"] + 1)
-    curve = pg.PlotCurveItem(
-        x=time_array[sl], y=signal[sl],
-        pen=pg.mkPen("r", width=1),
-        name="Highlighted Peak",
-    )
-    plot_widget.addItem(curve)
-    return curve
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -906,7 +627,7 @@ def weight_method_transport_rate(w_initial_g, w_final_g, w_waste_g, time_s):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Ionic-calibration regression  (shared by ionic_CAL & TE_mass)
+# Ionic-calibration regression  (shared by ionic_CAL & te_standards)
 # ──────────────────────────────────────────────────────────────────────────────
 
 def fit_zero(x, y):

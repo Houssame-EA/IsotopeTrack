@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import shutil
 import sys
 
 # Force Qt offscreen BEFORE any PySide6 import happens anywhere.
@@ -66,6 +67,44 @@ def project_window(monkeypatch):
     yield window
     window.unsaved_changes = False
     window.close()
+
+
+@pytest.fixture
+def new_window(monkeypatch):
+    """Makes main windows; a message box fails the test."""
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from ui.main_window import MainWindow
+    QApplication.instance() or QApplication([])
+    for kind in ("critical", "warning", "question", "information"):
+        monkeypatch.setattr(QMessageBox, kind, lambda *a: pytest.fail(str(a[2:])))
+    windows = []
+
+    def make():
+        windows.append(MainWindow())
+        return windows[-1]
+
+    yield make
+    for window in windows:
+        if window.ionic_calibration_window is not None:
+            window.ionic_calibration_window.data_modified = False
+        window.unsaved_changes = False
+        window.close()
+
+
+@pytest.fixture
+def reopened(new_window):
+    """Saves a project, deletes run folders of it, and opens it in a new window."""
+    def reopen(window, path, runs=()):
+        window._project_filepath = str(path)
+        assert window.project_manager.save_project(blocking=True)
+        for run in runs:
+            shutil.rmtree(run)
+        other = new_window()
+        assert other.project_manager.load_project(str(path))
+        return other
+
+    return reopen
 
 
 @pytest.fixture

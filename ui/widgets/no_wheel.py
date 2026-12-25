@@ -1,11 +1,11 @@
 """Widgets that do not change when the user scrolls the page they are on."""
 from __future__ import annotations
 
-from PySide6.QtWidgets import QDoubleSpinBox
+from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QSpinBox
 
 
-class NoWheelSpinBox(QDoubleSpinBox):
-    """A number box that leaves the mouse wheel to the page."""
+class _NoWheel:
+    """Leaves the mouse wheel to the page."""
 
     def wheelEvent(self, event):
         """Let the page scroll.
@@ -14,3 +14,15 @@ class NoWheelSpinBox(QDoubleSpinBox):
             event (QWheelEvent): The turn of the wheel.
         """
         event.ignore()
+
+
+class NoWheelSpinBox(_NoWheel, QDoubleSpinBox):
+    """A box for a number with decimals."""
+
+
+class NoWheelIntSpinBox(_NoWheel, QSpinBox):
+    """A box for a whole number."""
+
+
+class NoWheelComboBox(_NoWheel, QComboBox):
+    """A list of choices."""

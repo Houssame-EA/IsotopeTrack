@@ -771,12 +771,12 @@ TOPIC_TRANSPORT = [
     ("where", [
         ("a_particle", "particle calibration slope — signal vs particle "
                        "mass (counts/fg)"),
-        ("a_ionic′", "ionic slope converted to counts·s⁻¹ per µg/L "
-                     "(ppb slopes divided by 1000)"),
+        ("a_ionic′", "ionic slope converted to counts·s⁻¹ per ng/L, "
+                     "which is 1 fg/µL (ppb slopes divided by 1000)"),
         ("η_V", "transport rate (µL/s)"),
     ]),
     ("ex", """
-     <p>a_ionic = 2 412 cps/ppb → a_ionic′ = 2.412 counts·s⁻¹ per µg/L;
+     <p>a_ionic = 2 412 cps/ppb → a_ionic′ = 2.412 counts·s⁻¹ per ng/L;
      particle standards give a_particle = 5.45 counts/fg.</p>
      <p>η_V = 2.412 / 5.45 = <b>0.443 µL/s</b> — consistent with the two
      other methods above.</p>"""),

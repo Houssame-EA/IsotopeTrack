@@ -33,6 +33,7 @@ pytest --cov=processing --cov=tools    # with coverage
 | `test_detection_threshold.py` | `processing/peak_detection.py` | `get_threshold` (the count above which a signal is called a particle), its cached variant, and peak-region splitting (`_assignments_to_regions`). |
 | `test_isobaric_correction.py` | `tools/isobaric_correction.py` | Overlap-correction arithmetic **and** the security whitelist of the free-text equation evaluator (rejects imports, attribute access, arbitrary calls). |
 | `test_transport_rate.py` | `calibration_methods/te_common.py` | Transport-efficiency math: sphere mass/volume, particle-number method, liquid-weight method. |
+| `test_transport_rate_windows.py` | `calibration_methods/te_window.py`, `TE_number.py`, `TE_mass.py` | The windows of the number and the mass method: the same rate in every unit, nothing left of another isotope, left-out times, and projects. |
 | `test_concentration.py` | `tools/dilution_utils.py` | The acquisition-time → volume → particles/mL chain, including dilution. |
 | `test_dilution_utils.py` | `tools/dilution_utils.py` | Dilution-factor coercion and filename auto-detection (`*_50x`). |
 | `test_formula_parsing.py` | `tools/mass_fraction_calculator.py` | Chemical-formula parsing (nested groups), GCD reduction, canonicalisation. |

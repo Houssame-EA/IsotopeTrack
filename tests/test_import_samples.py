@@ -1,6 +1,8 @@
 """Importing samples: their names, and the questions when they do not fit those that are open."""
 from __future__ import annotations
 
+import time
+
 import numpy as np
 import pytest
 from data_files import set_up, write_data_file
@@ -101,11 +103,9 @@ def test_data_of_another_kind(window, others, tmp_path, monkeypatch, wanted):
 def test_opening_in_a_new_window(window, tmp_path):
     importing._open_in_new_window(window, [write_run(tmp_path, "A")])
     other = QApplication.instance().main_windows[-1]
-    for _ in range(300):
+    latest = time.monotonic() + 10
+    while other.isotope_chooser.table is None and time.monotonic() < latest:
         QApplication.processEvents()
-        importing.run_in_background(lambda: None)
-        if other.isotope_chooser.table is not None:
-            break
     assert other is not window and other.sample_table.names() == ["A"]
     assert window.sample_table.names() == []
     other.unsaved_changes = False

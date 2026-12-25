@@ -178,6 +178,54 @@ def session_from_file(session):
     return _renamed_session(session, new_name)
 
 
+def standard_ranges_to_project(ranges, selected=()):
+    """Give the time ranges that are left out of the ionic standards their form in a project.
+
+    They belong to the mass method of the Transport Rate window. Version 1.15
+    finds those of an isotope under its symbol and its whole mass.
+
+    Args:
+        ranges (dict[str, list[dict]]): The ranges of each standard, by its
+            path, see :mod:`core.detection.exclusions`.
+        selected (Iterable[Isotope]): The chosen isotope; its mass is used
+            rather than the one of the periodic table.
+
+    Returns:
+        tuple[dict, dict]: The ranges of one isotope, such as
+        ``{(path, "Fe-55.93494"): [(0.5, 1.0)]}``, and those of all isotopes,
+        such as ``{path: [(0.5, 1.0)]}``.
+    """
+    chosen = {isotope.name: isotope for isotope in selected}
+    of_isotope, of_all = {}, {}
+    for path, regions in ranges.items():
+        for region in regions:
+            isotope = _isotope(region["element_key"], chosen) if region["scope"] == "element" else None
+            found = of_all.setdefault(path, []) if isotope is None else of_isotope.setdefault(
+                (path, f"{isotope.element}-{isotope.mass}"), [])
+            found.append(tuple(region["bounds"]))
+    return of_isotope, of_all
+
+
+def standard_ranges_from_project(of_isotope, of_all):
+    """Read what :func:`standard_ranges_to_project` made, also in version 1.15.
+
+    Args:
+        of_isotope (dict | None): The ranges of one isotope.
+        of_all (dict | None): The ranges of all isotopes.
+
+    Returns:
+        dict[str, list[dict]]: The ranges of each standard, by its path.
+    """
+    ranges = {}
+    for (path, old), found in (of_isotope or {}).items():
+        ranges.setdefault(path, []).extend(
+            {"bounds": tuple(bounds), "scope": "element", "element_key": new_name(old)} for bounds in found)
+    for path, found in (of_all or {}).items():
+        ranges.setdefault(path, []).extend(
+            {"bounds": tuple(bounds), "scope": "sample", "element_key": None} for bounds in found)
+    return ranges
+
+
 def _isotope(name, selected=None):
     """The isotope with a name, the selected ones first; None for what is no isotope."""
     try:

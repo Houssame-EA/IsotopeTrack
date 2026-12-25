@@ -128,13 +128,15 @@ def read_details(path, fields=None):
     return found
 
 
-def scan_samples(paths, kind, report):
+def scan_samples(paths, kind, report, only_masses=False):
     """Read what an import needs to know about each new sample, without its signals.
 
     Args:
         paths (list[str]): Run folders or TOFWERK files.
         kind (str): ``"nu"`` or ``"tofwerk"``.
         report (callable): Called with the index of the path that is read next.
+        only_masses (bool): Read the name and the masses, but no other details
+            and no spectrum.
 
     Yields:
         dict: ``path``, ``name``, ``details`` (output of :func:`read_details`),
@@ -155,14 +157,14 @@ def scan_samples(paths, kind, report):
             else:
                 found["name"] = Path(path).stem
             if found["name"] is not None:
-                details = read_details(path)
+                details = read_details(path, ("masses",) if only_masses else None)
                 if not details.get("masses"):
                     raise ValueError("Its masses could not be read.")
                 found["details"] = details
         except Exception as exc:
             _itk_log.exception("Could not read %s", path)
             found["error"] = exc
-        if kind == "nu" and found["details"] is not None:
+        if kind == "nu" and found["details"] is not None and not only_masses:
             try:
                 found["spectrum"] = read_sample_spectrum(path)
                 found["spectrum_read"] = True

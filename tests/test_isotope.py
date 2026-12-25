@@ -10,6 +10,8 @@ from core.io.isotopes import (
     session_to_file,
     signals_from_project,
     signals_to_project,
+    standard_ranges_from_project,
+    standard_ranges_to_project,
     to_project,
 )
 from core.model import Isotope, element_data, isotope_at, isotopes_by_name, isotopes_of
@@ -158,3 +160,18 @@ def test_a_sensitivity_session():
     assert set(saved["time_exclusions_element"]) == {("std 1", "Fe-55.9349")}
     assert saved["table_data"]["header_internal_data"] == {"1": "Fe-55.9349"}
     assert session_from_file(saved) == session()
+
+
+def test_the_time_ranges_of_ionic_standards():
+    """Version 1.15 finds them by the whole mass; one that it saved is read back as well."""
+    gold = {"bounds": (0.5, 1.0), "scope": "element", "element_key": "197Au"}
+    iron = {"bounds": (2.0, 3.0), "scope": "element", "element_key": "56Fe"}
+    whole = {"bounds": (4.0, 5.0), "scope": "sample", "element_key": None}
+    ranges = {"5 ppb": [gold, iron, whole], "blank": []}
+    selected = [Isotope(196.9666, "Au")]
+    of_isotope, of_all = standard_ranges_to_project(ranges, selected)
+    assert of_isotope == {("5 ppb", "Au-196.9666"): [(0.5, 1.0)],
+                          ("5 ppb", f"Fe-{Isotope.named('56Fe').mass}"): [(2.0, 3.0)]}
+    assert of_all == {"5 ppb": [(4.0, 5.0)]}
+    assert standard_ranges_from_project(of_isotope, of_all) == {"5 ppb": [gold, iron, whole]}
+    assert standard_ranges_from_project(None, None) == {}

@@ -12,18 +12,20 @@ MASSES = (47.948, 55.935, 106.905, 196.967)
 _SLOPE = 1e-3
 
 
-def write_run(root, name, points=2000, files=4, masses=MASSES, seed=0, every=None):
+def write_run(root, name, points=2000, files=4, masses=MASSES, seed=0, every=None, mean=2.0, called=None):
     """Write one run folder with random signals.
 
     Args:
         root (Path): Folder to create it in.
-        name (str): Sample name, also the name of the folder.
+        name (str): Name of the folder.
         points (int): Acquisitions of the run.
         files (int): Number of ``.integ`` files they are spread over.
         masses (tuple[float]): Measured masses.
         seed (int): Start of the random numbers.
         every (int | None): A particle of 300 counts in all masses every so many
             acquisitions; only background when None.
+        mean (float): Mean counts of the background.
+        called (str | None): Sample name; that of the folder when None.
 
     Returns:
         str: Path of the run folder.
@@ -41,7 +43,7 @@ def write_run(root, name, points=2000, files=4, masses=MASSES, seed=0, every=Non
     data["acq_number"] = np.arange(1, points + 1)
     data["num_results"] = len(masses)
     data["result"]["center"] = np.sqrt(np.asarray(masses)) / _SLOPE * 2
-    data["result"]["signal"] = rng.poisson(2.0, (points, len(masses)))
+    data["result"]["signal"] = rng.poisson(mean, (points, len(masses)))
     if every is not None:
         for point, counts in enumerate((75, 150, 75), every // 2 - 1):
             data["result"]["signal"][point::every] += counts
@@ -53,7 +55,7 @@ def write_run(root, name, points=2000, files=4, masses=MASSES, seed=0, every=Non
     (folder / "integrated.index").write_text(json.dumps(index))
     (folder / "autob.index").write_text("[]")
     (folder / "run.info").write_text(json.dumps({
-        "SampleName": name, "AnalysisDateTime": "2026-12-01T10:00:00Z",
+        "SampleName": called or name, "AnalysisDateTime": "2026-12-01T10:00:00Z",
         "NumAccumulations1": 1, "NumAccumulations2": 1, "AverageSingleIonArea": 1.0,
         "MassCalCoefficients": [0.0, _SLOPE], "BlMassCalStartCoef": [0.0, _SLOPE],
         "BlMassCalEndCoef": [0.0, _SLOPE],

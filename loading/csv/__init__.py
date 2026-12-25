@@ -69,7 +69,6 @@ from loading.csv.dialog import (
     FileStructureDialog,
     IsotopeBadgeBar,
     IsotopePickerDialog,
-    show_csv_calibration_dialog,
     show_csv_structure_dialog,
 )
 
@@ -120,7 +119,6 @@ __all__ = [
     "read_data_file",
     "save_profile",
     "setups",
-    "show_csv_calibration_dialog",
     "show_csv_structure_dialog",
     "sniff_delimited_settings",
 ]

@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from loading.vitesse_loading import expand_nu_run_folders
 from results.shared_plot_utils import release_window
+from tools.logging_utils import logging_manager
 from tools.theme import dialog_qss, theme
 
 _itk_log = logging.getLogger("IsotopeTrack.ui.dialogs.open_data")
@@ -60,7 +61,7 @@ def choose_paths(window):
     """Let the user choose what to import, without the panel of macOS.
 
     Args:
-        window (MainWindow): The main window.
+        window (QWidget): The window that asks.
 
     Returns:
         list[str]: Run folders or files, none when the user changed their mind.
@@ -68,14 +69,15 @@ def choose_paths(window):
     kind = _choose_source(window)
     if kind is None:
         return []
-    window.user_action_logger.log_action("FILE_OP", f"Open {NAMES[kind]} dialog")
+    log = logging_manager.get_user_action_logger()
+    log.log_action("FILE_OP", f"Open {NAMES[kind]} dialog")
     if kind == "nu":
         paths = expand_nu_run_folders(_choose_folders(window))
     else:
         title, filters = FILE_FILTERS[kind]
         paths, _ = QFileDialog.getOpenFileNames(window, title, "", filters)
     if paths:
-        window.user_action_logger.log_file_operation(
+        log.log_file_operation(
             "OPEN", f"{len(paths)} {NAMES[kind]}", {"files": [str(path) for path in paths[:5]]})
     return paths
 
@@ -249,16 +251,18 @@ def ask_to_reconnect(window, unreachable):
     return answer
 
 
-def show_not_read(window, problems):
+def show_not_read(window, problems, title="Some samples were not read",
+                  text="These samples could not be read:"):
     """Tell which samples could not be read, in one message.
 
     Args:
-        window (MainWindow): The main window.
+        window (QWidget): The window that read them.
         problems (list[tuple]): Name or path, and error of each sample.
+        title (str): Title of the message.
+        text (str): What it says above the list.
     """
     shown = "\n".join(f"• {Path(name).name}: {error}" for name, error in problems[:MOST_NAMES])
     if len(problems) > MOST_NAMES:
         shown += f"\n… and {len(problems) - MOST_NAMES} more"
-    _itk_log.error("Not read:\n%s", shown)
-    QMessageBox.warning(window, "Some samples were not read",
-                        f"These samples could not be read:\n\n{shown}")
+    _itk_log.error("%s\n%s", text, shown)
+    QMessageBox.warning(window, title, f"{text}\n\n{shown}")

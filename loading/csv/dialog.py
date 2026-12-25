@@ -2896,22 +2896,6 @@ def show_csv_structure_dialog(file_paths, parent=None) -> dict | None:
     return config if result == QDialog.Accepted else None
 
 
-def show_csv_calibration_dialog(file_paths, parent=None) -> dict | None:
-    """Open the import dialog for calibration files.
-
-    Calibration standards are configured exactly like sample files, so this is
-    the same dialog under the name the calibration modules import.
-
-    Args:
-        file_paths: One path or a list of paths to configure.
-        parent: Optional parent widget supplying the periodic table.
-
-    Returns:
-        dict | None: The import configuration, or None if the user cancelled.
-    """
-    return show_csv_structure_dialog(file_paths, parent)
-
-
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     test_files: list[str] = []

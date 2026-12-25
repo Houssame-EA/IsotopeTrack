@@ -75,6 +75,23 @@ def other_masses(loaded, new):
                          for masses in (loaded, new)), common)
 
 
+def free_name(name, taken):
+    """A name that no other sample has.
+
+    Args:
+        name (str): Name of a new sample, such as ``"A"``.
+        taken (Container[str]): Names of the samples that are there.
+
+    Returns:
+        str: The name itself, or with a number such as ``"A (1)"``.
+    """
+    number, free = 0, name
+    while free in taken:
+        number += 1
+        free = f"{name} ({number})"
+    return free
+
+
 def _add(window, name, path):
     """Add a sample to the project.
 
@@ -86,12 +103,9 @@ def _add(window, name, path):
     Returns:
         Sample: The new sample.
     """
-    number, unique = 0, name
-    while unique in window.samples:
-        number += 1
-        unique = f"{name} ({number})"
-    window.sample_to_folder_map[unique] = path
-    return window.samples[unique]
+    name = free_name(name, window.samples)
+    window.sample_to_folder_map[name] = path
+    return window.samples[name]
 
 
 def _measured(window, masses):
