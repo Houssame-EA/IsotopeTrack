@@ -6,6 +6,7 @@ import pyqtgraph as pg
 import pytest
 from plotted import drawn, items, legend, view
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app import detection
@@ -33,6 +34,28 @@ def window(project_window):
 
 def open_sample(window, number):
     window.on_sample_selected(window.sample_table.item(number, 0))
+
+
+def click(table, row):
+    """Click with the mouse on a row of a table with results."""
+    place = table.visualRect(table.model().index(row, 0)).center()
+    QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=place)
+
+
+def zoom(plot, across=None, up=None):
+    """Zoom to a part of a plot, as the user does with the mouse."""
+    if across:
+        plot.setXRange(*across, padding=0)
+    if up:
+        plot.setYRange(*up, padding=0)
+
+
+def shows_everything(window):
+    """Whether the whole signal of the open isotope is in view, and fills the plot."""
+    signal = window.data[window.find_closest_isotope(window.open_isotope.mass)]
+    return all(low <= values.min() and values.max() <= high
+               and high - low < 1.5 * (values.max() - values.min())
+               for (low, high), values in zip(view(window.plot_widget), (window.time_array, signal)))
 
 
 def forget(window, sample, name):
@@ -78,41 +101,131 @@ def test_a_signal_that_is_not_detected_yet(window):
     assert legend(plot) == ["Raw Signal ⁵⁶Fe"] and not plot.shows_particle
 
 
-def test_the_zoom_stays_until_a_sample_is_new(window):
-    """Another isotope or a known sample keeps it, a new sample is shown as a whole."""
-    plot = window.plot_widget
-    part = [[0.01, 0.02], [0.0, 30.0]]
-    plot.setXRange(*part[0], padding=0)
-    plot.setYRange(*part[1], padding=0)
+def test_a_signal_is_shown_as_a_whole(window):
+    """It used to keep the ranges of the isotope or the sample before."""
+    window.data[window.find_closest_isotope(196.9666)] *= 40
+    for name in ("197Au", "56Fe", "197Au"):
+        window.open_isotope_named(name)
+        assert shows_everything(window)
+    first, second = window.samples.names()
+    window.time_array_by_sample[second] = window.time_array_by_sample[second] * 3
+    for number in (1, 0, 1):
+        open_sample(window, number)
+        assert shows_everything(window)
+
+
+def test_the_zoom_of_the_user_stays_for_the_isotopes_of_a_sample(window):
+    """And when its results change; another sample is shown as a whole."""
+    plot, part = window.plot_widget, [[0.01, 0.02], [0.0, 30.0]]
+    zoom(plot, *part)
     window.open_isotope_named("197Au")
     assert view(plot) == part
-    assert window.samples.names()[1] not in window._view_fitted_samples
-    open_sample(window, 1)
-    assert view(plot)[0][1] > window.time_array[-1]
-    plot.setXRange(*part[0], padding=0)
-    plot.setYRange(*part[1], padding=0)
-    open_sample(window, 0)
+    window.show_open_sample()
     assert view(plot) == part
+    for number in (1, 0):
+        open_sample(window, number)
+        assert shows_everything(window)
+
+
+def test_a_zoom_along_one_axis_leaves_the_other_one_alone(window):
+    """Counts that are higher than those of the isotope before are not cut off."""
+    window.data[window.find_closest_isotope(196.9666)] *= 40
+    plot = window.plot_widget
+    zoom(plot, across=[0.01, 0.02])
+    window.open_isotope_named("197Au")
+    across, up = view(plot)
+    assert across == [0.01, 0.02]
+    assert up[1] > window.data[window.find_closest_isotope(196.9666)].max()
 
 
 def test_a_chosen_peak_is_shown_until_another_isotope_is_opened(window):
-    """The view stays at the peak, to compare the isotopes there."""
+    """Its place stays in view after a new detection."""
     plot, table = window.plot_widget, window.results_panel.peaks_table
-    table.selectRow(2)
-    start, end = table.cell_value(2, 0), table.cell_value(2, 1)
+    row, start, end = next((row, *times) for row in range(table.rowCount())
+                           if (times := [table.cell_value(row, column) for column in (0, 1)])[0] < times[1])
+    table.selectRow(row)
     x, _ = drawn(plot, "Highlighted Peak")
     assert (x[0], x[-1]) == (start, end)
     across, _ = view(plot)
     assert across[0] < start and end < across[1]
     table.selectRow(5)
     assert legend(plot).count("Highlighted Peak") == 1
-    peak = view(plot)
+    across, _ = view(plot)
+    window.show_open_sample()
+    assert view(plot)[0] == across
     window.open_isotope_named("197Au")
-    assert drawn(plot, "Highlighted Peak") is None and view(plot) == peak
-    assert table.selected_row() == 5
-    window.results_panel.particles_tab.setChecked(True)
-    window.results_panel.peaks_tab.setChecked(True)
-    assert drawn(plot, "Highlighted Peak")[0][0] == table.cell_value(5, 0)
+    assert drawn(plot, "Highlighted Peak") is None and shows_everything(window)
+
+
+def test_the_plot_goes_to_each_peak(window):
+    """Also to one of a single point, or of points with the same counts, from any zoom."""
+    plot, table = window.plot_widget, window.results_panel.peaks_table
+    peaks, time = window.detected_peaks["56Fe"], window.time_array
+    signal = window.data[window.find_closest_isotope(55.9349)]
+    flat = next(row for row, peak in enumerate(peaks) if peak["right_idx"] == peak["left_idx"] + 1)
+    signal[peaks[flat]["left_idx"]:peaks[flat]["right_idx"] + 1] = 20.0
+    single = next(row for row, peak in enumerate(peaks) if peak["right_idx"] == peak["left_idx"])
+    step = time[1] - time[0]
+    for row, points in ((single, 5), (flat, 3)):
+        views = []
+        for part in ([[0.0, 2.0], [0.0, 200.0]], [[0.01, 0.02], [0.0, 30.0]]):
+            table.clearSelection()
+            zoom(plot, *part)
+            table.selectRow(row)
+            views.append(view(plot))
+        assert np.allclose(*views)
+        (left, right), (low, high) = views[0]
+        top = peaks[row]["left_idx"]
+        assert left < time[top] < right < left + points * step
+        assert low < signal[top] < high and high - low < 200
+
+
+def test_the_zoom_of_the_user_stays_after_a_peak_was_chosen(window):
+    """When the user went to another place since."""
+    plot, table = window.plot_widget, window.results_panel.peaks_table
+    table.selectRow(2)
+    end = table.cell_value(2, 1)
+    part = [[end + 0.01, end + 0.02], [0.0, 30.0]]
+    zoom(plot, *part)
+    window.open_isotope_named("197Au")
+    assert view(plot) == part
+
+
+@pytest.mark.parametrize("leave", [
+    lambda window: window.open_isotope_named("197Au"),
+    lambda window: window.open_isotope_named(window.open_isotope.name),
+    lambda window: open_sample(window, 1),
+    lambda window: window.show_open_sample(),
+    lambda window: window.results_panel.peaks_tab.setChecked(True),
+], ids=["isotope", "open isotope", "sample", "detection", "tab"])
+def test_the_zoom_of_a_particle_does_not_stay(window, leave):
+    """It used to stay for the next signal, but only in a sample that was open before."""
+    panel, plot = window.results_panel, window.plot_widget
+    open_sample(window, 1)
+    open_sample(window, 0)
+    panel.particles_tab.setChecked(True)
+    panel.particles_table.selectRow(3)
+    assert plot.shows_particle and not shows_everything(window)
+    leave(window)
+    assert not plot.shows_particle and shows_everything(window)
+
+
+def test_a_click_shows_the_chosen_row_again(window):
+    """After another isotope was opened, or after the user moved the plot."""
+    panel, plot = window.results_panel, window.plot_widget
+    panel.particles_tab.setChecked(True)
+    click(panel.particles_table, 3)
+    shown = legend(plot), view(plot)
+    assert plot.shows_particle and panel.particles_table.selected_row() == 3
+    window.open_isotope_named("197Au")
+    click(panel.particles_table, 3)
+    assert plot.shows_particle and (legend(plot), view(plot)) == shown
+    panel.peaks_tab.setChecked(True)
+    click(panel.peaks_table, 2)
+    place = view(plot)
+    zoom(plot, [0.0, 0.1], [0.0, 30.0])
+    click(panel.peaks_table, 2)
+    assert view(plot) == place and legend(plot).count("Highlighted Peak") == 1
 
 
 def show_one_particle(window, *names):

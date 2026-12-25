@@ -97,7 +97,7 @@ def test_remove_sample_drops_all_its_fields_and_keeps_the_others(make_window, mo
     assert left == []
     assert "S1" not in w.samples
     assert all("S2" in getattr(w, legacy) for legacy in LEGACY_FIELDS)
-    assert "31 data structures" in w.status_label.text()
+    assert "30 data structures" in w.status_label.text()
 
 
 def test_filled_count_counts_values_and_flags_that_are_on():
@@ -105,7 +105,7 @@ def test_filled_count_counts_values_and_flags_that_are_on():
     s = Sample("S1")
     assert s.filled_count() == 0
     s.info.dilution = 2.0
-    s.signals.view_fitted = True
+    s.signals.raw_spectrum_missing = True
     s.detection.needs_initial_detection = False
     assert s.filled_count() == 2
 

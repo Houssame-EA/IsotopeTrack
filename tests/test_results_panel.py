@@ -125,6 +125,23 @@ def test_only_the_table_that_is_shown_is_filled(window):
     assert panel.peaks_table.rowCount() == len(window.sample_detected_peaks[second]["56Fe"])
 
 
+def test_a_row_stays_chosen_as_long_as_the_rows_are_the_same(window):
+    """The same number of a row is another peak in another isotope or sample."""
+    panel = window.results_panel
+    panel.peaks_table.selectRow(4)
+    window.show_open_sample()
+    panel.particles_tab.setChecked(True)
+    panel.particles_table.selectRow(3)
+    panel.peaks_tab.setChecked(True)
+    assert (panel.peaks_table.selected_row(), panel.particles_table.selected_row()) == (4, 3)
+    open_isotope(window, "197Au")
+    assert panel.peaks_table.rowCount() > 4 and panel.peaks_table.selected_row() is None
+    panel.particles_tab.setChecked(True)
+    assert panel.particles_table.selected_row() == 3
+    open_sample(window, 1)
+    assert panel.particles_table.rowCount() > 3 and panel.particles_table.selected_row() is None
+
+
 def test_another_isotope_leaves_the_chosen_particle_alone(window):
     panel = window.results_panel
     panel.particles_tab.setChecked(True)

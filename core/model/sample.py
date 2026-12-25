@@ -104,7 +104,6 @@ class SampleSignals:
         raw_spectrum_on_request: The spectrum is loaded only when asked for.
         mean_signal: Mean signal of each selected isotope.
         isobaric_backup: Signals as they were before an isobaric correction.
-        view_fitted: The signal view was fitted to this sample.
     """
 
     time: Any = UNSET
@@ -116,7 +115,6 @@ class SampleSignals:
     raw_spectrum_on_request: bool = False
     mean_signal: Any = UNSET
     isobaric_backup: Any = UNSET
-    view_fitted: bool = False
 
 
 @dataclass
@@ -239,7 +237,6 @@ LEGACY_FIELDS = {
     "_raw_spectrum_on_request": ("signals", "raw_spectrum_on_request"),
     "sample_mean_signal": ("signals", "mean_signal"),
     "_isobaric_raw_backup": ("signals", "isobaric_backup"),
-    "_view_fitted_samples": ("signals", "view_fitted"),
     "sample_parameters": ("detection", "parameters"),
     "element_thresholds": ("detection", "thresholds"),
     "element_limits": ("detection", "limits"),

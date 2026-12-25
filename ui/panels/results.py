@@ -40,8 +40,6 @@ PARTICLE_FORMATS = ["d", ".6f", ".6f"]
 class ResultsPanel(QWidget):
     """The peaks of the open isotope and the particles of the open sample."""
 
-    _filling_peaks = False
-
     def __init__(self, window):
         """Build the panel, still without results.
 
@@ -50,6 +48,7 @@ class ResultsPanel(QWidget):
         """
         super().__init__()
         self._window = weakref.ref(window)
+        self._filled_with = {}
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(15, 10, 15, 10)
@@ -96,11 +95,12 @@ class ResultsPanel(QWidget):
 
     @staticmethod
     def _build_table(chosen):
-        """A table that calls *chosen* when the user selects another row."""
+        """A table that calls *chosen* when the user selects a row, or clicks on it again."""
         table = ResultsTableView()
         table.setMinimumHeight(200)
         table.setAlternatingRowColors(True)
         table.selectionModel().selectionChanged.connect(chosen)
+        table.clickedAgain.connect(chosen)
         return table
 
     def apply_theme(self):
@@ -116,7 +116,7 @@ class ResultsPanel(QWidget):
     def _peak_chosen(self):
         """Show the chosen peak on the plot."""
         row = self.peaks_table.selected_row()
-        if row is not None and not self._filling_peaks:
+        if row is not None:
             self._window().plot_widget.show_peak(
                 *(self.peaks_table.cell_value(row, column) for column in (0, 1)))
 
@@ -142,15 +142,27 @@ class ResultsPanel(QWidget):
         if peaks:
             self._window().plot_widget.leave_particle()
             self.show_peaks()
-            self._peak_chosen()
         else:
             self.show_particles()
 
-    def show_peaks(self):
-        """Show the peaks of the open isotope, after another one was opened.
+    def _fill(self, table, headers, rows, formats):
+        """Fill a table; a row stays chosen only when it has the same rows already.
 
-        The chosen row stays chosen, but the plot does not move to its peak.
+        Args:
+            table (ResultsTableView): The table.
+            headers (list[str]): Its column titles.
+            rows (list[list]): Its rows.
+            formats (list[str]): Format of each column.
         """
+        if table.rowCount() and self._filled_with.get(table) == (headers, rows):
+            return
+        self._filled_with[table] = headers, rows
+        table.clearSelection()
+        table.set_table(headers, rows, formats)
+        table.resizeColumnsToContents()
+
+    def show_peaks(self):
+        """Show the peaks of the open isotope, after they or the isotope changed."""
         self._show_counts()
         if not self.peaks_tab.isChecked():
             self.peaks_table.clear_rows()
@@ -161,18 +173,10 @@ class ResultsPanel(QWidget):
                  float(peak["total_counts"]), float(peak["max_height"]),
                  float(peak.get("SNR", peak["max_height"] / peak.get("threshold", 1)))]
                 for peak in self._open_peaks() or () if peak]
-        self._filling_peaks = True
-        try:
-            self.peaks_table.set_table(PEAK_HEADERS, rows, PEAK_FORMATS)
-        finally:
-            self._filling_peaks = False
-        self.peaks_table.resizeColumnsToContents()
+        self._fill(self.peaks_table, PEAK_HEADERS, rows, PEAK_FORMATS)
 
     def show_particles(self):
-        """Show the particles of the open sample, after they or the sample changed.
-
-        The chosen row stays chosen, and the plot shows its particle.
-        """
+        """Show the particles of the open sample, after they or the sample changed."""
         self._show_counts()
         if not self.particles_tab.isChecked():
             self.particles_table.clear_rows()
@@ -183,9 +187,8 @@ class ResultsPanel(QWidget):
         values = np.column_stack([particles.scalar("start_time"), particles.scalar("end_time"),
                                   particles.matrix("elements", names)])
         rows = [[number, *row] for number, row in enumerate(values.tolist(), 1)]
-        self.particles_table.set_table(PARTICLE_HEADERS + names, rows,
-                                       PARTICLE_FORMATS + [".0f"] * len(names))
-        self.particles_table.resizeColumnsToContents()
+        self._fill(self.particles_table, PARTICLE_HEADERS + names, rows,
+                   PARTICLE_FORMATS + [".0f"] * len(names))
 
     def _open_peaks(self):
         """The peaks of the open isotope in the open sample, None when not detected yet."""

@@ -33,7 +33,7 @@ def test_every_old_attribute_is_still_used():
 
 def test_each_field_is_used_by_exactly_one_old_attribute():
     targets = list(LEGACY_FIELDS.values())
-    assert len(targets) == len(set(targets)) == 31
+    assert len(targets) == len(set(targets)) == 30
 
 
 def test_views_are_dicts_or_sets_by_field_kind():

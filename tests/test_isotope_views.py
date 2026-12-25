@@ -26,14 +26,14 @@ def test_a_click_opens_the_isotope(project_window):
 
 
 def test_a_chosen_particle_is_highlighted(project_window):
-    """The part of the signal between its start and its end."""
+    """The part of the signal between its start and its end, or next to its only point."""
     window = project_window
     table = window.results_panel.peaks_table
     window.parameters_table_clicked(window.parameters_table.currentRow(), 0)
     table.selectRow(2)
     start, end = (float(table.cell_value(2, column)) for column in (0, 1))
     times, _ = drawn(window.plot_widget, "Highlighted Peak")
-    step = window.time_array[1] - window.time_array[0]
+    step = 1.01 * (window.time_array[1] - window.time_array[0])
     assert abs(times[0] - start) <= step and abs(times[-1] - end) <= step
 
 

@@ -23,12 +23,20 @@ FLASH_MS = 1500
 class SignalPlot(EnhancedPlotWidget):
     """Shows the open isotope of the open sample, or a particle with all its isotopes.
 
+    A signal is shown as a whole. A part that the user zoomed to stays in view
+    for the other isotopes of the sample, but not the place of a peak or a
+    particle that was chosen in the results.
+
     The user also draws the exclusion regions of the sample here, see
     :mod:`core.detection.exclusions`.
     """
 
     _edges = ()
     _peak = None
+    _place = None
+    """Start and end of the peak that was chosen last."""
+    _shown = None
+    """Sample and isotope of the signal, with the ranges of its times and counts."""
     shows_particle = False
 
     def __init__(self, window):
@@ -41,43 +49,56 @@ class SignalPlot(EnhancedPlotWidget):
         self._window = weakref.ref(window)
         self.exclusionRegionsChanged.connect(self._keep_regions)
 
-    def refresh(self, keep_view=True):
-        """Show the open isotope of the open sample, or nothing when there is none.
-
-        Args:
-            keep_view (bool): Keep the part that is in view. A sample that is
-                shown for the first time is always shown as a whole.
-        """
+    def refresh(self):
+        """Show the open isotope of the open sample, or nothing when there is none."""
         window = self._window()
-        sample = window.current_sample
-        view = None
-        if keep_view and sample in window._view_fitted_samples:
-            view = self.getPlotItem().viewRange()
+        sample, isotope = window.current_sample, window.open_isotope
+        across, up = self._zoomed_part(sample, isotope)
+        place = self._place
         self._empty()
-        trace = trace_of(window, sample, window.open_isotope)
+        trace = trace_of(window, sample, isotope)
         if trace is not None and trace.time is None:
             window.status_label.setText(NO_TIME_AXIS)
             trace = None
         if trace is not None:
-            window._view_fitted_samples.add(sample)
             self._draw(trace)
-            if view is None:
-                self.enableAutoRange()
-                self.getPlotItem().getViewBox().autoRange()
-            else:
-                self._zoom(*view)
+            self._shown = sample, isotope, _range_of(trace.time), _range_of(trace.signal)
+            self.enableAutoRange()
+            self.getPlotItem().getViewBox().autoRange()
+            if across is not None:
+                self.setXRange(*across, padding=0)
+                self._place = place
+            if up is not None:
+                self.setYRange(*up, padding=0)
         self._show_regions()
+
+    def _zoomed_part(self, sample, isotope):
+        """What stays in view when an isotope of a sample is shown next.
+
+        The place of a chosen peak stays only for the same isotope, such as
+        after a new detection.
+
+        Returns:
+            tuple: The range of x and of y, None for one that shows everything.
+        """
+        if self._shown is None or sample != self._shown[0]:
+            return None, None
+        view = self.getPlotItem().viewRange()
+        if isotope != self._shown[1] and self._place is not None:
+            (left, right), (start, end) = view[0], self._place
+            if left <= end and start <= right:
+                return None, None
+        return tuple(None if low <= first and last <= high else (low, high)
+                     for (low, high), (first, last) in zip(view, self._shown[2:]))
 
     def _empty(self):
         self.clear()
         self.getPlotItem().getViewBox().setToolTip("")
         self._edges = ()
         self._peak = None
+        self._place = None
+        self._shown = None
         self.shows_particle = False
-
-    def _zoom(self, across, up):
-        self.setXRange(*across, padding=0)
-        self.setYRange(*up, padding=0)
 
     def _draw(self, trace):
         """Draw a signal, with its peaks when it was detected."""
@@ -114,6 +135,8 @@ class SignalPlot(EnhancedPlotWidget):
     def show_peak(self, start, end):
         """Zoom to a peak of the open isotope and draw it in red.
 
+        A peak of a single point is drawn with the points next to it.
+
         Args:
             start (float): Its first point, in seconds.
             end (float): Its last point.
@@ -127,19 +150,23 @@ class SignalPlot(EnhancedPlotWidget):
         if trace is None or trace.time is None:
             return
         first, last = (_closest(trace.time, moment) for moment in (start, end))
+        if first == last:
+            first, last = max(first - 1, 0), min(last + 1, len(trace.time) - 1)
         time, counts = trace.time[first:last + 1], trace.signal[first:last + 1]
         self._peak = pg.PlotDataItem(time, counts, pen=pg.mkPen("r", width=1),
                                      name="Highlighted Peak", antialias=False)
+        self._place = start, end
         self.addItem(self._peak)
-        beside = 0.5 * (end - start)
+        start, end, low, high = (float(value) for value in (
+            time[0], time[-1], np.min(counts), np.max(counts)))
+        beside, above = 0.5 * (end - start), 0.1 * (high - low) or 1.0
         self.setXRange(start - beside, end + beside)
-        low, high = float(np.min(counts)), float(np.max(counts))
-        self.setYRange(low - 0.1 * (high - low), high + 0.1 * (high - low))
+        self.setYRange(low - above, high + above)
 
     def leave_particle(self):
         """Show the open isotope again when the plot shows a particle."""
         if self.shows_particle:
-            self.refresh(keep_view=False)
+            self.refresh()
 
     def show_particle(self, start, end, counts):
         """Show a particle of the open sample, with the signals of all its isotopes.
@@ -259,6 +286,11 @@ class SignalPlot(EnhancedPlotWidget):
             window._exclusion_regions_by_sample[sample] = regions
             window.unsaved_changes = True
             window.detection_panel.update_attention()
+
+
+def _range_of(values):
+    """The lowest and the highest of some values; every range has that of no values."""
+    return float(np.nanmin(values, initial=np.inf)), float(np.nanmax(values, initial=-np.inf))
 
 
 def _closest(time, moment):
