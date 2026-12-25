@@ -2314,7 +2314,8 @@ class MainWindow(QMainWindow):
         )
 
         self.current_sample = sample_name
-        self._refresh_periodic_table_sample()
+        if self.periodic_table_widget is not None and self.periodic_table_widget.isVisible():
+            self._refresh_periodic_table_sample()
         self.detection_panel.refresh()
 
         row = -1
@@ -2536,7 +2537,11 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------------------------------------------------
 
     def _refresh_periodic_table_sample(self):
-        """Point the periodic table at the sample that is open."""
+        """Point the periodic table at the sample that is open.
+
+        This takes a while, so it is only done for a table that is on screen
+        or about to be shown.
+        """
         ptw = self.periodic_table_widget
         if ptw is None or not hasattr(ptw, 'set_sample_context'):
             return
@@ -2585,7 +2590,6 @@ class MainWindow(QMainWindow):
             self.periodic_table_widget.selection_confirmed.connect(self.handle_isotopes_selected)
         if hasattr(self, 'all_masses') and self.all_masses:
             self.periodic_table_widget.update_available_masses(self.all_masses)
-        self._refresh_periodic_table_sample()
         self.update_sample_table()
 
         sensitivity = self.ionic_calibration_window
@@ -2613,6 +2617,7 @@ class MainWindow(QMainWindow):
         """Show the periodic table that waited for the user to come back."""
         if self._window_alive() and self._periodic_table_waiting and self.periodic_table_widget:
             self._periodic_table_waiting = False
+            self._refresh_periodic_table_sample()
             self.periodic_table_widget.show()
             self.periodic_table_widget.raise_()
 

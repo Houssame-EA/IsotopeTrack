@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import math
+from bisect import bisect_right
 
 import numpy as np
 
@@ -407,13 +408,14 @@ def split_by_windows(particles, windows, time_arr):
     Returns:
         tuple[list, list]: ``(kept, removed)``.
     """
+    windows = merge_time_windows(windows)
+    starts = [start for start, _ in windows]
     kept, removed = [], []
     for p in particles:
         if p is None:
             continue
         t_apex = particle_apex_time(p, time_arr)
-        if any(t0 <= t_apex <= t1 for t0, t1 in windows):
-            removed.append(p)
-        else:
-            kept.append(p)
+        last_before = bisect_right(starts, t_apex) - 1
+        inside = last_before >= 0 and t_apex <= windows[last_before][1]
+        (removed if inside else kept).append(p)
     return kept, removed

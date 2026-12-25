@@ -132,6 +132,21 @@ def test_windows_are_flagged_only_above_the_isotope_limit():
     assert above_limit(big, 2100.0) and not above_limit(big, None) and not above_limit(None, 1.0)
 
 
+def test_the_windows_of_many_particles():
+    """Also windows that touch or lie in each other, and a particle on the edge of one."""
+    rng = np.random.default_rng(6)
+    for count in (0, 1, 40):
+        starts = rng.integers(0, 200, count)
+        windows = [(float(start), float(start + size))
+                   for start, size in zip(starts, rng.integers(0, 6, count))]
+        particles = [{"peak_time": float(t)} for t in rng.integers(0, 210, 300)]
+        inside = [any(t0 <= p["peak_time"] <= t1 for t0, t1 in windows) for p in particles]
+        kept, removed = split_by_windows(particles, windows, None)
+        assert removed == [p for p, out in zip(particles, inside) if out]
+        assert kept == [p for p, out in zip(particles, inside) if not out]
+        assert bool(removed) == bool(count)
+
+
 def test_split_by_windows_uses_the_apex_and_drops_none():
     t = np.arange(100) * 1.0
     inside = {"left_idx": 10, "right_idx": 20}

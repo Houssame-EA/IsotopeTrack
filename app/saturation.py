@@ -484,12 +484,14 @@ class SaturationFilter:
             return [], []
         time_arr = np.asarray(time_arr)
         events = self.trigger_events(sample_name)
+        starts, ends = (np.array([event[k] for event in events]) for k in (0, 1))
 
         def reason(p, only_other):
             t = particle_apex_time(p, time_arr)
             names = []
-            for t0, t1, name, height, limit in events:
-                if t0 <= t <= t1 and not (only_other and name == isotope):
+            for k in np.flatnonzero((starts <= t) & (t <= ends)):
+                _, _, name, height, limit = events[k]
+                if not (only_other and name == isotope):
                     text = f"{name}: {height:,.0f} > {limit:,.0f}"
                     if text not in names:
                         names.append(text)
@@ -499,13 +501,14 @@ class SaturationFilter:
         kept = (w.sample_detected_peaks.get(sample_name) or {}).get(isotope) or []
         removed = ((w.saturation_filtered_peaks.get(sample_name) or {}).get(isotope) or []
                    if self.remove else [])
+        taken_out = {id(p) for p in removed}
         own, others = [], []
         for p in list(kept) + list(removed):
             if p is None:
                 continue
             if above_limit(p, limit):
                 own.append((p, reason(p, False)))
-            elif any(p is q for q in removed):
+            elif id(p) in taken_out:
                 others.append((p, reason(p, True)))
         return own, others
 
