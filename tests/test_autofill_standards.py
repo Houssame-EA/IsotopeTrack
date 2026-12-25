@@ -2,7 +2,7 @@
 import pytest
 from PySide6.QtWidgets import QApplication, QTableWidgetItem
 
-from calibration_methods.te_common import elements_in_sample_name, standards_in_sample_name
+from core.calibration.concentrations import elements_in_sample_name, standards_in_sample_name
 
 PRESETS = {'71A': ['Fe', 'Ce', 'Pb', 'B'], '68A-B': ['Ag', 'Sn'], '68B-C': ['Au', 'Pt'],
            'CMS-1 Rare Earth': ['Ce', 'La']}
@@ -70,8 +70,7 @@ def qapp():
 def test_autofill_fills_only_named_elements(qapp):
     from calibration_methods.ionic_CAL import IonicCalibrationWindow
     w = IonicCalibrationWindow()
-    w.selected_isotopes = {'Fe': [55.9349, 56.9354], 'Ce': [139.9054, 141.9092]}
-    w.update_table_columns()
+    w.use_isotopes({'Fe': [55.9349, 56.9354], 'Ce': [139.9054, 141.9092]})
     samples = ['Blank', 'Fe_10ppb', '140Ce_1ppb', 'FeCe 5ppb', 'Mix 20 ppb', 'Au_4ppb', 'Fe_kept_2ppb',
                '71A_2ppb', '68B-C_1ppb']
     w.table.setRowCount(len(samples))
@@ -119,8 +118,7 @@ def test_list_loaded_in_periodic_table_is_recognised(qapp, tmp_path, monkeypatch
     assert ptw.named_element_lists()['71A'] == ptw.PRESET_LISTS['71A']
 
     w = IonicCalibrationWindow()
-    w.selected_isotopes = {'Fe': [55.9349, 56.9354], 'Ce': [139.9054]}
-    w.update_table_columns()
+    w.use_isotopes({'Fe': [55.9349, 56.9354], 'Ce': [139.9054]})
     w.table.setRowCount(1)
     w.table.setItem(0, 0, QTableWidgetItem('68b_a 1ppb'))
     w.auto_fill_concentrations()

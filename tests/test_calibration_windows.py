@@ -22,7 +22,7 @@ def calibrated(window, runs):
     """Calibrate iron and gold in the sensitivity window, with 0, 10, 20… ppb."""
     window.open_ionic_calibration()
     shown = window.ionic_calibration_window
-    shown.handle_folder_import(runs)
+    shown.add_standards(runs)
     for row in range(shown.table.rowCount()):
         for column in range(1, shown.table.columnCount()):
             shown.table.setItem(row, column, QTableWidgetItem(str(10 * row)))
@@ -43,16 +43,16 @@ def test_sensitivity_session(tmp_path, new_window, reopened):
     other = reopened(window, tmp_path / "p.itproj", runs)
     other.open_ionic_calibration()
     shown = other.ionic_calibration_window
-    assert names(shown.folder_paths) == ["A", "B"] and len(shown.data) == 2
-    assert shown.calibration_results is other.calibration.results[SENSITIVITY]
+    assert names(shown.standards) == ["A", "B"]
+    assert shown.fits.results is other.calibration.results[SENSITIVITY]
     for isotope, found in results.items():
-        assert shown.calibration_results[isotope]["simple"]["slope"] == found["simple"]["slope"]
+        assert shown.fits.results[isotope]["simple"]["slope"] == found["simple"]["slope"]
     assert shown.selected_isotopes == ISOTOPES and not other.unsaved_changes
 
 
 def show(sensitivity_window, isotope):
     """Choose the isotope whose fit is shown."""
-    combo = sensitivity_window.element_isotope_combo
+    combo = sensitivity_window.results_tab.element_isotope_combo
     combo.setCurrentIndex(combo.findData(isotope))
 
 
@@ -73,24 +73,24 @@ def test_the_masses_use_the_fit_that_is_shown(tmp_path, new_window):
 
     slope, limit = in_use()
     window.unsaved_changes = False
-    shown.on_calibration_point_exclusion_toggled(2)
-    changed = shown.calibration_results["56Fe"]["zero"]["slope"]
+    shown.results_tab.toggle_point(2)
+    changed = shown.fits.results["56Fe"]["zero"]["slope"]
     assert changed != pytest.approx(slope)
     assert in_use() == pytest.approx((changed, limit * slope / changed))
     assert window.unsaved_changes
-    shown.reset_current_isotope_exclusions()
+    shown.results_tab.take_all_back()
     assert in_use() == pytest.approx((slope, limit))
 
-    shown.calibration_method_combo.setCurrentText("Manual")
-    shown.manual_slope_input.setValue(2 * slope)
-    shown.manual_slope_input.editingFinished.emit()
-    typed = shown.manual_slope_input.value()
+    shown.results_tab.calibration_method_combo.setCurrentText("Manual")
+    shown.results_tab.manual_slope_input.setValue(2 * slope)
+    shown.results_tab.manual_slope_input.editingFinished.emit()
+    typed = shown.results_tab.manual_slope_input.value()
     assert in_use() == pytest.approx((typed, limit * slope / typed))
 
     shown.data_modified = False
     shown.close()
     window.open_ionic_calibration()
-    assert shown.calibration_results["56Fe"]["manual"]["slope"] == typed
+    assert shown.fits.results["56Fe"]["manual"]["slope"] == typed
     assert in_use()[0] == typed and window.calibration.chosen_fits["56Fe"] == "Manual"
 
 
@@ -100,7 +100,7 @@ def test_the_sensitivity_window_starts_with_the_fits_in_use(tmp_path, new_window
     first, window = new_window(), new_window()
     first.import_samples(runs[:1])
     first.handle_isotopes_selected(ISOTOPES)
-    results = calibrated(first, runs[1:]).calibration_results
+    results = calibrated(first, runs[1:]).fits.results
     window.import_samples(runs[:1])
     window.handle_isotopes_selected(ISOTOPES)
     window.handle_calibration_result(SENSITIVITY, {
@@ -108,7 +108,7 @@ def test_the_sensitivity_window_starts_with_the_fits_in_use(tmp_path, new_window
     window.open_ionic_calibration()
     shown = window.ionic_calibration_window
     show(shown, "56Fe")
-    assert shown.calibration_method_combo.currentText() == "Weighted"
+    assert shown.results_tab.calibration_method_combo.currentText() == "Weighted"
     show(shown, "197Au")
-    shown.calibration_method_combo.setCurrentText("Force through zero")
+    shown.results_tab.calibration_method_combo.setCurrentText("Force through zero")
     assert window.calibration.chosen_fits == {"56Fe": "Weighted", "197Au": "Force through zero"}

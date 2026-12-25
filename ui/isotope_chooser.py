@@ -11,6 +11,28 @@ from app import sample_info
 from widget.periodic_table_widget import PeriodicTableWidget
 
 
+def mark_isotopes(table, chosen):
+    """Mark isotopes in a periodic table: those of a selection and no others.
+
+    Args:
+        table (PeriodicTableWidget): The table.
+        chosen (dict[str, list[float]]): Masses by element symbol.
+    """
+    for symbol, button in table.buttons.items():
+        display = button.isotope_display
+        if not display:
+            continue
+        first, *others = chosen.get(symbol) or [None]
+        if first is None:
+            if display.selected_isotopes:
+                display.clear_selection()
+            continue
+        display.select_preferred_isotope(first)
+        for mass in others:
+            if (symbol, mass) not in display.selected_isotopes and mass in display.mass_labels:
+                display.on_isotope_clicked(display.mass_labels[mass], mass)
+
+
 class IsotopeChooser:
     """Keeps the periodic table in step with the samples and their isotopes.
 
@@ -46,23 +68,9 @@ class IsotopeChooser:
         return self.table
 
     def mark_selection(self):
-        """Mark the chosen isotopes in the table, all of an element and no others."""
-        if self.table is None:
-            return
-        chosen = self._window().selected_isotopes
-        for symbol, button in self.table.buttons.items():
-            display = button.isotope_display
-            if not display:
-                continue
-            first, *others = chosen.get(symbol) or [None]
-            if first is None:
-                if display.selected_isotopes:
-                    display.clear_selection()
-                continue
-            display.select_preferred_isotope(first)
-            for mass in others:
-                if (symbol, mass) not in display.selected_isotopes and mass in display.mass_labels:
-                    display.on_isotope_clicked(display.mass_labels[mass], mass)
+        """Mark the chosen isotopes in the table, and no others."""
+        if self.table is not None:
+            mark_isotopes(self.table, self._window().selected_isotopes)
 
     def follow_sample(self):
         """Tell the table which sample is open, and what was measured in it.
@@ -115,8 +123,7 @@ class IsotopeChooser:
         else:
             self.prepare().validate_selections_against_new_range()
         sensitivity = window.ionic_calibration_window
-        if sensitivity is not None and window.all_masses:
-            sensitivity.all_masses = window.all_masses
+        if sensitivity is not None:
             sensitivity.update_periodic_table()
         if window._isotopes_waiting is not None:
             return

@@ -5,6 +5,8 @@ calculations that need a mass or a density all read it from here.
 """
 from __future__ import annotations
 
+from functools import lru_cache
+
 
 def element_data():
     """Every element of the periodic table.
@@ -522,3 +524,35 @@ def element_data():
             {'mass': 294, 'abundance': 0, 'label': '294Og'}
         ], 'category': 'noble', 'atomic_number': 118, 'density': 5.0, 'ionization_energy': 8.9}
     ]
+
+
+@lru_cache(maxsize=1)
+def _by_symbol():
+    """dict[str, dict]: The elements by symbol, only to read from."""
+    return {element["symbol"]: element for element in element_data()}
+
+
+def density_of(symbol):
+    """The density of an element.
+
+    Args:
+        symbol (str): Such as ``"Fe"``.
+
+    Returns:
+        float | None: In g/cm³, None for what is no element.
+    """
+    return _by_symbol().get(symbol, {}).get("density")
+
+
+def abundance_of(symbol, name):
+    """How much of an element is one of its isotopes.
+
+    Args:
+        symbol (str): Such as ``"Fe"``.
+        name (str): Name of the isotope, such as ``"56Fe"``.
+
+    Returns:
+        float | None: In %, None for an isotope that is not in the table.
+    """
+    isotopes = _by_symbol().get(symbol, {}).get("isotopes", ())
+    return next((isotope["abundance"] for isotope in isotopes if isotope["label"] == name), None)

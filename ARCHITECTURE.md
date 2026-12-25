@@ -33,9 +33,8 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 2. **The same information exists in several forms**: peaks per isotope,
    particles built from them, filtered copies, mass fields stored inside each
    particle, copies made by the canvas.
-3. **Interface, logic and data are mixed** outside the main window: the
-   Sensitivity window reads its files, calculates and draws in one file of
-   4,500 lines.
+3. **Interface, logic and data are mixed** in some files outside the main
+   window, such as the nodes of the results canvas (`widget/canvas_widgets.py`).
 
 ## 2. Where we are going
 
@@ -102,7 +101,9 @@ Sample
 | Know or change what Detect Peaks goes through | `waiting()`, `mark()` and `detect()` in `app/detection.py`. An isotope waits when its settings or exclusion regions are not those of its last detection |
 | Leave out a time range of a sample | `core/detection/exclusions.py`, used by the detection, the analysis time, the signal statistics and the Transport Rate windows |
 | Change something in the Transport Rate windows of the number and the mass method | what both do in `ParticleMethod` (`calibration_methods/te_window.py`), the rest in `TE_number.py` or `TE_mass.py`. A sample or an ionic standard is a `Run` (`te_runs.py`): its signal, its times that are left out and its particles go with it. The ionic standards are in `te_standards.py`, the table with the detection settings in `te_parameters.py` |
-| Read a concentration in the name of a standard, or change its unit | `core/calibration/concentrations.py` |
+| Change something in the Sensitivity window | The standards are `Standard` objects (`core/calibration/standards.py`): the signals of all masses of a run, and its times that are left out. The fits, the slopes typed by hand and the checks are in `SensitivityFits` (`core/calibration/sensitivity_fits.py`), without a window. The window is `calibration_methods/ionic_CAL.py`; its table of concentrations is in `ionic_table.py`, the reading in `ionic_runs.py`, its tabs in `ionic_manual.py` and `ionic_results.py` |
+| Read a concentration or an element in the name of a standard, or change a unit | `core/calibration/concentrations.py` |
+| Change how a line is fitted through standards, or its LOD and LOQ | `core/calibration/regression.py`, for the Sensitivity and the Transport Rate windows |
 | Add a calibration method | `core/calibration/` (maths) + `ui/dialogs/` (window). Counts become amounts only through `window.calibration.counts_per_fg(isotope)`, so that tables, figures and exports agree |
 | Work something out from the calibration | `update()` in `app/calibration.py`: it runs after every change of the calibration |
 | Show another number about the detected particles | `summary_of()` in `app/results.py` works it out, `ui/panels/summary.py` shows it |
@@ -157,7 +158,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 | 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ✅ Done: `mainwindow.py` is gone. The window is `ui/main_window.py`, with the menus, the sidebar, the status bar, the results canvas and the session in files of their own next to it; the panels are in `ui/panels/`, the steps behind the buttons in `app/`, the reading of samples in `loading/sample_reader.py` and of projects in `save_export/project_reader.py` |
 | 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
 | 4 | One isotope key everywhere | ✅ Done: signals, parameters, detected peaks, thresholds, limits, detection states, exclusion regions, linear range limits, calibration, particles and exports use `"56Fe"` |
-| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Started: the Transport Rate windows of the number and the mass method have one base, `ParticleMethod` (`calibration_methods/te_window.py`), and read their runs with the readers of the main window. The Sensitivity window (`ionic_CAL.py`) still has its own way for both |
+| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Started: the Transport Rate windows of the number and the mass method have one base, `ParticleMethod` (`calibration_methods/te_window.py`), and read their runs with the readers of the main window. The Sensitivity window reads, fills in, draws and fits with the same code; it was one file of 4,500 lines |
 | 6 | Remove the old dictionaries and the compatibility layer | — |
 
 ### Where today's files are expected to go

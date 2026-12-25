@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from results.shared_plot_utils import release_window
+from tools.logging_utils import logging_manager
 from tools.theme import app_qss, theme
 
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.te_common")
@@ -358,12 +359,38 @@ def create_scrollable_container(parent_layout=None, spacing=15):
 # CSV export
 # ──────────────────────────────────────────────────────────────────────────────
 
+def save_csv(parent, title, rows):
+    """Let the user choose a CSV file, write rows to it, and tell how it went.
+
+    Args:
+        parent (QWidget): The window that asks.
+        title (str): Title of the file dialog.
+        rows (Iterable[list[str]]): The rows, with the titles of the columns
+            first.
+
+    Returns:
+        str | None: Path of the file, None when nothing was written.
+    """
+    path, _ = QFileDialog.getSaveFileName(parent, title, "", "CSV Files (*.csv)")
+    if not path:
+        return None
+    if not path.endswith(".csv"):
+        path += ".csv"
+    try:
+        with open(path, mode="w", newline="", encoding="utf-8") as file:
+            csv.writer(file).writerows(rows)
+    except (OSError, UnicodeError) as error:
+        _itk_log.exception("Could not write %s", path)
+        QMessageBox.critical(parent, "Export Error", f"Failed to export results: {error}")
+        return None
+    logging_manager.get_user_action_logger().log_file_operation("EXPORT", path)
+    QMessageBox.information(parent, "Export Successful", f"Results exported to {path}")
+    return path
+
+
 def export_table_to_csv(table, parent_widget, dialog_title="Export Detection Results"):
     """
     Export the contents of a QTableWidget or ResultsTableView to a CSV file.
-
-    Opens a save-file dialog, writes column headers followed by every row,
-    and reports success or failure via QMessageBox.
 
     Args:
         table (QTableWidget | ResultsTableView): The table whose data should be exported.
@@ -377,47 +404,13 @@ def export_table_to_csv(table, parent_widget, dialog_title="Export Detection Res
     if table.rowCount() == 0:
         QMessageBox.warning(parent_widget, "Export Error", "No results to export.")
         return None
-
-    file_path, _ = QFileDialog.getSaveFileName(
-        parent_widget, dialog_title, "", "CSV Files (*.csv)"
-    )
-    if not file_path:
-        return None
-    if not file_path.endswith(".csv"):
-        file_path += ".csv"
-
-    try:
-        with open(file_path, mode="w", newline="", encoding="utf-8") as fh:
-            writer = csv.writer(fh)
-            if hasattr(table, "cell_text"):
-                headers = [table.header_text(c) for c in range(table.columnCount())]
-                writer.writerow(headers)
-                for row in range(table.rowCount()):
-                    writer.writerow([table.cell_text(row, col)
-                                     for col in range(table.columnCount())])
-            else:
-                headers = [
-                    table.horizontalHeaderItem(c).text()
-                    for c in range(table.columnCount())
-                ]
-                writer.writerow(headers)
-                for row in range(table.rowCount()):
-                    row_data = []
-                    for col in range(table.columnCount()):
-                        item = table.item(row, col)
-                        row_data.append(item.text() if item else "")
-                    writer.writerow(row_data)
-
-        QMessageBox.information(
-            parent_widget, "Export Successful", f"Results exported to {file_path}"
-        )
-        return file_path
-
-    except (OSError, UnicodeError, ValueError) as exc:
-        QMessageBox.critical(
-            parent_widget, "Export Error", f"Error exporting results: {exc}"
-        )
-        return None
+    columns = range(table.columnCount())
+    if hasattr(table, "cell_text"):
+        titles = [table.header_text(column) for column in columns]
+        rows = [[table.cell_text(row, column) for column in columns] for row in range(table.rowCount())]
+    else:
+        titles, rows = [table.horizontalHeaderItem(column).text() for column in columns], texts_of(table)
+    return save_csv(parent_widget, dialog_title, [titles, *rows])
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -624,368 +617,3 @@ def weight_method_transport_rate(w_initial_g, w_final_g, w_waste_g, time_s):
         "volume_to_plasma_g": volume_to_plasma,
         "status": "Success",
     }
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# Ionic-calibration regression  (shared by ionic_CAL & te_standards)
-# ──────────────────────────────────────────────────────────────────────────────
-
-def fit_zero(x, y):
-    """
-    Force-through-zero (FTZ) linear regression.
-
-    Finds the slope that minimises Σ(y - slope·x)² with intercept = 0.
-
-    Equation
-    --------
-    slope = Σ(x·y) / Σ(x²)               [ordinary least squares, no intercept]
-    R²    = 1 − Σ(y − ŷ)² / Σ(y²)        [denominator uses Σy² not Σ(y−ȳ)²
-                                            because the model passes through 0]
-
-    Args:
-        x (np.ndarray): Concentration values (base unit, e.g. ppb).
-        y (np.ndarray): Mean signal values (cps).
-
-    Returns:
-        dict with keys: slope, intercept (always 0), r_squared, y_fit.
-    """
-    slope = np.sum(x * y) / np.sum(x * x)
-    y_fit = slope * x
-    ss_res = np.sum((y - y_fit) ** 2)
-    ss_tot = np.sum(y ** 2)
-    r_squared = 1.0 - (ss_res / ss_tot) if ss_tot != 0 else 0.0
-
-    return {
-        "slope": slope,
-        "intercept": 0.0,
-        "r_squared": r_squared,
-        "y_fit": y_fit,
-    }
-
-
-def fit_simple(x, y):
-    """
-    Ordinary least squares (OLS) linear regression.
-
-    Finds slope and intercept that minimise Σ(y − slope·x − intercept)².
-
-    Equation
-    --------
-    [slope, intercept] = (XᵀX)⁻¹ Xᵀy   via np.linalg.lstsq
-    R²  = 1 − Σ(y − ŷ)² / Σ(y − ȳ)²
-
-    Args:
-        x (np.ndarray): Concentration values.
-        y (np.ndarray): Mean signal values (cps).
-
-    Returns:
-        dict with keys: slope, intercept, r_squared, y_fit.
-    """
-    A = np.vstack([x, np.ones(len(x))]).T
-    slope, intercept = np.linalg.lstsq(A, y, rcond=None)[0]
-    y_fit = slope * x + intercept
-    ss_res = np.sum((y - y_fit) ** 2)
-    ss_tot = np.sum((y - np.mean(y)) ** 2)
-    r_squared = 1.0 - (ss_res / ss_tot) if ss_tot != 0 else 0.0
-
-    return {
-        "slope": slope,
-        "intercept": intercept,
-        "r_squared": r_squared,
-        "y_fit": y_fit,
-    }
-
-
-def fit_weighted(x, y, y_std):
-    """
-    Weighted least squares (WLS) linear regression.
-
-    Points with lower variance receive higher weight, giving more influence
-    to the most precise measurements.
-
-    Equation
-    --------
-    wᵢ      = 1 / σᵢ²
-    slope   = (Σw · Σwxy − Σwx · Σwy) / (Σw · Σwx² − (Σwx)²)
-    intercept = (Σwx² · Σwy − Σwx · Σwxy) / (Σw · Σwx² − (Σwx)²)
-    R²_w    = 1 − Σwᵢ(yᵢ − ŷᵢ)² / Σwᵢ(yᵢ − ȳ)²
-
-    Falls back to OLS when the denominator is numerically zero (i.e. all
-    points have equal / zero variance).
-
-    Args:
-        x (np.ndarray): Concentration values.
-        y (np.ndarray): Mean signal values (cps).
-        y_std (np.ndarray): Standard deviations of the signal.
-
-    Returns:
-        dict with keys: slope, intercept, r_squared, y_fit.
-    """
-    weights = 1.0 / (y_std ** 2)
-    w_sum   = np.sum(weights)
-    wx_sum  = np.sum(weights * x)
-    wy_sum  = np.sum(weights * y)
-    wxx_sum = np.sum(weights * x * x)
-    wxy_sum = np.sum(weights * x * y)
-
-    denominator = w_sum * wxx_sum - wx_sum * wx_sum
-
-    if abs(denominator) > 1e-17:
-        slope     = (w_sum * wxy_sum - wx_sum * wy_sum) / denominator
-        intercept = (wxx_sum * wy_sum - wx_sum * wxy_sum) / denominator
-        y_fit     = slope * x + intercept
-        ss_res    = np.sum(weights * (y - y_fit) ** 2)
-        ss_tot    = np.sum(weights * (y - np.mean(y)) ** 2)
-        r_squared = 1.0 - (ss_res / ss_tot) if ss_tot != 0 else 0.0
-    else:
-        ols = fit_simple(x, y)
-        slope, intercept, y_fit = ols["slope"], ols["intercept"], ols["y_fit"]
-        r_squared = ols["r_squared"]
-
-    return {
-        "slope": slope,
-        "intercept": intercept,
-        "r_squared": r_squared,
-        "y_fit": y_fit,
-    }
-
-
-def compute_figures_of_merit(slope, intercept, sigma_blank):
-    """
-    Compute analytical figures of merit from regression results.
-
-    Equations (IUPAC / Miller & Miller convention)
-    -----------------------------------------------
-    LOD = 3 · σ_blank / slope      [3-sigma limit of detection]
-    LOQ = 10 · σ_blank / slope     [10-sigma limit of quantification]
-    BEC = intercept / slope         [blank-equivalent concentration]
-            (= LOD for FTZ, where intercept ≡ 0)
-
-    All values are in the *base unit* (ppb by default) and are converted
-    to the display unit separately before being shown in the UI.
-
-    Args:
-        slope (float): Calibration slope (cps / base_unit).
-        intercept (float): Calibration intercept (cps).
-        sigma_blank (float): Standard deviation of signal at lowest
-            concentration standard (used as proxy for blank noise).
-
-    Returns:
-        dict with keys: lod, loq, bec.
-            Values are np.nan when slope == 0.
-    """
-    if slope == 0:
-        return {"lod": np.nan, "loq": np.nan, "bec": np.nan}
-
-    lod = (3.0  * sigma_blank) / slope
-    loq = (10.0 * sigma_blank) / slope
-    bec = intercept / slope
-
-    return {"lod": lod, "loq": loq, "bec": bec}
-
-
-def run_all_fits_on_subset(x, y, y_std, included_mask, density):
-    """
-    Run the three calibration fits on the subset of points selected by
-    ``included_mask`` and return the full result record for one isotope.
-
-    Fits use only the included points, but ``y_fit`` is evaluated at
-    every original x so the residuals subplot can show the distance
-    between every point (included or not) and the fit line.
-
-    Args:
-        x, y, y_std: parallel 1-D numpy arrays (all points).
-        included_mask: bool array same shape as x. True = use in fit.
-        density: element density for the results record.
-
-    Returns:
-        dict or None. ``None`` when fewer than 2 included points remain.
-    """
-    if int(np.sum(included_mask)) < 2:
-        return None
-
-    xi = x[included_mask]
-    yi = y[included_mask]
-    si = y_std[included_mask]
-
-    sigma_blank = float(si[int(np.argmin(xi))])
-
-    f_zero     = fit_zero(xi, yi)
-    f_simple   = fit_simple(xi, yi)
-    f_weighted = fit_weighted(xi, yi, si)
-
-    def eval_line(slope, intercept):
-        return (slope * x + intercept).tolist()
-
-    y_fit_zero     = eval_line(f_zero["slope"],     0.0)
-    y_fit_simple   = eval_line(f_simple["slope"],   f_simple["intercept"])
-    y_fit_weighted = eval_line(f_weighted["slope"], f_weighted["intercept"])
-
-    fom_zero     = compute_figures_of_merit(
-        f_zero["slope"],     0.0,                     sigma_blank)
-    fom_simple   = compute_figures_of_merit(
-        f_simple["slope"],   f_simple["intercept"],   sigma_blank)
-    fom_weighted = compute_figures_of_merit(
-        f_weighted["slope"], f_weighted["intercept"], sigma_blank)
-
-    from calibration_methods.sensitivity_checks import slope_uncertainty
-    unc_zero = slope_uncertainty(xi, yi, method='zero')
-    unc_simple = slope_uncertainty(xi, yi, method='simple')
-    unc_weighted = slope_uncertainty(xi, yi, si, method='weighted')
-    fom_zero.update(slope_se=unc_zero['se'], slope_ci95=unc_zero['ci95'])
-    fom_simple.update(slope_se=unc_simple['se'], slope_ci95=unc_simple['ci95'])
-    fom_weighted.update(slope_se=unc_weighted['se'], slope_ci95=unc_weighted['ci95'])
-
-    return {
-        'zero': {
-            'slope':     f_zero["slope"],
-            'intercept': 0.0,
-            'r_squared': f_zero["r_squared"],
-            'y_fit':     y_fit_zero,
-            **fom_zero,
-        },
-        'simple': {
-            'slope':     f_simple["slope"],
-            'intercept': f_simple["intercept"],
-            'r_squared': f_simple["r_squared"],
-            'y_fit':     y_fit_simple,
-            **fom_simple,
-        },
-        'weighted': {
-            'slope':     f_weighted["slope"],
-            'intercept': f_weighted["intercept"],
-            'r_squared': f_weighted["r_squared"],
-            'y_fit':     y_fit_weighted,
-            **fom_weighted,
-        },
-        'x':       x.tolist(),
-        'y':       y.tolist(),
-        'y_std':   y_std.tolist(),
-        'density': density,
-    }
-
-
-def compute_outlier_indices(y, y_fit, included_mask, z_threshold=1.5):
-    """Flag included points whose standardized residual exceeds ``z_threshold``.
-
-    Standardization uses the sample standard deviation of the *included*
-    residuals (ddof=1). With too few points the flag is disabled.
-
-    Args:
-        y (array-like): Measured signal values.
-        y_fit (array-like): Fitted signal values, evaluated at every point.
-        included_mask (array-like): Bool mask, True where the point is in the fit.
-        z_threshold (float): Standardized-residual cut-off.
-
-    Returns:
-        set[int]: indices into the full ``y`` array.
-    """
-    y = np.asarray(y, dtype=float)
-    y_fit = np.asarray(y_fit, dtype=float)
-    if y.shape != y_fit.shape or len(y) == 0:
-        return set()
-
-    included_idx = [i for i, m in enumerate(included_mask) if m]
-    if len(included_idx) < 4:
-        return set()
-
-    residuals = y - y_fit
-    s = float(np.std(residuals[included_idx], ddof=1))
-    if not np.isfinite(s) or s <= 0:
-        return set()
-
-    return {
-        i for i in included_idx
-        if abs(residuals[i] / s) > z_threshold
-    }
-
-def standards_in_sample_name(sample_name, presets):
-    """
-    Named multi-element standards (preset lists) found in a sample name.
-
-    A preset such as ``71A``, ``68A-B`` or ``CMS-1 Rare Earth`` matches in
-    any case, with ``-``, ``_``, ``.`` or a space (or nothing) between its
-    characters, and not inside a longer word or number: ``71A_2ppb`` and
-    ``68a_b 1 ppb`` match, ``171A`` does not. For a preset with spaces its
-    first word alone (``CMS-1``) also matches.
-
-    Args:
-        sample_name: The sample (file or folder) name.
-        presets: {preset name: [element symbols]}.
-
-    Returns:
-        (set of element symbols of the matched presets,
-         sample name with the matched text blanked out).
-    """
-    import re
-    found = set()
-    remaining = sample_name
-    names = []
-    for preset in presets:
-        names.append((preset, preset))
-        head = preset.split(' ')[0]
-        if head != preset:
-            names.append((head, preset))
-    names.sort(key=lambda item: -len(item[0]))
-    for text, preset in names:
-        chars = [re.escape(c) for c in text if c.isalnum()]
-        if not chars:
-            continue
-        pattern = r'(?<![A-Za-z0-9])' + r'[-_. ]?'.join(chars) + r'(?![A-Za-z0-9])'
-        if re.search(pattern, remaining, flags=re.IGNORECASE):
-            found.update(presets[preset])
-            remaining = re.sub(pattern, ' ', remaining, flags=re.IGNORECASE)
-    return found, remaining
-
-
-def elements_in_sample_name(sample_name, elements, presets=None):
-    """
-    Elements named in a calibration sample name.
-
-    A name is cut into letter runs (digits, spaces and punctuation separate
-    them). A run counts when it spells one or more element symbols with
-    their exact capitalisation (``Fe``, ``FeCe``, the ``Ce`` of ``140Ce``),
-    so lower-case unit text such as ``ppb`` is never read as ``Pb``, and
-    all-capital words of three letters or more (``PPB``, ``ICP``, ``STD``)
-    are ignored. Full
-    element names (``Iron``, ``cerium``) are recognised in any case. When
-    *presets* is given, named standards such as ``71A`` contribute all
-    their elements (see :func:`standards_in_sample_name`), and their text
-    is not read again as symbols (``68B-C`` is not boron and carbon).
-
-    Args:
-        sample_name: The sample (file or folder) name.
-        elements: Periodic-table entries, each with ``symbol`` and ``name``.
-        presets: Optional {standard name: [element symbols]}.
-
-    Returns:
-        set of element symbols found in the name.
-    """
-    import re
-    symbols = {e['symbol'] for e in elements}
-    names = {str(e.get('name', '')).lower(): e['symbol'] for e in elements if e.get('name')}
-    found = set()
-    if presets:
-        found, sample_name = standards_in_sample_name(sample_name, presets)
-
-    def split_symbols(run):
-        if not run:
-            return []
-        for size in (2, 1):
-            head = run[:size]
-            if len(head) == size and head in symbols:
-                rest = split_symbols(run[size:])
-                if rest is not None:
-                    return [head] + rest
-        return None
-
-    for run in re.findall(r'[A-Za-z]+', sample_name):
-        if run.lower() in names:
-            found.add(names[run.lower()])
-            continue
-        if len(run) >= 3 and run.isupper():
-            continue
-        parts = split_symbols(run) if run[0].isupper() else None
-        if parts:
-            found.update(parts)
-    return found

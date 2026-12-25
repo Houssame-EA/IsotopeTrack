@@ -191,23 +191,38 @@ def standard_ranges_to_project(ranges, selected=()):
             rather than the one of the periodic table.
 
     Returns:
-        tuple[dict, dict]: The ranges of one isotope, such as
-        ``{(path, "Fe-55.93494"): [(0.5, 1.0)]}``, and those of all isotopes,
-        such as ``{path: [(0.5, 1.0)]}``.
+        tuple[dict, dict]: As :func:`ranges_by_scope`, with keys such as
+        ``(path, "Fe-55.93494")``.
     """
     chosen = {isotope.name: isotope for isotope in selected}
+    of_isotope, of_all = ranges_by_scope(ranges)
+    return {(path, f"{(isotope := _isotope(name, chosen)).element}-{isotope.mass}"): found
+            for (path, name), found in of_isotope.items()}, of_all
+
+
+def ranges_by_scope(ranges):
+    """The time ranges of ionic standards, those of one isotope and those of all.
+
+    Args:
+        ranges (dict[str, list[dict]]): The ranges of each standard, by its
+            path, see :mod:`core.detection.exclusions`.
+
+    Returns:
+        tuple[dict, dict]: The ranges of one isotope, such as
+        ``{(path, "56Fe"): [(0.5, 1.0)]}``, and those of all isotopes, such as
+        ``{path: [(0.5, 1.0)]}``.
+    """
     of_isotope, of_all = {}, {}
     for path, regions in ranges.items():
         for region in regions:
-            isotope = _isotope(region["element_key"], chosen) if region["scope"] == "element" else None
-            found = of_all.setdefault(path, []) if isotope is None else of_isotope.setdefault(
-                (path, f"{isotope.element}-{isotope.mass}"), [])
+            found = (of_isotope.setdefault((path, region["element_key"]), []) if region["scope"] == "element"
+                     else of_all.setdefault(path, []))
             found.append(tuple(region["bounds"]))
     return of_isotope, of_all
 
 
 def standard_ranges_from_project(of_isotope, of_all):
-    """Read what :func:`standard_ranges_to_project` made, also in version 1.15.
+    """Read what :func:`standard_ranges_to_project` or :func:`ranges_by_scope` made, also in version 1.15.
 
     Args:
         of_isotope (dict | None): The ranges of one isotope.

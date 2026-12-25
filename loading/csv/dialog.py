@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from PySide6.QtCore import Qt, QTimer, Signal, QThread
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractScrollArea, QApplication, QComboBox, QDialog, QDoubleSpinBox,
@@ -31,7 +31,6 @@ from loading.csv.file_list import THUMB_ROWS, FileListPanel
 from loading.csv.profiles import (
     ImportProfile, clear_profiles, load_profiles, save_profile,
 )
-from loading.csv.reader import read_data_file, setups
 from results.shared_plot_utils import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.loading.csv.dialog")
@@ -760,40 +759,6 @@ class ApplyTargetsDialog(QDialog):
         self.apply_button.setText(
             f"Apply to {count} file{'s' if count != 1 else ''}"
             if count else "Apply")
-
-
-class DataProcessThread(QThread):
-    """Reads the files of an import, for the calibration windows.
-
-    Args:
-        config (dict): What the import window gives.
-        parent (QObject | None): Owner of the thread.
-    """
-
-    progress = Signal(int)
-    finished = Signal(object, object, object, str, str)
-    error = Signal(str)
-
-    def __init__(self, config, parent=None):
-        super().__init__(parent)
-        self.config = config
-
-    def run(self):
-        """Read one file after the other; one that cannot be read does not stop the others."""
-        files = setups(self.config)
-        for number, (path, setup) in enumerate(files.items()):
-            self.progress.emit(int(90 * number / len(files)))
-            try:
-                signals, run_info, time = read_data_file(path, setup)
-            except Exception as error:
-                _itk_log.exception("Could not read %s", path)
-                self.error.emit(f"Error processing {path}: {error}")
-                continue
-            self.finished.emit(signals, run_info, time, run_info["SampleName"], "")
-        self.progress.emit(100)
-
-
-CSVDataProcessThread = DataProcessThread
 
 
 # ---------------------------------------------------------------------------

@@ -14,7 +14,7 @@ widget shows them, so the data path can be tested without a display:
 ``reader``
     Reading the signals of a file, the way the import dialog set it up.
 ``dialog``
-    The import dialog itself, and the worker thread of the calibration windows.
+    The import dialog itself.
 
 Import from this package rather than from the modules inside it: the names
 below are the supported surface, and the split between modules may change.
@@ -62,10 +62,8 @@ from loading.csv.reader import masses_of, only_isotopes, read_data_file, setups
 from loading.csv.dialog import (
     ApplyTargetsDialog,
     RecentSetupsDialog,
-    CSVDataProcessThread,
     CSVPreviewTableWidget,
     CSVStructureDialog,
-    DataProcessThread,
     FileStructureDialog,
     IsotopeBadgeBar,
     IsotopePickerDialog,
@@ -82,10 +80,8 @@ __all__ = [
     "SCOPE_ALL",
     "SCOPE_FILE",
     "ApplyTargetsDialog",
-    "CSVDataProcessThread",
     "CSVPreviewTableWidget",
     "CSVStructureDialog",
-    "DataProcessThread",
     "DelimitedRowSource",
     "ExcelRowSource",
     "ExclusionManager",

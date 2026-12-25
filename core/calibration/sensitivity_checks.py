@@ -6,7 +6,8 @@ results in its Checks window.
 
 Checks
 ------
-* :func:`slope_uncertainty` – standard error and 95 % interval of a slope
+* :func:`core.calibration.regression.slope_uncertainty` – standard error and
+  95 % interval of a slope
 * :func:`linearity_check` – does the top standard fall below the line?
 * :func:`abundance_check` – do isotopes of one element scale with abundance?
 * :func:`repeat_standard_drift` – do repeated standards agree over the run?
@@ -21,7 +22,6 @@ import os
 from collections import defaultdict
 
 import numpy as np
-from scipy import stats
 
 from core.io.isotopes import saved_name
 
@@ -29,57 +29,6 @@ LINEARITY_LIMIT_PCT = 5.0
 ABUNDANCE_LIMIT_PCT = 10.0
 DRIFT_LIMIT_PCT = 5.0
 HISTORY_LIMIT_PCT = 20.0
-
-
-def slope_uncertainty(x, y, y_std=None, method='simple'):
-    """
-    Standard error and 95 % confidence half-width of a calibration slope.
-
-    * ``zero``: s² = SSres/(n−1), SE = √(s²/Σx²)
-    * ``simple``: s² = SSres/(n−2), SE = √(s²/Σ(x−x̄)²)
-    * ``weighted``: wᵢ = 1/σᵢ², SE = √(Σw / (Σw·Σwx² − (Σwx)²))
-
-    Args:
-        x, y: Concentrations and mean signals of the included standards.
-        y_std: Signal standard deviations (``weighted`` only).
-        method: 'zero', 'simple' or 'weighted'.
-
-    Returns:
-        dict with ``se`` and ``ci95`` (NaN when there are too few points).
-    """
-    x = np.asarray(x, float)
-    y = np.asarray(y, float)
-    n = len(x)
-    nan = {'se': float('nan'), 'ci95': float('nan')}
-    if method == 'zero':
-        dof = n - 1
-        sxx = float(np.sum(x * x))
-        if dof < 1 or sxx == 0:
-            return nan
-        slope = float(np.sum(x * y)) / sxx
-        s2 = float(np.sum((y - slope * x) ** 2)) / dof
-        se = np.sqrt(s2 / sxx)
-    elif method == 'weighted':
-        dof = n - 2
-        if y_std is None or dof < 1:
-            return nan
-        s = np.asarray(y_std, float)
-        if np.any(s <= 0):
-            return slope_uncertainty(x, y, method='simple')
-        w = 1.0 / s ** 2
-        d = float(np.sum(w) * np.sum(w * x * x) - np.sum(w * x) ** 2)
-        if d <= 0:
-            return nan
-        se = np.sqrt(float(np.sum(w)) / d)
-    else:
-        dof = n - 2
-        sxx = float(np.sum((x - x.mean()) ** 2))
-        if dof < 1 or sxx == 0:
-            return nan
-        slope, intercept = np.polyfit(x, y, 1)
-        s2 = float(np.sum((y - slope * x - intercept) ** 2)) / dof
-        se = np.sqrt(s2 / sxx)
-    return {'se': float(se), 'ci95': float(stats.t.ppf(0.975, dof) * se)}
 
 
 def linearity_check(x, y, limit_pct=LINEARITY_LIMIT_PCT):

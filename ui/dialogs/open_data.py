@@ -174,12 +174,13 @@ def ask_for_new_window(window, loaded, new):
     return answer == QMessageBox.StandardButton.Yes
 
 
-def ask_about_masses(window, other):
+def ask_about_masses(window, other, own_window=True):
     """Ask what to do with samples that were measured in another mass range.
 
     Args:
-        window (MainWindow): The main window.
+        window (QWidget): The window that asks.
         other (OtherMasses): The difference, see :func:`app.samples.other_masses`.
+        own_window (bool): Whether they can be opened in a window of their own.
 
     Returns:
         str | None: ``"add"`` to the open ones, ``"window"`` for a new window,
@@ -194,8 +195,9 @@ def ask_about_masses(window, other):
         "The new data has a different mass range than the currently loaded data.\n\n"
         f"{ranges}Common:  {other.common}/{other.new[2]} masses match within ±0.5 u\n\n"
         "What would you like to do?")
-    answers = {box.addButton("Ignore and Add", QMessageBox.ButtonRole.AcceptRole): "add",
-               box.addButton("Open in New Window", QMessageBox.ButtonRole.ActionRole): "window"}
+    answers = {box.addButton("Ignore and Add", QMessageBox.ButtonRole.AcceptRole): "add"}
+    if own_window:
+        answers[box.addButton("Open in New Window", QMessageBox.ButtonRole.ActionRole)] = "window"
     cancel = box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(cancel)
     box.exec()

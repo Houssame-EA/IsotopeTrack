@@ -263,7 +263,7 @@ def test_the_periodic_table_waits_for_the_user(window, runs):
     QTest.qWait(50)
     table = window.periodic_table_widget
     assert not table.isVisible()
-    assert list(window.ionic_calibration_window.all_masses) == list(window.all_masses)
+    assert list(window.ionic_calibration_window.periodic_table.all_masses) == sorted(window.all_masses)
     window.ionic_calibration_window.hide()
     window.activateWindow()
     for _ in range(100):
@@ -333,6 +333,6 @@ def test_calibration_folders_load_before_any_sample(window, tmp_path):
     """Sensitivity accepts folders while the main window has no masses to compare with."""
     window.open_ionic_calibration()
     folder = write_run(tmp_path, "standard")
-    window.ionic_calibration_window.handle_folder_import([folder])
-    assert window.ionic_calibration_window.folder_paths == [folder]
+    window.ionic_calibration_window.add_standards([folder])
+    assert list(window.ionic_calibration_window.standards) == [folder]
     window.ionic_calibration_window.data_modified = False

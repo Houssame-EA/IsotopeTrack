@@ -20,7 +20,6 @@ from app.samples import free_name
 from calibration_methods.te_common import (
     NumericDelegate,
     action_button,
-    compute_outlier_indices,
     confirm_remove_samples,
     fixed_item,
     hint_label,
@@ -29,13 +28,13 @@ from calibration_methods.te_common import (
     panel_header,
     remove_menu_icon,
     remove_menu_label,
-    run_all_fits_on_subset,
     style_remove_button,
     texts_of,
     theme_plot,
 )
 from calibration_methods.te_runs import add_runs, choose_runs, notes_of, run_from
 from core.calibration.concentrations import PPB, concentration_in, in_ppb
+from core.calibration.regression import compute_outlier_indices, run_all_fits_on_subset
 from core.detection.exclusions import after_editing, kept_points, regions_of
 from core.io.isotopes import standard_ranges_from_project, standard_ranges_to_project
 from tools.theme import theme

@@ -330,8 +330,7 @@ def change_isotopes(window, chosen, from_calibration=False):
     if from_calibration or not loaded:
         window.isotope_chooser.mark_selection()
     if from_calibration and not loaded and window.ionic_calibration_window:
-        window.ionic_calibration_window.selected_isotopes = dict(before)
-        window.ionic_calibration_window.update_periodic_table()
+        window.ionic_calibration_window.use_isotopes(before)
     if not window.sample_table.open():
         window.detection_panel.refresh()
     if loaded and (added or removed):

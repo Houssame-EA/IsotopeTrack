@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
+from numpy.lib.recfunctions import structured_to_unstructured
 
 import loading.tofwerk_loading
 import loading.vitesse_loading
@@ -212,6 +213,33 @@ def read_samples(jobs, report):
         except Exception as exc:
             _itk_log.exception("Could not read %s", job.name)
             yield index, None, exc
+
+
+def read_every_mass(path, setup=None):
+    """Read the signals of all masses of a run, as the Sensitivity window needs them.
+
+    Args:
+        path (str | Path): Run folder, TOFWERK file or data file.
+        setup (dict | None): How to read a data file, see
+            :mod:`loading.csv.reader`.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray, dict]: The masses, the counts of each
+        point with a column for each mass, and what is known about the run,
+        under the names that a Nu run uses.
+    """
+    kind = source_kind(path)
+    if kind == "nu":
+        return loading.vitesse_loading.read_nu_directory(str(path))
+    if kind == "data":
+        from loading.csv.reader import read_data_file
+        signals, run_info, _ = read_data_file(path, setup)
+        return np.array(list(signals)), np.column_stack(list(signals.values())), run_info
+    signals, _, dwell_time = loading.tofwerk_loading.read_tofwerk_file(path)
+    return (loading.tofwerk_loading.read_tofwerk_masses(path), structured_to_unstructured(signals),
+            {"DataFormat": "TOFWERK", "DwellTime": dwell_time, "SampleName": Path(path).stem,
+             "OriginalFile": str(path), "NumAccumulations1": 1, "NumAccumulations2": 1,
+             "SegmentInfo": [{"AcquisitionPeriodNs": dwell_time * 1e9}]})
 
 
 def _read(job, report):

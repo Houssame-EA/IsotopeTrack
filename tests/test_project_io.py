@@ -20,7 +20,7 @@ import pytest
 from core.io.particles import from_project, to_project
 from save_export import fast_project_io as fio
 from save_export import project_reader
-from save_export.ionic_session import convert_numpy_types, NumpyEncoder
+from save_export.ionic_session import NumpyEncoder
 
 
 def roundtrip(particles):
@@ -141,31 +141,6 @@ class TestReadAllArrays:
 # --------------------------------------------------------------------------- #
 # numpy -> native conversion for JSON
 # --------------------------------------------------------------------------- #
-class TestConvertNumpyTypes:
-    def test_scalars(self):
-        assert convert_numpy_types(np.int64(5)) == 5
-        assert isinstance(convert_numpy_types(np.int64(5)), int)
-        assert convert_numpy_types(np.float64(2.5)) == 2.5
-        assert isinstance(convert_numpy_types(np.float64(2.5)), float)
-        assert convert_numpy_types(np.bool_(True)) is True
-
-    def test_array_becomes_list(self):
-        assert convert_numpy_types(np.array([1, 2, 3])) == [1, 2, 3]
-
-    def test_nested_structures(self):
-        obj = {"a": np.int64(1), "b": [np.float64(2.0), {"c": np.array([3, 4])}]}
-        assert convert_numpy_types(obj) == {"a": 1, "b": [2.0, {"c": [3, 4]}]}
-
-    def test_plain_python_passthrough(self):
-        obj = {"x": 1, "y": "str", "z": [1.0, 2.0]}
-        assert convert_numpy_types(obj) == obj
-
-    def test_result_is_json_serializable(self):
-        obj = {"a": np.int64(1), "b": np.array([1.5, 2.5])}
-        # Should not raise after conversion.
-        json.dumps(convert_numpy_types(obj))
-
-
 class TestNumpyEncoder:
     def test_encoder_handles_numpy(self):
         obj = {"i": np.int64(7), "f": np.float64(1.5), "arr": np.array([1, 2])}

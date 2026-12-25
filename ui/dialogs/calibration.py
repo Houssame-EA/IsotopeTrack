@@ -133,20 +133,10 @@ def open_sensitivity(window):
         _restore_sensitivity(window)
 
     dialog = window.ionic_calibration_window
-    chosen = window.selected_isotopes if window._isotopes_waiting is None else window._isotopes_waiting
-    dialog.selected_isotopes = chosen.copy()
-    if window.all_masses is not None:
-        dialog.all_masses = window.all_masses
-        dialog.update_periodic_table()
-    dialog.update_table_columns()
-    dialog.update_plot_isotope_combo()
+    dialog.update_periodic_table()
+    dialog.use_isotopes(window.selected_isotopes if window._isotopes_waiting is None else window._isotopes_waiting)
     if SENSITIVITY in window.calibration.results:
-        dialog.calibration_results = window.calibration.results[SENSITIVITY]
-        dialog.isotope_method_preferences = window.calibration.chosen_fits
-        dialog.update_element_isotope_combo()
-        if dialog.element_isotope_combo.count() > 0:
-            dialog.element_isotope_combo.setCurrentIndex(0)
-            dialog.display_selected_calibration(dialog.element_isotope_combo.currentText())
+        dialog.use_fits(window.calibration.results[SENSITIVITY], window.calibration.chosen_fits)
     dialog.showMaximized()
     dialog.raise_()
 
@@ -163,10 +153,9 @@ def _restore_sensitivity(window):
         return
     dialog = window.ionic_calibration_window
     try:
-        data = read_ionic_data(
-            window._project_filepath, getattr(window, '_ionic_saved_entries', None) or {}, state)
-        dialog.restore_project_state(state, data)
-        window._ionic_saved_fingerprint = ionic_fingerprint(dialog.data, dialog.folder_paths)
+        dialog.restore_project_state(state, read_ionic_data(
+            window._project_filepath, getattr(window, '_ionic_saved_entries', None) or {}, state))
+        window._ionic_saved_fingerprint = ionic_fingerprint(dialog.standards)
         window._ionic_saved_state = None
     except Exception:
         _itk_log.exception("Could not restore the sensitivity calibration from the project")
