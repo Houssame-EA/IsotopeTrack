@@ -15,12 +15,12 @@ from pathlib import Path
 from PySide6.QtWidgets import QMessageBox, QFileDialog, QApplication
 from PySide6.QtCore import QPointF, QThread, Signal
 from save_export.fast_project_io import (
-    particles_as_tables, save_project_v2, load_project_auto
+    particles_as_tables, save_project_v2, load_project_auto, take_signals
 )
 from app import detection, sample_info
 from app.samples import take_waiting_files
 from core.io import isotopes as isotope_names
-from core.model import Isotope, ParticleTable
+from core.model import ParticleTable, isotopes_by_name
 from calibration_methods import calibration_registry
 from save_export.calibration_store import refresh_calibration_snapshot
 from ui.busy_lock import busy, busy_until_done, finished
@@ -673,7 +673,8 @@ Terminal=false
         """
         project_data = isotope_names.from_project(project_data)
         self.main_window.selected_isotopes = project_data.get('selected_isotopes', {})
-        self.main_window.data_by_sample = project_data.get('data_by_sample', {})
+        for name, signals in project_data.get('data_by_sample', {}).items():
+            take_signals(self.main_window, name, signals)
         self.main_window.time_array_by_sample = project_data.get('time_array_by_sample', {})
         self.main_window.sample_parameters = project_data.get('sample_parameters', {})
         self.main_window.sample_detected_peaks = project_data.get('sample_detected_peaks', {})
@@ -925,23 +926,21 @@ Terminal=false
         left out but exclusion regions cannot be.
 
         Args:
-            arrays (dict): Signal arrays keyed by mass.
+            arrays (dict): Signal arrays, by isotope or, in the snapshot of an
+                older project, by mass.
             isotopes (dict): ``{element: [isotope masses]}``.
 
         Returns:
             dict: ``{isotope label: mean counts}``.
         """
+        by_mass = {key: values for key, values in arrays.items() if isinstance(key, (int, float))}
+        arrays = {**arrays, **isotope_names.signals_from_project(by_mass, isotopes)[0]}
         means = {}
-        keys = [k for k in arrays if isinstance(k, (int, float))]
-        for element, masses in isotopes.items():
-            for mass in masses:
-                key = min(keys, key=lambda k: abs(k - mass)) if keys else None
-                if key is None or abs(key - mass) > 0.5:
-                    continue
-                values = np.asarray(arrays[key], dtype=float)
-                values = values[np.isfinite(values)]
-                if values.size:
-                    means[Isotope(mass, element).name] = float(np.mean(values))
+        for name in isotopes_by_name(isotopes):
+            values = np.asarray(arrays.get(name, ()), dtype=float)
+            values = values[np.isfinite(values)]
+            if values.size:
+                means[name] = float(np.mean(values))
         return means
 
     def _deserialize_canvas_state(self, canvas_state):

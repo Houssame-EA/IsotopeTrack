@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from core.model import Isotope
 from core.model.sample import UNSET
 from loading.nu_blanking import method_blanking
 from loading.sample_reader import (
@@ -87,10 +88,12 @@ def masses(sample):
         return None
     if sample.info.masses:
         return sample.info.masses
-    reserve = sample.signals.reserve_masses
-    if not reserve:
+    signals = sample.signals
+    if not signals.reserve_masses:
         return None
-    return sorted({float(m) for m in (*(sample.signals.channels or ()), *reserve)})
+    in_memory = (*(signals.channels or ()), *(signals.session_reserve or ()))
+    return sorted({*(Isotope.named(name).mass for name in in_memory),
+                   *map(float, signals.reserve_masses)})
 
 
 def blanking(sample):

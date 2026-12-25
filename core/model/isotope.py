@@ -1,17 +1,19 @@
 """One isotope, under the one name that the app uses for it: ``"56Fe"``.
 
-The parameters, the detected peaks, the thresholds, the limits, the
-calibration, the particles and the results are all kept by this name. The
-signals are kept by the mass, because a measured channel is not always at the
-exact mass of the isotope (see ``MainWindow.find_closest_isotope``).
+The signals, the parameters, the detected peaks, the thresholds, the limits, the
+calibration, the particles and the results are all kept by this name.
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from functools import lru_cache
 
 from core.model.elements import element_data
+
+SAME_MASS = 0.5
+"""Two masses that are as close as this, in u, are the same channel."""
 
 _NAME = re.compile(r"(\d+)([A-Z][a-z]?)")
 _SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
@@ -81,6 +83,24 @@ def isotopes_of(selection):
     """
     return [Isotope(mass, element) for element, masses in (selection or {}).items()
             for mass in masses]
+
+
+def isotope_at(mass, names=None, within=SAME_MASS):
+    """The isotope that is measured at a mass.
+
+    Args:
+        mass (float): The mass, in u.
+        names (Iterable[str] | None): The isotopes to look through; None for
+            those of the periodic table.
+        within (float): Largest difference from the mass, in u.
+
+    Returns:
+        str | None: The name of the closest isotope, None when none is as close.
+    """
+    names = _periodic_table() if names is None else names
+    difference, name = min(((abs(Isotope.named(name).mass - mass), name) for name in names),
+                           default=(math.inf, None))
+    return name if difference <= within else None
 
 
 def isotopes_by_name(selection):

@@ -83,8 +83,7 @@ def test_values_follow_the_calibration():
 
 def test_summary_uses_every_signal(tmp_path, caplog):
     w = window(list)
-    w.find_closest_isotope = lambda isotope, *_: isotope
-    w.data_by_sample = {SAMPLE: {106.9051: np.ones(10)}}
+    w.data_by_sample = {SAMPLE: {"107Ag": np.ones(10)}}
     w.time_array_by_sample = {SAMPLE: np.linspace(0, 1, 10)}
     with open(tmp_path / "s.csv", "w", encoding="utf-8") as f:
         export_summary_file_with_mass_fractions(

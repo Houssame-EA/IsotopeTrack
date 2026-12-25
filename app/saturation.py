@@ -28,7 +28,7 @@ from core.detection.saturation import (
     split_by_windows,
 )
 from app.window_attributes import forward_attributes
-from core.model import Isotope, isotopes_by_name
+from core.model import Isotope, isotope_at, isotopes_by_name
 
 _itk_log = logging.getLogger("IsotopeTrack.app.saturation")
 
@@ -136,14 +136,11 @@ class SaturationFilter:
             channel within :data:`CHANNEL_MATCH_DA` of *mass*.
         """
         w = self._window
-        sources = [
-            (getattr(w, 'data_by_sample', {}) or {}).get(sample_name) or {},
-            (getattr(w, 'session_reserve', {}) or {}).get(sample_name) or {},
-        ]
-        for source in sources:
-            hit = _closest(source.keys(), mass)
-            if hit is not None:
-                return np.asarray(source[hit])
+        for held in (getattr(w, 'data_by_sample', None), getattr(w, 'session_reserve', None)):
+            signals = (held or {}).get(sample_name) or {}
+            name = isotope_at(mass, signals, CHANNEL_MATCH_DA)
+            if name is not None:
+                return np.asarray(signals[name])
         path = getattr(w, '_project_filepath', None)
         stored = (getattr(w, 'sample_reserve_masses', {}) or {}).get(sample_name) or []
         hit = _closest(stored, mass)

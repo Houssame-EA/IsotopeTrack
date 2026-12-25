@@ -54,7 +54,7 @@ def test_new_samples_are_unsaved_and_get_the_chosen_isotopes(window, tmp_path):
     window.unsaved_changes = False
     window.import_samples([write_run(tmp_path, "B")])
     assert window.unsaved_changes
-    assert [list(channels) for channels in window.data_by_sample.values()] == [[FE], [FE]]
+    assert [list(signals) for signals in window.data_by_sample.values()] == [["56Fe"], ["56Fe"]]
     assert window.samples["B"].info.masses == pytest.approx(MASSES, abs=1e-3)
     assert not window.progress_bar.isVisible()
 

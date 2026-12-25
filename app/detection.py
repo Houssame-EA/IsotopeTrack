@@ -84,8 +84,8 @@ def measured(window, sample):
         list[Isotope]: By mass; all of them while the sample has no signals.
     """
     channels = window.data_by_sample.get(sample)
-    return [isotope for isotope in sorted(window.isotopes) if channels is None
-            or any(abs(mass - isotope.mass) < 0.001 for mass in channels)]
+    return [isotope for isotope in sorted(window.isotopes)
+            if channels is None or isotope.name in channels]
 
 
 def included(window, sample):
@@ -175,11 +175,10 @@ def signal_of(window, sample, isotope):
         np.ndarray | None: Without what is in an exclusion region; None when
         the sample was measured without this isotope.
     """
-    channels = window.data_by_sample.get(sample) or {}
-    mass = window.find_closest_isotope(isotope.mass, channels)
-    if mass is None:
+    signal = (window.data_by_sample.get(sample) or {}).get(isotope.name)
+    if signal is None:
         return None
-    return without_regions(channels[mass], window.time_array_by_sample.get(sample),
+    return without_regions(signal, window.time_array_by_sample.get(sample),
                            _regions(window, sample, isotope.name))
 
 

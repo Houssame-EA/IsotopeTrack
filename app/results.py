@@ -64,16 +64,14 @@ def summary_of(window, sample, isotope):
     counts = np.array([peak["total_counts"] for peak in detected[isotope.name] if peak], dtype=float)
     per_fg = window.calibration.counts_per_fg(isotope.name) or 0
     levels = (window.element_thresholds.get(sample) or {}).get(isotope.name) or {}
-    channels = window.data_by_sample.get(sample) or {}
-    channel = window.find_closest_isotope(isotope.mass, channels)
+    signal = (window.data_by_sample.get(sample) or {}).get(isotope.name)
     everything = sum(len(peaks) for peaks in detected.values())
     return Summary(
         particles=len(counts),
         per_ml=window.particles_per_ml(sample, len(counts), isotope.name),
         counts=_total_mean_median(counts),
         mass=_total_mean_median(counts / per_fg if per_fg > 0 else ()),
-        mean_signal=0.0 if channel is None else mean_signal(
-            window, sample, isotope.name, channels[channel]),
+        mean_signal=0.0 if signal is None else mean_signal(window, sample, isotope.name, signal),
         background=float(np.mean(levels.get("background", 0))),
         threshold=float(np.mean(levels.get("threshold", 0))),
         method=detection_registry.method_text(levels),
@@ -96,13 +94,8 @@ def mean_counts(window, sample):
         sample was not measured with.
     """
     channels = window.data_by_sample.get(sample) or {}
-    found = []
-    for isotope in sorted(window.isotopes):
-        channel = window.find_closest_isotope(isotope.mass, channels)
-        if channel is not None:
-            found.append((isotope, *mean_std_signal(
-                window, sample, isotope.name, channels[channel])))
-    return found
+    return [(isotope, *mean_std_signal(window, sample, isotope.name, channels[isotope.name]))
+            for isotope in sorted(window.isotopes) if isotope.name in channels]
 
 
 def mean_signals(window):
@@ -121,10 +114,10 @@ def mean_signals(window):
     for sample, channels in window.data_by_sample.items():
         means[sample] = {}
         for isotope in window.isotopes:
-            channel = window.find_closest_isotope(isotope.mass, channels)
-            if channel is None:
+            if isotope.name not in channels:
                 continue
-            mean = mean_signal(window, sample, isotope.name, channels[channel], default=float("nan"))
+            mean = mean_signal(window, sample, isotope.name, channels[isotope.name],
+                               default=float("nan"))
             if np.isfinite(mean):
                 means[sample][isotope.name] = mean
     return means

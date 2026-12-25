@@ -37,11 +37,11 @@ def test_every_old_attribute_is_a_view_on_the_store(make_window):
 def test_old_attributes_and_samples_show_the_same_data(make_window):
     w = make_window()
     sig = np.arange(4.0)
-    w.data_by_sample["S1"] = {55.93: sig}
+    w.data_by_sample["S1"] = {"56Fe": sig}
     w.sample_dilutions["S1"] = 5.0
     w.needs_initial_detection.add("S1")
     s = w.samples["S1"]
-    assert s.signals.channels[55.93] is sig
+    assert s.signals.channels["56Fe"] is sig
     assert s.info.dilution == 5.0
     assert s.detection.needs_initial_detection is True
     s.info.dilution = 7.0
@@ -61,7 +61,7 @@ def test_assigning_a_new_dict_or_set_replaces_the_content(make_window):
 
 def test_reset_empties_every_sample(make_window):
     w = make_window()
-    w.data_by_sample["S1"] = {1.0: np.zeros(2)}
+    w.data_by_sample["S1"] = {"56Fe": np.zeros(2)}
     w.sample_run_info["S1"] = {}
     w.reset_data_structures()
     assert len(w.samples) == 0

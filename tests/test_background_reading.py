@@ -126,11 +126,11 @@ def test_reading_run_folders(tmp_path):
     assert found[2]["details"] is None and found[2]["error"] is None
 
     steps = []
-    jobs = [Job("good", good, [55.9349]), Job("gone", str(tmp_path / "gone"), [55.9349]),
-            Job("bad", bad, [55.9349])]
+    iron = {"56Fe": 55.9349}
+    jobs = [Job("good", good, iron), Job("gone", str(tmp_path / "gone"), iron), Job("bad", bad, iron)]
     results = list(read_samples(jobs, steps.append))
     signals, run_info, times, analysed = results[0][1]
-    assert list(signals) == [55.9349] and signals[55.9349].size == times.size == 2000
+    assert list(signals) == ["56Fe"] and signals["56Fe"].size == times.size == 2000
     assert run_info["SampleName"] == "good" and analysed == "2026-12-01T10:00:00Z"
     assert isinstance(results[1][2], SourceLostError) and results[1][1] is None
     assert results[2][2] is not None

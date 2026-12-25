@@ -24,7 +24,8 @@ PROJECT = DATA / "old_project_v2.itproj"
 EXPECTED = DATA / "old_project_v2_expected.pkl"
 
 NAMES = {"Au-196.9666": "197Au", "Fe-55.9349": "56Fe", "Ti-47.9479": "48Ti",
-         ("Au", 196.966569): "197Au", ("Fe", 55.934942): "56Fe", ("Ti", 47.947947): "48Ti"}
+         ("Au", 196.966569): "197Au", ("Fe", 55.934942): "56Fe", ("Ti", 47.947947): "48Ti",
+         196.966569: "197Au", 55.934942: "56Fe", 47.947947: "48Ti"}
 """Name of each isotope in the old project -> its name in the app."""
 
 PLAIN_TYPES = (dict, list, tuple, set, frozenset, str, bytes, int, float, bool,
@@ -156,7 +157,20 @@ def test_older_versions_find_their_names_in_a_new_project(window, tmp_path):
         if entry in old:
             assert_same(old[entry], new[entry], entry)
     assert set(old["sample_parameters"]["Au_60nm_rep1"]) == set(list(NAMES)[:3])
-    assert set(old["sample_detected_peaks"]["Au_60nm_rep1"]) == set(list(NAMES)[3:])
+    assert set(old["sample_detected_peaks"]["Au_60nm_rep1"]) == set(list(NAMES)[3:6])
+    arrays = _arrays(PROJECT)
+    assert sum(path.endswith("/__mass_keys__") for path in arrays) == 2
+    assert_same(arrays, _arrays(out))
+
+
+def _arrays(path):
+    """Every array of the samples in a project file."""
+    found = {}
+    with zipfile.ZipFile(path) as zf:
+        for entry in sorted(name for name in zf.namelist() if name.startswith("arrays/")):
+            with zf.open(entry) as part:
+                found.update({f"{entry}/{name}": array for name, array in np.load(part).items()})
+    return found
 
 
 def _non_plain(value, path="metadata", found=None):

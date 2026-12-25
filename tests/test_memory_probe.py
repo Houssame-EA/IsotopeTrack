@@ -90,9 +90,9 @@ def test_arrays_are_counted_exactly_by_category():
 
     from core.model import SampleStore
     store = SampleStore()
-    store.view("data_by_sample")["S1"] = {1.0: np.zeros(1_000_000, dtype=np.float32)}
+    store.view("data_by_sample")["S1"] = {"56Fe": np.zeros(1_000_000, dtype=np.float32)}
     store.view("time_array_by_sample")["S1"] = np.zeros(1_000_000)
-    store.view("session_reserve")["S1"] = {2.0: np.zeros(500_000, dtype=np.float32)}
+    store.view("session_reserve")["S1"] = {"48Ti": np.zeros(500_000, dtype=np.float32)}
     store.view("sample_raw_spectrum")["S1"] = {"spectrum": np.zeros(250_000, dtype=np.float32)}
     sizes = memory_probe.sample_memory(store)["S1"]
     assert 12_000_000 <= sizes["signals"] < 12_010_000
@@ -137,7 +137,7 @@ def test_report_samples_writes_totals_and_largest(caplog):
         samples = SampleStore()
 
     h = Holder()
-    h.samples.view("data_by_sample")["Big"] = {1.0: np.zeros(3_000_000, dtype=np.float32)}
+    h.samples.view("data_by_sample")["Big"] = {"56Fe": np.zeros(3_000_000, dtype=np.float32)}
     h.samples.view("sample_particle_data")["Small"] = particles(100, 1)
     with caplog.at_level(logging.INFO, logger="IsotopeTrack.tools.memory_probe"):
         first, second = memory_probe.report_samples(h, "test")

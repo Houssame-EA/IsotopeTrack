@@ -11,10 +11,9 @@ import pyqtgraph as pg
 import numpy as np
 import math
 import re
-from collections.abc import Mapping
 import pandas as pd
 
-from core.model import element_data, isotopes_by_name, isotopes_of
+from core.model import element_data, isotopes_of
 from results.utils_sort import extract_mass_and_element, sort_isotopes_by_mass
 
 from results.particle_reader import isotope_values, sample_names, split_by_sample
@@ -195,23 +194,9 @@ class InsetColorBarItem(pg.GraphicsWidget):
                        Qt.AlignRight | Qt.AlignTop, self._value_text(self.vmax))
 
 
-def _selected_mass(parent_window, name: str) -> float | None:
-    """Mass of a selected isotope, from its name such as ``"206Pb"``; None when it is not selected."""
-    isotope = isotopes_by_name(parent_window.selected_isotopes).get(name)
-    return isotope.mass if isotope else None
-
-
 def get_overall_mean_signal(parent_window, formatted_label: str) -> float | None:
-    if not parent_window or not hasattr(parent_window, 'data'):
-        return None
-    if not hasattr(parent_window, 'selected_isotopes'):
-        return None
-
-    mass = _selected_mass(parent_window, formatted_label)
-    channel = parent_window.find_closest_isotope(mass) if mass else None
-    if channel and channel in parent_window.data:
-        return float(np.mean(parent_window.data[channel]))
-    return None
+    signal = (getattr(parent_window, 'data', None) or {}).get(formatted_label)
+    return None if signal is None else float(np.mean(signal))
 
 
 def compute_ratio_from_mean_signals(
@@ -2023,42 +2008,16 @@ class IsotopicRatioDisplayDialog(QDialog):
             return result
 
         for w in windows_to_search:
-            if not hasattr(w, 'data_by_sample') or not hasattr(w, 'selected_isotopes'):
-                continue
-            for data_attr in ('data_by_sample', 'sample_data'):
-                data_dict = getattr(w, data_attr, None)
-                if not isinstance(data_dict, Mapping):
-                    continue
-                for try_name in names_to_try:
-                    sample_ts = data_dict.get(try_name)
-                    if sample_ts:
-                        result = self._ratio_from_time_series(
-                            w, sample_ts, ref_num_label, ref_den_label)
-                        if result is not None:
-                            return result
+            signals_of = getattr(w, 'data_by_sample', None) or {}
+            for try_name in names_to_try:
+                signals = signals_of.get(try_name) or {}
+                if ref_num_label in signals and ref_den_label in signals:
+                    num, den = (float(np.mean(signals[name]))
+                                for name in (ref_num_label, ref_den_label))
+                    if den > 0:
+                        return num / den
 
         return None
-
-    def _ratio_from_time_series(self, pw, sample_ts, ref_num_label, ref_den_label):
-        """Ratio of the mean signals of two isotopes in one sample.
-
-        Args:
-            pw (MainWindow): Window the sample is loaded in.
-            sample_ts (dict[float, np.ndarray]): Signals of the sample, by mass.
-            ref_num_label (str): Name of the first isotope, such as ``"206Pb"``.
-            ref_den_label (str): Name of the second one.
-
-        Returns:
-            float | None: None when the sample does not have both.
-        """
-        means = []
-        for name in (ref_num_label, ref_den_label):
-            mass = _selected_mass(pw, name)
-            channel = pw.find_closest_isotope(mass, sample_ts) if mass else None
-            if channel is None:
-                return None
-            means.append(float(np.mean(sample_ts[channel])))
-        return means[0] / means[1] if means[1] > 0 else None
 
     def _build_labels(self, cfg, sample_name=None):
         e1 = cfg.get('element1', '')

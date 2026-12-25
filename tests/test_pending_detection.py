@@ -56,9 +56,8 @@ def test_a_high_background_does_not_make_an_isotope_wait(project_window):
     """The alpha that the automatic method takes for it is chosen before it is remembered."""
     window = project_window
     second = window.samples.names()[1]
-    iron = window.isotope_named("56Fe")
-    channel = window.find_closest_isotope(iron.mass, window.data_by_sample[second])
-    window.data_by_sample[second][channel] = window.data_by_sample[second][channel] + 100
+    signals = window.data_by_sample[second]
+    signals["56Fe"] = signals["56Fe"] + 100
     detection.mark(window, second, ["56Fe"])
     window.detect_particles()
     assert window.sample_parameters[second]["56Fe"]["alpha"] == 1e-7

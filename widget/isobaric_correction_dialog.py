@@ -31,6 +31,8 @@ from PySide6.QtWidgets import (
 )
 
 import utils.isobaric_correction as isobaric
+from app.isobaric import corrected, measured_masses, measured_signals
+from core.model import Isotope
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.widget.isobaric_correction_dialog")
 
@@ -228,12 +230,7 @@ class IsobaricCorrectionDialog(QDialog):
         from every loaded sample for validation.
         """
         selected = getattr(self.mw, 'selected_isotopes', {})
-        all_channels = sorted({
-            m
-            for sd in getattr(self.mw, 'data_by_sample', {}).values()
-            for m in sd.keys()
-        })
-        self._all_channels = {isobaric._nominal(m) for m in all_channels}
+        self._all_channels = {isobaric._nominal(mass) for mass in measured_masses(self.mw)}
 
         pairs = sorted(
             ((symbol, mass)
@@ -331,22 +328,6 @@ class IsobaricCorrectionDialog(QDialog):
             isobaric.save_overrides(self._overrides)
         except Exception:
             _itk_log.exception("Handled exception in _persist_entry")
-
-    def _raw_base_for(self, sample):
-        """Return channel data with any previously applied corrections restored to raw.
-
-        The preview is always true-raw vs true-corrected so it never
-        double-subtracts on top of an already-applied correction.
-
-        Args:
-            sample: Sample name key in data_by_sample.
-        """
-        sample_data = getattr(self.mw, 'data_by_sample', {}).get(sample, {})
-        base = dict(sample_data)
-        backup = getattr(self.mw, '_isobaric_raw_backup', {}).get(sample, {})
-        for akey, raw in backup.items():
-            base[akey] = raw
-        return base
 
     def _corrections_for(self, entries):
         """Build engine correction objects for the given entries.
@@ -454,26 +435,24 @@ class IsobaricCorrectionDialog(QDialog):
         sample = self.sample_combo.currentText() or getattr(self.mw, 'current_sample', None)
         if not sample:
             return
-        base = self._raw_base_for(sample)
-        akey = self.mw.find_closest_isotope(entry['mass'])
-        if akey is None or akey not in base:
+        base = measured_signals(self.mw, sample)
+        isotope = Isotope(entry['mass'], entry['symbol']).name
+        if isotope not in base:
             return
 
         time = getattr(self.mw, 'time_array_by_sample', {}).get(sample)
         if time is None:
             time = getattr(self.mw, 'time_array', None)
-        raw = np.asarray(base[akey], dtype=float)
+        raw = np.asarray(base[isotope], dtype=float)
         x = np.asarray(time, dtype=float) if time is not None else np.arange(raw.size)
         _, _, raw_pen, corr_pen = _plot_colors()
         self.plot.plot(x, raw, pen=pg.mkPen(raw_pen, width=1), name="IN (raw)")
 
         corrections = self._corrections_for([entry])
         if corrections:
-            corrected_map = isobaric.correct_sample_channels(
-                base, corrections, self.mw.find_closest_isotope)
-            corrected = corrected_map.get(akey)
-            if corrected is not None:
-                self.plot.plot(x, np.asarray(corrected, dtype=float),
+            signal = corrected(base, corrections).get(isotope)
+            if signal is not None:
+                self.plot.plot(x, np.asarray(signal, dtype=float),
                                pen=pg.mkPen(corr_pen, width=1), name="OUT (corrected)")
         self.plot.enableAutoRange()
 

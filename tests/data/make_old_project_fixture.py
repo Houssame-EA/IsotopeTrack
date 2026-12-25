@@ -36,6 +36,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
 
+from core.model import isotopes_by_name
+
 PROJECT = HERE / "old_project_v2.itproj"
 EXPECTED = HERE / "old_project_v2_expected.pkl"
 
@@ -92,11 +94,11 @@ def _method(k):
 
 def _signals(rng):
     data = {}
-    for masses in ISOTOPES.values():
+    for isotope in isotopes_by_name(ISOTOPES):
         s = rng.poisson(0.3, N_POINTS).astype(np.float32)
         idx = rng.choice(N_POINTS, 60, replace=False)
         s[idx] += rng.lognormal(4.0, 0.6, 60).astype(np.float32)
-        data[masses[0]] = s
+        data[isotope] = s
     return data
 
 

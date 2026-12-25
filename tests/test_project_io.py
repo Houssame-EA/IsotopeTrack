@@ -110,9 +110,9 @@ class TestReadAllArrays:
     def test_same_samples_in_order(self):
         zf, data = self._archive(25)
         out = list(project_reader._read_all_arrays(zf, [(n, f"arrays/{n}.npz") for n in data]))
-        assert [name for name, _, _ in out] == list(data)
-        for name, times, signals in out:
-            assert list(signals) == list(data[name][0])
+        assert [name for name, *_ in out] == list(data)
+        for name, times, signals, measured in out:
+            assert list(signals) == list(data[name][0]) and measured == {}
             for mass, signal in signals.items():
                 assert signal.dtype == data[name][0][mass].dtype and signal.flags.writeable
                 assert np.array_equal(signal, data[name][0][mass])

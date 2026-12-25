@@ -54,8 +54,8 @@ class FakeWindow:
         fe_a = rng.poisson(2.0, N).astype(float)
         fe_a[5000] = 400.0
         self.data_by_sample = {
-            'Lake_A': {FE: fe_a, TI: rng.poisson(0.5, N).astype(float)},
-            'Lake_B': {FE: rng.poisson(1.0, N).astype(float)},
+            'Lake_A': {'56Fe': fe_a, '48Ti': rng.poisson(0.5, N).astype(float)},
+            'Lake_B': {'56Fe': rng.poisson(1.0, N).astype(float)},
         }
         self.time_array_by_sample = {'Lake_A': t, 'Lake_B': t.copy()}
         self.selected_isotopes = {'Fe': [FE], 'Ti': [TI]}
@@ -78,11 +78,6 @@ class FakeWindow:
         }
         self.periodic_table_info = _Table()
         self.mass_fraction_service = _Compounds()
-
-    def find_closest_isotope(self, target_mass, data=None, tolerance=None):
-        """Return the channel within 0.1 amu of *target_mass*."""
-        best = min(data, key=lambda m: abs(m - target_mass)) if data else None
-        return best if best is not None and abs(best - target_mass) < 0.1 else None
 
     def mass_to_diameter(self, mass_fg, density):
         """Sphere diameter in nm, as the main window computes it."""
@@ -134,7 +129,7 @@ class TestSummary:
         row = _row(single.acquisition.summary(), 'Lake_A', '56Fe')
         acq_s = (N - 1) * DWELL_MS / 1000.0
         volume = 0.1 * acq_s / 1000.0
-        signal = window.data_by_sample['Lake_A'][FE]
+        signal = window.data_by_sample['Lake_A']['56Fe']
         assert row['particles'] == 2
         assert row['volume_ml'] == pytest.approx(volume)
         assert row['particles_per_ml'] == pytest.approx(2 / volume)
@@ -256,17 +251,17 @@ class TestSignal:
         full = single.acquisition.signal('Lake_A', 'Fe')
         assert list(full.columns) == ['time_s', 'counts']
         assert len(full) == N
-        np.testing.assert_array_equal(full['counts'].to_numpy(), window.data_by_sample['Lake_A'][FE])
+        np.testing.assert_array_equal(full['counts'].to_numpy(), window.data_by_sample['Lake_A']['56Fe'])
         part = single.acquisition.signal('Lake_A', 'fe56', t0=0.4999, t1=0.5001)
         assert part['counts'].max() == 400.0
         assert part['time_s'].between(0.4999, 0.5001).all()
 
     def test_copy_does_not_touch_window(self, single, window):
         """Changing the returned trace leaves the main window's array as it was."""
-        before = window.data_by_sample['Lake_A'][FE].copy()
+        before = window.data_by_sample['Lake_A']['56Fe'].copy()
         out = single.acquisition.signal('Lake_A', '56Fe')
         out['counts'] *= 0
-        np.testing.assert_array_equal(window.data_by_sample['Lake_A'][FE], before)
+        np.testing.assert_array_equal(window.data_by_sample['Lake_A']['56Fe'], before)
 
     def test_pooled_sample_needs_a_run(self, pooled):
         """A pooled sample name is refused with the runs it holds."""

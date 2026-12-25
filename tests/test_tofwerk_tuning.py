@@ -130,7 +130,7 @@ def test_files_without_instrument_groups_still_load(tmp_path):
 def test_loading_keeps_the_analysis_time(tofwerk_file):
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
-    reader = SampleReader(str(tofwerk_file), [55.934], "sample")
+    reader = SampleReader(str(tofwerk_file), {"56Fe": 55.934}, "sample")
     _data, run_info, _time, date = reader.process_tofwerk_data()
     assert date == run_info["AnalysisDateTime"] == "2022-12-13T15:42:14-05:00"
 
@@ -236,13 +236,14 @@ def test_signals_read_in_blocks_are_the_same(stored_in_chunks, monkeypatch, bloc
 def test_only_the_chosen_isotopes_are_kept(stored_in_chunks):
     """Two isotopes next to the same peak get the same signal, a missing one gets none."""
     path, signals = stored_in_chunks
-    data, _info, times, _date = SampleReader(str(path), [55.934, 27.977, 28.1, 200.0], "s").read()
+    masses = {"56Fe": 55.934, "28Si": 27.977, "N2": 28.1, "200Hg": 200.0}
+    data, _info, times, _date = SampleReader(str(path), masses, "s").read()
     expected = signals.reshape(-1, len(PEAKS)) * 66
-    assert list(data) == [55.934, 27.977, 28.1] and times.size == 505
-    assert np.array_equal(data[55.934], expected[:, 7])
-    assert np.array_equal(data[27.977], expected[:, 1]) and np.array_equal(data[28.1], expected[:, 1])
+    assert list(data) == ["56Fe", "28Si", "N2"] and times.size == 505
+    assert np.array_equal(data["56Fe"], expected[:, 7])
+    assert np.array_equal(data["28Si"], expected[:, 1]) and np.array_equal(data["N2"], expected[:, 1])
     with pytest.raises(ValueError, match="No matching masses"):
-        SampleReader(str(path), [200.0], "s").read()
+        SampleReader(str(path), {"200Hg": 200.0}, "s").read()
 
 
 def test_integrated_signals_of_some_peaks(tofwerk_file):
@@ -278,7 +279,7 @@ def test_switching_samples_reads_no_signals(tmp_path, monkeypatch):
 
     monkeypatch.setattr(h5py, "File", no_reading)
     window.on_sample_selected(window.sample_table.item(1, 0))
-    assert window.current_sample == "b" and 55.934 in window.data
+    assert window.current_sample == "b" and "56Fe" in window.data
     window.periodic_table_widget.close()
     window.unsaved_changes = False
     window.close()

@@ -188,8 +188,7 @@ def test_the_open_sample_is_not_a_copy(window):
 
 def test_mean_signals_of_every_sample(window):
     first, second = window.samples.names()
-    gold = window.find_closest_isotope(196.9666, window.data_by_sample[second])
-    del window.data_by_sample[second][gold]
+    del window.data_by_sample[second]["197Au"]
     means = mean_signals(window)
     assert list(means) == [first, second]
     assert set(means[first]) == {"48Ti", "56Fe", "197Au"} and set(means[second]) == {"48Ti", "56Fe"}

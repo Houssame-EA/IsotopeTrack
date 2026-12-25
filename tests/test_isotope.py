@@ -8,9 +8,11 @@ from core.io.isotopes import (
     saved_name,
     session_from_file,
     session_to_file,
+    signals_from_project,
+    signals_to_project,
     to_project,
 )
-from core.model import Isotope, element_data, isotopes_by_name, isotopes_of
+from core.model import Isotope, element_data, isotope_at, isotopes_by_name, isotopes_of
 
 IRON = Isotope(55.934942, "Fe")
 SELECTION = {"Fe": [55.934942], "Au": [196.966569]}
@@ -39,6 +41,15 @@ def test_the_isotopes_of_a_selection():
     assert isotopes_of({}) == isotopes_of(None) == [] and isotopes_by_name(None) == {}
 
 
+def test_the_isotope_at_a_mass():
+    """A mass without an isotope is not taken for the closest one."""
+    assert isotope_at(57.9353, ["58Fe", "58Ni", "60Ni"]) == "58Ni"
+    assert isotope_at(60.0, ["58Fe", "58Ni", "60Ni"]) == "60Ni"
+    assert isotope_at(74.9216, ["111Cd"]) is None and isotope_at(56.0, []) is None
+    assert isotope_at(111.3, ["111Cd"], within=0.3) is None
+    assert isotope_at(55.93) == "56Fe" and isotope_at(5.5) is None
+
+
 def test_every_isotope_of_the_periodic_table_has_its_own_name():
     """The name is the label of the periodic table, and also comes from a project file."""
     isotopes = [(Isotope(isotope["mass"], element["symbol"]), isotope["label"])
@@ -54,6 +65,26 @@ def test_the_periodic_table_is_a_new_list_each_time():
     """A window that changes it does not change it for the others."""
     element_data()[0]["symbol"] = "changed"
     assert element_data()[0]["symbol"] == "H"
+
+
+def test_the_signals_in_files():
+    """By mass, as version 1.15 finds them, and with the mass of the selection."""
+    assert signals_to_project({"56Fe": "iron", "197Au": "gold", "48Ti": "titanium"}, SELECTION) == {
+        55.934942: "iron", 196.966569: "gold", 47.94795: "titanium"}
+    assert signals_to_project(None, None) == {}
+    signals = {196.966569: "gold", 55.934942: "iron"}
+    named, others = signals_from_project(signals, SELECTION)
+    assert list(named.items()) == [("197Au", "gold"), ("56Fe", "iron")] and others == {}
+
+
+def test_the_signals_of_older_projects():
+    """By the measured mass, one for two isotopes, and of isotopes that were taken out."""
+    signals = {57.93: "both", 55.95: "iron", 196.97: "gold", 107.0: "silver"}
+    selection = {"Fe": [55.934942, 57.93328], "Ni": [57.93535], "Au": [196.966569], "Hg": [201.97]}
+    named, others = signals_from_project(signals, selection)
+    assert named == {"58Fe": "both", "58Ni": "both", "56Fe": "iron", "197Au": "gold"}
+    assert list(others.values()) == ["silver"] and isotope_at(106.9, others)
+    assert signals_from_project(None, None) == ({}, {})
 
 
 def test_names_in_files():

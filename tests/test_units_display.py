@@ -41,9 +41,6 @@ class Window:
     calibration = Calibration(
         {"Ionic Calibration": {"56Fe": {"zero": {"slope": 2000.0}}}}, transport_rate=1.0)
 
-    def find_closest_isotope(self, mass, channels):
-        """There is no signal."""
-
     def particles_per_ml(self, sample, count, isotope):
         """The volume is not known."""
         return 0.0

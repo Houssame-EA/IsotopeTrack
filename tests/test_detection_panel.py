@@ -8,7 +8,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QMessageBox
 
 from app import detection
-from core.model import isotopes_by_name
 from tools.parameters_table import COL_ALPHA, COL_INCLUDE, COL_METHOD, COL_MIN_CONT, COL_SIGMA
 from ui.panels import detection as panel_module
 
@@ -97,8 +96,7 @@ def test_an_isotope_the_open_sample_does_not_have_stays_in_the_others(window):
     """It is not in the table, but it was measured in the second sample."""
     first, second = window.samples.names()
     before = particles_with(window, second, "197Au")
-    gold = isotopes_by_name(window.selected_isotopes)["197Au"]
-    del window.data_by_sample[first][window.find_closest_isotope(gold.mass)]
+    del window.data_by_sample[first]["197Au"]
     detection.clear(window, [first, second])
     open_sample(window, 0)
     assert window.parameters_table.row_of("197Au") == -1
@@ -156,11 +154,11 @@ def test_nothing_is_detected_inside_a_region(window):
     peak = peaks[len(peaks) // 2]
     begin, end = time[peak["left_idx"]] - 1e-4, time[peak["right_idx"]] + 1e-4
     window.plot_widget.add_exclusion_region(begin, end, scope="element")
-    signal = window.data_by_sample[first][window.find_closest_isotope(55.9349)].copy()
+    signal = window.data_by_sample[first]["56Fe"].copy()
     window.detect_particles()
     left = [time[p["left_idx"]] for p in window.sample_detected_peaks[first]["56Fe"]]
     assert left and not any(begin <= t <= end for t in left)
-    assert np.array_equal(window.data_by_sample[first][window.find_closest_isotope(55.9349)], signal)
+    assert np.array_equal(window.data_by_sample[first]["56Fe"], signal)
     assert waiting(window) == {}
 
 

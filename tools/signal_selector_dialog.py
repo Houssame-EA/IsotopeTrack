@@ -724,21 +724,6 @@ class SignalSelectorDialog(QDialog):
             if cfg['checkbox'].isChecked()
         ]
 
-    def _find_closest_mass(self, sample_data, target_mass):
-        """
-        Find the key in sample_data closest to target_mass.
-
-        Args:
-            sample_data (dict): Sample data keyed by mass
-            target_mass (float): Target isotope mass
-
-        Returns:
-            float or None: Closest mass key, or None if empty
-        """
-        if not sample_data:
-            return None
-        return min(sample_data.keys(), key=lambda x: abs(x - target_mass))
-
     def _get_detected_peaks(self, sample_name, isotope):
         """
         Retrieve detected peaks for a given sample and isotope.
@@ -794,17 +779,12 @@ class SignalSelectorDialog(QDialog):
                 sample_name = sample_cfg['name']
                 sample_color = sample_cfg['color']
 
-                sample_data = self.main_window.data_by_sample.get(sample_name, {})
+                signal = self.main_window.data_by_sample.get(sample_name, {}).get(isotope.name)
                 time_array = self.main_window.time_array_by_sample.get(sample_name)
 
-                if not sample_data or time_array is None:
+                if signal is None or time_array is None:
                     continue
 
-                closest_mass = self._find_closest_mass(sample_data, isotope.mass)
-                if closest_mass is None:
-                    continue
-
-                signal = sample_data[closest_mass]
                 trace_color = sample_color if multi_sample else element_color
 
                 if multi_sample and not single_element:

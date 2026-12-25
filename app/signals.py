@@ -58,10 +58,9 @@ def trace_of(window, sample, isotope):
         Trace | None: None when the sample was measured without the isotope.
     """
     channels = window.data_by_sample.get(sample) or {}
-    channel = None if isotope is None else window.find_closest_isotope(isotope.mass, channels)
-    if channel is None:
+    if isotope is None or isotope.name not in channels:
         return None
-    signal = channels[channel]
+    signal = channels[isotope.name]
     time = window.time_array_by_sample.get(sample)
     detected = window.sample_detected_peaks.get(sample) or {}
     levels = (window.element_thresholds.get(sample) or {}).get(isotope.name) or {}

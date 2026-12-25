@@ -114,7 +114,7 @@ def test_the_import_goes_on_while_calibration_files_are_read(window, runs, tmp_p
     assert len(ran) == 3 and seen["open"] and window.transport_rate_window.isVisible()
     assert seen["after"] >= seen["before"] + 2
     assert sorted(window.data_by_sample) == list("ABCDEFGH")
-    assert all(np.asarray(d[FE]).size == 2000 for d in window.data_by_sample.values())
+    assert all(np.asarray(d["56Fe"]).size == 2000 for d in window.data_by_sample.values())
 
 
 def test_only_the_calibration_window_answers(window, runs):
@@ -226,7 +226,7 @@ def test_isotopes_chosen_in_sensitivity_wait_for_the_import(window, runs):
     while time.monotonic() < end and (is_busy() or window._isotopes_waiting is not None):
         QTest.qWait(20)
     assert window.selected_isotopes == {"Fe": [FE], "Au": [AU]}
-    assert all(set(d) == {FE, AU} for d in window.data_by_sample.values())
+    assert all(set(d) == {"56Fe", "197Au"} for d in window.data_by_sample.values())
 
 
 def test_no_buttons_before_the_isotopes_are_chosen(window, runs, monkeypatch):

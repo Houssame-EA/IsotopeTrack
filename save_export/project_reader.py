@@ -24,6 +24,10 @@ from utils.garbage import no_garbage_collection
 
 _itk_log = logging.getLogger("IsotopeTrack.save_export.project_reader")
 
+MEASURED = "measured_"
+"""Start of the name of an array that holds the measured signal of an isotope,
+in a sample where it has an isobaric correction."""
+
 MAX_LOAD_WORKERS = 8
 """Samples decompressed at the same time while a project loads."""
 
@@ -35,7 +39,8 @@ def _read_sample_arrays(stored):
         stored (bytes): The entry as it is in the project file.
 
     Returns:
-        tuple: ``(time array or None, {mass: signal})``.
+        tuple: ``(time array or None, {mass: signal}, {isotope: signal})``;
+        the last ones are as they were before an isobaric correction.
     """
     with np.load(io.BytesIO(stored), allow_pickle=False) as npz:
         time_arr = npz['__time__'] if '__time__' in npz else None
@@ -43,7 +48,9 @@ def _read_sample_arrays(stored):
         if '__mass_keys__' in npz and '__mass_safe_keys__' in npz:
             for mass, key in zip(npz['__mass_keys__'], npz['__mass_safe_keys__']):
                 data[float(mass)] = npz[str(key)]
-    return time_arr, data
+        measured = {key.removeprefix(MEASURED): npz[key] for key in npz.files
+                    if key.startswith(MEASURED)}
+    return time_arr, data, measured
 
 
 def _read_all_arrays(zf, entries):
@@ -58,7 +65,8 @@ def _read_all_arrays(zf, entries):
         entries (list[tuple[str, str]]): ``(sample, entry path)`` pairs.
 
     Yields:
-        tuple: ``(sample, time array or None, {mass: signal})``, in order.
+        tuple: ``(sample, *arrays)``, with the output of
+        :func:`_read_sample_arrays`, in order.
     """
     workers = max(1, min(len(entries), os.cpu_count() or 4, MAX_LOAD_WORKERS))
     pool = ThreadPoolExecutor(max_workers=workers)
@@ -137,7 +145,7 @@ def read_project(filepath, report):
 
     Yields:
         tuple: ``("manifest", manifest)``, ``("metadata", metadata)``, then for
-        the samples ``("arrays", name, (time array, signals))``,
+        the samples ``("arrays", name, (time array, signals, measured))``,
         ``("particles", name, table)`` and ``("spectrum", name, entry)``.
     """
     with zipfile.ZipFile(filepath, 'r') as zf:
@@ -155,9 +163,9 @@ def read_project(filepath, report):
         stored = set(zf.namelist())
         entries = [(name, f'arrays/{safe_sample_name(name)}.npz') for name in names]
         entries = [(name, path) for name, path in entries if path in stored]
-        for idx, (name, time_arr, signals) in enumerate(_read_all_arrays(zf, entries)):
+        for idx, (name, *arrays) in enumerate(_read_all_arrays(zf, entries)):
             report((15 + int(40 * idx / total), f"Loading arrays: {name}"))
-            yield "arrays", name, (time_arr, signals)
+            yield "arrays", name, tuple(arrays)
 
         for idx, name in enumerate(names):
             report((55 + int(40 * idx / total), f"Loading particles: {name}"))

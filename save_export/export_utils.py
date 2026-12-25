@@ -706,7 +706,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
             threshold_data = main_window.element_thresholds.get(sample_name, {})
             dilution_factor = sample_dilutions.get(sample_name, 1.0)
 
-            sample_channels = getattr(main_window, 'data_by_sample', {}).get(sample_name, {}) or {}
+            signals = main_window.data_by_sample.get(sample_name) or {}
             dwell_time_sec = main_window.sample_dwell_times.get(sample_name, 0) / 1000.0
 
             peaks = main_window.sample_detected_peaks.get(sample_name) or {}
@@ -808,8 +808,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                 background_counts_row.append(_fmt(background, ".2f"))
                 background_ppt_row.append(_fmt(background_ppt, ".5f"))
 
-                channel_key = main_window.find_closest_isotope(isotope.mass, sample_channels)
-                signal_values = sample_channels.get(channel_key) if channel_key is not None else None
+                signal_values = signals.get(name)
 
                 mean_signal = 0.0
                 signal_sd = 0.0

@@ -177,14 +177,14 @@ class Job(NamedTuple):
     Attributes:
         name (str): Name of the sample.
         path (str | Path): Its run folder, TOFWERK file or data file.
-        masses (list[float]): The isotopes to read.
+        masses (dict[str, float]): The mass of each isotope to read, by its name.
         setup (dict | None): How to read a data file, see
             :mod:`loading.csv.reader`.
     """
 
     name: str
     path: str | Path
-    masses: list
+    masses: dict
     setup: dict | None = None
 
 
@@ -218,15 +218,17 @@ def _read(job, report):
     if not job.setup:
         raise ValueError("Its columns are not known any more. Import the file again.")
     from loading.csv.reader import read_data_file
-    return *read_data_file(job.path, job.setup, job.masses), None
+    signals, run_info, time = read_data_file(job.path, job.setup, job.masses.values())
+    return ({name: signals[mass] for name, mass in job.masses.items() if mass in signals},
+            run_info, time, None)
 
 
 class SampleReader:
-    """Reads the selected masses of one sample.
+    """Reads the selected isotopes of one sample.
 
     Args:
         folder_path (str): Run folder or TOFWERK file.
-        selected_masses (list[float]): Masses to read.
+        selected_masses (dict[str, float]): The mass of each isotope to read, by its name.
         sample_name (str): Name of the sample, for the log.
         report (callable | None): Called with the percent that is done.
     """
@@ -318,28 +320,22 @@ class SampleReader:
             traceback.print_exc()
             return None
 
-    def find_closest_masses(self, available_masses, target_masses, max_diff=0.5):
-        """
-        Find the closest available masses to the target masses within tolerance.
-        
+    def _measured_masses(self, available_masses):
+        """The measured mass that is closest to each selected isotope.
+
         Args:
-            available_masses (np.ndarray): Array of available masses
-            target_masses (list): List of target masses
-            max_diff (float): Maximum allowed difference
-            
+            available_masses (np.ndarray): Every mass that was measured.
+
         Returns:
-            dict: Mapping of target masses to actual masses
+            dict[str, float]: By isotope, without those that were not measured.
         """
-        mass_mapping = {}
-        for target in target_masses:
-            differences = np.abs(available_masses - target)
-            min_diff_idx = np.argmin(differences)
-            min_diff = differences[min_diff_idx]
-            
-            if min_diff <= max_diff:
-                mass_mapping[target] = available_masses[min_diff_idx]
-            
-        return mass_mapping
+        found = {}
+        for name, mass in self.selected_masses.items():
+            differences = np.abs(available_masses - mass)
+            closest = np.argmin(differences)
+            if differences[closest] <= self.max_mass_diff:
+                found[name] = available_masses[closest]
+        return found
 
     def process_nu_data(self):
         """
@@ -382,37 +378,26 @@ class SampleReader:
         
         self._report(60)
 
-        mass_mapping = self.find_closest_masses(masses, self.selected_masses)
+        found = self._measured_masses(masses)
         
-        if not mass_mapping:
+        if not found:
             _itk_log.info(
                 "%s has none of the selected isotopes (measured m/z %.1f–%.1f); nothing loaded for it",
                 self.sample_name, float(np.min(masses)), float(np.max(masses)))
             return {}, run_info, np.arange(len(signals)) * dwell_time, analysis_datetime
 
-        selected_masses_dict = {
-            f"{int(target_mass)}": actual_mass 
-            for target_mass, actual_mass in mass_mapping.items()
-        }
-        
         self._report(75)
 
         selected_data = loading.vitesse_loading.select_nu_signals(
             masses=masses,
             signals=signals,
-            selected_masses=selected_masses_dict,
+            selected_masses=found,
             max_mass_diff=self.max_mass_diff
         )
         
         self._report(90)
 
-        selected_data_dict = {}
-        for target_mass in self.selected_masses:
-            if target_mass in mass_mapping:
-                actual_mass = mass_mapping[target_mass]
-                label = f"{int(target_mass)}"
-                if label in selected_data.dtype.names:
-                    selected_data_dict[target_mass] = selected_data[label].copy()
+        selected_data_dict = {name: selected_data[name].copy() for name in found}
 
         del selected_data  
 
@@ -448,24 +433,21 @@ class SampleReader:
         
         masses = loading.tofwerk_loading.read_tofwerk_masses(h5_file)
         _itk_log.debug(f"Mass range: {np.min(masses):.4f} to {np.max(masses):.4f}")
-        mass_mapping = self.find_closest_masses(masses, self.selected_masses)
-        _itk_log.debug(f"Mass mapping found: {mass_mapping}")
-        if not mass_mapping:
+        found = self._measured_masses(masses)
+        _itk_log.debug(f"Mass mapping found: {found}")
+        if not found:
             raise ValueError("No matching masses found within tolerance. Available masses: " +
                              ", ".join(f"{m:.4f}" for m in masses[:20]))
 
-        peak_of = {target: int(np.argmin(np.abs(masses - actual)))
-                   for target, actual in mass_mapping.items()}
+        peak_of = {name: int(np.argmin(np.abs(masses - mass))) for name, mass in found.items()}
         peaks = sorted(set(peak_of.values()))
         self._report(10)
         data, _info, dwell_time = loading.tofwerk_loading.read_tofwerk_file(
             h5_file, idx=np.array(peaks),
             progress_callback=lambda share: self._report(int(10 + share * 70)))
         self._report(80)
-        selected_data_dict = {
-            target: data[data.dtype.names[peaks.index(peak_of[target])]].copy()
-            for target in self.selected_masses if target in peak_of
-        }
+        selected_data_dict = {name: data[data.dtype.names[peaks.index(peak)]].copy()
+                              for name, peak in peak_of.items()}
         n_timepoints = len(data)
         del data
 
@@ -492,7 +474,7 @@ class SampleReader:
 
         Returns:
             tuple: ``(signals, run_info, time_array, analysis_datetime)``, where
-            ``signals`` maps each mass that was found to its signal.
+            ``signals`` maps each isotope that was found to its signal.
 
         Raises:
             ValueError: The folder or file is of no known kind.

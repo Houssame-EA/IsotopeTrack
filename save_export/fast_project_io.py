@@ -28,7 +28,7 @@ from loading.sample_reader import source_kind
 from save_export.isotope_reserve import ReserveSource, write_sample_reserve, SOURCE_NONE
 from save_export.calibration_store import snapshot_state, te_snapshot_state, write_ionic_data
 from save_export.te_store import write_te_data
-from save_export.project_reader import read_project
+from save_export.project_reader import MEASURED, read_project
 from ui.progress import each_in_background, run_in_background
 _itk_log = logging.getLogger("IsotopeTrack.save_export.fast_project_io")
 
@@ -172,7 +172,7 @@ def _array_digest(arr):
     return h.hexdigest()
 
 
-def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample):
+def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample, measured=None):
     """Checksum of everything each sample stores in ``arrays/<sample>.npz``.
 
     Two saves of a sample with the same checksum write the same arrays, so
@@ -183,6 +183,8 @@ def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample
         sample_names (list[str]): Samples to fingerprint.
         data_by_sample (dict): ``{sample: {mass: signal}}``.
         time_array_by_sample (dict): ``{sample: time array}``.
+        measured (dict | None): ``{sample: {isotope: signal}}`` before an
+            isobaric correction.
 
     Returns:
         dict[str, str]: ``{sample: checksum}`` for samples whose arrays can
@@ -195,6 +197,8 @@ def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample
             jobs.append((name, '__time__', time_arr))
         for mass_key, arr in (data_by_sample.get(name) or {}).items():
             jobs.append((name, f"mass_{mass_key:.6f}", arr))
+        for isotope, arr in ((measured or {}).get(name) or {}).items():
+            jobs.append((name, f"{MEASURED}{isotope}", arr))
     if not jobs:
         return {}
     workers = max(1, min(len(jobs), os.cpu_count() or 4))
@@ -215,7 +219,7 @@ def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample
     return out
 
 
-def _write_sample_arrays(zf, entry, sample_data, time_arr):
+def _write_sample_arrays(zf, entry, sample_data, time_arr, measured=None):
     """Compress one sample's time array and signals into ``arrays/<sample>.npz``.
 
     Args:
@@ -223,6 +227,9 @@ def _write_sample_arrays(zf, entry, sample_data, time_arr):
         entry (str): Entry path inside the zip.
         sample_data (dict): ``{mass: signal}`` of the sample.
         time_arr (np.ndarray | None): Time array of the sample.
+        measured (dict | None): Signal of each isotope that has an isobaric
+            correction as it was measured. Version 1.15 and older leave these
+            out.
     """
     if not sample_data and time_arr is None:
         return
@@ -234,6 +241,8 @@ def _write_sample_arrays(zf, entry, sample_data, time_arr):
         safe_key = f"mass_{mass_key:.6f}"
         arrays_dict[safe_key] = np.asarray(arr)
         mass_keys.append((safe_key, float(mass_key)))
+    for isotope, arr in (measured or {}).items():
+        arrays_dict[f"{MEASURED}{isotope}"] = np.asarray(arr)
     arrays_dict['__mass_keys__'] = np.array([mk for _, mk in mass_keys], dtype=np.float64)
     arrays_dict['__mass_safe_keys__'] = np.array([sk for sk, _ in mass_keys], dtype='U50')
     buf = io.BytesIO()
@@ -364,7 +373,12 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
         compression_lib = 'gzip'
 
     timer.mark("compress metadata")
-    sample_names = list(mw.data_by_sample.keys())
+    signals = {name: isotope_names.signals_to_project(channels, mw.selected_isotopes)
+               for name, channels in mw.data_by_sample.items()}
+    measured = {name: {isotope: signal for isotope, signal in before.items()
+                       if isotope in mw.data_by_sample.get(name, ())}
+                for name, before in mw._isobaric_raw_backup.items()}
+    sample_names = list(signals)
     total_samples = len(sample_names)
 
     tmp_path = filepath.with_suffix('.itproj.tmp')
@@ -378,7 +392,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
 
             _progress(13, "Checking which samples changed...")
             array_fingerprints = fingerprint_sample_arrays(
-                sample_names, mw.data_by_sample, mw.time_array_by_sample)
+                sample_names, signals, mw.time_array_by_sample, measured)
             timer.mark("raw signals checksum")
             array_source = ReserveSource(getattr(mw, '_project_filepath', None))
             saved_fingerprints = array_source.manifest.get('array_fingerprints') or {}
@@ -396,8 +410,9 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                         copied_arrays.append(sample_name)
                         continue
                     _progress(pct, f"Saving arrays: {sample_name}")
-                    _write_sample_arrays(zf, entry, mw.data_by_sample.get(sample_name, {}),
-                                         mw.time_array_by_sample.get(sample_name))
+                    _write_sample_arrays(zf, entry, signals[sample_name],
+                                         mw.time_array_by_sample.get(sample_name),
+                                         measured.get(sample_name))
             finally:
                 array_source.close()
             logger.info(f"Raw signals: {len(copied_arrays)} unchanged sample(s) kept as stored, "
@@ -467,12 +482,13 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                         pct = 55 + int(38 * idx / max(total_samples, 1))
                         _progress(pct, f"Saving unselected isotopes: {sample_name}")
                         folder_path = mw.sample_to_folder_map.get(sample_name)
-                        selected = list(mw.data_by_sample.get(sample_name, {}).keys())
+                        before = mw._isobaric_raw_backup.get(sample_name, {})
+                        kept = {isotope: before.get(isotope, signal) for isotope, signal
+                                in mw.session_reserve.get(sample_name, {}).items()}
                         try:
                             written, origin = write_sample_reserve(
-                                zf, sample_name, selected, folder_path, source,
-                                kept=(getattr(mw, 'session_reserve', None) or {}).get(sample_name)
-                            )
+                                zf, sample_name, list(signals[sample_name]), folder_path, source,
+                                kept=isotope_names.signals_to_project(kept, mw.selected_isotopes))
                         except Exception:
                             logger.exception(f"Could not save unselected isotopes for {sample_name}")
                             written, origin = [], SOURCE_NONE
@@ -580,10 +596,12 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
         elif kind == "metadata":
             _restore_metadata(mw, *content)
         elif kind == "arrays":
-            name, (time_arr, signals) = content
+            name, (time_arr, signals, measured) = content
             if time_arr is not None:
                 mw.time_array_by_sample[name] = time_arr
-            mw.data_by_sample[name] = signals
+            take_signals(mw, name, signals)
+            if measured:
+                mw._isobaric_raw_backup[name] = measured
         elif kind == "particles":
             name, particles = content
             mw.sample_particle_data[name] = particles
@@ -600,6 +618,20 @@ def load_project_v2(filepath, mw: MainWindow, progress_callback=None):
     logger.info(f"Project loaded (v2) in {elapsed:.1f}s: {filepath}")
     _report_sample_memory(mw, "project loaded")
     return True
+
+
+def take_signals(mw: MainWindow, name, signals):
+    """Give a sample the signals that a project has of it.
+
+    Args:
+        mw: MainWindow instance that already has the selected isotopes.
+        name (str): Name of the sample.
+        signals (dict[float, np.ndarray]): The signals by mass.
+    """
+    mw.data_by_sample[name], others = isotope_names.signals_from_project(
+        signals, mw.selected_isotopes)
+    if others:
+        mw.session_reserve[name] = others
 
 
 def particles_as_tables(mw: MainWindow):

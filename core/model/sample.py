@@ -98,14 +98,16 @@ class SampleSignals:
 
     Attributes:
         time: Time array of the signals.
-        channels: ``{mass: signal}`` of the selected isotopes.
+        channels: Signal of each selected isotope, such as ``{"56Fe": [...]}``.
         reserve_masses: Masses of the unselected isotopes kept in the project.
-        session_reserve: ``{mass: signal}`` deselected during this session.
+        session_reserve: Signal of each isotope that was taken out in this
+            session.
         raw_spectrum: Resolved spectrum of the run.
         raw_spectrum_missing: The spectrum could not be found.
         raw_spectrum_on_request: The spectrum is loaded only when asked for.
         mean_signal: Mean signal of each selected isotope.
-        isobaric_backup: Signals as they were before an isobaric correction.
+        isobaric_backup: Signal of each corrected isotope as it was measured,
+            before the isobaric correction.
     """
 
     time: Any = UNSET

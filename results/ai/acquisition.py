@@ -273,25 +273,9 @@ class WindowAcquisition(Acquisition):
         """Return the selected isotopes, by mass."""
         return sorted(isotopes_of(getattr(self._w, 'selected_isotopes', None)))
 
-    def _channels(self, run):
-        """Return the ``{mass: array}`` channels of a run."""
+    def _signals_of(self, run):
+        """Return the ``{isotope: array}`` signals of a run."""
         return (getattr(self._w, 'data_by_sample', None) or {}).get(run) or {}
-
-    def _channel(self, run, mass):
-        """Return the signal array of the channel nearest *mass*, or ``None``."""
-        channels = self._channels(run)
-        if not channels:
-            return None
-        finder = getattr(self._w, 'find_closest_isotope', None)
-        key = None
-        if finder is not None:
-            try:
-                key = finder(mass, data=channels)
-            except Exception:
-                _itk_log.exception("Channel lookup failed")
-        elif mass in channels:
-            key = mass
-        return None if key is None else channels.get(key)
 
     def _time(self, run):
         """Return the time axis of a run in s, or ``None``."""
@@ -300,24 +284,19 @@ class WindowAcquisition(Acquisition):
 
     def labels(self, run):
         """Return the labels of the selected isotopes present in *run*."""
-        return [isotope.name for isotope in self._isotopes()
-                if self._channel(run, isotope.mass) is not None]
+        signals = self._signals_of(run)
+        return [isotope.name for isotope in self._isotopes() if isotope.name in signals]
 
     def trace(self, run, label):
         """Return the time axis and the signal of one channel."""
-        for isotope in self._isotopes():
-            if isotope.name != label:
-                continue
-            y = self._channel(run, isotope.mass)
-            if y is None:
-                return None
-            t = self._time(run)
-            if t is None or len(t) != len(y):
-                dwell_s = _num((getattr(self._w, 'sample_dwell_times', None) or {}).get(run)) / 1000.0
-                step = dwell_s if dwell_s > 0 else 1.0
-                t = np.arange(len(y)) * step
-            return t, y
-        return None
+        if label not in self.labels(run):
+            return None
+        y, t = self._signals_of(run)[label], self._time(run)
+        if t is None or len(t) != len(y):
+            dwell_s = _num((getattr(self._w, 'sample_dwell_times', None) or {}).get(run)) / 1000.0
+            step = dwell_s if dwell_s > 0 else 1.0
+            t = np.arange(len(y)) * step
+        return t, y
 
     def _slope(self, label):
         """Return ``(slope cps/ppb, method name)`` of the ionic calibration."""
@@ -400,9 +379,10 @@ class WindowAcquisition(Acquisition):
             dwell_s = dwell_ms / 1000.0 if dwell_ms > 0 else float('nan')
             dilution = _num(dilutions.get(run, 1.0))
             dilution = dilution if dilution > 0 else 1.0
+            signals = self._signals_of(run)
             for isotope in isotopes:
                 label, symbol = isotope.name, isotope.element
-                y = self._channel(run, isotope.mass)
+                y = signals.get(label)
                 if y is None:
                     continue
                 acq_s = self._acquisition_s(run, label)

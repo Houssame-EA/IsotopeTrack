@@ -33,11 +33,7 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 2. **The same information exists in several forms**: peaks per isotope,
    particles built from them, filtered copies, mass fields stored inside each
    particle, copies made by the canvas.
-3. **The signals are still found by mass** (`55.934942`), everything else about
-   an isotope by its name, `"56Fe"`. A project file keeps the names of version
-   1.15 (`"Fe-55.9349"`): `core/io/isotopes.py` changes them when a project is
-   saved or opened, and is the only place that knows them.
-4. **Interface, logic and data are mixed** outside the main window: each
+3. **Interface, logic and data are mixed** outside the main window: each
    calibration window reads its files, detects, calculates and draws in one
    file of up to 4,500 lines.
 
@@ -112,7 +108,8 @@ Sample
 | Use the resolved spectrum of a sample | `spectrum_of()` and `check_peak()` in `app/spectrum.py` |
 | Use the sample that is open | `window.data`, `time_array`, `detected_peaks` and `multi_element_particles` are its signals, times, peaks and particles. They cannot be assigned: change what the sample holds, then call `window.show_open_sample()` |
 | Name an isotope | `"56Fe"` everywhere. `isotopes_of(window.selected_isotopes)` gives `Isotope` objects with `.name`, `.mass` and `.element`; `Isotope.named("56Fe")` finds one from its name. Never build or cut such a text by hand |
-| Keep one more thing about each isotope in a project | a dictionary by name; add its entry to `BY_ISOTOPE` or `BY_SAMPLE` in `core/io/isotopes.py` only when an older version must read it |
+| Use the signal of an isotope | `window.data_by_sample[sample]["56Fe"]`; an isotope that is not in it was not measured. `isotope_at(mass, signals)` (`core/model`) gives the isotope that is measured at a mass, such as one that interferes. An isobaric correction replaces the signal; `measured_signals()` in `app/isobaric.py` gives the one from before |
+| Keep one more thing about each isotope in a project | a dictionary by name. A project file has the names of version 1.15, `"Fe-55.9349"`, and the mass for a signal: `core/io/isotopes.py` changes them when a project is saved or opened, and is the only place that knows them. Add an entry to its `BY_ISOTOPE` or `BY_SAMPLE` only when an older version must read it |
 | Read a mass, an abundance or a density | `element_data()` in `core/model/elements.py`, the periodic table of the app |
 | Add a figure to the canvas | `results/`, as a subclass of the shared figure base |
 | Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly |
@@ -146,7 +143,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 | 1 | `Sample` object grouping today's per-sample dictionaries (first pointing at the existing data, nothing moves) | ✅ Done: `core/model/sample.py`; the old attributes of `MainWindow` are views on it |
 | 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ⏳ In progress. Out: saturation filter, isobaric correction, amounts, calibration, sample information, reading of samples (`loading/sample_reader.py`) and of projects (`save_export/project_reader.py`), detection (`app/detection.py`, `ui/panels/detection.py`), results (`app/results.py`, `ui/panels/results.py`, `ui/panels/summary.py`), plots (`app/signals.py`, `app/spectrum.py`, `ui/panels/plots.py` and its three views), the import of samples and isotopes (`app/samples.py`, `app/isotopes.py`, `ui/importing.py`, `ui/isotope_chooser.py`, `ui/dialogs/open_data.py`, `ui/panels/samples.py`). Left: the shell itself, to be split when it moves to `ui/main_window.py` |
 | 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
-| 4 | One isotope key everywhere | ⏳ Nearly done: parameters, detected peaks, thresholds, limits, detection states, exclusion regions, linear range limits, calibration and exports use `"56Fe"`. Left: the signals (`data_by_sample`), which are found by mass |
+| 4 | One isotope key everywhere | ✅ Done: signals, parameters, detected peaks, thresholds, limits, detection states, exclusion regions, linear range limits, calibration, particles and exports use `"56Fe"` |
 | 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Started: both Transport Rate windows detect in `calibration_methods/te_detection.py`, and draw a signal as the main window does (`ui/widgets/signal_curves.py`) |
 | 6 | Remove the old dictionaries and the compatibility layer | — |
 

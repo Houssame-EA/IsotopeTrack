@@ -14,14 +14,12 @@ from pathlib import Path
 import numpy as np
 
 from app import sample_info
+from core.model import SAME_MASS
 from core.model.sample import UNSET
 from loading.csv.reader import masses_of, setups
 from loading.sample_reader import source_is_readable, source_kind
 
 _itk_log = logging.getLogger("IsotopeTrack.app.samples")
-
-SAME_MASS = 0.5
-"""Two masses that are as close as this, in u, are the same channel."""
 
 
 @dataclass(frozen=True)
@@ -178,7 +176,7 @@ def fill(window, name, signals, run_info=None, time=None, analysed=None):
     Args:
         window (MainWindow): Window holding the project.
         name (str): Name of the sample.
-        signals (dict[float, np.ndarray]): The signal of each isotope.
+        signals (dict[str, np.ndarray]): The signal of each isotope.
         run_info (dict | None): What is known about the run.
         time (np.ndarray | None): Time of each point, for the first signals.
         analysed (str | None): Date and time of the analysis.

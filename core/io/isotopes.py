@@ -1,9 +1,9 @@
 """How the isotopes are named in a project file.
 
 The app keeps everything about an isotope by its name, ``"56Fe"``. Up to
-version 1.15 it was kept by ``"Fe-55.9349"``, and the detected peaks by
-``("Fe", 55.934942)``. Project files keep these old names, so that an older
-version can still open them.
+version 1.15 it was kept by ``"Fe-55.9349"``, the detected peaks by
+``("Fe", 55.934942)`` and the signals by ``55.934942``. Project files keep these
+old names, so that an older version can still open them.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping
 
 from core.calibration.sensitivity import SENSITIVITY
-from core.model.isotope import Isotope, isotopes_by_name
+from core.model.isotope import SAME_MASS, Isotope, isotope_at, isotopes_by_name, isotopes_of
 
 BY_ISOTOPE = ("isotope_method_preferences", "saturation_limit_overrides")
 """Entries of a project that are ``{isotope: value}``."""
@@ -108,6 +108,48 @@ def from_project(project):
         dict: The same entries, by the names of the app.
     """
     return _renamed(project, new_name, new_name)
+
+
+def signals_to_project(signals, selection):
+    """Give the signals of a sample their old names, before a project is saved.
+
+    Args:
+        signals (dict[str, np.ndarray] | None): The signal of each isotope.
+        selection (dict[str, list[float]] | None): The selected isotopes,
+            masses by element symbol.
+
+    Returns:
+        dict[float, np.ndarray]: The same signals, by the mass of the isotope.
+    """
+    selected = isotopes_by_name(selection)
+    return {(selected.get(name) or Isotope.named(name)).mass: signal
+            for name, signal in (signals or {}).items()}
+
+
+def signals_from_project(signals, selection):
+    """Give the signals of a sample their name in the app, after a project was read.
+
+    An older version may have saved a signal under the mass that was measured,
+    one signal for two isotopes of the same mass, or signals of isotopes that
+    were taken out.
+
+    Args:
+        signals (dict[float, np.ndarray] | None): The signals by mass.
+        selection (dict[str, list[float]] | None): The selected isotopes.
+
+    Returns:
+        tuple[dict[str, np.ndarray], dict[str, np.ndarray]]: The signals of the
+        selected isotopes, and those of other ones.
+    """
+    signals = signals or {}
+    isotopes = {}
+    for isotope in isotopes_of(selection):
+        mass = min(signals, key=lambda mass: abs(mass - isotope.mass), default=None)
+        if mass is not None and abs(mass - isotope.mass) <= SAME_MASS:
+            isotopes.setdefault(mass, []).append(isotope.name)
+    return ({name: signal for mass, signal in signals.items() for name in isotopes.get(mass, ())},
+            {name: signal for mass, signal in signals.items()
+             if mass not in isotopes and (name := isotope_at(mass))})
 
 
 def session_to_file(session, selection):

@@ -261,9 +261,9 @@ def _read_reserve(window, stored, missing, end):
 
     Args:
         window (MainWindow): The main window.
-        stored (dict[str, dict[float, float]]): What the project has.
-        missing (dict[str, list[float]]): The masses that are missing by sample;
-            those that are found are taken out of it.
+        stored (dict[str, dict[str, float]]): What the project has.
+        missing (dict[str, list[Isotope]]): The isotopes that are missing, by
+            sample; those that are found are taken out of it.
         end (float): Percent that the progress bar shows when this is done.
     """
     def show(index):
@@ -275,7 +275,7 @@ def _read_reserve(window, stored, missing, end):
         if not shiboken6.isValid(window):
             return False
         samples.fill(window, name, signals)
-        missing[name] = [mass for mass in missing[name] if mass not in signals]
+        missing[name] = [isotope for isotope in missing[name] if isotope.name not in signals]
         return True
 
     project = window._project_filepath
@@ -350,9 +350,9 @@ def _load_isotopes(window, added):
     missing = isotopes.add_from_memory(window, added)
     stored = isotopes.in_reserve(window, missing)
     if stored:
-        in_runs = sum(set(masses) != set(stored.get(name, ())) for name, masses in missing.items())
+        in_runs = sum(len(mine) > len(stored.get(name, ())) for name, mine in missing.items())
         _read_reserve(window, stored, missing, 100 * len(stored) / (len(stored) + in_runs))
-    jobs = isotopes.jobs_for(window, {name: masses for name, masses in missing.items() if masses})
+    jobs = isotopes.jobs_for(window, {name: mine for name, mine in missing.items() if mine})
     jobs = _in_reach(window, jobs)
     if jobs is None:
         return False

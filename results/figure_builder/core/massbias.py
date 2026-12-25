@@ -45,7 +45,6 @@ import re
 
 import numpy as np
 
-from core.model import isotopes_of
 from utils.signal_stats import mean_signal_ratio
 
 METHODS = {"none": "None", "exponential": "Exponential law"}
@@ -106,12 +105,6 @@ def node_reference(scene) -> dict | None:
     return None
 
 
-def _label_keys(window) -> dict[str, float]:
-    """Isotope label to its mass key in the window's time series, e.g. ``205Tl`` → 204.97."""
-    return {isotope.name: isotope.mass
-            for isotope in isotopes_of(getattr(window, "selected_isotopes", None))}
-
-
 def ionic_ratio(window, sample: str, num: str, den: str) -> float | None:
     """Ratio of the mean time-series signals of two isotopes in one sample.
 
@@ -121,29 +114,10 @@ def ionic_ratio(window, sample: str, num: str, den: str) -> float | None:
     Returns:
         The ratio, or ``None`` when the sample or either isotope has no signal.
     """
-    data = (getattr(window, "data_by_sample", None) or {}).get(sample)
-    if not data:
-        return None
-    keys = _label_keys(window)
-    if num not in keys or den not in keys:
-        return None
-
-    def mean_of(mass):
-        try:
-            key = window.find_closest_isotope(mass, data)
-        except TypeError:
-            key = window.find_closest_isotope(mass)
-        except Exception:
-            key = None
-        if key is None or key not in data:
-            return None
-        values = np.asarray(data[key], dtype=float)
-        return float(np.mean(values)) if values.size else None
-
-    a, b = mean_of(keys[num]), mean_of(keys[den])
-    if a is None or b is None or b <= 0 or a <= 0:
-        return None
-    return a / b
+    signals = (getattr(window, "data_by_sample", None) or {}).get(sample) or {}
+    a, b = (float(np.mean(signals[name], dtype=float)) if len(signals.get(name, ())) else 0.0
+            for name in (num, den))
+    return a / b if a > 0 and b > 0 else None
 
 
 def attach(table, window, scene) -> None:

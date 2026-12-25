@@ -105,12 +105,12 @@ def test_importing_files(window, tmp_path, suffix):
     assert window.sample_table.names() == ["A", "B"] and loaded(window) == {}
     assert window.isotope_chooser.table.isVisible() and window.all_masses == [FE, AG, AU]
     window.handle_isotopes_selected({"Fe": [FE]})
-    assert loaded(window) == {"A": [FE], "B": [FE]}
+    assert loaded(window) == {"A": ["56Fe"], "B": ["56Fe"]}
     assert window.sample_table.item(0, 1).text() == f"Loaded ({suffix[1:].upper()})"
     assert window.sample_dwell_times["A"] == pytest.approx(window.sample_run_info["A"]["DwellTimeMs"])
     window.handle_isotopes_selected({"Fe": [FE], "Au": [AU]})
-    assert loaded(window) == {"A": [FE, AU], "B": [FE, AU]}
-    assert np.array_equal(window.data_by_sample["B"][AU], table(seed=1)["197Au"])
+    assert loaded(window) == {"A": ["56Fe", "197Au"], "B": ["56Fe", "197Au"]}
+    assert np.array_equal(window.data_by_sample["B"]["197Au"], table(seed=1)["197Au"])
     assert not window.progress_bar.isVisible() and window.unsaved_changes
     window.detect_particles()
     assert len(window.sample_detected_peaks["B"]["197Au"]) > 10
@@ -120,8 +120,8 @@ def test_files_that_join_get_the_chosen_isotopes(window, tmp_path):
     window.import_samples([write_data_file(tmp_path / "one" / "data.csv")])
     window.handle_isotopes_selected({"Fe": [FE]})
     window.import_samples([write_data_file(tmp_path / "two" / "data.csv", table(seed=5))])
-    assert loaded(window) == {"data": [FE], "data (1)": [FE]}
-    assert not np.array_equal(window.data_by_sample["data"][FE], window.data_by_sample["data (1)"][FE])
+    assert loaded(window) == {"data": ["56Fe"], "data (1)": ["56Fe"]}
+    assert not np.array_equal(*(signals["56Fe"] for signals in window.data_by_sample.values()))
 
 
 def test_a_file_that_is_open_already(window, tmp_path, monkeypatch):
@@ -143,10 +143,10 @@ def test_a_file_that_is_gone(window, tmp_path, monkeypatch):
     asked = []
     monkeypatch.setattr(open_data, "ask_to_reconnect", lambda window, gone: asked.append(gone) or "skip")
     window.handle_isotopes_selected({"Fe": [FE]})
-    assert loaded(window) == {"A": [FE]} and asked == [{"B": paths[1]}]
+    assert loaded(window) == {"A": ["56Fe"]} and asked == [{"B": paths[1]}]
     window.handle_isotopes_selected({"Fe": [FE], "Au": [AU]})
     window.handle_isotopes_selected({"Au": [AU]})
-    assert loaded(window) == {"A": [AU]} and len(asked) == 2
+    assert loaded(window) == {"A": ["197Au"]} and len(asked) == 2
 
 
 def test_isotopes_chosen_in_the_sensitivity_window(window, tmp_path):
@@ -155,7 +155,7 @@ def test_isotopes_chosen_in_the_sensitivity_window(window, tmp_path):
     window.handle_isotopes_from_calibration({"Au": [AU]})
     for _ in range(50):
         QApplication.processEvents()
-    assert loaded(window) == {"A": [AU]}
+    assert loaded(window) == {"A": ["197Au"]}
 
 
 def test_isotopes_are_added_after_the_project_was_opened_again(window, tmp_path):
@@ -167,9 +167,9 @@ def test_isotopes_are_added_after_the_project_was_opened_again(window, tmp_path)
     from save_export.fast_project_io import save_project_v2
     assert save_project_v2(project, window)
     assert window.project_manager.load_project(project)
-    assert loaded(window) == {"A": [FE]} and window.all_masses == [FE, AG, AU]
+    assert loaded(window) == {"A": ["56Fe"]} and window.all_masses == [FE, AG, AU]
     window.handle_isotopes_selected({"Fe": [FE], "Ag": [AG]})
-    assert np.array_equal(window.data_by_sample["A"][AG], table()["107Ag"])
+    assert np.array_equal(window.data_by_sample["A"]["107Ag"], table()["107Ag"])
 
 
 def test_a_project_that_does_not_know_the_columns(window, tmp_path, monkeypatch):
@@ -186,9 +186,9 @@ def test_a_project_that_does_not_know_the_columns(window, tmp_path, monkeypatch)
     monkeypatch.setattr(open_data, "show_not_read", lambda window, problems: told.extend(problems))
     window.handle_isotopes_selected({"Fe": [FE], "Au": [AU]})
     assert [name for name, _ in told] == ["A"] and "Import the file again" in str(told[0][1])
-    assert loaded(window) == {"A": [FE]}
+    assert loaded(window) == {"A": ["56Fe"]}
     window.import_samples([path])
-    assert loaded(window) == {"A": [FE, AU]} and len(told) == 1
+    assert loaded(window) == {"A": ["56Fe", "197Au"]} and len(told) == 1
 
 
 def test_files_that_still_wait_in_an_older_project(window, tmp_path):
@@ -196,12 +196,13 @@ def test_files_that_still_wait_in_an_older_project(window, tmp_path):
     from app.samples import take_waiting_files
     paths = [write_data_file(tmp_path / f"{name}.txt") for name in "AB"]
     window.sample_to_folder_map["A"] = tmp_path / "A.txt"
-    window.data_by_sample["A"] = {FE: np.zeros(3)}
+    window.data_by_sample["A"] = {"56Fe": np.zeros(3)}
     take_waiting_files(window, {"csv_config": set_up(paths), "pending_csv_processing": True})
     assert window.samples.names() == ["A", "B"]
     assert all(masses_of(sample.info.setup) == [FE, AG, AU] for sample in window.samples.values())
     window.selected_isotopes = {"Fe": [FE], "Au": [AU]}
-    assert add_from_memory(window, [Isotope(AU, "Au")]) == {"A": [AU], "B": [FE, AU]}
+    iron, gold = window.isotopes
+    assert add_from_memory(window, [gold]) == {"A": [gold], "B": [iron, gold]}
     take_waiting_files(window, {"csv_config": {"files": [{}]}, "pending_csv_processing": True})
     take_waiting_files(window, {})
     assert window.samples.names() == ["A", "B"]

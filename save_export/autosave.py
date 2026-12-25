@@ -174,10 +174,11 @@ class AutosaveManager(QObject):
     def _has_data(self) -> bool:
         return bool(getattr(self.main_window, "data_by_sample", None))
 
-    def _sample_sig(self):
-        """Signature of the loaded sample set; a change forces a heavy rewrite."""
-        d = getattr(self.main_window, "data_by_sample", None) or {}
-        return tuple(sorted(d.keys()))
+    def _signals_sig(self):
+        """Signature of the loaded signals; a change forces a heavy rewrite."""
+        signals = getattr(self.main_window, "data_by_sample", None) or {}
+        return {sample: {isotope: id(signal) for isotope, signal in mine.items()}
+                for sample, mine in signals.items()}
 
     def _fingerprint(self) -> bytes:
         """Cheap signature of the editable inputs and result counts.
@@ -231,14 +232,14 @@ class AutosaveManager(QObject):
             self._write(fp)
 
     def _write(self, fp):
-        """Write a heavy snapshot if the sample set changed, else a light one."""
+        """Write a heavy snapshot if the signals changed, else a light one."""
         self._pending_fp = fp
         try:
             from save_export.calibration_store import refresh_calibration_snapshot
             refresh_calibration_snapshot(self.main_window)
         except Exception:
             _itk_log.exception("Autosave could not capture the calibration state")
-        sig = self._sample_sig()
+        sig = self._signals_sig()
         if sig != self._heavy_sig or not self._heavy_path().exists():
             self._write_heavy(sig)
         elif self._write_light():

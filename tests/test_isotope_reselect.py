@@ -43,7 +43,7 @@ def fake_window(session_reserve):
     store = SampleStore()
     sample = store.ensure("S")
     sample.info.source = "/Volumes/gone/S"
-    sample.signals.channels = {46.95177: np.ones(3)}
+    sample.signals.channels = {"47Ti": np.ones(3)}
     sample.signals.session_reserve = session_reserve
     return SimpleNamespace(samples=store, isotopes=[]), sample.signals
 
@@ -51,16 +51,17 @@ def fake_window(session_reserve):
 def test_reselected_isotope_comes_back_without_the_raw_data():
     """An isotope deselected earlier is taken back from memory, not from the drive."""
     signal = np.arange(4.0)
-    win, signals = fake_window({47.94795: signal})
+    win, signals = fake_window({"48Ti": signal})
     assert add_from_memory(win, [Isotope(47.94795, "Ti")]) == {}
-    assert signals.channels[47.94795] is signal
+    assert signals.channels["48Ti"] is signal
     assert signals.session_reserve == {}
 
 
 def test_a_never_loaded_isotope_still_asks_for_the_raw_data():
     """An isotope that was never in memory still has to be read from the run."""
     win, _ = fake_window({})
-    assert add_from_memory(win, [Isotope(49.94479, "Ti")]) == {"S": [49.94479]}
+    titanium = Isotope(49.94479, "Ti")
+    assert add_from_memory(win, [titanium]) == {"S": [titanium]}
 
 
 def test_reopened_project_marks_every_isotope_of_an_element():

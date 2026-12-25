@@ -1349,41 +1349,9 @@ class MainWindow(QMainWindow):
         """
         importing.isotopes_from_calibration(self, selected_isotopes)
 
-    ISOTOPE_MATCH_TOLERANCE = 0.5
-
-    def find_closest_isotope(self, target_mass, data=None, tolerance=None):
-        """Find the channel in a sample's data that carries one isotope.
-
-        The channel is looked up in ``data`` when given, and in the sample on
-        screen otherwise. Passing the sample's own data matters whenever
-        several samples are processed in a row: resolving every sample against
-        the one currently displayed returns that sample's masses, so a sample
-        holding different channels appears to hold none at all.
-
-        A match must also be within ``tolerance`` atomic mass units. Taking the
-        nearest key unconditionally always returns something, so an isotope
-        that is simply absent would silently bind to the closest other element.
-
-        Args:
-            target_mass (float): Isotope mass being looked for.
-            data (dict | None): Channels to search, or None for the open sample.
-            tolerance (float | None): Largest accepted difference in amu.
-
-        Returns:
-            float or None: The matching mass key, or None when there is none.
-        """
-        source = self.data if data is None else data
-        if not source:
-            return None
-        limit = self.ISOTOPE_MATCH_TOLERANCE if tolerance is None else tolerance
-        closest = min(source.keys(), key=lambda x: abs(x - target_mass))
-        if abs(closest - target_mass) > limit:
-            return None
-        return closest
-
     @property
     def data(self):
-        """The signals of the open sample, by mass."""
+        """The signals of the open sample, by isotope."""
         return self.data_by_sample.get(self.current_sample) or {}
 
     @property

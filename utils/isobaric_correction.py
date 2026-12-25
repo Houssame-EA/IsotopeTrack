@@ -34,7 +34,7 @@ Reused from the rest of the app (passed in, never duplicated here):
     get_element_by_symbol(symbol) -> element dict with 'isotopes':
         [{'mass': float, 'abundance': float (percent), 'label': str}, ...]
     get_elements()                -> list of those element dicts
-    find_closest_isotope(mass)    -> nearest available data-channel mass (float)
+    isotope_at(mass)              -> name of the isotope measured at a mass, or None
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable
 
 import numpy as np
 import logging
@@ -70,8 +70,8 @@ class IsobaricCorrection:
     A ratio/product term uses op="/" or "*" with a second channel:
         sign * R * (chanA / chanB)   or   sign * R * (chanA * chanB)
 
-    Masses are exact isotope masses (matching the periodic-table data and the
-    mass-keyed signal channels). Symbols are element symbols.
+    Masses are exact isotope masses (matching the periodic-table data).
+    Symbols are element symbols.
     """
     analyte_symbol: str
     analyte_mass: float
@@ -356,15 +356,15 @@ def _eval_node(node, env: dict[str, np.ndarray]):
 
 
 def evaluate_equation(eq: EquationCorrection,
-                      sample_data: dict[float, np.ndarray],
-                      find_closest_isotope: Callable[[float], float],
+                      sample_data: dict[str, np.ndarray],
+                      isotope_at: Callable[[float], str | None],
                       clamp: bool = True) -> np.ndarray | None:
     """Evaluate a free-text equation for one sample.
 
     Args:
         eq: The equation correction to evaluate.
-        sample_data: Mass-keyed channel dict for one sample.
-        find_closest_isotope: Maps a nominal mass to the measured channel key.
+        sample_data: The signals of one sample, by isotope.
+        isotope_at: Gives the isotope measured at a mass, or None.
         clamp: Clamp the result at zero when True.
 
     Returns:
@@ -372,7 +372,7 @@ def evaluate_equation(eq: EquationCorrection,
         missing from this sample.
     """
     tree, names = _walk_expression(eq.expression)
-    analyte_key = find_closest_isotope(eq.analyte_mass)
+    analyte_key = isotope_at(eq.analyte_mass)
     if analyte_key is None or analyte_key not in sample_data:
         return None
 
@@ -380,7 +380,7 @@ def evaluate_equation(eq: EquationCorrection,
         'raw': np.asarray(sample_data[analyte_key], dtype=float)}
     for name in names:
         nominal = _channel_nominal_from_name(name)
-        key = find_closest_isotope(float(nominal))
+        key = isotope_at(float(nominal))
         if key is None or key not in sample_data:
             return None
         env[name] = np.asarray(sample_data[key], dtype=float)
@@ -485,14 +485,15 @@ def apply_to_signal(analyte_signal: np.ndarray,
     return corrected
 
 
-def correct_sample_channels(sample_data: dict[float, np.ndarray],
+def correct_sample_channels(sample_data: dict[str, np.ndarray],
                             corrections: list[IsobaricCorrection],
-                            find_closest_isotope: Callable[[float], float],
+                            isotope_at: Callable[[float], str | None],
                             clamp: bool = True
-                            ) -> dict[float, np.ndarray]:
+                            ) -> dict[str, np.ndarray]:
     """Return corrected copies of the analyte channels for one sample.
 
-    `sample_data` is the mass-keyed channel dict (like data_by_sample[sample]).
+    `sample_data` holds the signals by isotope (like data_by_sample[sample]),
+    and `isotope_at` gives the isotope measured at a mass, or None.
     Only enabled corrections whose monitor channel exists are applied.
 
     All enabled terms targeting the same analyte channel are accumulated and
@@ -510,25 +511,25 @@ def correct_sample_channels(sample_data: dict[float, np.ndarray],
     equations = [c for c in corrections if isinstance(c, EquationCorrection)]
     term_list = [c for c in corrections if not isinstance(c, EquationCorrection)]
 
-    by_analyte: dict[float, list] = {}
+    by_analyte: dict[str, list] = {}
     for corr in term_list:
         if not corr.enabled or corr.factor <= 0.0:
             continue
-        analyte_key = find_closest_isotope(corr.analyte_mass)
-        a_key = find_closest_isotope(corr.monitor_mass)
+        analyte_key = isotope_at(corr.analyte_mass)
+        a_key = isotope_at(corr.monitor_mass)
         if analyte_key not in sample_data or a_key not in sample_data:
             continue
-        if _nominal(a_key) == _nominal(analyte_key):
+        if _nominal(corr.monitor_mass) == _nominal(corr.analyte_mass):
             continue
         b_key = None
         if corr.op in ("*", "/"):
-            b_key = find_closest_isotope(corr.channel_b_mass)
+            b_key = isotope_at(corr.channel_b_mass)
             if b_key is None or b_key not in sample_data:
                 continue
         by_analyte.setdefault(analyte_key, []).append(
             (a_key, corr.factor, corr.sign, corr.op, b_key))
 
-    out: dict[float, np.ndarray] = {}
+    out: dict[str, np.ndarray] = {}
     for analyte_key, terms in by_analyte.items():
         corrected = np.asarray(sample_data[analyte_key], dtype=float).copy()
         for a_key, factor, sign, op, b_key in terms:
@@ -558,9 +559,9 @@ def correct_sample_channels(sample_data: dict[float, np.ndarray],
     for eq in equations:
         if not eq.enabled:
             continue
-        result = evaluate_equation(eq, sample_data, find_closest_isotope, clamp=clamp)
+        result = evaluate_equation(eq, sample_data, isotope_at, clamp=clamp)
         if result is not None:
-            out[find_closest_isotope(eq.analyte_mass)] = result
+            out[isotope_at(eq.analyte_mass)] = result
 
     return out
 

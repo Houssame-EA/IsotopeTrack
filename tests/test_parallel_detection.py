@@ -35,7 +35,7 @@ class Window:
         for i in range(samples):
             name, points = f"S{i}", 3000 + 500 * (i % 4)
             self.data_by_sample[name] = {
-                isotope.mass: noisy(10 * i + j, points).astype(np.float32)
+                isotope.name: noisy(10 * i + j, points).astype(np.float32)
                 for j, isotope in enumerate(self.isotopes)}
             self.time_array_by_sample[name] = np.arange(points) * 5e-5
             self.sample_parameters[name] = {
@@ -44,9 +44,10 @@ class Window:
             self.needs_initial_detection.add(name)
         self.sample_parameters["S1"]["48Ti"]["include"] = False
 
-    def find_closest_isotope(self, mass, data):
-        assert threading.get_ident() == self.owner
-        return min(data, key=lambda m: abs(m - mass))
+    def __getattribute__(self, name):
+        found = object.__getattribute__(self, name)
+        assert name == "owner" or threading.get_ident() == self.owner
+        return found
 
 
 def found(window, samples=None):
@@ -113,7 +114,7 @@ def test_a_failing_isotope_keeps_its_earlier_peaks_and_waits(monkeypatch):
             raise ValueError("no")
         return whole(self, time, signal, *args, **options)
 
-    iron = window.data_by_sample["S0"][55.9349]
+    iron = window.data_by_sample["S0"]["56Fe"]
     monkeypatch.setattr(pd.PeakDetection, "find_particles_safe", fails_for_iron)
     detect(window)
     assert window.sample_detected_peaks["S0"]["56Fe"] is peaks and found(window) == before
@@ -167,6 +168,6 @@ def test_the_signals_are_not_changed():
         {"bounds": (0.02, 0.05), "scope": "sample", "element_key": None}]
     before = copy.deepcopy(window.data_by_sample)
     detect(window)
-    for sample, channels in before.items():
-        for mass, signal in channels.items():
-            assert np.array_equal(window.data_by_sample[sample][mass], signal)
+    for sample, signals in before.items():
+        for isotope, signal in signals.items():
+            assert np.array_equal(window.data_by_sample[sample][isotope], signal)

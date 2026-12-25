@@ -212,8 +212,8 @@ def test_day_factor_is_1_and_not_measured_without_isotope_pairs(window):
 def test_day_factor_is_measured_from_the_project_and_scales_the_limits(window):
     _load(window)
     major, reference = _saturating_pair()
-    window.data_by_sample["S"] = {62.9296: major}
-    window.session_reserve["S"] = {64.9278: reference}
+    window.data_by_sample["S"] = {"63Cu": major}
+    window.session_reserve["S"] = {"65Cu": reference}
     window.selected_isotopes = {"Cu": [62.9296], "Pb": [207.9767]}
     info = window.saturation_filter.factor_info()
     assert info["measured"] and len(info["pairs"]) == 1

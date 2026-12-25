@@ -52,7 +52,7 @@ def zoom(plot, across=None, up=None):
 
 def shows_everything(window):
     """Whether the whole signal of the open isotope is in view, and fills the plot."""
-    signal = window.data[window.find_closest_isotope(window.open_isotope.mass)]
+    signal = window.data[window.open_isotope.name]
     return all(low <= values.min() and values.max() <= high
                and high - low < 1.5 * (values.max() - values.min())
                for (low, high), values in zip(view(window.plot_widget), (window.time_array, signal)))
@@ -76,7 +76,7 @@ def test_the_signal_and_its_peaks(window):
     """The line is the signal, and the points are those that the detection used."""
     plot, sample = window.plot_widget, window.current_sample
     time = window.time_array
-    signal = window.data[window.find_closest_isotope(55.9349)]
+    signal = window.data["56Fe"]
     peaks = window.detected_peaks["56Fe"]
     levels = window.element_thresholds[sample]["56Fe"]
     assert legend(plot) == ["Mass ⁵⁶Fe", *WHOLE_LEGEND]
@@ -103,7 +103,7 @@ def test_a_signal_that_is_not_detected_yet(window):
 
 def test_a_signal_is_shown_as_a_whole(window):
     """It used to keep the ranges of the isotope or the sample before."""
-    window.data[window.find_closest_isotope(196.9666)] *= 40
+    window.data["197Au"] *= 40
     for name in ("197Au", "56Fe", "197Au"):
         window.open_isotope_named(name)
         assert shows_everything(window)
@@ -129,13 +129,13 @@ def test_the_zoom_of_the_user_stays_for_the_isotopes_of_a_sample(window):
 
 def test_a_zoom_along_one_axis_leaves_the_other_one_alone(window):
     """Counts that are higher than those of the isotope before are not cut off."""
-    window.data[window.find_closest_isotope(196.9666)] *= 40
+    window.data["197Au"] *= 40
     plot = window.plot_widget
     zoom(plot, across=[0.01, 0.02])
     window.open_isotope_named("197Au")
     across, up = view(plot)
     assert across == [0.01, 0.02]
-    assert up[1] > window.data[window.find_closest_isotope(196.9666)].max()
+    assert up[1] > window.data["197Au"].max()
 
 
 def test_a_chosen_peak_is_shown_until_another_isotope_is_opened(window):
@@ -161,7 +161,7 @@ def test_the_plot_goes_to_each_peak(window):
     """Also to one of a single point, or of points with the same counts, from any zoom."""
     plot, table = window.plot_widget, window.results_panel.peaks_table
     peaks, time = window.detected_peaks["56Fe"], window.time_array
-    signal = window.data[window.find_closest_isotope(55.9349)]
+    signal = window.data["56Fe"]
     flat = next(row for row, peak in enumerate(peaks) if peak["right_idx"] == peak["left_idx"] + 1)
     signal[peaks[flat]["left_idx"]:peaks[flat]["right_idx"] + 1] = 20.0
     single = next(row for row, peak in enumerate(peaks) if peak["right_idx"] == peak["left_idx"])
@@ -273,7 +273,7 @@ def test_a_particle_with_a_threshold_that_changes_over_time(window):
     assert np.ndim(levels["threshold"]) == 1
     show_one_particle(window, "56Fe", "197Au")
     assert len(legend(window.plot_widget)) == 2
-    top = highest_points(window.data[window.find_closest_isotope(55.9349)],
+    top = highest_points(window.data["56Fe"],
                          window.detected_peaks["56Fe"][:1])[0]
     assert f"Threshold: {levels['threshold'][top]:.1f} counts" in texts(window.plot_widget)[0]
 
