@@ -169,7 +169,7 @@ def test_a_sample_that_is_imported_again_waits(window, monkeypatch):
     channels, time = window.data_by_sample[second], window.time_array_by_sample[second]
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
-    window.remove_sample(second)
+    window.sample_table.remove(second)
     window.data_by_sample[second], window.time_array_by_sample[second] = channels, time
     assert waiting(window) == {second: [isotope.name for isotope in window.isotopes]}
 

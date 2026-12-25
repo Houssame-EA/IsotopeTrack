@@ -25,6 +25,7 @@ import logging
 
 from PySide6.QtCore import QObject, QTimer
 
+from app import isotopes
 from ui.busy_lock import is_busy
 from ui.dialogs import saturation as saturation_ui
 
@@ -170,8 +171,10 @@ class UndoManager(QObject):
         self._restoring = True
         try:
             linear_range = [getattr(self.mw, f) for f in _LINEAR_RANGE_FIELDS]
+            chosen = self.mw.selected_isotopes
             for f in _MAIN_WINDOW_FIELDS:
                 setattr(self.mw, f, state.get(f))
+            isotopes.follow_selection(self.mw, chosen)
             for f in _MASS_FRACTION_SERVICE_FIELDS:
                 setattr(self.mw.mass_fraction_service, f, state.get(f))
             if linear_range != [getattr(self.mw, f) for f in _LINEAR_RANGE_FIELDS]:
@@ -187,19 +190,9 @@ class UndoManager(QObject):
         mw = self.mw
         try:
             mw.detection_panel.show_sigma()
-            if getattr(mw, 'periodic_table_widget', None) and getattr(mw, 'selected_isotopes', None):
-                mw._update_periodic_table_selections()
-            if hasattr(mw, 'update_sample_table'):
-                mw.update_sample_table()
-            cur = getattr(mw, 'current_sample', None)
-            tbl = getattr(mw, 'sample_table', None)
-            if cur and tbl is not None and tbl.rowCount() > 0:
-                for row in range(tbl.rowCount()):
-                    it = tbl.item(row, 0)
-                    if it and it.text() == cur:
-                        tbl.selectRow(row)
-                        mw.on_sample_selected(it)
-                        break
+            mw.isotope_chooser.mark_selection()
+            mw.sample_table.refresh()
+            mw.sample_table.open()
         except Exception:
             _itk_log.exception("Undo UI refresh failed")
 

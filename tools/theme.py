@@ -1182,16 +1182,18 @@ def perf_tip_qss(p: Palette) -> str:
 
 
 def context_menu_qss(p: Palette) -> str:
+    """The menu that a right click opens."""
     return f"""
         QMenu {{
             background-color: {p.bg_secondary};
             color: {p.text_primary};
             border: 1px solid {p.border};
+            border-radius: 4px;
             padding: 4px;
         }}
         QMenu::item {{
-            padding: 6px 24px 6px 12px;
-            border-radius: 4px;
+            padding: 8px 20px;
+            border-radius: 3px;
         }}
         QMenu::item:selected {{
             background-color: {p.accent_soft};
@@ -1199,8 +1201,8 @@ def context_menu_qss(p: Palette) -> str:
         }}
         QMenu::separator {{
             height: 1px;
-            background: {p.border_subtle};
-            margin: 4px 8px;
+            background-color: {p.border_subtle};
+            margin: 4px 0px;
         }}
     """
 

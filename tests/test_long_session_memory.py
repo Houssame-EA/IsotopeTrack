@@ -101,7 +101,7 @@ def test_removing_a_sample_drops_its_isobaric_backup(mw):
     mw.sample_to_folder_map = {"S1": "/a", "S2": "/b"}
     mw._isobaric_raw_backup = {"S1": {"56Fe": [1.0]}, "S2": {"56Fe": [2.0]}}
     mw.sample_dilutions = {"S1": 10.0, "S2": 5.0}
-    mw.remove_sample("S1")
+    mw.sample_table.remove("S1")
     assert "S1" not in mw._isobaric_raw_backup and "S2" in mw._isobaric_raw_backup
     assert "S1" not in mw.sample_dilutions
 

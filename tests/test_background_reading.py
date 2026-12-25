@@ -9,7 +9,7 @@ from nu_run import write_run
 from PySide6.QtCore import QThread, QTimer
 from PySide6.QtWidgets import QApplication
 
-from loading.sample_reader import SourceLostError, read_samples, scan_samples
+from loading.sample_reader import Job, SourceLostError, read_samples, scan_samples
 from ui.progress import each_in_background, run_in_background
 from utils.garbage import no_garbage_collection
 
@@ -126,8 +126,8 @@ def test_reading_run_folders(tmp_path):
     assert found[2]["details"] is None and found[2]["error"] is None
 
     steps = []
-    jobs = [("good", good, [55.9349]), ("gone", str(tmp_path / "gone"), [55.9349]),
-            ("bad", bad, [55.9349])]
+    jobs = [Job("good", good, [55.9349]), Job("gone", str(tmp_path / "gone"), [55.9349]),
+            Job("bad", bad, [55.9349])]
     results = list(read_samples(jobs, steps.append))
     signals, run_info, times, analysed = results[0][1]
     assert list(signals) == [55.9349] and signals[55.9349].size == times.size == 2000

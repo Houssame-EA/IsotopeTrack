@@ -60,7 +60,7 @@ def test_the_table_is_about_the_open_sample_when_it_is_on_screen(tmp_path):
 
     from mainwindow import MainWindow
     window = MainWindow()
-    window.process_folders([write_run(tmp_path, "A"), write_run(tmp_path, "B", masses=MASSES[:3])])
+    window.import_samples([write_run(tmp_path, "A"), write_run(tmp_path, "B", masses=MASSES[:3])])
     table = window.periodic_table_widget
     assert table.isVisible() and table._sample_name == "A" and table.buttons["Au"].isEnabled()
     table.hide()

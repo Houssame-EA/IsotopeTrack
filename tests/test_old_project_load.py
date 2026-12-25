@@ -194,7 +194,7 @@ def test_loaded_old_project_can_be_used_without_errors(window, caplog):
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance()
     _load(window, PROJECT)
-    window.update_sample_table()
+    window.sample_table.refresh()
     with caplog.at_level("ERROR"):
         for row in range(window.sample_table.rowCount()):
             window.on_sample_selected(window.sample_table.item(row, 0))

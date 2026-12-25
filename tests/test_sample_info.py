@@ -86,7 +86,7 @@ def make_older(path):
 def test_a_nu_sample_keeps_everything(run, tmp_path, new_window):
     """Import, save, delete the run folder, open: nothing is missing."""
     window = new_window()
-    window.process_folders([run])
+    window.import_samples([run])
     before = known(window)
     assert before["method"] == METHOD
     assert before["tuning"]["peripump_speed"] == 48.0
@@ -113,7 +113,7 @@ def test_a_tofwerk_sample_keeps_everything(tmp_path, new_window):
     """The same for a TOFWERK file: masses, notch filter and acquisition."""
     file = write_file(tmp_path / "S1.h5")
     window = new_window()
-    window.process_tofwerk_files([str(file)])
+    window.import_samples([str(file)])
     window.handle_isotopes_selected({"Fe": [55.934]})
     before = known(window)
     assert before["blanking"]["notches"] and before["acquisition"]["duration_s"]
@@ -132,7 +132,7 @@ def test_a_project_of_an_older_version(run, tmp_path, new_window, folder_is_ther
     still known; what was autoblanked and the method are not.
     """
     window = new_window()
-    window.process_folders([run])
+    window.import_samples([run])
     window.handle_isotopes_selected(FE)
     everything = known(window)
     project = save(window, tmp_path / "p.itproj")
@@ -197,7 +197,7 @@ def test_only_what_is_known_is_saved():
     samples.ensure("b").info.source = "b.csv"
     saved = to_project(samples)
     assert saved == {"a": {"masses": [1.0, 2.0]}}
-    assert set(SAVED_FIELDS) == {"masses", "blanking", "acquisition"}
+    assert set(SAVED_FIELDS) == {"masses", "blanking", "acquisition", "setup"}
     others = SampleStore()
     others.ensure("b")
     from_project(others, {**saved, "b": {"acquisition": {"dwell_ms": 1.0}, "later": 3}})

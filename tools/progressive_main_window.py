@@ -142,7 +142,7 @@ class ProgressiveMainWindow(QObject):
 
         if arguments.nu_files:
             self.log_status("Nu data loading via CLI")
-            self.main_window.process_folders(
+            self.main_window.import_samples(
                 [str(path) for path in arguments.nu_files
                  if path.exists() and path.is_dir()]
             )
@@ -152,7 +152,7 @@ class ProgressiveMainWindow(QObject):
             has_h5_extention = lambda path: ".h5" == path.suffix.lower()
 
             self.log_status("TOFWERK (.H5) data loading via CLI")
-            self.main_window.process_tofwerk_files(
+            self.main_window.import_samples(
                 [str(path) for path in arguments.tofwerk_files
                  if path.exists() and has_h5_extention(path)]
             )

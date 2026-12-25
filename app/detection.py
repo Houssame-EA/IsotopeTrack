@@ -384,7 +384,7 @@ def clear(window, samples):
     return detected
 
 
-def drop_isotopes(window, names):
+def drop_isotopes(window, names, progress=lambda done: None):
     """Forget what was detected of isotopes that are not selected any more.
 
     Their settings stay, for when they are selected again.
@@ -392,6 +392,8 @@ def drop_isotopes(window, names):
     Args:
         window (MainWindow): Window holding the project.
         names (Iterable[str]): Their names, such as ``"56Fe"``.
+        progress (callable): Called with the number of samples gone through,
+            while their particles are put together again.
     """
     names = list(names)
     for held in (window.sample_detected_peaks, window.element_thresholds,
@@ -400,8 +402,9 @@ def drop_isotopes(window, names):
             for name in names:
                 mine.pop(name, None)
     window.saturation_filter.isotopes_removed(names)
-    for sample in window.sample_detected_peaks:
+    for done, sample in enumerate(window.sample_detected_peaks, 1):
         build_particles(window, sample)
+        progress(done)
 
 
 def update_opened_project(window):

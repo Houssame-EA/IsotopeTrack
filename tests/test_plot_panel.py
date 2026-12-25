@@ -357,7 +357,7 @@ def test_nothing_is_left_of_samples_that_were_removed(window, monkeypatch, shown
         monkeypatch.setattr(QMessageBox, kind, lambda *a: QMessageBox.StandardButton.Yes)
     window.sample_raw_spectrum[window.current_sample] = spectrum(window, 900)
     window.plot_panel.show_view(shown)
-    window.remove_all_samples()
+    window.sample_table.remove_all()
     panel = window.plot_panel
     assert legend(panel.signal_plot) == [] and bars(window) == {}
     if shown == "count":

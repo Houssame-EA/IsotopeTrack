@@ -84,7 +84,7 @@ def test_transport_rate_session(tmp_path, new_window):
     """The typed weights, the samples of the particle method, and the method that was shown."""
     runs = [write_run(tmp_path, name, points=3000) for name in ("S", "standard")]
     window = new_window()
-    window.process_folders(runs[:1])
+    window.import_samples(runs[:1])
     window.handle_isotopes_selected(ISOTOPES)
     window.open_transport_rate_calibration()
     shown = window.transport_rate_window
@@ -221,7 +221,7 @@ def test_sensitivity_session(tmp_path, new_window):
     """The standards with their signals, and results that the main window uses too."""
     runs = [write_run(tmp_path, name, points=3000, seed=n) for n, name in enumerate("SAB")]
     window = new_window()
-    window.process_folders(runs[:1])
+    window.import_samples(runs[:1])
     window.handle_isotopes_selected(ISOTOPES)
     calibrated(window, runs[1:])
     results = window.calibration.sensitivity
@@ -247,7 +247,7 @@ def test_the_masses_use_the_fit_that_is_shown(tmp_path, new_window):
     """After a standard is left out or a slope is typed, and when the window is opened again."""
     runs = [write_run(tmp_path, name, points=3000, seed=n) for n, name in enumerate("SABCD")]
     window = new_window()
-    window.process_folders(runs[:1])
+    window.import_samples(runs[:1])
     window.handle_isotopes_selected(ISOTOPES)
     window.detect_particles()
     window.handle_calibration_result("Weight Method", 0.01)
@@ -285,10 +285,10 @@ def test_the_sensitivity_window_starts_with_the_fits_in_use(tmp_path, new_window
     """In a project without the standards: choosing one fit does not reset the others."""
     runs = [write_run(tmp_path, name, points=3000, seed=n) for n, name in enumerate("SABC")]
     first, window = new_window(), new_window()
-    first.process_folders(runs[:1])
+    first.import_samples(runs[:1])
     first.handle_isotopes_selected(ISOTOPES)
     results = calibrated(first, runs[1:]).calibration_results
-    window.process_folders(runs[:1])
+    window.import_samples(runs[:1])
     window.handle_isotopes_selected(ISOTOPES)
     window.handle_calibration_result(SENSITIVITY, {
         "results": results, "method_preferences": {"56Fe": "Weighted", "197Au": "Simple linear"}})

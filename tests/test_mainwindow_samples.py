@@ -80,6 +80,8 @@ def _fill_every_field(w, name):
         view = getattr(w, legacy)
         if isinstance(view, SampleFlagView):
             view.add(name)
+        elif legacy == "sample_to_folder_map":
+            view[name] = f"/runs/{name}"
         else:
             view[name] = {"value": legacy}
 
@@ -92,7 +94,7 @@ def test_remove_sample_drops_all_its_fields_and_keeps_the_others(make_window, mo
     monkeypatch.setattr(mainwindow.QMessageBox, "question",
                         staticmethod(lambda *a, **k: mainwindow.QMessageBox.StandardButton.Yes))
     monkeypatch.setattr(mainwindow.QMessageBox, "information", staticmethod(lambda *a, **k: None))
-    w.remove_sample("S1")
+    w.sample_table.remove("S1")
     left = [legacy for legacy in LEGACY_FIELDS if "S1" in getattr(w, legacy)]
     assert left == []
     assert "S1" not in w.samples
@@ -117,18 +119,10 @@ def test_a_sample_that_cannot_be_read_is_named_and_the_others_are_loaded(
     monkeypatch.setattr(mainwindow.QMessageBox, "warning",
                         staticmethod(lambda *a, **k: shown.append(a[2])))
     w = make_window()
-    w.process_folders([write_run(tmp_path, name) for name in "ABC"])
+    w.import_samples([write_run(tmp_path, name) for name in "ABC"])
     for part in pathlib.Path(tmp_path, "B").glob("*.integ"):
         part.unlink()
     w.handle_isotopes_selected({"Fe": [55.93494], "Au": [196.96655]})
     assert len(shown) == 1 and "B" in shown[0] and "A:" not in shown[0]
     assert [len(w.data_by_sample.get(name) or ()) for name in "ABC"] == [2, 0, 2]
 
-
-def test_an_error_of_the_csv_import_is_shown(make_window, monkeypatch):
-    import mainwindow
-    shown = []
-    monkeypatch.setattr(mainwindow.QMessageBox, "critical",
-                        staticmethod(lambda *a, **k: shown.append(a[2])))
-    make_window().handle_error("no such column")
-    assert "no such column" in shown[0]

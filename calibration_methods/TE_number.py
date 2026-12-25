@@ -43,7 +43,13 @@ import logging
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.TE_number")
 
 try:
-    from loading.csv import CSVStructureDialog, CSVDataProcessThread, show_csv_structure_dialog
+    from loading.csv import (
+        CSVDataProcessThread,
+        CSVStructureDialog,
+        masses_of,
+        only_isotopes,
+        show_csv_structure_dialog,
+    )
 except ImportError:
     _itk_log.debug("Handled exception in <module>")
     CSVStructureDialog = None
@@ -903,31 +909,13 @@ class NumberMethodWidget(DetectedSamples, QMainWindow):
                 self.csv_config = config
                 self.pending_csv_processing = True
                 
-                self.extract_masses_from_csv_config(config)
-                
+                masses = {mass for file in config['files'] for mass in masses_of(file)}
+                self.all_masses = sorted(masses | set(self.all_masses or []))
+
                 self.show_periodic_table_after_csv_config()
             
         except Exception as e:
             QMessageBox.critical(self, "CSV Import Error", f"Error importing CSV files: {e!s}")
-
-    def extract_masses_from_csv_config(self, config):
-        """
-        Extract available masses from CSV configuration.
-        
-        Args:
-            config: CSV configuration dictionary containing file mappings
-            
-        Collects all unique isotope masses from the CSV configuration and stores
-        them in all_masses for periodic table display.
-        """
-        masses = []
-        
-        for file_config in config['files']:
-            for mapping in file_config['mappings'].values():
-                isotope = mapping['isotope']
-                masses.append(isotope['mass'])
-        
-        self.all_masses = sorted(set(masses) | set(self.all_masses or []))
 
     def show_periodic_table_after_csv_config(self):
         """
@@ -961,7 +949,8 @@ class NumberMethodWidget(DetectedSamples, QMainWindow):
             if not self.csv_config:
                 raise ValueError("No CSV configuration available")
             
-            filtered_config = self.filter_csv_config_by_isotopes(self.csv_config, selected_isotopes)
+            filtered_config = only_isotopes(
+                self.csv_config, [mass for masses in selected_isotopes.values() for mass in masses])
             
             if not any(file_config['mappings'] for file_config in filtered_config['files']):
                 QMessageBox.warning(self, "No Matching Isotopes", 
@@ -992,34 +981,6 @@ class NumberMethodWidget(DetectedSamples, QMainWindow):
             
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Error processing CSV files: {e!s}")
-
-    def filter_csv_config_by_isotopes(self, config, selected_isotopes):
-        """Filter CSV configuration to only include selected isotopes.
-
-        Args:
-            config: Original CSV configuration dictionary
-            selected_isotopes: Dictionary mapping element symbols to selected isotope masses
-        """
-        filtered_config = config.copy()
-        filtered_config['files'] = []
-        
-        selected_masses = set()
-        for element, isotopes in selected_isotopes.items():
-            for isotope in isotopes:
-                selected_masses.add(isotope)
-        
-        for file_config in config['files']:
-            filtered_file_config = file_config.copy()
-            filtered_file_config['mappings'] = {}
-            
-            for mapping_key, mapping in file_config['mappings'].items():
-                isotope_mass = mapping['isotope']['mass']
-                if isotope_mass in selected_masses:
-                    filtered_file_config['mappings'][mapping_key] = mapping
-            
-            filtered_config['files'].append(filtered_file_config)
-        
-        return filtered_config
 
     def handle_csv_finished(self, data, run_info, time_array, sample_name, datetime_str):
         """

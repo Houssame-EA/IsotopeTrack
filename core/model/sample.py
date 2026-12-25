@@ -72,6 +72,7 @@ class SampleInfo:
         analysis_date: Date and time of the analysis.
         dwell_time_ms: Dwell time, in milliseconds.
         dilution: Dilution factor.
+        setup: How a data file is read, see :mod:`loading.csv.reader`.
         status: Processing status shown for the sample.
         source_checked: What the source tells was looked for in this session.
     """
@@ -86,6 +87,7 @@ class SampleInfo:
     analysis_date: Any = UNSET
     dwell_time_ms: Any = UNSET
     dilution: Any = UNSET
+    setup: Any = UNSET
     status: Any = UNSET
     source_checked: bool = False
 

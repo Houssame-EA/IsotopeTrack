@@ -12,7 +12,7 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 
 | Folder | What is in it |
 |---|---|
-| `Run.py`, `mainwindow.py` | Start-up and the main window. `MainWindow` (≈3,600 lines) also holds much of the logic: the import of samples and isotopes. |
+| `Run.py`, `mainwindow.py` | Start-up and the main window. `MainWindow` (≈2,000 lines) is the shell: menus, sidebar, layout, title bar, and closing or recovering a session. It passes the rest on. |
 | `core/`, `app/`, `ui/` | The structure of section 2, with the parts that have moved so far. |
 | `loading/` | Readers for Nu Vitesse and TOFWERK data, CSV import (`loading/csv/`), blanking, tuning, raw spectrum, single-ion distribution (SIA). |
 | `processing/` | Peak detection and the registry of detection methods. |
@@ -37,9 +37,9 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
    an isotope by its name, `"56Fe"`. A project file keeps the names of version
    1.15 (`"Fe-55.9349"`): `core/io/isotopes.py` changes them when a project is
    saved or opened, and is the only place that knows them.
-4. **Interface, logic and data are mixed**: to change how samples and isotopes
-   are imported you must read the main window, because the dialogs, the logic
-   and the data live together there.
+4. **Interface, logic and data are mixed** outside the main window: each
+   calibration window reads its files, detects, calculates and draws in one
+   file of up to 4,500 lines.
 
 ## 2. Where we are going
 
@@ -95,7 +95,10 @@ Sample
 
 | I want to… | Put it in |
 |---|---|
-| Read a new instrument format | `core/io/` (reader) + register it in `app/samples.py` |
+| Read a new instrument format | a reader in `loading/`, its kind in `source_kind()`, what it tells about a run in `DETAIL_READERS` and its signals in `SampleReader` (`loading/sample_reader.py`), and its button in `SOURCES` (`ui/dialogs/open_data.py`) |
+| Change what happens when samples are imported or isotopes are chosen | `ui/importing.py` has the steps in their order, `ui/dialogs/open_data.py` the questions and messages. What is kept of a sample goes through `app/samples.py`; `app/isotopes.py` finds the signals of an isotope in memory, in the project or in the runs |
+| Read a data file (CSV, text, Excel) in another way | `loading/csv/reader.py`. A *setup* says how one file is read; the import window makes it and the sample keeps it |
+| Open a sample, or list the samples again after a change | `window.sample_table.open(name)` and `window.sample_table.refresh()` (`ui/panels/samples.py`) |
 | Add a detection method | `core/detection/`, registered in the detection registry |
 | Add a detection setting | its default in `core/detection/settings.py` and its column in `tools/parameters_table.py`. The settings belong to the sample and the table only shows them: change one only through `change_settings()` in `app/detection.py` |
 | Know or change what Detect Peaks goes through | `waiting()`, `mark()` and `detect()` in `app/detection.py`. An isotope waits when its settings or exclusion regions are not those of its last detection |
@@ -141,7 +144,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 |---|---|---|
 | 0 | Safety net: test baseline, ruff baseline, memory and save-time logs | ✅ Done |
 | 1 | `Sample` object grouping today's per-sample dictionaries (first pointing at the existing data, nothing moves) | ✅ Done: `core/model/sample.py`; the old attributes of `MainWindow` are views on it |
-| 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ⏳ In progress. Out: saturation filter, isobaric correction, amounts, calibration, sample information, reading of samples (`loading/sample_reader.py`) and of projects (`save_export/project_reader.py`), detection (`app/detection.py`, `ui/panels/detection.py`), results (`app/results.py`, `ui/panels/results.py`, `ui/panels/summary.py`), plots (`app/signals.py`, `app/spectrum.py`, `ui/panels/plots.py` and its three views). Next: the import of samples and isotopes |
+| 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ⏳ In progress. Out: saturation filter, isobaric correction, amounts, calibration, sample information, reading of samples (`loading/sample_reader.py`) and of projects (`save_export/project_reader.py`), detection (`app/detection.py`, `ui/panels/detection.py`), results (`app/results.py`, `ui/panels/results.py`, `ui/panels/summary.py`), plots (`app/signals.py`, `app/spectrum.py`, `ui/panels/plots.py` and its three views), the import of samples and isotopes (`app/samples.py`, `app/isotopes.py`, `ui/importing.py`, `ui/isotope_chooser.py`, `ui/dialogs/open_data.py`, `ui/panels/samples.py`). Left: the shell itself, to be split when it moves to `ui/main_window.py` |
 | 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
 | 4 | One isotope key everywhere | ⏳ Nearly done: parameters, detected peaks, thresholds, limits, detection states, exclusion regions, linear range limits, calibration and exports use `"56Fe"`. Left: the signals (`data_by_sample`), which are found by mass |
 | 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Started: both Transport Rate windows detect in `calibration_methods/te_detection.py`, and draw a signal as the main window does (`ui/widgets/signal_curves.py`) |
@@ -152,7 +155,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 | Today | Target |
 |---|---|
 | `mainwindow.py` | split into `ui/main_window.py`, `ui/panels/*`, `app/*` (see step 2) |
-| `loading/*_loading.py`, `loading/nu_*.py`, `loading/csv/` (non-UI parts) | `core/io/` |
+| `loading/*_loading.py`, `loading/nu_*.py`, `loading/csv/reader.py` | `core/io/` |
 | `loading/csv/dialog.py`, `loading/SIA_manager.py` (window part) | `ui/dialogs/` |
 | `processing/` | `core/detection/` |
 | `calibration_methods/` (maths) / (windows) | `core/calibration/` / `ui/dialogs/` |

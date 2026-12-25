@@ -1,4 +1,4 @@
-"""Read the samples of Nu Vitesse folders and TOFWERK files.
+"""Read samples from Nu Vitesse folders, TOFWERK files and data files.
 
 Nothing here touches a window, so it can run in a worker thread; see
 :func:`ui.progress.each_in_background`.
@@ -7,6 +7,7 @@ Nothing here touches a window, so it can run in a worker thread; see
 import json
 import logging
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -170,11 +171,28 @@ def scan_samples(paths, kind, report):
         yield found
 
 
+class Job(NamedTuple):
+    """What to read of a sample.
+
+    Attributes:
+        name (str): Name of the sample.
+        path (str | Path): Its run folder, TOFWERK file or data file.
+        masses (list[float]): The isotopes to read.
+        setup (dict | None): How to read a data file, see
+            :mod:`loading.csv.reader`.
+    """
+
+    name: str
+    path: str | Path
+    masses: list
+    setup: dict | None = None
+
+
 def read_samples(jobs, report):
     """Read the signals of many samples, one after the other.
 
     Args:
-        jobs (list[tuple]): ``(name, path, masses)`` of each sample.
+        jobs (list[Job]): The samples.
         report (callable): Called with ``(index, percent)`` of the sample
             that is being read.
 
@@ -182,17 +200,25 @@ def read_samples(jobs, report):
         tuple: ``(index, result, error)``, where ``result`` is what
         :meth:`SampleReader.read` returns, or None after an error.
     """
-    for index, (name, path, masses) in enumerate(jobs):
+    for index, job in enumerate(jobs):
         report((index, 0))
-        if not source_is_readable(path):
-            yield index, None, SourceLostError(path)
+        if not source_is_readable(job.path):
+            yield index, None, SourceLostError(job.path)
             continue
-        reader = SampleReader(path, masses, name, lambda percent: report((index, percent)))
         try:
-            yield index, reader.read(), None
+            yield index, _read(job, lambda percent: report((index, percent))), None
         except Exception as exc:
-            _itk_log.exception("Could not read %s", name)
+            _itk_log.exception("Could not read %s", job.name)
             yield index, None, exc
+
+
+def _read(job, report):
+    if source_kind(job.path) != "data":
+        return SampleReader(job.path, job.masses, job.name, report).read()
+    if not job.setup:
+        raise ValueError("Its columns are not known any more. Import the file again.")
+    from loading.csv.reader import read_data_file
+    return *read_data_file(job.path, job.setup, job.masses), None
 
 
 class SampleReader:

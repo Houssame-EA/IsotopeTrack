@@ -18,6 +18,7 @@ from save_export.fast_project_io import (
     particles_as_tables, save_project_v2, load_project_auto
 )
 from app import detection, sample_info
+from app.samples import take_waiting_files
 from core.io import isotopes as isotope_names
 from core.model import Isotope, ParticleTable
 from calibration_methods import calibration_registry
@@ -606,33 +607,20 @@ Terminal=false
         mw._raw_spectrum_on_request = samples_waiting_for_spectrum(mw)
 
         mw.calculate_mass_limits()
-        mw.update_sample_table()
+        mw.sample_table.refresh()
 
         if mw.selected_isotopes:
             mw.all_masses = merged_instrument_masses(
                 mw.all_masses, mw.selected_isotopes,
                 getattr(mw, 'sample_reserve_masses', None))
-
-            if not mw.periodic_table_widget:
-                from widget.periodic_table_widget import PeriodicTableWidget
-                mw.periodic_table_widget = PeriodicTableWidget()
-                mw.periodic_table_widget.selection_confirmed.connect(
-                    mw.handle_isotopes_selected
-                )
-            mw.periodic_table_widget.update_available_masses(mw.all_masses)
-            mw._update_periodic_table_selections()
+            mw.isotope_chooser.prepare()
+            mw.isotope_chooser.mark_selection()
 
         self._migrate_sample_parameters()
         detection.update_opened_project(mw)
         mw.detection_panel.show_sigma()
-
-        items = [mw.sample_table.item(row, 0) for row in range(mw.sample_table.rowCount())]
-        opened = next((item for item in items if item.text() == mw.current_sample), None)
-        if opened is None:
+        if not mw.sample_table.open():
             mw.detection_panel.refresh()
-        else:
-            mw.sample_table.selectRow(opened.row())
-            mw.on_sample_selected(opened)
 
         canvas_state = getattr(mw, '_pending_canvas_workflow', None)
         if canvas_state:
@@ -738,14 +726,11 @@ Terminal=false
         self.main_window.sidebar_visible = project_data.get('sidebar_visible', True)
         self.main_window.current_sample = project_data.get('current_sample', None)
         
-        self.main_window.csv_config = project_data.get('csv_config', None)
-        self.main_window.pending_csv_processing = project_data.get('pending_csv_processing', False)
-        
         self.main_window.element_parameter_hashes = project_data.get('element_parameter_hashes', {})
         
         self.main_window.all_masses = project_data.get('all_masses', None)
-        self.main_window.folder_paths = project_data.get('folder_paths', [])
-        
+        take_waiting_files(self.main_window, project_data)
+
         canvas_state = project_data.get('canvas_state', None)
         if canvas_state:
             self.main_window._pending_canvas_workflow = canvas_state
@@ -1159,38 +1144,14 @@ Terminal=false
         """
         self.main_window.detection_panel.show_sigma()
 
-        if (self.main_window.selected_isotopes and 
-            self.main_window.all_masses and 
-            not self.main_window.periodic_table_widget):
-            
-            from widget.periodic_table_widget import PeriodicTableWidget
-            self.main_window.periodic_table_widget = PeriodicTableWidget()
-            self.main_window.periodic_table_widget.selection_confirmed.connect(
-                self.main_window.handle_isotopes_selected
-            )
-        
-        if self.main_window.periodic_table_widget and self.main_window.all_masses:
-            self.main_window.periodic_table_widget.update_available_masses(self.main_window.all_masses)
-            if self.main_window.selected_isotopes:
-                self.main_window._update_periodic_table_selections()
-        
-        self.main_window.update_sample_table()
-        
-        self.main_window.calculate_mass_limits()
+        if self.main_window.selected_isotopes and self.main_window.all_masses:
+            self.main_window.isotope_chooser.prepare()
+            self.main_window.isotope_chooser.mark_selection()
 
-        if self.main_window.current_sample and self.main_window.sample_table.rowCount() > 0:
-            for row in range(self.main_window.sample_table.rowCount()):
-                item = self.main_window.sample_table.item(row, 0)
-                if item and item.text() == self.main_window.current_sample:
-                    self.main_window.sample_table.selectRow(row)
-                    self.main_window.on_sample_selected(item)
-                    break
-        elif self.main_window.sample_table.rowCount() > 0:
-            item = self.main_window.sample_table.item(0, 0)
-            if item:
-                self.main_window.sample_table.selectRow(0)
-                self.main_window.on_sample_selected(item)
-        
+        self.main_window.sample_table.refresh()
+        self.main_window.calculate_mass_limits()
+        self.main_window.sample_table.open()
+
         if hasattr(self.main_window, 'sidebar') and hasattr(self.main_window, 'sidebar_visible'):
             if not self.main_window.sidebar_visible:
                 self.main_window.toggle_sidebar()

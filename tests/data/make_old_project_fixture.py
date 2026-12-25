@@ -108,6 +108,8 @@ def build(w, run_root):
         run_root (Path): Folder for the samples' run folders.
     """
     from PySide6.QtWidgets import QApplication
+
+    from app import samples
     app = QApplication.instance()
     rng = np.random.default_rng(20261202)
     w.selected_isotopes = {el: list(m) for el, m in ISOTOPES.items()}
@@ -122,10 +124,9 @@ def build(w, run_root):
                                      "AcquisitionTriggerDelayNs": 0}],
                     "NumAccumulations1": 10, "NumAccumulations2": 1,
                     "AnalysisDateTime": stamp}
-        w.handle_new_elements_finished(_signals(rng), run_info,
-                                       np.arange(N_POINTS) * DWELL_S, name, stamp)
+        samples.fill(w, name, _signals(rng), run_info, np.arange(N_POINTS) * DWELL_S, stamp)
         w.needs_initial_detection.add(name)
-    w.update_sample_table()
+    w.sample_table.refresh()
     for k, name in enumerate(SAMPLES):
         w.set_sample_dilution(name, 10.0 * (k + 1))
     for k, name in enumerate(SAMPLES):

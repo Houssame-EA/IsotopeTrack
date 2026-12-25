@@ -5,16 +5,12 @@ from pathlib import Path
 import shiboken6
 
 from PySide6.QtWidgets import (QApplication, QMainWindow, QPushButton, QVBoxLayout, QScrollArea,
-                               QFileDialog, QProgressBar, QLabel, QHBoxLayout, QSizePolicy,
-                               QTableWidget, QDialog, QMessageBox, QTableWidgetItem,
-                               QRadioButton, QGroupBox, QMenu, QHeaderView, QListView, QTreeView,
-                               QAbstractItemView)
+                               QProgressBar, QLabel, QHBoxLayout, QSizePolicy, QMessageBox, QGroupBox)
 
 from tools.mass_fraction_utils import MassFractionService, CompoundDatabase
 from PySide6.QtCore import (Qt, QTimer, QParallelAnimationGroup, QPropertyAnimation, QEasingCurve, QSize, QPoint,
                             QEvent, QSettings)
 from PySide6.QtGui import QGuiApplication
-import numpy as np
 import pyqtgraph as pg
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QWidget
@@ -22,27 +18,16 @@ import tools.dilution_utils
 import utils.dilution
 from utils.unit import units
 from tools.periodic_table_utils.periodic_table_info import PeriodicTableInfo
-from widget.periodic_table_widget import PeriodicTableWidget
 from calibration_methods import calibration_registry
-from loading.sample_reader import (
-    SampleReader,
-    SourceLostError,
-    read_samples,
-    scan_samples,
-    source_is_readable,
-)
 from processing.peak_detection import PeakDetection
-from tools.info_file import FileInfoMenu
 from core.calibration.amounts import sphere_diameter
 from core.model import (
     Calibration,
-    Isotope,
     install_legacy_attributes,
     isotopes_by_name,
     isotopes_of,
 )
 from core.detection.settings import DEFAULT_SIGMA
-from app import detection, sample_info
 from app.amounts import update_amounts
 from app.results import mean_signals
 from app.calibration import (
@@ -52,25 +37,20 @@ from app.calibration import (
     update_limits,
 )
 from app.saturation import SaturationFilter, install_window_attributes as install_saturation_attributes
+from app.window_attributes import forward_attributes
+from ui import importing
 from ui.dialogs import saturation as saturation_ui
 from app.isobaric import IsobaricCorrector, install_window_attributes as install_isobaric_attributes
 from ui.dialogs import calibration as calibration_ui
 from ui.dialogs import isobaric as isobaric_ui
 from ui.attention import set_attention
-from ui.busy_lock import (
-    WHILE_LOADING,
-    busy,
-    busy_until_done,
-    busy_while,
-    unless_busy,
-    when_free,
-)
-from ui.native_picker import run_native_import
+from ui.busy_lock import unless_busy, when_free
+from ui.isotope_chooser import IsotopeChooser
 from ui.panels.detection import DetectionPanel, install_window_attributes as install_detection_attributes
 from ui.panels.plots import PlotPanel, install_window_attributes as install_plot_attributes
 from ui.panels.results import ResultsPanel
+from ui.panels.samples import SampleList
 from ui.panels.summary import SummaryPanel
-from ui.progress import each_in_background, run_in_background
 from save_export.project_manager import ProjectManager
 from widget.canvas_widgets import CanvasResultsDialog
 from loading.SIA_manager import SingleIonDistributionManager
@@ -87,22 +67,11 @@ from tools.theme import (
     sidebar_qss,
     edge_strip_qss,
     sidebar_list_label_qss,
-    sample_table_qss,
     sidebar_toggle_button_qss,
     progress_bar_qss,
-    dialog_qss,
 )
 
 _itk_log = logging.getLogger("IsotopeTrack.mainwindow")
-
-
-try:
-    from loading.csv import CSVStructureDialog, CSVDataProcessThread, show_csv_structure_dialog
-except ImportError:
-    _itk_log.debug("Handled exception in <module>")
-    CSVStructureDialog = None
-    CSVDataProcessThread = None
-    show_csv_structure_dialog = None
 
 
 @install_legacy_attributes
@@ -111,8 +80,9 @@ except ImportError:
 @install_calibration_attributes
 @install_detection_attributes
 @install_plot_attributes
+@forward_attributes("isotope_chooser", {"periodic_table_widget": "table"})
 class MainWindow(QMainWindow):
-    _periodic_table_waiting = False
+    isotope_chooser = None
     _isotopes_waiting = None
 
     def __init__(self):
@@ -138,14 +108,11 @@ class MainWindow(QMainWindow):
         self.compound_db: CompoundDatabase = CompoundDatabase()
 
         self.unsaved_changes = False
-        self.folder_paths = []
         self.current_sample = None
         self.all_masses = None
-        self.average_counts = {}
-        self.periodic_table_widget = None
+        self.isotope_chooser = IsotopeChooser(self)
         self.selected_isotopes = {}
         self.open_isotope = None
-        self.element_mass_map = {}
         self.calibration = Calibration()
         self.saturation_filter = SaturationFilter(self)
         self.animation = None
@@ -164,10 +131,6 @@ class MainWindow(QMainWindow):
         self.sidebar_width = max(self.sidebar_min_width,
                                  min(self.sidebar_max_width, _saved_w))
         self.sidebar_visible = True
-        self.csv_config = None
-        self.pending_csv_processing = False
-        self.current_data_source_type = None
-        self._pending_csv_append_mode = False
         self.isobaric_corrector = IsobaricCorrector(self)
         self.sia_manager = SingleIonDistributionManager(self)
         self.canvas_results_dialog = None
@@ -255,10 +218,9 @@ class MainWindow(QMainWindow):
                 on_open_project=lambda path: self.load_project(filepath=path),
                 on_recover=self._recover_session,
             )
-            if hasattr(self, 'sample_table') and self.sample_table.model():
-                m = self.sample_table.model()
-                m.rowsInserted.connect(lambda *a: self._sync_home_state())
-                m.rowsRemoved.connect(lambda *a: self._sync_home_state())
+            m = self.sample_table.model()
+            m.rowsInserted.connect(lambda *a: self._sync_home_state())
+            m.rowsRemoved.connect(lambda *a: self._sync_home_state())
             self._sync_home_state()
         except Exception:
             self._home_panel = None
@@ -378,6 +340,7 @@ class MainWindow(QMainWindow):
         """Reset all data structures before loading a saved project."""
         self.selected_isotopes = {}
         self.samples.clear()
+        self.all_masses = None
         self._ionic_saved_state = None
         self._ionic_saved_entries = {}
         self._ionic_saved_fingerprint = None
@@ -736,7 +699,7 @@ class MainWindow(QMainWindow):
         sample_list_label.setStyleSheet(sidebar_list_label_qss(theme.palette))
         samples_layout.addWidget(sample_list_label)
 
-        self.sample_table = self.create_sample_table()
+        self.sample_table = SampleList(self)
         samples_layout.addWidget(self.sample_table)
 
         sidebar_layout.addWidget(samples_group)
@@ -898,6 +861,11 @@ class MainWindow(QMainWindow):
                 pass
 
     def open_new_window(self):
+        """Open another main window, for a project of its own.
+
+        Returns:
+            MainWindow: The new window.
+        """
         self.user_action_logger.log_action('NEW_WINDOW', 'Opened new analysis window')
 
         new_window = MainWindow()
@@ -906,6 +874,7 @@ class MainWindow(QMainWindow):
         new_window.activateWindow()
 
         self.status_label.setText("Opened new analysis window")
+        return new_window
 
     def close_all_windows(self):
         """Close all open windows and quit application."""
@@ -995,8 +964,7 @@ class MainWindow(QMainWindow):
             self.toggle_button.setStyleSheet(sidebar_toggle_button_qss(p))
 
         # --- Sample table (lives inside the sidebar) -----------------------
-        if hasattr(self, 'sample_table'):
-            self.sample_table.setStyleSheet(sample_table_qss(p, glass))
+        self.sample_table.apply_theme(glass)
 
         # --- Menu icons ----------------------------------------------------
         for item, icon_name in getattr(self, '_menu_icon_items', []):
@@ -1012,31 +980,6 @@ class MainWindow(QMainWindow):
             self.resize(_saved_size)
 
         self.logger.info(f"Theme applied: {p.name}")
-
-    # ----------------------------------------------------------------------------------------------------------
-    # ------------------------------------UI creation - Tables --------------------------------------------
-    # ----------------------------------------------------------------------------------------------------------
-
-    def create_sample_table(self):
-        """Create sample list table widget.
-
-        Returns:
-            QTableWidget: Configured sample table
-        """
-        self.sample_table = QTableWidget()
-        self.sample_table.setColumnCount(2)
-        self.sample_table.setHorizontalHeaderLabels(['Sample Name', 'Status'])
-        self.sample_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch)
-        self.sample_table.itemClicked.connect(self.on_sample_selected)
-        self.sample_table.setContextMenuPolicy(
-            Qt.ContextMenuPolicy.CustomContextMenu)
-        self.sample_table.customContextMenuRequested.connect(self.show_sample_context_menu)
-
-        self.sample_table.keyPressEvent = self.sample_table_key_press
-        self.sample_table.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-
-        return self.sample_table
 
     # ----------------------------------------------------------------------------------------------------------
     # ------------------------------------UI interations --------------------------------------------
@@ -1335,1590 +1278,76 @@ class MainWindow(QMainWindow):
         if (event.type() == QEvent.Type.ActivationChange
                 and self.isActiveWindow()):
             set_current_window(getattr(self, "window_id", None))
-            if self._periodic_table_waiting:
-                when_free("periodic table", self._show_periodic_table_soon)
+            if self.isotope_chooser is not None and self.isotope_chooser.waiting:
+                when_free("periodic table", self.isotope_chooser.show_soon)
         super().changeEvent(event)
 
     # ----------------------------------------------------------------------------------------------------------
-    # ------------------------------------Data loading and import --------------------------------------------
+    # ------------------------------------samples --------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
-
-    def _has_loaded_samples(self):
-        """Check whether any sample data is currently loaded in this window.
-
-        Returns:
-            bool: True if at least one sample is registered, False otherwise.
-        """
-        return bool(getattr(self, 'sample_to_folder_map', None)) or \
-            bool(getattr(self, 'data_by_sample', None))
-
-    def _probe_masses(self, paths, source_type):
-        """Quickly probe the mass list of the first accessible path.
-
-        Used before deciding whether a new set of files can be appended to the
-        current session. For NU and TOFWERK this calls ``get_masses_only``
-        without loading the full signals. CSV is handled separately because
-        masses come from the structure-dialog config.
-
-        Returns:
-            np.ndarray | None: Array of masses from the first readable path,
-            or None if none could be probed.
-        """
-        if not paths or source_type == "csv":
-            return None
-        for p in paths:
-            try:
-                masses = run_in_background(SampleReader.get_masses_only, str(p))
-                if masses is not None and len(masses) > 0:
-                    return np.asarray(masses, dtype=float)
-            except Exception:
-                _itk_log.exception("Handled exception in _probe_masses")
-                continue
-        return None
-
-    def _prepare_for_load(self, source_type, paths, new_masses=None):
-        """Decide how to handle a new load request against the current session.
-
-        If nothing is loaded yet, behaves as a fresh load. Otherwise checks
-        source-type compatibility (offers "open in new window" on mismatch)
-        and mass-range compatibility (offers Ignore / New Window / Cancel on
-        mismatch).
-
-        Returns:
-            tuple[bool, bool]: (proceed, append_mode). If proceed is False
-            the caller must return immediately without loading.
-        """
-        if not self._has_loaded_samples():
-            return True, False
-
-        if new_masses is None and paths:
-            new_masses = self._probe_masses(paths, source_type)
-
-        current_type = getattr(self, 'current_data_source_type', None)
-
-        if current_type and current_type != source_type:
-            type_labels = {"nu": "NU folders", "tofwerk": "TOFWERK (.h5)", "csv": "CSV/Excel"}
-            cur_label = type_labels.get(current_type, current_type.upper())
-            new_label = type_labels.get(source_type, source_type.upper())
-            resp = QMessageBox.question(
-                self,
-                "Different file type",
-                f"The currently loaded data is of type {cur_label}, but the files "
-                f"you are trying to add are of type {new_label}.\n\n"
-                "Different file types can't be mixed in the same window.\n\n"
-                "Open the new files in a separate analysis window?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes,
-            )
-            if resp == QMessageBox.StandardButton.Yes:
-                self._open_in_new_window(paths, source_type)
-            return False, False
-
-        if (new_masses is not None and len(new_masses) > 0
-                and getattr(self, 'all_masses', None)):
-            current = np.asarray(self.all_masses, dtype=float)
-            new = np.asarray(new_masses, dtype=float)
-            tol = 0.5
-            c_min, c_max = float(current.min()), float(current.max())
-            n_min, n_max = float(new.min()), float(new.max())
-            range_diff = max(abs(c_min - n_min), abs(c_max - n_max))
-            overlap = int(sum(1 for nm in new if np.min(np.abs(current - nm)) <= tol))
-            overlap_ratio = overlap / len(new) if len(new) else 0.0
-
-            if range_diff > 1.0 or overlap_ratio < 0.5:
-                msg = QMessageBox(self)
-                msg.setIcon(QMessageBox.Icon.Warning)
-                msg.setWindowTitle("Different mass range")
-                msg.setText(
-                    "The new data has a different mass range than the currently loaded data.\n\n"
-                    f"Loaded:  {c_min:.2f} – {c_max:.2f} u  ({len(current)} masses)\n"
-                    f"New:     {n_min:.2f} – {n_max:.2f} u  ({len(new)} masses)\n"
-                    f"Common:  {overlap}/{len(new)} masses match within ±{tol} u\n\n"
-                    "What would you like to do?"
-                )
-                btn_ignore = msg.addButton("Ignore and Add",
-                                           QMessageBox.ButtonRole.AcceptRole)
-                btn_window = msg.addButton("Open in New Window",
-                                           QMessageBox.ButtonRole.ActionRole)
-                btn_cancel = msg.addButton("Cancel",
-                                           QMessageBox.ButtonRole.RejectRole)
-                msg.setDefaultButton(btn_cancel)
-                msg.exec()
-                release_window(msg)
-                clicked = msg.clickedButton()
-                if clicked is btn_ignore:
-                    return True, True
-                elif clicked is btn_window:
-                    self._open_in_new_window(paths, source_type)
-                    return False, False
-                else:
-                    return False, False
-
-        return True, True
-
-    def _open_in_new_window(self, paths, source_type):
-        """Open a fresh MainWindow and auto-load the given paths into it."""
-        try:
-            new_window = MainWindow()
-            new_window.showMaximized()
-            new_window.raise_()
-            new_window.activateWindow()
-
-            paths_copy = list(paths)
-
-            def _dispatch():
-                try:
-                    if source_type == "nu":
-                        new_window.process_folders(paths_copy)
-                    elif source_type == "tofwerk":
-                        new_window.process_tofwerk_files(paths_copy)
-                    elif source_type == "csv":
-                        new_window.handle_csv_import(paths_copy)
-                except Exception as exc:
-                    self.logger.error(f"Error loading into new window: {exc}")
-
-            QTimer.singleShot(150, _dispatch)
-            self.status_label.setText("Opened files in a new window")
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Could not open new window: {e}")
-            self.logger.error(f"Error opening new window: {e}")
-
-    @busy_while("Loading elements", beside=WHILE_LOADING)
-    def _load_selected_isotopes_for_new_samples(self, sample_names):
-        """Load currently-selected isotopes for samples added in append mode.
-
-        Without this step, samples appended after isotopes were already picked
-        would stay empty until the user toggled an isotope in the periodic
-        table. CSV samples are skipped because they go through their own
-        processing pipeline.
-        """
-        masses = [mass for isotopes in self.selected_isotopes.values() for mass in isotopes]
-        paths = [(name, self.sample_to_folder_map.get(name)) for name in sample_names]
-        jobs = [(name, path, masses) for name, path in paths
-                if path and not str(path).endswith('.csv')]
-        if not masses or not jobs:
-            return
-        self._set_progress(value=0, visible=True)
-        if self._read_signals(jobs):
-            self._set_progress(value=100)
-            self._set_status(f"Loaded data for {len(jobs)} new sample(s)")
-            self._set_progress(visible=False)
-
-    def _scan_new_samples(self, paths, kind):
-        """Read name, masses and spectrum of new samples and register them.
-
-        The files are read in the background, one sample after the other.
-
-        Args:
-            paths (list[str]): Run folders or TOFWERK files.
-            kind (str): ``"nu"`` or ``"tofwerk"``.
-
-        Returns:
-            list[str] | None: Names of the new samples, None when the window
-            was closed meanwhile.
-        """
-        total = len(paths)
-        masses = list(self.all_masses) if self.all_masses else []
-        names, problems = [], []
-
-        def show(index):
-            if self._progress_ui_alive():
-                self._set_progress(value=int(100 * index / total))
-                self._set_status(f"Reading {Path(paths[index]).name} ({index + 1} of {total})")
-
-        def add(found):
-            if not self._window_alive():
-                return False
-            path = found["path"]
-            if found["error"] is not None:
-                problems.append((path, found["error"]))
-            elif found["details"] is not None:
-                name = self.get_unique_sample_name(found["name"])
-                masses.extend(found["details"]["masses"])
-                if self.all_masses is None:
-                    self.all_masses = list(found["details"]["masses"])
-                self.folder_paths.append(path)
-                self.sample_to_folder_map[name] = path
-                sample_info.keep(self.samples[name], found["details"])
-                names.append(name)
-                if found["spectrum"]:
-                    self.sample_raw_spectrum[name] = found["spectrum"]
-                elif found["spectrum_read"]:
-                    self._raw_spectrum_missing.add(name)
-            return True
-
-        if not each_in_background(lambda report: scan_samples(paths, kind, report), add, show):
-            return None
-        if masses:
-            self.all_masses = sorted(set(masses))
-        if problems:
-            self._show_unread(problems)
-        return names if self._window_alive() else None
-
-    def _show_unread(self, problems):
-        """List the samples that could not be read, in one message.
-
-        Args:
-            problems (list[tuple]): ``(name or path, error)`` of each sample.
-        """
-        shown = "\n".join(f"• {Path(name).name}: {error}" for name, error in problems[:12])
-        if len(problems) > 12:
-            shown += f"\n… and {len(problems) - 12} more"
-        self.logger.error("Not read:\n%s", shown)
-        QMessageBox.warning(self, "Some samples were not read",
-                            f"These samples could not be read:\n\n{shown}")
-
-    def _read_signals(self, jobs, begin=0, stop_when_lost=False):
-        """Read signals of many samples in the background and add them.
-
-        Args:
-            jobs (list[tuple]): ``(sample name, path, masses)`` of each sample.
-            begin (int): Percent the progress bar shows when this starts.
-            stop_when_lost (bool): Stop at the first sample whose drive is
-                gone, instead of going on with the next one.
-
-        Returns:
-            bool: False when the window was closed meanwhile.
-
-        Raises:
-            SourceLostError: The drive of a sample is gone, see
-                *stop_when_lost*. Its ``sample`` and ``path`` say which one.
-        """
-        total = len(jobs)
-        problems = []
-
-        def show(step):
-            index, percent = step
-            if self._progress_ui_alive():
-                share = (index + percent / 100) / total
-                self._set_progress(value=int(begin + share * (100 - begin)))
-                self._set_status(f"Loading {jobs[index][0]} ({index + 1} of {total})")
-
-        def add(item):
-            index, result, error = item
-            name = jobs[index][0]
-            if not self._progress_ui_alive():
-                return False
-            if isinstance(error, SourceLostError) and stop_when_lost:
-                error.sample = name
-                raise error
-            if error is not None:
-                problems.append((name, error))
-            else:
-                signals, run_info, time_array, analysed = result
-                self.handle_new_elements_finished(signals, run_info, time_array, name, analysed)
-            return True
-
-        if not each_in_background(lambda report: read_samples(jobs, report), add, show):
-            return False
-        if problems:
-            self._show_unread(problems)
-        return self._progress_ui_alive()
 
     @log_user_action('MENU', 'File -> Open Folder')
     def select_folder(self):
-        """Show dialog to select data source type and load data.
+        """Import samples that the user chooses, see :mod:`ui.importing`."""
+        importing.choose_and_import(self)
 
-        On macOS the native Open panel is used instead: folders and files are
-        picked together and their type is worked out from what was picked.
-        The first type is loaded here and any other type opens in a new window.
-        """
-        if run_native_import(
-                self,
-                {'nu': self.process_folders,
-                 'csv': self.handle_csv_import,
-                 'tofwerk': self.process_tofwerk_files},
-                other_types=lambda kind, paths: self._open_in_new_window(paths, kind)):
-            return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Select Data Source")
-        dialog.setMinimumWidth(500)
-        dialog.setMinimumHeight(350)
-        dialog.setStyleSheet(dialog_qss(theme.palette))
-        layout = QVBoxLayout(dialog)
-
-        _p = theme.palette
-
-        instruction = QLabel("Choose your data source type:")
-        instruction.setStyleSheet(
-            f"font-size: 14px; font-weight: bold; margin: 10px; color: {_p.text_primary};"
-        )
-        layout.addWidget(instruction)
-
-        folder_radio = QRadioButton("NU Folders (with run.info files)", dialog)
-        csv_radio = QRadioButton("Data Files (*.csv *.txt *.xls *.xlsx *.xlsm *.xlsb)", dialog)
-        tofwerk_radio = QRadioButton("TOFWERK Files (*.h5)", dialog)
-        folder_radio.setChecked(True)
-
-        radio_layout = QVBoxLayout()
-        radio_layout.addWidget(folder_radio)
-        radio_layout.addWidget(csv_radio)
-        radio_layout.addWidget(tofwerk_radio)
-        layout.addLayout(radio_layout)
-
-        desc_style = f"color: {_p.text_secondary}; margin-left: 20px; font-size: 11px;"
-
-        folder_desc = QLabel(
-            "• Select folders containing NU instrument data with run.info files\n"
-            "• Supports multiple folders for batch processing")
-        folder_desc.setStyleSheet(desc_style)
-
-        csv_desc = QLabel(
-            "• Select Data Files (*.csv *.txt *.xls *.xlsx *.xlsm *.xlsb) with mass spectrometry data\n"
-            "• Configure column mappings and time settings")
-        csv_desc.setStyleSheet(desc_style)
-
-        tofwerk_desc = QLabel(
-            "• Select TOFWERK .h5 files from TofDAQ acquisitions\n"
-            "• Supports multiple files for batch processing")
-        tofwerk_desc.setStyleSheet(desc_style)
-
-        layout.addWidget(folder_desc)
-        layout.addWidget(csv_desc)
-        layout.addWidget(tofwerk_desc)
-        layout.addStretch()
-
-        button_box = QHBoxLayout()
-        ok_button = QPushButton("Continue", dialog)
-        cancel_button = QPushButton("Cancel", dialog)
-
-        cancel_button.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {_p.bg_tertiary};
-                color: {_p.text_primary};
-                border: 1px solid {_p.border};
-                border-radius: 4px;
-                padding: 8px 16px;
-                font-weight: bold;
-                min-width: 80px;
-            }}
-            QPushButton:hover {{
-                background-color: {_p.bg_hover};
-                border: 1px solid {_p.accent};
-            }}
-        """)
-
-        ok_button.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {_p.success};
-                color: {_p.text_inverse};
-                border: none;
-                border-radius: 4px;
-                padding: 8px 16px;
-                font-weight: bold;
-                min-width: 80px;
-            }}
-            QPushButton:hover {{
-                background-color: {_p.accent_hover};
-            }}
-        """)
-
-        button_box.addStretch()
-        button_box.addWidget(ok_button)
-        button_box.addWidget(cancel_button)
-        layout.addLayout(button_box)
-
-        ok_button.clicked.connect(dialog.accept)
-        cancel_button.clicked.connect(dialog.reject)
-
-        result = dialog.exec()
-        release_window(dialog)
-        if result == QDialog.DialogCode.Accepted:
-            if folder_radio.isChecked():
-                self.select_folders()
-            elif csv_radio.isChecked():
-                self.select_csv_files()
-            else:
-                self.select_tofwerk_files()
-
-    def expand_nu_replicate_folders(self, selected_paths):
-        """
-        Expand selected folders into Nu run folders, descending into replicate subfolders.
-
-        See :func:`loading.vitesse_loading.expand_nu_run_folders`.
-
-        Args:
-            selected_paths (list): List of folder paths chosen by the user
-
-        Returns:
-            list: Expanded list of folder paths, each pointing to a Nu run folder
-        """
-        import loading.vitesse_loading
-        return loading.vitesse_loading.expand_nu_run_folders(selected_paths)
-
-    def get_unique_sample_name(self, base_name):
-        """Generate a unique sample name by appending a number if name already exists.
-
-        Returns:
-            str: Unique sample name with number suffix if necessary
-        """
-        if base_name not in self.sample_to_folder_map:
-            return base_name
-
-        counter = 1
-        while True:
-            new_name = f"{base_name} ({counter})"
-            if new_name not in self.sample_to_folder_map:
-                return new_name
-            counter += 1
-
-    def _window_alive(self):
-        """Return whether this window still exists on the Qt side.
-
-        Loading calls ``QApplication.processEvents`` to keep the window
-        responsive, which also lets the user close it mid-load. Qt then deletes
-        the window, and touching any of its widgets raises ``RuntimeError``;
-        loaders check this after each ``processEvents`` and stop quietly.
-        """
-        return shiboken6.isValid(self)
-
-    def select_folders(self):
-        """Select NU folders for data loading."""
-        self.user_action_logger.log_action('FILE_OP', 'Open multiple NU folders dialog')
-        try:
-            file_dialog = QFileDialog(self)
-            file_dialog.setFileMode(QFileDialog.FileMode.Directory)
-            file_dialog.setOption(
-                QFileDialog.Option.DontUseNativeDialog, True)
-
-            list_view = file_dialog.findChild(QListView)
-            tree_view = file_dialog.findChild(QTreeView)
-
-            if list_view:
-                list_view.setSelectionMode(
-                    QAbstractItemView.SelectionMode.ExtendedSelection)
-            if tree_view:
-                tree_view.setSelectionMode(
-                    QAbstractItemView.SelectionMode.ExtendedSelection)
-
-            result = file_dialog.exec()
-            release_window(file_dialog)
-            if result == QDialog.DialogCode.Accepted:
-                selected_paths = file_dialog.selectedFiles()
-
-                if not selected_paths:
-                    return
-
-                self.user_action_logger.log_file_operation(
-                    'OPEN',
-                    ', '.join(selected_paths[:3]) + ('…' if len(selected_paths) > 3 else ''),
-                    {'folder_count': len(selected_paths)})
-                selected_paths = self.expand_nu_replicate_folders(selected_paths)
-                self.process_folders(selected_paths)
-
-        except Exception as e:
-            if not self._window_alive():
-                return
-            QMessageBox.critical(self, "Error", f"Error selecting folders: {e!s}")
-
-    def check_data_source_accessible(self, path):
-        """Check if a data source path is still accessible.
-
-        Returns:
-            bool: True if accessible, False otherwise
-        """
-        return source_is_readable(path)
-
-    def verify_all_data_sources(self, samples=None):
-        """Verify that loaded data sources are still accessible.
-
-        Args:
-            samples (iterable | None): Only check these samples; all when None.
-
-        Returns:
-            tuple: (all_accessible: bool, inaccessible_samples: list)
-        """
-        inaccessible_samples = []
-        wanted = None if samples is None else set(samples)
-
-        for sample_name, source_path in self.sample_to_folder_map.items():
-            if wanted is not None and sample_name not in wanted:
-                continue
-            if not self.check_data_source_accessible(source_path):
-                inaccessible_samples.append((sample_name, str(source_path)))
-
-        return len(inaccessible_samples) == 0, inaccessible_samples
-
-    def prompt_reconnect_data_source(self, inaccessible_samples):
-        """Prompt user to reconnect inaccessible data sources.
-
-        Returns:
-            bool: True if user wants to reconnect, False to cancel
-        """
-        from PySide6.QtWidgets import QTextEdit, QVBoxLayout, QDialog, QPushButton
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Data Sources Not Accessible")
-        dialog.setMinimumWidth(600)
-        dialog.setMinimumHeight(400)
-
-        layout = QVBoxLayout(dialog)
-
-        message = QLabel(
-            "<b>Some data sources are no longer accessible.</b><br><br>"
-            "This usually happens when an external drive is disconnected. "
-            "Adding new elements requires access to the original data files.<br><br>"
-            "<b>Inaccessible data sources:</b>"
-        )
-        message.setWordWrap(True)
-        layout.addWidget(message)
-
-        text_edit = QTextEdit()
-        text_edit.setReadOnly(True)
-        text_list = ""
-        for sample_name, path in inaccessible_samples:
-            text_list += f"• {sample_name}\n  Path: {path}\n\n"
-        text_edit.setPlainText(text_list)
-        text_edit.setMaximumHeight(200)
-        layout.addWidget(text_edit)
-
-        instruction = QLabel(
-            "<b>To add new elements:</b><br>"
-            "1. Reconnect the external drive or make the data accessible<br>"
-            "2. Click 'Retry' to check accessibility again<br>"
-            "3. Or click 'Cancel' to abort adding new elements"
-        )
-        instruction.setWordWrap(True)
-        layout.addWidget(instruction)
-
-        button_layout = QHBoxLayout()
-        retry_button = QPushButton("Retry")
-        cancel_button = QPushButton("Cancel")
-
-        retry_button.clicked.connect(dialog.accept)
-        cancel_button.clicked.connect(dialog.reject)
-
-        button_layout.addStretch()
-        button_layout.addWidget(retry_button)
-        button_layout.addWidget(cancel_button)
-        layout.addLayout(button_layout)
-
-        result = dialog.exec()
-        release_window(dialog)
-        return result == QDialog.DialogCode.Accepted
-
-    def rebuild_isotope_dict_from_set(self, isotope_set):
-        """Rebuild isotope dictionary from a set of (element, isotope) tuples.
-
-        Returns:
-            dict: Dictionary mapping element to list of isotopes
-        """
-        isotope_dict = {}
-        for element, isotope in isotope_set:
-            if element not in isotope_dict:
-                isotope_dict[element] = []
-            isotope_dict[element].append(isotope)
-        return isotope_dict
-
-    def select_csv_files(self):
-        """Select CSV/Excel files for data loading."""
-        self.user_action_logger.log_action('FILE_OP', 'Open CSV / Excel files dialog')
-        try:
-            if not CSVStructureDialog:
-                QMessageBox.critical(self, "Import Error",
-                                     "File import functionality is not available. "
-                                     "Please ensure the loading/csv package is present.")
-                return
-
-            file_paths, _ = QFileDialog.getOpenFileNames(
-                self,
-                "Select Data Files",
-                "",
-                "Data Files (*.csv *.txt *.xls *.xlsx *.xlsm *.xlsb);;CSV Files (*.csv);;Text Files (*.txt);;Excel Files (*.xls *.xlsx *.xlsm *.xlsb);;All Files (*)"
-            )
-
-            if file_paths:
-                self.user_action_logger.log_file_operation(
-                    'OPEN', f'{len(file_paths)} CSV/Excel file(s)',
-                    {'files': [str(p) for p in file_paths[:5]]})
-                self.handle_csv_import(file_paths)
-
-        except Exception as e:
-            self.logger.error(f"Error selecting files: {e!s}")
-            QMessageBox.critical(self, "Error", f"Error selecting files: {e!s}")
-
-    def select_tofwerk_files(self):
-        """Select TOFWERK .h5 files for processing."""
-        self.user_action_logger.log_action('FILE_OP', 'Open TOFWERK .h5 files dialog')
-        try:
-            h5_files, _ = QFileDialog.getOpenFileNames(
-                self,
-                "Select TOFWERK .h5 Files",
-                "",
-                "TOFWERK Files (*.h5);;All Files (*)"
-            )
-
-            if h5_files:
-                self.user_action_logger.log_file_operation(
-                    'OPEN', f'{len(h5_files)} TOFWERK .h5 file(s)',
-                    {'files': [str(p) for p in h5_files[:5]]})
-                self.process_tofwerk_files(h5_files)
-
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Error selecting TOFWERK files: {e!s}")
-
-    def process_folders(self, folder_paths):
-        """Import NU run folders."""
-        self._import_samples(folder_paths, "nu")
-
-    def process_tofwerk_files(self, h5_file_paths):
-        """Import TOFWERK .h5 files."""
-        self._import_samples(h5_file_paths, "tofwerk")
-
-    def _import_samples(self, paths, kind):
+    def import_samples(self, paths):
         """Import samples, then ask for their isotopes.
 
-        Samples that join others get the isotopes that are already chosen.
-
         Args:
-            paths (list[str]): Run folders or TOFWERK files.
-            kind (str): ``"nu"`` or ``"tofwerk"``.
+            paths (list[str]): Run folders, TOFWERK files or data files, all of
+                the same kind.
         """
-        try:
-            with busy(self, "Importing samples", can_close=True):
-                new_samples, joined = self._add_new_samples(paths, kind)
-            if new_samples is None or not self._window_alive():
-                return
-            if joined and new_samples and self.selected_isotopes:
-                self._load_selected_isotopes_for_new_samples(new_samples)
-                if not self._window_alive():
-                    return
-
-            if self.periodic_table_widget and self.all_masses:
-                self.periodic_table_widget.update_available_masses(self.all_masses)
-                self.periodic_table_widget.validate_selections_against_new_range()
-            if self.all_masses is None:
-                raise ValueError("No valid data was loaded")
-            self.show_periodic_table_after_load()
-        except Exception as e:
-            if not self._window_alive():
-                return
-            self._set_progress(visible=False)
-            self.logger.exception("Could not import the samples")
-            QMessageBox.critical(self, "Error", f"Error importing the samples: {e!s}")
-
-    def _add_new_samples(self, paths, kind):
-        """Add samples to the open ones, or replace those, without their signals.
-
-        Args:
-            paths (list[str]): Run folders or TOFWERK files.
-            kind (str): ``"nu"`` or ``"tofwerk"``.
-
-        Returns:
-            tuple[list[str] | None, bool]: Names of the new samples, and
-            whether they joined others. The names are None when the user
-            changed their mind or closed the window.
-        """
-        label = "folder(s)" if kind == "nu" else "TOFWERK file(s)"
-        self.log_status(f"Processing {len(paths)} {label}")
-        proceed, append_mode = self._prepare_for_load(kind, paths)
-        if not proceed or not self._window_alive():
-            return None, append_mode
-
-        if not append_mode:
-            self.folder_paths = []
-            self.sample_to_folder_map.clear()
-            self.data_by_sample.clear()
-            self.time_array_by_sample.clear()
-            self.sample_raw_spectrum.clear()
-            self._raw_spectrum_missing.clear()
-            self._raw_spectrum_on_request.clear()
-            self._interference_by_sample.clear()
-            self.current_sample = None
-            self.all_masses = None
-        self._set_progress(value=0, visible=True)
-
-        new_samples = self._scan_new_samples(paths, kind)
-        if new_samples is None:
-            return None, append_mode
-        self._set_progress(value=100)
-        self._set_status(f"Successfully loaded {len(self.folder_paths)} {label}")
-        self.current_data_source_type = kind
-        return new_samples, append_mode
-
-    def process_csv_files_with_isotopes(self, selected_isotopes):
-        """Process CSV files with selected isotopes."""
-        try:
-            if not self.csv_config:
-                raise ValueError("No CSV configuration available")
-
-            filtered_config = self.filter_csv_config_by_isotopes(self.csv_config, selected_isotopes)
-
-            if not any(file_config['mappings'] for file_config in filtered_config['files']):
-                QMessageBox.warning(self, "No Matching Isotopes",
-                                    "None of the selected isotopes match the configured CSV columns.")
-                return
-
-            append_mode = bool(getattr(self, '_pending_csv_append_mode', False))
-
-            if not append_mode:
-                self.sample_to_folder_map.clear()
-                self.data_by_sample.clear()
-                self.time_array_by_sample.clear()
-                self.current_sample = None
-            else:
-                already_loaded_paths = {
-                    str(p) for p in self.sample_to_folder_map.values()
-                }
-                filtered_config = dict(filtered_config)
-                filtered_config['files'] = [
-                    fc for fc in filtered_config['files']
-                    if str(fc.get('path', '')) not in already_loaded_paths
-                ]
-                if not filtered_config['files']:
-                    self.status_label.setText(
-                        "All selected CSV files are already loaded")
-                    self._pending_csv_append_mode = False
-                    return
-
-            self.progress_bar.setVisible(True)
-            self.progress_bar.setValue(0)
-            self.status_label.setText("Processing CSV files...")
-
-            if getattr(self, 'csv_thread', None) is not None:
-                if self.csv_thread.isRunning():
-                    self.csv_thread.quit()
-                    self.csv_thread.wait(3000)
-                try:
-                    self.csv_thread.progress.disconnect()
-                    self.csv_thread.finished.disconnect()
-                    self.csv_thread.error.disconnect()
-                except (RuntimeError, TypeError):
-                    _itk_log.exception("Handled exception in process_csv_files_with_isotopes")
-                self.csv_thread.deleteLater()
-                self.csv_thread = None
-
-            self.csv_thread = CSVDataProcessThread(filtered_config, self)
-            self.csv_thread.progress.connect(self.update_progress)
-            self.csv_thread.finished.connect(self.handle_csv_finished)
-            self.csv_thread.error.connect(self.handle_error)
-            self.csv_thread.start()
-            busy_until_done(self, "Importing samples", self.csv_thread, beside=WHILE_LOADING)
-
-            self._pending_csv_append_mode = False
-
-        except Exception as e:
-            self.progress_bar.setVisible(False)
-            QMessageBox.critical(self, "Error", f"Error processing CSV files: {e!s}")
-            self.logger.error(f"Error processing CSV files: {e!s}")
-
-    def handle_csv_import(self, file_paths):
-        """Handle CSV file import with configuration."""
-        try:
-            config = show_csv_structure_dialog(file_paths, self)
-            if not config:
-                return
-
-            proposed_masses = []
-            for file_config in config.get('files', []):
-                for mapping in file_config.get('mappings', {}).values():
-                    isotope = mapping.get('isotope', {})
-                    if 'mass' in isotope:
-                        proposed_masses.append(isotope['mass'])
-            proposed_masses = (
-                np.asarray(sorted(set(proposed_masses)), dtype=float)
-                if proposed_masses else None
-            )
-
-            proceed, append_mode = self._prepare_for_load(
-                "csv", file_paths, proposed_masses)
-            if not proceed:
-                return
-
-            if append_mode and self.csv_config and self.csv_config.get('files'):
-                merged_config = dict(self.csv_config)
-                merged_config['files'] = list(self.csv_config.get('files', [])) \
-                                         + list(config.get('files', []))
-                self.csv_config = merged_config
-            else:
-                self.csv_config = config
-
-            self._pending_csv_append_mode = append_mode
-            self.pending_csv_processing = True
-            self.extract_masses_from_csv_config(config, append_mode=append_mode)
-            self.current_data_source_type = "csv"
-            self.show_periodic_table_after_load()
-
-        except Exception as e:
-            QMessageBox.critical(self, "CSV Import Error", f"Error importing CSV files: {e!s}")
-            self.logger.error(f"Error importing CSV files: {e!s}")
-
-    def extract_masses_from_csv_config(self, config, append_mode=False):
-        """Extract available masses from CSV configuration."""
-        masses = []
-        for file_config in config['files']:
-            for mapping in file_config['mappings'].values():
-                isotope = mapping['isotope']
-                masses.append(isotope['mass'])
-
-        if append_mode and self.all_masses:
-            combined = sorted(set(list(self.all_masses) + masses))
-            self.all_masses = combined
-        else:
-            self.all_masses = sorted(list(set(masses)))
-            self.folder_paths = []
-
-    def filter_csv_config_by_isotopes(self, config, selected_isotopes):
-        """Filter CSV configuration to include only selected isotopes.
-
-        Returns:
-            dict: Filtered configuration dictionary
-        """
-        filtered_config = config.copy()
-        filtered_config['files'] = []
-
-        selected_masses = set()
-        for element, isotopes in selected_isotopes.items():
-            for isotope in isotopes:
-                selected_masses.add(isotope)
-
-        for file_config in config['files']:
-            filtered_file_config = file_config.copy()
-            filtered_file_config['mappings'] = {}
-
-            for mapping_key, mapping in file_config['mappings'].items():
-                isotope_mass = mapping['isotope']['mass']
-                if isotope_mass in selected_masses:
-                    filtered_file_config['mappings'][mapping_key] = mapping
-
-            filtered_config['files'].append(filtered_file_config)
-
-        return filtered_config
-
-    # ----------------------------------------------------------------------------------------------------------
-    # ------------------------------------data processing and handling --------------------------------------------
-    # ----------------------------------------------------------------------------------------------------------
-
-    def handle_csv_finished(self, data, run_info, time_array, sample_name, datetime_str):
-        """Handle completion of CSV file processing."""
-        try:
-            self.data_by_sample[sample_name] = data.copy()
-            self.time_array_by_sample[sample_name] = time_array.copy()
-            self.needs_initial_detection.add(sample_name)
-
-            self.sample_run_info[sample_name] = run_info.copy()
-
-            csv_file_path = run_info.get('OriginalFile', sample_name)
-            self.sample_to_folder_map[sample_name] = csv_file_path
-
-            if datetime_str:
-                self.sample_analysis_dates[sample_name] = {
-                    'date': datetime_str,
-                    'time': '',
-                    'raw': datetime_str
-                }
-
-            self.sample_dwell_times[sample_name] = run_info.get('DwellTimeMs', 10.0)
-
-            self.update_sample_table()
-
-            if self.current_sample is None and sample_name in self.data_by_sample:
-                self.current_sample = sample_name
-
-                if self.sample_table.rowCount() > 0:
-                    self.sample_table.selectRow(0)
-                    item = self.sample_table.item(0, 0)
-                    if item:
-                        self.on_sample_selected(item)
-
-            self.status_label.setText(f"CSV sample '{sample_name}' processed successfully")
-
-            expected_files = len(self.csv_config['files']) if self.csv_config else 0
-            processed_files = len([s for s in self.sample_to_folder_map.values() if str(s).endswith('.csv')])
-
-            if processed_files >= expected_files:
-                self.progress_bar.setVisible(False)
-                self.pending_csv_processing = False
-                self.csv_config = None
-                self.status_label.setText(f"All CSV files processed successfully ({processed_files} samples)")
-
-        except Exception as e:
-            self.status_label.setText(f"Error processing CSV data for {sample_name}: {e!s}")
-            self.logger.error(f"Error processing CSV data for {sample_name}: {e!s}")
-
-    def handle_new_elements_finished(self, new_data, run_info, time_array, sample_name, analysis_datetime=None):
-        """Handle completion of new element processing."""
-        try:
-            if sample_name in self.data_by_sample:
-                self.data_by_sample[sample_name].update(new_data)
-            else:
-                self.data_by_sample[sample_name] = new_data.copy()
-                self.time_array_by_sample[sample_name] = time_array.copy()
-
-            if sample_name not in self.sample_run_info and run_info:
-                self.sample_run_info[sample_name] = run_info.copy()
-
-            if analysis_datetime and sample_name not in self.sample_analysis_dates:
-                try:
-                    from datetime import datetime
-                    datetime_obj = datetime.fromisoformat(analysis_datetime.replace('Z', '+00:00'))
-                    formatted_date = datetime_obj.strftime("%Y-%m-%d")
-                    formatted_time = datetime_obj.strftime("%H:%M:%S")
-                    self.sample_analysis_dates[sample_name] = {
-                        'date': formatted_date,
-                        'time': formatted_time,
-                        'raw': analysis_datetime
-                    }
-                except Exception as e:
-                    self.logger.error(f"Error parsing datetime: {e!s}")
-                    self.sample_analysis_dates[sample_name] = {
-                        'date': analysis_datetime,
-                        'time': '',
-                        'raw': analysis_datetime
-                    }
-
-            if sample_name == self.current_sample:
-                self.detection_panel.refresh()
-                current_row = self.parameters_table.currentRow()
-                if current_row >= 0:
-                    self.parameters_table_clicked(current_row, 0)
-
-            if sample_name not in self.sample_dwell_times and run_info:
-                if "SegmentInfo" in run_info:
-                    seg = run_info["SegmentInfo"][0]
-                    acqtime = seg["AcquisitionPeriodNs"] * 1e-9
-                    accumulations = run_info["NumAccumulations1"] * run_info["NumAccumulations2"]
-                    dwell_time_ms = acqtime * accumulations * 1000
-                    self.sample_dwell_times[sample_name] = dwell_time_ms
-
-            self.status_label.setText(f"Added new elements to {sample_name}")
-
-        except Exception as e:
-            self.logger.error(f"Error merging new elements for {sample_name}: {e!s}")
-
-    def handle_error(self, error_message):
-        """Handle errors from data processing threads."""
-        self.log_status(f"Error: {error_message}", 'error')
-
-        self.progress_bar.setVisible(False)
-        QMessageBox.critical(self, "Error", f"An error occurred: {error_message}")
-
-    # ----------------------------------------------------------------------------------------------------------
-    # ------------------------------------sample management--------------------------------------------
-    # ----------------------------------------------------------------------------------------------------------
+        importing.import_samples(self, paths)
 
     def on_sample_selected(self, item):
-        """Handle sample selection from sample table."""
-        if not item:
-            return
+        """Open the sample in a row of the sample list."""
+        if item:
+            self.open_sample(self.sample_table.item(item.row(), 0).text())
 
-        sample_name = self.sample_table.item(item.row(), 0).text()
+    def open_sample(self, name):
+        """Show a sample, with the isotope that is open when it is selected.
 
+        Args:
+            name (str): Its name.
+        """
         self.user_action_logger.log_action(
-            'SAMPLE_SELECT',
-            f"Selected sample: {sample_name}",
-            context={
-                'previous_sample': getattr(self, 'current_sample', None),
-                'new_sample': sample_name
-            }
-        )
-
-        self.current_sample = sample_name
-        if self.periodic_table_widget is not None and self.periodic_table_widget.isVisible():
-            self._refresh_periodic_table_sample()
+            'SAMPLE_SELECT', f"Selected sample: {name}",
+            context={'previous_sample': self.current_sample, 'new_sample': name})
+        self.current_sample = name
+        self.isotope_chooser.follow_sample_on_screen()
         self.detection_panel.refresh()
-
         row = -1
-        if sample_name in self.data_by_sample and self.parameters_table.rowCount() > 0:
+        if name in self.data_by_sample and self.parameters_table.rowCount() > 0:
             shown = self.open_isotope
             row = max(self.parameters_table.row_of(shown.name), 0) if shown is not None else 0
             self.parameters_table.selectRow(row)
         self._show_results(row)
 
-    def update_sample_table(self):
-        """Update sample table with all loaded samples."""
-        self.sample_table.setRowCount(0)
-
-        for sample_name, source_path in self.sample_to_folder_map.items():
-            row = self.sample_table.rowCount()
-            self.sample_table.insertRow(row)
-
-            name_item = QTableWidgetItem(sample_name)
-
-            is_csv = str(source_path).lower().endswith('.csv')
-            status = "Loaded (CSV)" if is_csv else "Loaded (Folder)"
-            status_item = QTableWidgetItem(status)
-
-            name_item.setFlags(name_item.flags()
-                               & ~Qt.ItemFlag.ItemIsEditable)
-            status_item.setFlags(status_item.flags()
-                                 & ~Qt.ItemFlag.ItemIsEditable)
-
-            self.sample_table.setItem(row, 0, name_item)
-            self.sample_table.setItem(row, 1, status_item)
-
-    def show_sample_context_menu(self, position):
-        """Show context menu for sample table."""
-        row = self.sample_table.rowAt(position.y())
-        if row >= 0:
-            sample_name = self.sample_table.item(row, 0).text()
-
-            menu = QMenu(self)
-
-            info_action = menu.addAction("Show Method Information")
-            info_action.setIcon(qta.icon('fa6s.barcode', color=theme.palette.accent))
-            info_action.triggered.connect(lambda: self.show_sample_info(sample_name))
-
-            menu.addSeparator()
-
-            remove_action = menu.addAction("Remove Sample")
-            remove_action.setIcon(qta.icon('fa6s.file-circle-minus', color=theme.palette.danger))
-            remove_action.triggered.connect(lambda: self.remove_sample(sample_name))
-
-            if self.sample_table.rowCount() > 1:
-                remove_all_action = menu.addAction("Remove All Samples")
-                remove_all_action.setIcon(qta.icon('fa6s.file-circle-xmark', color=theme.palette.danger))
-                remove_all_action.triggered.connect(self.remove_all_samples)
-
-            _p = theme.palette
-            menu.setStyleSheet(f"""
-                QMenu {{
-                    background-color: {_p.bg_secondary};
-                    color: {_p.text_primary};
-                    border: 1px solid {_p.border};
-                    border-radius: 4px;
-                    padding: 4px;
-                }}
-                QMenu::item {{
-                    padding: 8px 20px;
-                    border-radius: 3px;
-                }}
-                QMenu::item:selected {{
-                    background-color: {_p.accent_soft};
-                    color: {_p.text_primary};
-                }}
-                QMenu::separator {{
-                    height: 1px;
-                    background-color: {_p.border_subtle};
-                    margin: 4px 0px;
-                }}
-            """)
-
-            menu.exec(self.sample_table.viewport().mapToGlobal(position))
-
-    def show_sample_info(self, sample_name):
-        """Show the method, the instrument settings and the run of a sample.
-
-        Args:
-            sample_name (str): Sample name.
-        """
-        sample = self.samples[sample_name]
-        sample_info.complete(sample, again=True)
-        info = sample.info
-        FileInfoMenu.show_file_info(
-            sample_name,
-            info.run_info or None,
-            info.method_info or None,
-            self.time_array_by_sample.get(sample_name),
-            sample_info.masses(sample) or self.all_masses,
-            self,
-            info.tuning or None,
-            sample_info.blanking(sample),
-            info.analysis_date or None,
-        )
-
-    def remove_sample(self, sample_name):
-        """Remove sample and all associated data."""
-        reply = QMessageBox.question(
-            self,
-            'Remove Sample',
-            f'Are you sure you want to remove sample "{sample_name}"?\n\n'
-            'This will permanently delete all associated data including:\n'
-            '• Raw data\n'
-            '• Detection results\n'
-            '• Parameters\n'
-            '• Calibration data\n\n'
-            'This action cannot be undone.',
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
-        )
-
-        if reply != QMessageBox.StandardButton.Yes:
-            return
-
-        self.user_action_logger.log_action(
-            'DATA_OP', f'Removed sample: {sample_name}',
-            {'sample': sample_name,
-             'was_current': sample_name == self.current_sample,
-             'remaining': len(self.sample_to_folder_map) - 1})
-        try:
-            was_current_sample = (sample_name == self.current_sample)
-
-            removed = self.samples.remove(sample_name)
-            removed_count = removed.filled_count() if removed is not None else 0
-
-            self.update_sample_table()
-
-            if was_current_sample:
-                self.current_sample = None
-
-                if self.sample_table.rowCount() > 0:
-                    first_item = self.sample_table.item(0, 0)
-                    if first_item:
-                        self.sample_table.selectRow(0)
-                        self.on_sample_selected(first_item)
-                else:
-                    self.clear_all_displays()
-
-            self.status_label.setText(f"Removed sample '{sample_name}' and cleaned {removed_count} data structures")
-
-            self.unsaved_changes = True
-
-            QMessageBox.information(
-                self,
-                "Sample Removed",
-                f"Sample '{sample_name}' has been successfully removed.\n\n"
-                f"Cleaned {removed_count} data structures from memory."
-            )
-
-        except Exception as e:
-            error_msg = f"Error removing sample '{sample_name}': {e!s}"
-            self.status_label.setText(error_msg)
-            QMessageBox.critical(self, "Removal Error", error_msg)
-            _itk_log.error(f"Error in remove_sample: {e!s}")
-
-    def remove_all_samples(self):
-        """Remove all samples and reset application."""
-        reply = QMessageBox.question(
-            self,
-            'Remove All Samples',
-            'Are you sure you want to remove ALL samples?\n\n'
-            'This will permanently delete all data and reset the application.\n'
-            'This action cannot be undone.',
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
-        )
-
-        if reply == QMessageBox.StandardButton.Yes:
-            try:
-                _removed_count = len(self.sample_to_folder_map)
-                self.user_action_logger.log_action(
-                    'DATA_OP', f'Removed all samples ({_removed_count})',
-                    {'count': _removed_count,
-                     'samples': list(self.sample_to_folder_map.keys())})
-                self.reset_data_structures()
-
-                self.status_label.setText("All samples removed. Application reset.")
-
-                self.unsaved_changes = True
-
-                QMessageBox.information(self, "All Samples Removed",
-                                        "All samples have been removed and the application has been reset.")
-
-            except Exception as e:
-                error_msg = f"Error removing all samples: {e!s}"
-                self.status_label.setText(error_msg)
-                QMessageBox.critical(self, "Removal Error", error_msg)
-
-    def sample_table_key_press(self, event):
-        """Handle keyboard navigation in sample table."""
-        current_row = self.sample_table.currentRow()
-
-        if event.key() == Qt.Key.Key_Up:
-            if current_row > 0:
-                self.sample_table.setCurrentCell(current_row - 1, 0)
-                item = self.sample_table.item(current_row - 1, 0)
-                self.on_sample_selected(item)
-        elif event.key() == Qt.Key.Key_Down:
-            if current_row < self.sample_table.rowCount() - 1:
-                self.sample_table.setCurrentCell(current_row + 1, 0)
-                item = self.sample_table.item(current_row + 1, 0)
-                self.on_sample_selected(item)
-        elif event.key() == Qt.Key.Key_Tab:
-            self.parameters_table.setFocus()
-            if self.parameters_table.currentRow() < 0 and self.parameters_table.rowCount() > 0:
-                self.parameters_table.setCurrentCell(0, 0)
-                self.parameters_table_clicked(0, 0)
-        else:
-            QTableWidget.keyPressEvent(self.sample_table, event)
-
     # ----------------------------------------------------------------------------------------------------------
-    # ------------------------------------element isotope selection--------------------------------------------
+    # ------------------------------------isotopes --------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
-
-    def _refresh_periodic_table_sample(self):
-        """Point the periodic table at the sample that is open.
-
-        This takes a while, so it is only done for a table that is on screen
-        or about to be shown.
-        """
-        ptw = self.periodic_table_widget
-        if ptw is None or not hasattr(ptw, 'set_sample_context'):
-            return
-        name = self.current_sample
-        if not name and self.sample_to_folder_map:
-            name = next(iter(self.sample_to_folder_map))
-        sample = self.samples.get(name)
-        if sample is not None:
-            sample_info.complete(sample)
-        ptw.set_sample_context(name, sample_info.masses(sample), sample_info.blanking(sample),
-                               acquisition=sample_info.acquisition(sample))
 
     @log_user_action('DIALOG_OPEN', 'Opened periodic table')
     def show_periodic_table(self):
-        """Display periodic table for element selection."""
-        self.user_action_logger.log_dialog_open('Periodic Table', 'Element Selection')
-        if self.all_masses is None or len(self.all_masses) == 0:
-            QMessageBox.warning(
-                self,
-                "No Data Loaded",
-                "Please load data files first before opening the periodic table."
-            )
-            return
+        """Show the periodic table, to choose other isotopes."""
+        self.isotope_chooser.show()
 
-        if not self.periodic_table_widget:
-            self.periodic_table_widget = PeriodicTableWidget()
-            self.periodic_table_widget.selection_confirmed.connect(self.handle_isotopes_selected)
-
-            self.periodic_table_widget.update_available_masses(self.all_masses)
-
-            if self.selected_isotopes:
-                self._update_periodic_table_selections()
-
-        self._refresh_periodic_table_sample()
-        self.periodic_table_widget.show()
-        self.periodic_table_widget.raise_()
-
-    def show_periodic_table_after_load(self):
-        """Show periodic table after data is loaded.
-
-        Someone who works in a calibration window sees it on coming back to
-        the main window, and not at all after choosing the isotopes there.
-        """
-        if not self.periodic_table_widget:
-            self.periodic_table_widget = PeriodicTableWidget()
-            self.periodic_table_widget.selection_confirmed.connect(self.handle_isotopes_selected)
-        if hasattr(self, 'all_masses') and self.all_masses:
-            self.periodic_table_widget.update_available_masses(self.all_masses)
-        self.update_sample_table()
-
-        sensitivity = self.ionic_calibration_window
-        if sensitivity is not None and self.all_masses:
-            sensitivity.all_masses = self.all_masses
-            sensitivity.update_periodic_table()
-        if self._isotopes_waiting is not None:
-            return
-        self._periodic_table_waiting = True
-        if not self._works_in_calibration():
-            self._show_waiting_periodic_table()
-
-    def _works_in_calibration(self):
-        """Whether a calibration window is open and the main window is not in front."""
-        return not self.isActiveWindow() and any(
-            window is not None and window.isVisible() and not window.isMinimized()
-            for window in (self.ionic_calibration_window, self.transport_rate_window))
-
-    def _show_periodic_table_soon(self):
-        """Show the waiting periodic table once this event is handled."""
-        if self._window_alive():
-            QTimer.singleShot(0, self._show_waiting_periodic_table)
-
-    def _show_waiting_periodic_table(self):
-        """Show the periodic table that waited for the user to come back."""
-        if self._window_alive() and self._periodic_table_waiting and self.periodic_table_widget:
-            self._periodic_table_waiting = False
-            self._refresh_periodic_table_sample()
-            self.periodic_table_widget.show()
-            self.periodic_table_widget.raise_()
-
-    def _add_isotopes_from_reserve(self, newly_added):
-        """Add newly selected isotopes without going back to the raw data when possible.
-
-        For every sample, each new isotope is taken from a channel already in
-        memory when one lies within 0.5 Da (isobars such as 58Fe/58Ni), then
-        from a channel deselected earlier in this session, otherwise from the
-        reserve stored in the open project file.
-
-        Args:
-            newly_added (set): (element, isotope) pairs that were just selected.
-
-        Returns:
-            dict: Sample name -> list of (element, isotope) pairs that still have
-            to be read from the raw data. Samples with no data loaded yet (a
-            fresh session) always get every pair.
-        """
-        from save_export.isotope_reserve import match_reserve_masses, read_reserve_channels
-
-        pairs = sorted(newly_added, key=lambda pair: pair[1])
-        targets = [isotope for _element, isotope in pairs]
-        project_path = getattr(self, '_project_filepath', None)
-        reserve = getattr(self, 'sample_reserve_masses', None) or {}
-        raw_needed = {}
-
-        sample_names = list(self.data_by_sample.keys())
-        sample_names += [name for name in self.sample_to_folder_map if name not in self.data_by_sample]
-
-        for sample_name in sample_names:
-            if sample_name not in self.data_by_sample:
-                raw_needed[sample_name] = list(pairs)
-                continue
-            sample_data = self.data_by_sample[sample_name]
-            new_data = {}
-
-            in_memory = match_reserve_masses(list(sample_data.keys()), targets)
-            for target, mass in in_memory.items():
-                new_data[target] = sample_data[mass]
-
-            still = [t for t in targets if t not in new_data]
-            kept = self.session_reserve.get(sample_name) or {}
-            if still and kept:
-                for target, mass in match_reserve_masses(list(kept.keys()), still).items():
-                    new_data[target] = kept.pop(mass)
-                still = [t for t in targets if t not in new_data]
-            stored = reserve.get(sample_name, [])
-            if still and project_path and stored:
-                mapping = match_reserve_masses(stored, still)
-                if mapping:
-                    try:
-                        channels = read_reserve_channels(project_path, sample_name, set(mapping.values()))
-                        for target, mass in mapping.items():
-                            new_data[target] = channels[mass]
-                    except Exception:
-                        self.logger.exception(f"Could not read reserve isotopes for {sample_name}")
-
-            if new_data:
-                self.handle_new_elements_finished(new_data, None, None, sample_name)
-
-            missing = [(element, isotope) for element, isotope in pairs if isotope not in new_data]
-            if missing:
-                raw_needed[sample_name] = missing
-
-        return raw_needed
-
-    def _progress_ui_alive(self):
-        """Whether the status-bar progress bar and label still exist.
-
-        They are deleted with the window, which can be closed while samples
-        are processed in a nested event loop.
-
-        Returns:
-            bool: True while both widgets are alive.
-        """
-        bar = getattr(self, 'progress_bar', None)
-        label = getattr(self, 'status_label', None)
-        return (bar is not None and label is not None
-                and shiboken6.isValid(bar) and shiboken6.isValid(label))
-
-    def _set_progress(self, value=None, visible=None):
-        """Update the status-bar progress bar unless it was already deleted.
-
-        Args:
-            value (int | None): New value.
-            visible (bool | None): New visibility.
-        """
-        if not self._progress_ui_alive():
-            return
-        if visible is not None:
-            self.progress_bar.setVisible(visible)
-        if value is not None:
-            self.progress_bar.setValue(value)
-
-    def _set_status(self, text):
-        """Show a status-bar message unless the label was already deleted.
-
-        Args:
-            text (str): Message.
-        """
-        if self._progress_ui_alive():
-            self.status_label.setText(text)
-
-    @busy_while("Loading elements", delay=0.25, beside=WHILE_LOADING)
     def handle_isotopes_selected(self, selected_isotopes):
-        """Handle confirmed isotope selections from periodic table."""
-        self._change_isotopes(selected_isotopes)
-
-    def _isotopes_chosen_in_calibration(self, selected_isotopes):
-        """Use the isotopes chosen in the sensitivity window for the samples too.
-
-        While samples load, this waits until they are loaded.
+        """Use the isotopes chosen in the periodic table.
 
         Args:
             selected_isotopes (dict): ``{element: [mass, ...]}``.
         """
-        self._isotopes_waiting = {e: list(m) for e, m in selected_isotopes.items()}
+        importing.change_isotopes(self, selected_isotopes)
 
-        def use_them():
-            if self._window_alive() and self._isotopes_waiting is not None:
-                chosen, self._isotopes_waiting = self._isotopes_waiting, None
-                self.handle_isotopes_selection_from_calibration(chosen)
-
-        when_free("isotopes from the sensitivity window", use_them)
-
-    @busy_while("Loading elements", delay=0.25, beside=WHILE_LOADING)
-    def handle_isotopes_selection_from_calibration(self, selected_isotopes):
-        """Handle isotope selections from ionic calibration window."""
-        self._periodic_table_waiting = False
-        self._change_isotopes(selected_isotopes, from_calibration=True)
-        if self._window_alive() and self.periodic_table_widget:
-            self._update_periodic_table_selections()
-
-    def _keep_old_isotopes(self, old_isotopes, from_calibration):
-        """Go back to the isotopes selected before a change that did not work out.
+    def handle_isotopes_from_calibration(self, selected_isotopes):
+        """Use the isotopes chosen in the sensitivity window for the samples too.
 
         Args:
-            old_isotopes (dict): ``{element: [mass, ...]}`` before the change.
-            from_calibration (bool): The change came from the sensitivity window.
+            selected_isotopes (dict): ``{element: [mass, ...]}``.
         """
-        self.selected_isotopes = old_isotopes.copy()
-        self._set_progress(visible=False)
-        self.detection_panel.refresh()
-        if not from_calibration:
-            if self.periodic_table_widget:
-                self._update_periodic_table_selections()
-        elif self.ionic_calibration_window:
-            self.ionic_calibration_window.selected_isotopes = old_isotopes.copy()
-            self.ionic_calibration_window.update_periodic_table()
-
-    def _change_isotopes(self, selected_isotopes, from_calibration=False):
-        """Load the isotopes that were added and take out the ones that were removed.
-
-        Args:
-            selected_isotopes (dict): ``{element: [mass, ...]}`` from now on.
-            from_calibration (bool): They were chosen in the sensitivity window.
-        """
-        try:
-            is_project_loading = (
-                    hasattr(self, '_loading_project') and
-                    getattr(self, '_loading_project', False)
-            )
-
-            if self.pending_csv_processing and self.csv_config and not from_calibration:
-                self.process_csv_files_with_isotopes(selected_isotopes)
-
-            if not is_project_loading:
-                self._set_progress(visible=True)
-                self._set_progress(value=0)
-                self._set_status("Processing element changes...")
-                QApplication.processEvents()
-
-            old_isotopes = set()
-            old_isotopes_dict = {}
-            for element, isotopes in self.selected_isotopes.items():
-                old_isotopes_dict[element] = list(isotopes)
-                for isotope in isotopes:
-                    old_isotopes.add((element, isotope))
-
-            new_isotopes = set()
-            for element, isotopes in selected_isotopes.items():
-                for isotope in isotopes:
-                    new_isotopes.add((element, isotope))
-
-            newly_added = new_isotopes - old_isotopes
-            removed_isotopes = old_isotopes - new_isotopes
-
-            self.selected_isotopes = selected_isotopes.copy()
-
-            if removed_isotopes:
-                self._set_status("Removing deselected elements...")
-                QApplication.processEvents()
-
-                for sample_name in self.data_by_sample:
-                    sample_data = self.data_by_sample[sample_name]
-                    kept = self.session_reserve.setdefault(sample_name, {})
-                    for element, isotope in removed_isotopes:
-                        mass_to_remove = None
-                        for mass in list(sample_data.keys()):
-                            if abs(mass - isotope) < 0.001:
-                                mass_to_remove = mass
-                                break
-                        if mass_to_remove is not None:
-                            kept[mass_to_remove] = sample_data.pop(mass_to_remove)
-                detection.drop_isotopes(
-                    self, [Isotope(mass, element).name for element, mass in removed_isotopes])
-
-            raw_needed = {}
-            if newly_added and not self.pending_csv_processing:
-                raw_needed = self._add_isotopes_from_reserve(newly_added)
-
-            if raw_needed and self.folder_paths and not self.pending_csv_processing:
-                all_accessible, inaccessible_samples = self.verify_all_data_sources(raw_needed.keys())
-
-                if not all_accessible:
-                    self._set_status("Data sources not accessible. Please reconnect external drives.")
-                    self._set_progress(visible=False)
-
-                    while not all_accessible:
-                        retry = self.prompt_reconnect_data_source(inaccessible_samples)
-
-                        if not retry:
-                            QMessageBox.warning(
-                                self,
-                                "Operation Cancelled",
-                                "New elements were not added because data sources are not accessible.\n\n"
-                                "Please reconnect your data sources and try again."
-                            )
-                            self._keep_old_isotopes(old_isotopes_dict, from_calibration)
-                            self._set_status("Element addition cancelled - data sources not accessible")
-                            return
-
-                        all_accessible, inaccessible_samples = self.verify_all_data_sources(raw_needed.keys())
-
-                        if all_accessible:
-                            self._set_status("All data sources are now accessible. Proceeding...")
-                            self._set_progress(visible=True)
-                            QApplication.processEvents()
-                            break
-
-                self._set_progress(value=20)
-                self._set_status(f"Processing {len(newly_added)} new elements...")
-                QApplication.processEvents()
-
-                jobs = [
-                    (sample_name, self.sample_to_folder_map[sample_name],
-                     [isotope for _element, isotope in pairs])
-                    for sample_name, pairs in raw_needed.items()
-                    if sample_name in self.sample_to_folder_map
-                    and not str(self.sample_to_folder_map[sample_name]).endswith('.csv')
-                ]
-                try:
-                    if jobs and not self._read_signals(jobs, begin=20, stop_when_lost=True):
-                        return
-                except SourceLostError as lost:
-                    QMessageBox.critical(
-                        self,
-                        "Data Source Lost",
-                        f"Lost access to data source for sample '{lost.sample}' during processing.\n\n"
-                        f"Path: {lost.path}\n\n"
-                        "Please reconnect the drive and try again."
-                    )
-                    self._keep_old_isotopes(old_isotopes_dict, from_calibration)
-                    return
-
-            if not self.pending_csv_processing:
-                self._set_progress(value=100)
-                self._set_progress(visible=False)
-
-                if newly_added:
-                    self._set_status(f"Added {len(newly_added)} new elements")
-                elif removed_isotopes:
-                    self._set_status(f"Removed {len(removed_isotopes)} elements")
-                else:
-                    self._set_status("Element selection updated")
-            else:
-                self._set_status("Processing CSV files with selected isotopes...")
-
-            QApplication.processEvents()
-
-            if not self.current_sample and self.data_by_sample:
-                first_sample = next(iter(self.data_by_sample.keys()))
-                self.current_sample = first_sample
-
-            if self.current_sample and self.sample_table.rowCount() > 0:
-                self.sample_table.selectRow(0)
-                self.on_sample_selected(self.sample_table.item(0, 0))
-                if self.parameters_table.rowCount() > 0:
-                    self.parameters_table.selectRow(0)
-                    self.parameters_table_clicked(0, 0)
-            else:
-                self.detection_panel.refresh()
-
-        except Exception as e:
-            self.logger.exception("Error while changing the isotopes")
-            self._set_progress(visible=False)
-
-        if (newly_added or removed_isotopes) and not is_project_loading:
-            self._mark_results_changed()
-        self.unsaved_changes = True
+        importing.isotopes_from_calibration(self, selected_isotopes)
 
     ISOTOPE_MATCH_TOLERANCE = 0.5
 
@@ -2987,25 +1416,6 @@ class MainWindow(QMainWindow):
             Isotope | None: None when no selected isotope has this name.
         """
         return isotopes_by_name(self.selected_isotopes).get(name)
-
-    def _update_periodic_table_selections(self):
-        """Update periodic table with current isotope selections.
-
-        Every selected isotope of an element is marked, not only the last
-        one: the first is selected on its own, the others are added to it.
-        """
-        for element_symbol, isotopes in self.selected_isotopes.items():
-            if element_symbol in self.periodic_table_widget.buttons:
-                button = self.periodic_table_widget.buttons[element_symbol]
-                display = button.isotope_display
-                if not display:
-                    continue
-                for n, isotope in enumerate(isotopes):
-                    if n == 0:
-                        display.select_preferred_isotope(isotope)
-                    elif ((element_symbol, isotope) not in display.selected_isotopes
-                          and isotope in display.mass_labels):
-                        display.on_isotope_clicked(display.mass_labels[isotope], isotope)
 
                         # ----------------------------------------------------------------------------------------------------------
 
@@ -3237,31 +1647,28 @@ class MainWindow(QMainWindow):
     # ------------------------------------progress and status--------------------------------------------
     # ----------------------------------------------------------------------------------------------------------
 
-    def update_progress(self, value):
-        """Update progress bar value."""
-        self.progress_bar.setValue(value)
+    def set_progress(self, value=None, visible=None):
+        """Change the progress bar in the status bar, unless the window was closed.
 
-    def update_sample_progress(self, thread_progress, sample_name, current_sample, total_samples):
-        """Update progress bar for sample processing."""
-        sample_increment = 100 / total_samples
-        thread_contribution = (thread_progress / 100) * sample_increment
-        base_progress = sample_increment * (current_sample - 1)
-        overall_progress = int(base_progress + thread_contribution)
-        self.progress_bar.setValue(overall_progress)
-        self.status_label.setText(
-            f"Processing sample {current_sample}/{total_samples}: {sample_name} ({thread_progress}%)")
-        QApplication.processEvents()
+        Args:
+            value (int | None): New value.
+            visible (bool | None): New visibility.
+        """
+        if not shiboken6.isValid(self.progress_bar):
+            return
+        if visible is not None:
+            self.progress_bar.setVisible(visible)
+        if value is not None:
+            self.progress_bar.setValue(value)
 
-    def update_element_progress(self, thread_progress, sample_name, current_sample, total_samples):
-        """Update progress bar during element processing."""
-        sample_increment = 100 / total_samples
-        thread_contribution = (thread_progress / 100) * sample_increment
-        base_progress = sample_increment * (current_sample - 1)
-        overall_progress = int(base_progress + thread_contribution)
-        self.progress_bar.setValue(overall_progress)
-        self.status_label.setText(
-            f"Processing elements for sample {current_sample}/{total_samples}: {sample_name} ({thread_progress}%)")
-        QApplication.processEvents()
+    def set_status(self, text):
+        """Show a message in the status bar, unless the window was closed.
+
+        Args:
+            text (str): The message.
+        """
+        if shiboken6.isValid(self.status_label):
+            self.status_label.setText(text)
 
     def log_status(self, message, level='info', context=None):
         """Update status bar and log message with context."""
@@ -3487,9 +1894,7 @@ class MainWindow(QMainWindow):
         except (RuntimeError, TypeError):
             _itk_log.exception("Handled exception in closeEvent")
 
-        if getattr(self, 'periodic_table_widget', None) is not None:
-            self.periodic_table_widget.close()
-            self.periodic_table_widget = None
+        self.isotope_chooser.close()
 
         if getattr(self, 'transport_rate_window', None) is not None:
             self.transport_rate_window.close()
@@ -3502,12 +1907,6 @@ class MainWindow(QMainWindow):
         if getattr(self, 'canvas_results_dialog', None):
             self.canvas_results_dialog.close()
             self.canvas_results_dialog = None
-
-        if getattr(self, 'csv_thread', None) is not None:
-            if self.csv_thread.isRunning():
-                self.csv_thread.quit()
-                self.csv_thread.wait(3000)
-            self.csv_thread = None
 
         app = QApplication.instance()
         if hasattr(app, 'main_windows'):
@@ -3564,39 +1963,13 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------------------------------------------------
 
     def eventFilter(self, obj, event):
-        """Handle keyboard navigation for tables.
+        """Handle keyboard navigation in the detection settings.
 
         Returns:
             bool: True if event was handled, False otherwise
         """
         if event.type() == QEvent.Type.KeyPress:
-            if obj == self.sample_table:
-                if (event.key() == Qt.Key.Key_Up
-                        or event.key() == Qt.Key.Key_Down):
-                    current_row = self.sample_table.currentRow()
-                    new_row = current_row
-
-                    if event.key() == Qt.Key.Key_Up and current_row > 0:
-                        new_row = current_row - 1
-                    elif (event.key() == Qt.Key.Key_Down
-                          and current_row < self.sample_table.rowCount() - 1):
-                        new_row = current_row + 1
-
-                    if new_row != current_row:
-                        self.sample_table.setCurrentCell(new_row, 0)
-                        item = self.sample_table.item(new_row, 0)
-                        if item:
-                            self.on_sample_selected(item)
-                        return True
-
-                elif event.key() == Qt.Key.Key_Tab:
-                    self.parameters_table.setFocus()
-                    if self.parameters_table.currentRow() < 0 and self.parameters_table.rowCount() > 0:
-                        self.parameters_table.setCurrentCell(0, 0)
-                        self.parameters_table_clicked(0, 0)
-                    return True
-
-            elif obj == self.parameters_table:
+            if obj == self.parameters_table:
                 if (event.key() == Qt.Key.Key_Up
                         or event.key() == Qt.Key.Key_Down):
                     current_row = self.parameters_table.currentRow()

@@ -267,7 +267,7 @@ def test_switching_samples_reads_no_signals(tmp_path, monkeypatch):
     from mainwindow import MainWindow
     files = [str(write_file(tmp_path / f"{n}.h5")) for n in "ab"]
     window = MainWindow()
-    window.process_tofwerk_files(files)
+    window.import_samples(files)
     window.handle_isotopes_selected({"Fe": [55.934]})
     assert window.sample_tuning_info["b"]["notches"] == [29.0, 31.0, 34.05, 39.0]
     window.on_sample_selected(window.sample_table.item(1, 0))

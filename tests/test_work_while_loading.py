@@ -96,7 +96,7 @@ def loaded(win, count):
 def test_the_import_goes_on_while_calibration_files_are_read(window, runs, tmp_path):
     """Both buttons open their window, and a long read there does not stop the import."""
     runs += [write_run(tmp_path, name) for name in "EFGH"]
-    window.process_folders(runs)
+    window.import_samples(runs)
     seen = {}
 
     def open_sensitivity():
@@ -124,7 +124,7 @@ def test_only_the_calibration_window_answers(window, runs):
     target = next(b for b in window.findChildren(QPushButton) if b.text() == "Results")
     target.clicked.disconnect()
     target.clicked.connect(lambda *_: clicks.append("main"))
-    window.process_folders(runs)
+    window.import_samples(runs)
 
     def try_both():
         window.open_ionic_calibration()
@@ -157,7 +157,7 @@ def test_only_the_calibration_window_answers(window, runs):
 def test_a_window_opened_from_the_calibration_is_free(window, runs):
     """The periodic table of the transport rate has no parent, and can be used."""
     from widget.periodic_table_widget import PeriodicTableWidget
-    window.process_folders(runs)
+    window.import_samples(runs)
     seen = []
 
     def open_table():
@@ -180,7 +180,7 @@ def test_a_window_opened_from_the_calibration_is_free(window, runs):
 
 def test_the_strip_shows_the_progress_and_goes_away(window, runs):
     """One line in the calibration window follows the import, says it is done, then goes."""
-    window.process_folders(runs)
+    window.import_samples(runs)
     texts = []
 
     def strips():
@@ -209,7 +209,7 @@ def test_a_calibration_window_gets_one_strip(window):
 
 def test_isotopes_chosen_in_sensitivity_wait_for_the_import(window, runs):
     """The samples get them after the import, and reopening the window keeps them."""
-    window.process_folders(runs)
+    window.import_samples(runs)
     seen = []
 
     def choose():
@@ -244,8 +244,8 @@ def test_no_buttons_before_the_isotopes_are_chosen(window, runs, monkeypatch):
         card, = window.findChildren(WaitCover)
         seen.append((card.title.text(), [b.text() for b in card.buttons]))
 
-    during(window, (lambda: len(window.folder_paths) >= 1 and window.findChildren(WaitCover), look))
-    window.process_folders(runs)
+    during(window, (lambda: len(window.samples) >= 1 and window.findChildren(WaitCover), look))
+    window.import_samples(runs)
     during(window, (loaded(window, 1), look))
     window.handle_isotopes_selected({"Fe": [FE]})
     assert seen == [("Importing samples", []), ("Loading elements", ["Sensitivity", "Transport Rate"])]
@@ -253,12 +253,12 @@ def test_no_buttons_before_the_isotopes_are_chosen(window, runs, monkeypatch):
 
 def test_the_periodic_table_waits_for_the_user(window, runs):
     """It does not cover the calibration window, and shows on coming back."""
-    window.process_folders(runs[:2])
+    window.import_samples(runs[:2])
     window.handle_isotopes_selected({"Fe": [FE]})
     window.periodic_table_widget.close()
     ran = during(window, (loaded(window, 3), window.open_ionic_calibration),
                  (lambda: True, lambda: window.ionic_calibration_window.activateWindow()))
-    window.process_folders(runs[2:])
+    window.import_samples(runs[2:])
     assert len(ran) == 2 and len(window.data_by_sample) == 4
     QTest.qWait(50)
     table = window.periodic_table_widget
@@ -275,11 +275,11 @@ def test_the_periodic_table_waits_for_the_user(window, runs):
 
 
 def test_closing_the_window_forgets_the_waiting_periodic_table(window, runs):
-    window.process_folders(runs[:1])
-    window._periodic_table_waiting = True
+    window.import_samples(runs[:1])
+    window.isotope_chooser.waiting = True
     window.unsaved_changes = False
     window.close()
-    window._show_waiting_periodic_table()
+    window.isotope_chooser.show_waiting()
     assert window.periodic_table_widget is None
 
 
@@ -294,10 +294,11 @@ def test_closing_the_window_stops_the_import(window, runs):
         box = QApplication.activeModalWidget()
         next(b for b in box.buttons() if b.text() == "Close Window").click()
 
-    during(other, (lambda: len(other.folder_paths) >= 1, other.close),
+    read = other.samples
+    during(other, (lambda: len(read) >= 1, other.close),
            (lambda: isinstance(QApplication.activeModalWidget(), QMessageBox), answer))
-    other.process_folders(runs * 50)
-    assert 1 <= len(other.folder_paths) < 200
+    other.import_samples(runs * 50)
+    assert not is_busy() and len(read) < 200
 
 
 def test_no_buttons_while_a_project_opens(window, monkeypatch):

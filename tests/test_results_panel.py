@@ -102,7 +102,7 @@ def test_nothing_stays_on_screen_when_the_samples_are_removed(window, monkeypatc
     panel.particles_tab.setChecked(True)
     assert panel.particles_table.rowCount() > 0
     for sample in window.samples.names():
-        window.remove_sample(sample)
+        window.sample_table.remove(sample)
     assert summary(window) == NO_SAMPLES and panel.info.text() == ""
     assert panel.particles_table.rowCount() == 0
     panel.peaks_tab.setChecked(True)

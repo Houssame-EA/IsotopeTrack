@@ -18,11 +18,13 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QCoreApplication
+from app.samples import take_waiting_files
 from calibration_methods import calibration_registry
 from core.io import isotopes as isotope_names
 from core.io import sample_info
 from core.io.particles import pickled, to_project
 from core.model import ParticleTable
+from loading.sample_reader import source_kind
 from save_export.isotope_reserve import ReserveSource, write_sample_reserve, SOURCE_NONE
 from save_export.calibration_store import snapshot_state, te_snapshot_state, write_ionic_data
 from save_export.te_store import write_te_data
@@ -47,6 +49,9 @@ def build_metadata(mw: MainWindow):
     Contains every persisted attribute except the per-sample raw signal arrays
     and the columnar particle data, which are stored separately. Shared by the
     full project save and the lightweight autosave so the two never drift apart.
+
+    ``folder_paths`` is for version 1.15 and older, which read isotopes from
+    the runs only when it names some.
     """
     metadata = {
         'format_version': 2,
@@ -84,14 +89,13 @@ def build_metadata(mw: MainWindow):
         'detection_states': getattr(mw, 'detection_states', {}),
         'transport_rate_methods': getattr(mw, 'transport_rate_methods', calibration_registry.default_transport_labels()),
         'all_masses': getattr(mw, 'all_masses', None),
-        'folder_paths': getattr(mw, 'folder_paths', []),
+        'folder_paths': [str(path) for path in mw.sample_to_folder_map.values()
+                         if path and source_kind(path) != "data"],
         'element_parameter_hashes': getattr(mw, 'element_parameter_hashes', {}),
         'multi_element_particles': getattr(mw, 'multi_element_particles', []),
         'needs_initial_detection': list(getattr(mw, 'needs_initial_detection', set())),
         'sidebar_width': getattr(mw, 'sidebar_width', 200),
         'sidebar_visible': getattr(mw, 'sidebar_visible', True),
-        'csv_config': getattr(mw, 'csv_config', None),
-        'pending_csv_processing': getattr(mw, 'pending_csv_processing', False),
         'saturation_filter_enabled': getattr(mw, 'saturation_filter_enabled', False),
         'saturation_remove': getattr(mw, 'saturation_remove', True),
         'saturation_limit_overrides': getattr(mw, 'saturation_limit_overrides', {}),
@@ -630,10 +634,8 @@ def _restore_metadata(mw: MainWindow, metadata):
         'sample_status', 'detection_states',
         'transport_rate_methods',
         'all_masses',
-        'folder_paths',
         'element_parameter_hashes',
         'sidebar_width', 'sidebar_visible',
-        'csv_config', 'pending_csv_processing',
         'saturation_filter_enabled', 'saturation_filtered_peaks',
         'saturation_windows', 'saturation_excluded_time_s',
         'saturation_remove', 'saturation_limit_overrides',
@@ -679,6 +681,7 @@ def _restore_metadata(mw: MainWindow, metadata):
     folder_map = metadata.get('sample_to_folder_map', {})
     mw.sample_to_folder_map = {k: Path(v) if v else v for k, v in folder_map.items()}
     sample_info.from_project(mw.samples, metadata.get('sample_details'))
+    take_waiting_files(mw, metadata)
 
     if metadata.get('canvas_workflow'):
         mw._pending_canvas_workflow = metadata['canvas_workflow']

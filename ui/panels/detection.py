@@ -429,21 +429,21 @@ class DetectionPanel(QGroupBox):
             return
 
         def show_progress(done):
-            window._set_progress(value=100 * done // total)
-            window._set_status(f"Processed {done} of {total} elements")
+            window.set_progress(100 * done // total)
+            window.set_status(f"Processed {done} of {total} elements")
             QApplication.processEvents()
 
         text = f"Processing {total} changed elements across {len(jobs)} samples"
         with busy(window, "Detecting particles", text=text):
-            window._set_progress(value=0, visible=True)
-            window._set_status(text)
+            window.set_progress(0, visible=True)
+            window.set_status(text)
             QApplication.processEvents()
             changed, removed = detection.detect(window, jobs, show_progress)
             window.unsaved_changes = True
             self.refresh()
             window.show_open_sample()
             window._mark_results_changed(changed)
-            window._set_progress(visible=False)
+            window.set_progress(visible=False)
         failed = _count(detection.waiting(window))
         if failed:
             text = f"{failed} of {total} elements could not be detected, see the application log"

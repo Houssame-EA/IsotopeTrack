@@ -23,17 +23,15 @@ from core.model import Isotope
 from widget.periodic_table_widget import PeriodicTableWidget
 from tools.theme import theme, dialog_qss
 from loading.csv.preview_model import (
-    DELIMITED_EXTS, EXCEL_EXTS, INITIAL_VISIBLE_ROWS, LazyPreviewModel,
-    build_row_source, describe_delimiter, file_type_of, find_first_stopping_row,
-    read_columns_only, sniff_delimited_settings,
+    INITIAL_VISIBLE_ROWS, LazyPreviewModel, build_row_source, describe_delimiter,
+    file_type_of, read_columns_only, sniff_delimited_settings,
 )
-from loading.csv.exclusions import (
-    SCOPE_FILE, ExclusionManager, apply_exclusions,
-)
+from loading.csv.exclusions import SCOPE_FILE, ExclusionManager
 from loading.csv.file_list import THUMB_ROWS, FileListPanel
 from loading.csv.profiles import (
     ImportProfile, clear_profiles, load_profiles, save_profile,
 )
+from loading.csv.reader import read_data_file, setups
 from results.shared_plot_utils import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.loading.csv.dialog")
@@ -764,246 +762,35 @@ class ApplyTargetsDialog(QDialog):
             if count else "Apply")
 
 
-# ---------------------------------------------------------------------------
-# Column keep/remove panel
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# Data-processing thread (unchanged public API; light internal cleanup)
-# ---------------------------------------------------------------------------
-
 class DataProcessThread(QThread):
-    """Worker thread that loads CSV/TXT/Excel files per the import config."""
+    """Reads the files of an import, for the calibration windows.
+
+    Args:
+        config (dict): What the import window gives.
+        parent (QObject | None): Owner of the thread.
+    """
 
     progress = Signal(int)
     finished = Signal(object, object, object, str, str)
-    error    = Signal(str)
+    error = Signal(str)
 
     def __init__(self, config, parent=None):
         super().__init__(parent)
         self.config = config
 
     def run(self):
-        try:
-            total_files = max(1, len(self.config['files']))
-            for file_index, file_config in enumerate(self.config['files']):
-                try:
-                    self.progress.emit(int((file_index / total_files) * 90))
-                    result = self.process_file(file_config, file_index)
-                    if result:
-                        sample_name, sample_data = result
-                        self.finished.emit(
-                            sample_data['signals'],
-                            sample_data['run_info'],
-                            sample_data['time_array'],
-                            sample_name,
-                            sample_data.get('datetime', ''),
-                        )
-                except Exception as e:
-                    _itk_log.exception("Handled exception in run")
-                    self.error.emit(
-                        f"Error processing file {file_config['name']}: {e}")
-                    continue
-            self.progress.emit(100)
-        except Exception as e:
-            _itk_log.exception("Handled exception in run")
-            self.error.emit(f"Data processing error: {e}")
-
-    # -- per-file pipeline ------------------------------------------------
-
-    def process_file(self, file_config, file_index):
-        file_path = file_config.get('path', '<unknown>')
-        try:
-            settings = dict(self.config['settings'])
-            for key, target in (('delimiter', 'delimiter'),
-                                ('encoding', 'encoding'),
-                                ('sheet_index', 'sheet_name'),
-                                ('width', 'width'),
-                                ('full_width', 'full_width'),
-                                ('time_column', 'time_column'),
-                                ('time_unit', 'time_unit'),
-                                ('dwell_time_ms', 'dwell_time_ms'),
-                                ('use_calculated_dwell', 'use_calculated_dwell'),
-                                ('data_type', 'data_type')):
-                if key in file_config:
-                    settings[target] = file_config[key]
-            ext = Path(file_path).suffix.lower()
-
-            if ext in DELIMITED_EXTS:
-                df = self._load_delimited(file_path, settings)
-            elif ext in EXCEL_EXTS:
-                df = self._load_excel(file_path, settings)
-            else:
-                raise ValueError(f"Unsupported file format: {ext}")
-
-            df = apply_exclusions(
-                df,
-                file_config.get('excluded_columns', ()),
-                file_config.get('excluded_rows', ()),
-            )
-            if df.empty:
-                raise ValueError(
-                    "Every row was removed from this file; "
-                    "restore some rows before importing.")
-
-            sample_name = Path(file_path).stem
-            time_array, final_dwell = self._process_time(df, settings)
-            signals = self._process_isotopes(
-                df, file_config['mappings'], settings, final_dwell)
-            run_info = self._run_info(df, settings, file_path, final_dwell, ext)
-
-            return sample_name, {
-                'signals': signals,
-                'time_array': time_array,
-                'run_info': run_info,
-                'datetime': '',
-            }
-        except Exception as e:
-            _itk_log.exception("Handled exception in process_file")
-            self.error.emit(f"Error processing {file_path}: {e}")
-            return None
-
-    def _load_delimited(self, file_path, settings):
-        """Read a delimited file with the settings the preview showed.
-
-        The padding columns an export leaves behind are dropped here too, so
-        the worker sees the same table the user was looking at rather than a
-        handful of extra unnamed columns.
-
-        Args:
-            file_path (str): File to read.
-            settings (dict): Parse settings for this file.
-
-        Returns:
-            pandas.DataFrame: The file's data, trimmed at any trailing footer.
-        """
-        delim = settings['delimiter']
-        if delim == "\\t":
-            delim = "\t"
-
-        read_args = {
-            'delimiter': delim,
-            'header': (settings['header_row']
-                       if settings['header_row'] >= 0 else None),
-            'encoding': settings['encoding'],
-            'low_memory': False,
-        }
-        if settings['skip_rows'] > 0:
-            read_args['skiprows'] = range(settings['skip_rows'])
-        width = settings.get('width')
-        full_width = settings.get('full_width')
-        if width and full_width and full_width > width:
-            read_args['usecols'] = list(range(width))
-
-        df = pd.read_csv(file_path, **read_args)
-        stop = find_first_stopping_row(df)
-        if stop < len(df):
-            df = df.iloc[:stop].copy()
-        return df
-
-    def _load_excel(self, file_path, settings):
-        """Read a worksheet with the settings the preview showed.
-
-        The reader is imported by name rather than fetched dynamically so that
-        a frozen build can see the dependency without being told about it in
-        the packaging spec.
-
-        Args:
-            file_path (str): Workbook to read.
-            settings (dict): Parse settings for this file.
-
-        Returns:
-            pandas.DataFrame: The sheet's data, trimmed at any trailing footer.
-        """
-        try:
-            import openpyxl
-        except ImportError:
-            raise ImportError(
-                "openpyxl is required for Excel files. "
-                "Install with: pip install openpyxl")
-
-        sheet_index = max(0, settings.get('sheet_name', 0) or 0)
-        header_row  = settings['header_row'] if settings['header_row'] >= 0 else None
-        skip_rows   = max(0, settings['skip_rows'])
-
-        read_args = {'sheet_name': sheet_index, 'engine': openpyxl.__name__}
-        if skip_rows > 0:
-            read_args['skiprows'] = list(range(skip_rows))
-        if header_row is not None:
-            read_args['header'] = (header_row - skip_rows
-                                   if header_row >= skip_rows else None)
-        else:
-            read_args['header'] = None
-
-        try:
-            df = pd.read_excel(file_path, **read_args)
-        except Exception:
-            _itk_log.exception("Handled exception in _load_excel")
-            df = pd.read_excel(file_path, header=None, engine='openpyxl')
-
-        stop = find_first_stopping_row(df)
-        if stop < len(df):
-            df = df.iloc[:stop].copy()
-        return df
-
-    def _process_time(self, df, settings):
-        time_column = settings.get('time_column')
-        use_calc    = settings.get('use_calculated_dwell', False)
-        manual_ms   = settings['dwell_time_ms']
-
-        if time_column and time_column in df.columns:
-            time_data = df[time_column].values.astype(float)
-            unit = settings['time_unit']
-            divisor = {'seconds': 1.0, 'milliseconds': 1e3,
-                       'microseconds': 1e6, 'nanoseconds': 1e9}.get(unit, 1.0)
-            time_data = time_data / divisor
-
-            if use_calc and len(time_data) > 1:
-                dwell_s = float(np.median(np.diff(time_data)))
-            else:
-                dwell_s = manual_ms / 1000.0
-            return time_data, dwell_s
-
-        dwell_s = manual_ms / 1000.0
-        time_data = np.arange(len(df)) * dwell_s
-        return time_data, dwell_s
-
-    def _process_isotopes(self, df, mappings, settings, dwell_s):
-        signals = {}
-        is_cps = settings['data_type'] == "Counts per second (CPS)"
-        for mapping in mappings.values():
-            col = mapping['column_name']
-            iso = mapping['isotope']
-            if col in df.columns:
-                data = df[col].values.astype(float)
-                if is_cps:
-                    data = data * dwell_s
-                signals[iso['mass']] = data
-        return signals
-
-    def _run_info(self, df, settings, file_path, dwell_s, ext):
-        n = len(df)
-        duration = (n - 1) * dwell_s if n > 1 else 0
-        data_type = ('Excel' if ext in EXCEL_EXTS
-                     else 'Text' if ext == '.txt' else 'CSV')
-        return {
-            'SampleName': Path(file_path).stem,
-            'DataType': data_type,
-            'OriginalFile': str(file_path),
-            'NumDataPoints': n,
-            'DwellTimeMs': dwell_s * 1000,
-            'UseCalculatedDwell': settings.get('use_calculated_dwell', False),
-            'TimeUnit': settings['time_unit'],
-            'DataFormat': settings['data_type'],
-            'Delimiter': settings.get('delimiter', 'N/A'),
-            'Encoding': settings.get('encoding', 'N/A'),
-            'SheetName': settings.get('sheet_label',
-                                      settings.get('sheet_name', 'N/A')),
-            'TotalDurationSeconds': duration,
-            'SegmentInfo': [{'AcquisitionPeriodNs': dwell_s * 1e9}],
-            'NumAccumulations1': 1,
-            'NumAccumulations2': 1,
-        }
+        """Read one file after the other; one that cannot be read does not stop the others."""
+        files = setups(self.config)
+        for number, (path, setup) in enumerate(files.items()):
+            self.progress.emit(int(90 * number / len(files)))
+            try:
+                signals, run_info, time = read_data_file(path, setup)
+            except Exception as error:
+                _itk_log.exception("Could not read %s", path)
+                self.error.emit(f"Error processing {path}: {error}")
+                continue
+            self.finished.emit(signals, run_info, time, run_info["SampleName"], "")
+        self.progress.emit(100)
 
 
 CSVDataProcessThread = DataProcessThread

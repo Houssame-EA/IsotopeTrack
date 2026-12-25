@@ -8,7 +8,7 @@ these projects.
 """
 from __future__ import annotations
 
-SAVED_FIELDS = ("masses", "blanking", "acquisition")
+SAVED_FIELDS = ("masses", "blanking", "acquisition", "setup")
 """Fields of :class:`core.model.sample.SampleInfo` that are written here."""
 
 

@@ -11,8 +11,10 @@ widget shows them, so the data path can be tested without a display:
     Which columns and rows the user has taken out, with undo and redo.
 ``file_list``
     The side list of files, with a thumbnail of each one's own data.
+``reader``
+    Reading the signals of a file, the way the import dialog set it up.
 ``dialog``
-    The import dialog itself, and the worker thread that performs the import.
+    The import dialog itself, and the worker thread of the calibration windows.
 
 Import from this package rather than from the modules inside it: the names
 below are the supported surface, and the split between modules may change.
@@ -56,6 +58,7 @@ from loading.csv.file_list import FileEntry, FileListPanel, FileSlider
 from loading.csv.profiles import (
     ImportProfile, clear_profiles, load_profiles, save_profile,
 )
+from loading.csv.reader import masses_of, only_isotopes, read_data_file, setups
 from loading.csv.dialog import (
     ApplyTargetsDialog,
     RecentSetupsDialog,
@@ -110,9 +113,13 @@ __all__ = [
     "find_first_stopping_row",
     "format_cell",
     "load_profiles",
+    "masses_of",
     "numeric_like_columns",
+    "only_isotopes",
     "read_columns_only",
+    "read_data_file",
     "save_profile",
+    "setups",
     "show_csv_calibration_dialog",
     "show_csv_structure_dialog",
     "sniff_delimited_settings",

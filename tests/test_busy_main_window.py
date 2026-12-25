@@ -131,7 +131,7 @@ def test_importing_and_choosing_elements(window, tmp_path, monkeypatch):
     """Reading run folders, then loading the chosen isotope for each sample."""
     from loading import sample_reader
     monkeypatch.setattr(sample_reader, "SampleReader", _FakeReader)
-    window.process_folders([_run_folder(tmp_path, n) for n in ("A", "B", "C")])
+    window.import_samples([_run_folder(tmp_path, n) for n in ("A", "B", "C")])
     assert list(window.sample_to_folder_map) == ["A", "B", "C"]
     assert_locked(window, "Importing samples")
     window.tries = 0

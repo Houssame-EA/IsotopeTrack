@@ -129,7 +129,7 @@ def open_sensitivity(window):
         window.ionic_calibration_window = IonicCalibrationWindow(window)
         window.ionic_calibration_window.calibration_completed.connect(window.handle_calibration_result)
         window.ionic_calibration_window.isotopes_selection_changed.connect(
-            window._isotopes_chosen_in_calibration)
+            window.handle_isotopes_from_calibration)
         _restore_sensitivity(window)
 
     dialog = window.ionic_calibration_window
