@@ -106,7 +106,6 @@ mass-bias ``factor``, aligned with the plotted points.
 | `_setup_factors` | `(setup, sources, e1, e2)` | Each particle's mass-bias factor from its own sample's reference in *setup*. |
 | `_correct_per_replicate` | `(self, df, ratios, eff_cfg, e1, e2, sources)` | Apply per-replicate exponential correction. |
 | `_compute_replicate_ref_ratio` | `(self, sample_name, ref_num_label, ref_den_label)` | Compute the reference ratio for a specific replicate sample. |
-| `_ratio_from_time_series` | `(self, pw, sample_ts, ref_num_label, ref_den_label)` |  |
 | `_build_labels` | `(self, cfg, sample_name=None)` |  |
 | `_add_scatter` | `(self, pi, x, y, cfg, color, color_values=None, sample_key=None, is_si` |  |
 | `_add_inset_colorbar` | `(self, pi, cfg, vmin, vmax)` |  |

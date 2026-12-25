@@ -25,6 +25,21 @@ Nothing here touches Qt, so it is cheap to test.
 
 ## Classes
 
+### `ParticleDicts` *(extends `Sequence`)*
+
+The particles as dictionaries, made only when something looks at them.
+
+Generated code may walk the particles one by one, but it nearly always
+uses the table instead, so the dictionaries are not made in advance.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `__init__` | `(self, particles)` | Remember the particles. |
+| `_dicts` | `(self)` | The dictionaries, made on first use. |
+| `__len__` | `(self)` |  |
+| `__getitem__` | `(self, index)` |  |
+| `__iter__` | `(self)` |  |
+
 ### `Dataset`
 
 Everything the assistant knows about the connected particle stream.
@@ -33,7 +48,7 @@ The particle table and the summaries are built once and cached, so every
 question in a conversation reuses them.
 
 Attributes:
-    particles (list): Raw particle dictionaries.
+    particles (Sequence[dict]): Raw particle dictionaries.
     kind (str): ``sample_data`` or ``multiple_sample_data``.
     sample_names (list): Samples in canvas order.
 
@@ -63,6 +78,5 @@ Attributes:
 |----------|-----------|-------------|
 | `resolve_quantity` | `(name)` | Map a loosely written quantity name to its canonical form. |
 | `_float` | `(v)` | Return *v* as a float, or NaN when it is missing or not a number. |
-| `_class_lookup` | `()` | Return the classifier's particle-to-class function, or ``None``. |
 | `particle_frame` | `(particles, default_sample='Sample')` | Build one row per particle with flat per-element columns. |
 | `_symbol` | `(label)` | Return the element symbol of an isotope label such as ``56Fe``. |

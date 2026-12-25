@@ -14,6 +14,11 @@ utils/app_version.py — single source of truth for the running app's version.
 
 **0** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **0** methods
 
+### [`crash_trace.py`](crash-trace.md)
+Write down where the app was when it crashed.
+
+**0** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **0** methods
+
 ### [`dialog_chrome.py`](dialog-chrome.md)
 Maximise buttons and remembered sizes for every dialog in the application.
 
@@ -74,6 +79,11 @@ Runtime compatibility patches for third-party libraries.
 
 **1** classes &nbsp;·&nbsp; **8** functions &nbsp;·&nbsp; **1** methods
 
+### [`qt_layouts.py`](qt-layouts.md)
+Remove widgets from layouts without leaving stale PySide wrappers behind.
+
+**0** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **0** methods
+
 ### [`signal_stats.py`](signal-stats.md)
 Exclusion-aware signal statistics (non-visual).
 
@@ -82,4 +92,9 @@ Exclusion-aware signal statistics (non-visual).
 ### [`unit.py`](unit.md)
 The app's display units: definitions, conversion, formatting and persistence.
 
-**2** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **31** methods
+**2** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **31** methods
+
+### [`worker_pool.py`](worker-pool.md)
+Stop joblib's worker processes when the app closes.
+
+**0** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **0** methods

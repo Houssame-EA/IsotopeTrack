@@ -60,6 +60,7 @@ not implemented here -- see ``aug24.md``'s "Hibernated: clustering".
 
 | Name | Value |
 |------|-------|
+| `CLASSIFIER_KEYS` | `('elements', 'source_sample', RAW_KEY, BUCKET_KEY, SRC_IN…` |
 | `ROLE_SERIES` | `'series'` |
 | `ROLE_FACET` | `'facet'` |
 | `ROLE_ENCODE` | `'encode'` |

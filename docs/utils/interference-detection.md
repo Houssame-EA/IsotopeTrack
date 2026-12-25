@@ -3,7 +3,7 @@
 Blind interference detection for spICP-ToF-MS spectra.
 
 Pure logic: numpy only, no GUI. Element data (isotope masses and abundances)
-is passed in as the same list of element dicts PeriodicTableWidget provides.
+is passed in as the list of :func:`core.model.elements.element_data`.
 
 The sample composition is not needed. It is found from the spectrum itself:
 

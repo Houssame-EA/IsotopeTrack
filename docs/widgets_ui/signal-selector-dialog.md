@@ -57,8 +57,7 @@ All traces use solid lines.
 | `_filter_elements` | `(self)` | Show/hide element rows based on the filter input's text. |
 | `_get_selected_samples` | `(self)` | Return selected samples with their visual configuration. |
 | `_get_selected_elements` | `(self)` | Return selected element configurations. |
-| `_find_closest_mass` | `(self, sample_data, target_mass)` | Find the key in sample_data closest to target_mass. |
-| `_get_detected_peaks` | `(self, sample_name, element, isotope)` | Retrieve detected peaks for a given sample and element. |
+| `_get_detected_peaks` | `(self, sample_name, isotope)` | Retrieve detected peaks for a given sample and isotope. |
 | `plot_signals` | `(self)` | Plot all selected signals with optimized performance. |
 
 ## Functions

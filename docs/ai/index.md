@@ -7,7 +7,7 @@ The AI Data Assistant: the particle table and spICP-ToF-MS analyses the model ca
 ### [`acquisition.py`](acquisition.md)
 Raw signals and per-sample results for the assistant.
 
-**3** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **30** methods
+**3** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **29** methods
 
 ### [`analysis.py`](analysis.md)
 spICP-ToF-MS analyses the assistant calls instead of writing them itself.
@@ -32,7 +32,7 @@ Upper continental crust composition, used to compare element ratios with crustal
 ### [`data.py`](data.md)
 The particle data the assistant works on, as one pandas table.
 
-**1** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **17** methods
+**2** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **22** methods
 
 ### [`dialog.py`](dialog.md)
 The AI Data Assistant chat window.

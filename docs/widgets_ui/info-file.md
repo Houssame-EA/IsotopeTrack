@@ -4,6 +4,12 @@ File information display dialogs and menus for viewing method and run informatio
 
 ---
 
+## Constants
+
+| Name | Value |
+|------|-------|
+| `METHOD_SECTIONS` | `(('Hexapole', 'HexapoleConfig', (('Cell Entrance', 'CellE…` |
+
 ## Classes
 
 ### `InfoPalette`
@@ -81,7 +87,7 @@ Dialog for displaying detailed file information.
 | `setup_ui` | `(self)` |  |
 | `_insert_card` | `(self, card)` | Insert card before the trailing stretch. |
 | `_build_content` | `(self)` |  |
-| `_build_method_card` | `(self, segment)` |  |
+| `_build_method_card` | `(self, segment)` | What the method asked for, in a card that opens with a click. |
 | `_tuning_row` | `(self, card, label, keys, unit='')` | Add one tuning row, joining several registers with ' / '. |
 | `_tuning_status` | `(self, card, label, key)` | Add an on/off row for one register, if present. |
 | `_build_tuning_cards` | `(self)` | Add the instrument tuning cards read from the run's Snapshot.tuning. |
@@ -101,4 +107,6 @@ Dialog for displaying detailed file information.
 |----------|-----------|-------------|
 | `info_palette` | `() → InfoPalette` | Build the card-UI palette from the current global theme. |
 | `_fmt_value` | `(value)` | Format a tuning value for display. |
+| `_mass_range_text` | `(limits)` | Mass range of a method, such as ``'20.0 – 239.0'``. |
+| `attenuation_text` | `(run_info)` | The attenuation of a run as shown to the user. |
 | `_fmt_analysis_date` | `(info)` | Date and time of the analysis as one string, or '' when unknown. |

@@ -42,5 +42,5 @@ keeping the default dialog view short and focused.
 | `_update_element_count` | `(self)` |  |
 | `_update_sample_count` | `(self)` |  |
 | `initialize_controls_from_parameters` | `(self)` | Initialize UI controls with current parameter values from existing settings. |
-| `get_parameters` | `(self)` | Return the parameter values to apply to selected elements. |
+| `get_parameters` | `(self)` | The settings to give to the selected elements. |
 | `get_selected_samples` | `(self)` | Return names of all selected samples. |

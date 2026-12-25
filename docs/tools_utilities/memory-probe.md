@@ -34,7 +34,7 @@ split into the main window's own particles and copies made for the nodes.
 | `_linux_rss` | `()` | Resident memory from ``/proc/self/status``. |
 | `_windows_private` | `()` | Private bytes, as Task Manager's Memory column shows them. |
 | `process_memory_mb` | `()` | Memory the system counts for this app, in MB. |
-| `_node_particles` | `(node)` | Particle lists a canvas node holds: what reached it and its batch data. |
+| `_node_particles` | `(node)` | Particles a canvas node holds: what reached it and its batch data. |
 | `_node_figures` | `(node)` | Figure windows a node keeps alive. |
 | `canvas_snapshot` | `(main_window, canvas_dialog=None)` | Counts of the particles held by the main window and by the canvas. |
 | `report` | `(reason='')` | Write one memory reading to the log. |

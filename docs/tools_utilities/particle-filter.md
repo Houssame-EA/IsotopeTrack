@@ -28,8 +28,6 @@ figure node consumes the result transparently.
 |------|-------|
 | `_FILTERABLE_TYPES` | `('sample_data', 'single_sample_data', 'multiple_sample_da…` |
 | `_ELEM_DATA_CACHE` | `None` |
-| `_NOT_MODES` | `{'NOT(AND)': 'AND', 'NOT(OR)': 'OR', 'NOT(EXACT)': 'EXACT'}` |
-| `_PD_SCALAR_GETTERS` | `{'mass': _particle_scalar_mass_fg, 'counts': _particle_sc…` |
 | `_FILT_SUFFIX_RE` | `re.compile('^(?P<base>.*?)\\s*\\(filt x(?P<n>\\d+)\\)\\s*$')` |
 
 ## Classes
@@ -137,12 +135,6 @@ upstream data is never mutated.
 | `summarize_config` | `(config)` | Build a short human-readable summary of one filter configuration. |
 | `referenced_labels` | `(config)` | Collect the isotope labels referenced by enabled filter axes. |
 | `stale_from_available` | `(avail, config)` | Find referenced labels that are missing from the available set. |
-| `detected_labels` | `(particle, thr_unit, thr_values)` | Build the set of isotope labels detected in a particle. |
-| `_composition_passes` | `(comp_labels, mode, detected)` | Evaluate the isotopic composition axis for one particle. |
-| `_particle_scalar_mass_fg` | `(particle)` | Read a particle's whole-particle mass total (fg), if computed. |
-| `_particle_scalar_counts` | `(particle)` | Read a particle's whole-particle raw signal count (machine |
-| `_particle_data_field_passes` | `(particle, key, field)` | Evaluate one Particle Data sub-filter (mass or counts). |
-| `particle_passes` | `(particle, comp_labels, mode, count_cfg, thr_unit, thr_values, particl` | Evaluate every active filter axis against one particle (AND logic). |
 | `effective_criteria` | `(config, stale)` | Resolve a filter configuration into evaluation-ready criteria. |
 | `_expand_upstream_entries` | `(u)` | Flatten ONE upstream dict into source entries, with no cross-stream |
 | `_disambiguate_name` | `(name, seen)` | Return a unique sample name, appending ``" (N)"`` on collision. |
@@ -151,12 +143,13 @@ upstream data is never mutated.
 | `_apply_duplicate_resolutions` | `(entries, resolutions)` | Apply previously-decided duplicate-sample resolutions to a raw |
 | `resolve_and_normalize_sources` | `(upstreams, resolutions=None)` | Like :func:`normalize_sources`, but first applies any remembered |
 | `source_labels` | `(source)` | Collect the isotope labels available in one source entry. |
-| `apply_sample_filter` | `(source, config, retag=True)` | Filter one source's particles with that sample's own configuration. |
-| `retag_particles` | `(particles, name)` | Regroup already-copied particles under a new sample name. |
+| `passing_rows` | `(source, config)` | Which particles of one source pass that sample's own configuration. |
+| `passing_particles` | `(source, config)` | The particles of one source that pass its configuration, as they are. |
+| `apply_sample_filter` | `(source, config)` | Filter one source's particles and regroup them under the source's name. |
+| `retag_particles` | `(particles, name)` | The particles under a new sample name. |
 | `merge_single_sources` | `(sources, name)` | Combine several single-sample source entries into one synthetic one. |
 | `_sources_mean_signal` | `(sources)` | Return the ``mean_signal`` of an output built from source entries. |
 | `_bump_filt_suffix` | `(name)` | Append or increment a ``"(filt xN)"`` provenance suffix on a sample name. |
-| `_retag_copy` | `(p, name)` | Shallow-copy a particle and regroup the copy under ``name``. |
 | `_apply_filt_provenance` | `(out)` | Stamp a filter output dict's sample names with ``"(filt xN)"``. |
 | `build_multi_sample_dict` | `(sources, parent_window=None)` | Assemble a ``multiple_sample_data`` dict from normalized source entries. |
 | `prune_config_to_labels` | `(config, labels)` | Copy a filter configuration keeping only criteria for given labels. |

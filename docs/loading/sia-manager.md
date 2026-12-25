@@ -6,7 +6,6 @@
 
 | Name | Value |
 |------|-------|
-| `DEFAULT_SIGMA` | `0.55` |
 | `POI2_LOW` | `1e-05` |
 | `POI2_HIGH` | `0.001` |
 | `QUANTILE_TARGET` | `0.9999` |
@@ -22,7 +21,8 @@ Worker — processes SIA data in a background thread.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self)` | Initialise the SIA worker. |
+| `__init__` | `(self, data_path: str='', file_type: str='nu')` | Initialise the SIA worker. |
+| `run` | `(self)` | Process the file of this worker. |
 | `process_sia_data` | `(self, data_path: str, file_type: str='nu')` | Entry point — dispatch to the correct instrument handler. |
 | `stop_processing` | `(self)` | Request cancellation of the current processing run. |
 | `_process_nu` | `(self, path: Path)` | Load and process a Nu Vitesse data folder. |
@@ -53,7 +53,7 @@ Unified SIA Manager — Nu Vitesse + TOFWERK.
 | `set_exclude_outliers` | `(self, exclude: bool)` | Exclude or include per-mass outliers and update the sigma in use. |
 | `_source_label_qss` | `(self) → str` | QSS for the small label that says where sigma comes from. |
 | `_source_text` | `(self) → str` | Short text describing where the sigma in the Sigma box comes from. |
-| `_refresh_source_label` | `(self)` | Update the label next to the SIA buttons. |
+| `refresh_source_label` | `(self)` | Update the label next to the SIA buttons that says where sigma comes from. |
 | `_isotopes` | `(self)` | Natural isotopes of the periodic table, built once. |
 | `_selected_labels` | `(self)` | Labels such as ``'56Fe'`` for the isotopes selected for analysis. |
 | `mass_label` | `(self, mass: float) → str` | Label an m/z value with its isotopes, analysed isotopes first. |
@@ -70,7 +70,7 @@ Unified SIA Manager — Nu Vitesse + TOFWERK.
 | `_on_status` | `(self, text: str)` | Forward a status string to the main-window status label. |
 | `_on_finished` | `(self, result: dict)` | Store results, update UI, and notify the user on successful processing. |
 | `_on_error` | `(self, msg: str)` | Handle a processing error emitted by the worker. |
-| `_on_thread_cleanup` | `(self)` | Disconnect worker signals and nullify thread/worker references after |
+| `_on_thread_cleanup` | `(self)` | Let go of the worker and its thread after the thread has finished. |
 | `_reset_processing_state` | `(self)` | Restore the upload button and hide the progress bar. |
 | `_update_ui_after_load` | `(self)` | Enable the SIA buttons and show where sigma comes from. |
 | `_apply_sia_to_all_samples` | `(self)` | Trigger a parameters-table refresh so all samples reflect the new SIA. |

@@ -12,7 +12,9 @@ Loading data from Nu Instruments.
 | `is_nu_run_info_file` | `(path: Path) → bool` | Check if file exists and is called 'run.info'. |
 | `is_nu_directory` | `(path: Path) → bool` | Check if path is a directory containing 'run.info' and 'integrated.index'. |
 | `expand_nu_run_folders` | `(selected_paths) → list[str]` | Expand selected folders into Nu run folders, descending into sample subfolders. |
+| `read_run_info` | `(folder) → dict \| None` | Read the ``run.info`` file of a Nu run folder. |
 | `acquisition_summary` | `(run_info: dict \| None) → dict \| None` | Dwell time, accumulations, cycles and length of a run, from its run info. |
+| `run_attenuation` | `(run_info: dict \| None) → list[float]` | How many times the ion beam was weakened during a run. |
 | `acquisition_text` | `(summary: dict \| None) → tuple[str, str]` | Short line and tooltip describing a run's acquisition. |
 | `blank_nu_signal_data` | `(autob_events: list[np.ndarray], signals: np.ndarray, masses: np.ndarr` | Apply auto-blanking to the integrated data. |
 | `collect_nu_autob_data` | `(root: Path, index: list[dict], cyc_number: int \| None=None, seg_numbe` | Collect Nu autoblank data from multiple files. |

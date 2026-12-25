@@ -106,7 +106,8 @@ Matplotlib-based correlation matrix dialog with drag support.
 | `_finite` | `(values)` | *values* as floats with NaN as 0, copied only when needed. |
 | `correlate_columns` | `(columns, labels, min_particles=5, zero_mode=ZERO_MODE_BOTH)` | Pearson-r matrix over pre-built per-label value columns. |
 | `_compute_correlation_matrix` | `(particles, elements, data_key, min_particles=5, zero_mode=ZERO_MODE_B` | Build NxN Pearson-r matrix from particle data. |
-| `_merge_copies_by_identity` | `(particles)` | Group a particle list into one entry per REAL particle. |
+| `_merge_copies_by_identity` | `(particles, data_key='elements')` | Group a particle list into one entry per REAL particle. |
+| `group_axis_names` | `(groups, isotopes)` | What each classifier group is called on the axes. |
 | `build_mixed_columns` | `(particles, isotopes, groups, data_key, scope)` | Per-particle value columns for a MIXED isotope + group vocabulary. |
 | `triviality_masks` | `(labels, isotopes, groups, contributing, scope=None, zero_mode=None)` | ``(exact, partial)`` NxN bool masks for a mixed-vocabulary matrix. |
 | `_matrix_stats` | `(mat, exclude=None)` | Summary line for the header: mean \|r\| and the share of strong pairs. |

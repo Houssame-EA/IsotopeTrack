@@ -23,7 +23,8 @@ undoable.
 
 | Name | Value |
 |------|-------|
-| `_MAIN_WINDOW_FIELDS` | `('selected_isotopes', 'sample_parameters', 'isotope_metho…` |
+| `_LINEAR_RANGE_FIELDS` | `('saturation_filter_enabled', 'saturation_remove', 'satur…` |
+| `_MAIN_WINDOW_FIELDS` | `(*_LINEAR_RANGE_FIELDS, 'selected_isotopes', 'sample_para…` |
 | `_MASS_FRACTION_SERVICE_FIELDS` | `{'element_mass_fractions', 'element_densities', 'element_…` |
 | `MAX_DEPTH` | `40` |
 | `POLL_MS` | `1200` |
@@ -39,7 +40,6 @@ Polling, snapshot-based undo/redo for one ``MainWindow``.
 | `__init__` | `(self, main_window: MainWindow)` | Create the manager and its change-detection timer. |
 | `start` | `(self)` | Begin watching for input changes. |
 | `stop` | `(self)` | Stop watching for input changes. |
-| `_flush_parameters` | `(self)` | Commit any pending parameters-table edit into ``sample_parameters``. |
 | `_snapshot` | `(self)` | Return the current editable inputs pickled, or None on failure. |
 | `_has_data` | `(self)` | True when at least one sample is loaded. |
 | `_current_sample_sig` | `(self)` | Signature of the loaded sample set. |

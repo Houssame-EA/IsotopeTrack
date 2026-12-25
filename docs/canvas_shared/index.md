@@ -7,12 +7,12 @@ Workflow canvas and shared plotting infrastructure.
 ### [`canvas_widgets.py`](canvas-widgets.md)
 
 
-**38** classes &nbsp;·&nbsp; **19** functions &nbsp;·&nbsp; **359** methods
+**37** classes &nbsp;·&nbsp; **19** functions &nbsp;·&nbsp; **358** methods
 
 ### [`custom_plot_widget.py`](custom-plot-widget.md)
 
 
-**16** classes &nbsp;·&nbsp; **15** functions &nbsp;·&nbsp; **133** methods
+**15** classes &nbsp;·&nbsp; **15** functions &nbsp;·&nbsp; **123** methods
 
 ### [`shared_plot_utils.py`](shared-plot-utils.md)
 

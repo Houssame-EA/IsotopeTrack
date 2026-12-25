@@ -1,7 +1,10 @@
 # `parameters_table.py`
 
-Drop-in replacement for the QTableWidget used as the parameters table in
-IsotopeTrack.
+The table of the detection settings: one row per isotope of the open sample.
+
+It only shows rows, dictionaries with the settings of an isotope. What the user
+changes is reported by ``cellChanged``; keeping it is up to
+:class:`ui.panels.detection.DetectionPanel`.
 
 ---
 
@@ -28,10 +31,10 @@ IsotopeTrack.
 | `METHOD_OPTIONS` | `detection_registry.selectable_labels()` |
 | `INTEG_OPTIONS` | `['Background', 'Threshold', 'Midpoint']` |
 | `SPLIT_OPTIONS` | `['No Splitting', '1D Watershed', 'Auto Watershed (Dev new)']` |
-| `_SIGMA_HIGHLIGHT_LIGHT` | `'#FFF3CD'` |
-| `_SIGMA_HIGHLIGHT_DARK` | `'#3a3a1f'` |
+| `SIGMA_HIGHLIGHT_LIGHT` | `'#FFF3CD'` |
+| `SIGMA_HIGHLIGHT_DARK` | `'#3a3a1f'` |
 | `_SUP` | `str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')` |
-| `_FIELD_TO_COL` | `{'include': COL_INCLUDE, 'method': COL_METHOD, 'sigma': C…` |
+| `COLUMN_OF` | `{'include': COL_INCLUDE, 'method': COL_METHOD, 'sigma': C…` |
 | `_DEFAULT_COL_WIDTHS` | `{0: 80, 1: 50, 2: 155, 3: 130, 4: 130, 5: 100, 6: 130, 7:…` |
 
 ## Classes
@@ -51,12 +54,10 @@ No Qt widgets are ever created here.
 | `data` | `(self, index, role=Qt.DisplayRole)` |  |
 | `setData` | `(self, index, value, role=Qt.EditRole)` |  |
 | `_emit_row` | `(self, row, roles)` |  |
-| `populate` | `(self, rows)` |  |
-| `clear` | `(self)` |  |
+| `names` | `(self)` | The isotopes in the table. |
+| `show_rows` | `(self, rows)` | Show the settings of some isotopes. |
 | `row_data` | `(self, row)` |  |
-| `set_field` | `(self, row, field, value, emit_changed=False)` |  |
 | `set_row_colors` | `(self, row, bg=None, fg=None)` |  |
-| `bulk_update` | `(self)` |  |
 
 ### `ParametersDelegate` *(extends `QStyledItemDelegate`)*
 
@@ -73,17 +74,20 @@ reads the same on every platform and in light and dark mode.
 | `editorEvent` | `(self, event, model, option, index)` |  |
 | `createEditor` | `(self, parent, option, index)` |  |
 | `setEditorData` | `(self, editor, index)` |  |
-| `setModelData` | `(self, editor, model, index)` |  |
+| `_value_in` | `(editor)` | The value an editor shows, which can have fewer decimals than the setting. |
+| `setModelData` | `(self, editor, model, index)` | Take over what the user chose; an editor that was only opened changes nothing. |
 | `updateEditorGeometry` | `(self, editor, option, index)` |  |
 
 ### `ParametersTableView` *(extends `QTableView`)*
 
+The table of the detection settings, see :class:`ParametersModel`.
+
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent=None)` |  |
-| `populate` | `(self, rows)` |  |
-| `get_row_params` | `(self, row)` |  |
-| `set_row_field` | `(self, row, field, value, emit_changed=False)` |  |
+| `show_rows` | `(self, rows)` | Show the settings of some isotopes, see :meth:`ParametersModel.show_rows`. |
+| `get_row_params` | `(self, row)` | The settings in a row, as a new dictionary. |
+| `row_of` | `(self, name)` | The row of an isotope. |
 | `set_row_colors` | `(self, row, bg=None, fg=None)` |  |
 | `rowCount` | `(self)` |  |
 | `columnCount` | `(self)` |  |
@@ -91,51 +95,15 @@ reads the same on every platform and in light and dark mode.
 | `setCurrentCell` | `(self, row, col)` |  |
 | `item` | `(self, row, col)` |  |
 | `setRowCount` | `(self, n)` |  |
-| `setColumnCount` | `(self, n)` |  |
-| `setHorizontalHeaderLabels` | `(self, labels)` |  |
-| `horizontalHeaderItem` | `(self, col)` |  |
-| `insertRow` | `(self, row)` |  |
-| `setItem` | `(self, row, col, item)` |  |
-| `setCellWidget` | `(self, row, col, widget)` |  |
-| `cellWidget` | `(self, row, col)` |  |
-| `setSelectionBehavior` | `(self, behavior)` |  |
-| `setEditTriggers` | `(self, triggers)` |  |
 
 ### `_ItemProxy`
+
+One cell, with the ``text()`` of the items of a QTableWidget.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, model, row, col)` |  |
 | `text` | `(self)` |  |
-| `setBackground` | `(self, brush)` |  |
-| `setForeground` | `(self, brush)` |  |
-| `setFlags` | `(self, flags)` |  |
-| `__bool__` | `(self)` |  |
-
-### `_CellProxy`
-
-| Method | Signature | Description |
-|--------|-----------|-------------|
-| `__init__` | `(self, model, row, col)` |  |
-| `_d` | `(self)` |  |
-| `isChecked` | `(self)` |  |
-| `currentText` | `(self)` |  |
-| `value` | `(self)` |  |
-| `setValue` | `(self, v)` |  |
-| `blockSignals` | `(self, block)` |  |
-| `setEnabled` | `(self, enabled)` |  |
-| `setStyleSheet` | `(self, qss)` |  |
-| `findChild` | `(self, type_, name='')` |  |
-| `__bool__` | `(self)` |  |
-
-### `_WindowChildProxy`
-
-| Method | Signature | Description |
-|--------|-----------|-------------|
-| `__init__` | `(self, model, row, *, is_checkbox)` |  |
-| `isChecked` | `(self)` |  |
-| `value` | `(self)` |  |
-| `setEnabled` | `(self, enabled)` |  |
 | `__bool__` | `(self)` |  |
 
 ## Functions

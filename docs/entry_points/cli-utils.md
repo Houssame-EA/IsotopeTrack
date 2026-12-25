@@ -10,7 +10,7 @@ Command Line Interface (CLI)
 | Name | Value |
 |------|-------|
 | `PREFERRED_ISOTOPES` | `IsotopeDisplay.PREFERRED_ISOTOPES` |
-| `MASS_BY_SYMBOLE_AND_ISOTOPE_LABEL` | `_mass_by_symbol_and_isotope_label_from_element_data(Perio…` |
+| `MASS_BY_SYMBOLE_AND_ISOTOPE_LABEL` | `_mass_by_symbol_and_isotope_label_from_element_data(eleme…` |
 | `LABEL_INDEX` | `0` |
 | `SYMBOL_INDEX` | `2` |
 

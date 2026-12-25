@@ -7,7 +7,7 @@
 | Name | Value |
 |------|-------|
 | `GROUP_TAG_COLORS` | `['#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', '…` |
-| `_NO_PARTICLES` | `[]` |
+| `_NO_PARTICLES` | `ParticleTable.from_dicts([])` |
 | `_PENDING_DRAG_NODE_TYPE` | `None` |
 | `_NODE_IO_FAMILIES` | `{'batch_sample_selector': (None, 'batch'), 'sample_select…` |
 | `_NODE_FACTORIES` | `{'sample_selector': SampleSelectorNode, 'multiple_sample_…` |
@@ -186,18 +186,6 @@ the field is empty.
 | `_group_colors` | `(self)` | A colour per group name, in the order the groups first appear. |
 | `_update_preview` | `(self)` |  |
 | `get_selection` | `(self)` |  |
-
-### `SharedParticles` *(extends `list`)*
-
-The particles a sample node sends out, shared by all it feeds.
-
-A plain list in every way, except that a node can remember it without
-keeping it alive: once no figure uses it, its memory is freed. It is
-saved and copied as a plain list.
-
-| Method | Signature | Description |
-|--------|-----------|-------------|
-| `__reduce__` | `(self)` |  |
 
 ### `_SharesParticles`
 

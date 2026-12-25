@@ -96,7 +96,50 @@ nav:
     - "splash_screen.py": entry_points/splash-screen.md
 - Main Window:
     - Overview: main_window/index.md
-    - "mainwindow.py": main_window/mainwindow.md
+    - "attention.py": main_window/attention.md
+    - "busy_lock.py": main_window/busy-lock.md
+    - "calibration.py": main_window/calibration.md
+    - "isobaric.py": main_window/isobaric.md
+    - "open_data.py": main_window/open-data.md
+    - "saturation.py": main_window/saturation.md
+    - "settings_dialog.py": main_window/settings-dialog.md
+    - "importing.py": main_window/importing.md
+    - "isotope_chooser.py": main_window/isotope-chooser.md
+    - "lazy_page.py": main_window/lazy-page.md
+    - "main_window.py": main_window/main-window.md
+    - "menu_bar.py": main_window/menu-bar.md
+    - "native_picker.py": main_window/native-picker.md
+    - "count_plot.py": main_window/count-plot.md
+    - "detection.py": main_window/detection.md
+    - "plots.py": main_window/plots.md
+    - "results.py": main_window/results.md
+    - "samples.py": main_window/samples.md
+    - "signal_plot.py": main_window/signal-plot.md
+    - "spectrum_plot.py": main_window/spectrum-plot.md
+    - "summary.py": main_window/summary.md
+    - "progress.py": main_window/progress.md
+    - "results_canvas.py": main_window/results-canvas.md
+    - "session.py": main_window/session.md
+    - "sidebar.py": main_window/sidebar.md
+    - "status_bar.py": main_window/status-bar.md
+    - "wait_card.py": main_window/wait-card.md
+    - "collapsible.py": main_window/collapsible.md
+    - "no_wheel.py": main_window/no-wheel.md
+    - "signal_curves.py": main_window/signal-curves.md
+- What the App Does:
+    - Overview: app/index.md
+    - "amounts.py": app/amounts.md
+    - "calibration.py": app/calibration.md
+    - "detection.py": app/detection.md
+    - "isobaric.py": app/isobaric.md
+    - "isotopes.py": app/isotopes.md
+    - "results.py": app/results.md
+    - "sample_info.py": app/sample-info.md
+    - "samples.py": app/samples.md
+    - "saturation.py": app/saturation.md
+    - "signals.py": app/signals.md
+    - "spectrum.py": app/spectrum.md
+    - "window_attributes.py": app/window-attributes.md
 - Theme System:
     - Overview: theme/index.md
     - "theme.py": theme/theme.md
@@ -104,23 +147,28 @@ nav:
 - Data Loading:
     - Overview: loading/index.md
     - "SIA_manager.py": loading/sia-manager.md
+    - "instrument_tuning.py": loading/instrument-tuning.md
     - "nu_blanking.py": loading/nu-blanking.md
+    - "nu_method.py": loading/nu-method.md
     - "nu_raw_spectrum.py": loading/nu-raw-spectrum.md
     - "nu_tuning.py": loading/nu-tuning.md
     - "sample_reader.py": loading/sample-reader.md
     - "sia_stats.py": loading/sia-stats.md
     - "spectrum.py": loading/spectrum.md
     - "tofwerk_loading.py": loading/tofwerk-loading.md
+    - "tofwerk_tuning.py": loading/tofwerk-tuning.md
     - "vitesse_loading.py": loading/vitesse-loading.md
 - Project & I/O:
     - Overview: project_io/index.md
     - "autosave.py": project_io/autosave.md
     - "calibration_store.py": project_io/calibration-store.md
+    - "element_values.py": project_io/element-values.md
     - "export_utils.py": project_io/export-utils.md
     - "fast_project_io.py": project_io/fast-project-io.md
     - "ionic_session.py": project_io/ionic-session.md
     - "isotope_reserve.py": project_io/isotope-reserve.md
     - "project_manager.py": project_io/project-manager.md
+    - "project_reader.py": project_io/project-reader.md
     - "te_store.py": project_io/te-store.md
     - "zip_copy.py": project_io/zip-copy.md
     - "unit.py": project_io/unit.md
@@ -136,8 +184,17 @@ nav:
     - "TE_number.py": calibration/te-number.md
     - "calibration_registry.py": calibration/calibration-registry.md
     - "ionic_CAL.py": calibration/ionic-cal.md
-    - "sensitivity_checks.py": calibration/sensitivity-checks.md
+    - "ionic_checks.py": calibration/ionic-checks.md
+    - "ionic_manual.py": calibration/ionic-manual.md
+    - "ionic_results.py": calibration/ionic-results.md
+    - "ionic_runs.py": calibration/ionic-runs.md
+    - "ionic_table.py": calibration/ionic-table.md
     - "te_common.py": calibration/te-common.md
+    - "te_detection.py": calibration/te-detection.md
+    - "te_parameters.py": calibration/te-parameters.md
+    - "te_runs.py": calibration/te-runs.md
+    - "te_standards.py": calibration/te-standards.md
+    - "te_window.py": calibration/te-window.md
 - Canvas & Shared:
     - Overview: canvas_shared/index.md
     - "canvas_widgets.py": canvas_shared/canvas-widgets.md
@@ -245,7 +302,9 @@ nav:
     - "dilution_utils.py": tools_utilities/dilution-utils.md
     - "equations_reference.py": tools_utilities/equations-reference.md
     - "guide_content.py": tools_utilities/guide-content.md
+    - "help_plot.py": tools_utilities/help-plot.md
     - "home_panel.py": tools_utilities/home-panel.md
+    - "info_tofwerk.py": tools_utilities/info-tofwerk.md
     - "interactive_guide.py": tools_utilities/interactive-guide.md
     - "logging_utils.py": tools_utilities/logging-utils.md
     - "mass_fraction_calculator.py": tools_utilities/mass-fraction-calculator.md
@@ -277,6 +336,7 @@ nav:
     - Overview: utils/index.md
     - "__init__.py": utils/--init--.md
     - "app_version.py": utils/app-version.md
+    - "crash_trace.py": utils/crash-trace.md
     - "dialog_chrome.py": utils/dialog-chrome.md
     - "dilution.py": utils/dilution.md
     - "early_imports.py": utils/early-imports.md
@@ -289,5 +349,7 @@ nav:
     - "numeric_format.py": utils/numeric-format.md
     - "optional_packages.py": utils/optional-packages.md
     - "pyqtgraph_patches.py": utils/pyqtgraph-patches.md
+    - "qt_layouts.py": utils/qt-layouts.md
     - "signal_stats.py": utils/signal-stats.md
     - "unit.py": utils/unit.md
+    - "worker_pool.py": utils/worker-pool.md

@@ -29,10 +29,20 @@ Content definitions for the interactive user guide.
 
 **0** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **0** methods
 
+### [`help_plot.py`](help-plot.md)
+The signal plot of the main window, with text sized for a help page.
+
+**1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **3** methods
+
 ### [`home_panel.py`](home-panel.md)
 Home panel for IsotopeTrack.
 
-**1** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **9** methods
+**1** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **10** methods
+
+### [`info_tofwerk.py`](info-tofwerk.md)
+Method Information cards of a TOFWERK sample.
+
+**1** classes &nbsp;·&nbsp; **6** functions &nbsp;·&nbsp; **12** methods
 
 ### [`interactive_guide.py`](interactive-guide.md)
 Interactive user-guide framework.
@@ -42,7 +52,7 @@ Interactive user-guide framework.
 ### [`logging_utils.py`](logging-utils.md)
 
 
-**10** classes &nbsp;·&nbsp; **12** functions &nbsp;·&nbsp; **65** methods
+**10** classes &nbsp;·&nbsp; **12** functions &nbsp;·&nbsp; **66** methods
 
 ### [`mass_fraction_calculator.py`](mass-fraction-calculator.md)
 Mass-fraction calculator dialog is the widget that handles mass fraction
@@ -117,7 +127,7 @@ Particle Classifier dialog, in the shared application look.
 ### [`particle_filter.py`](particle-filter.md)
 Particle Filter node for the Workflow Canvas.
 
-**2** classes &nbsp;·&nbsp; **35** functions &nbsp;·&nbsp; **57** methods
+**2** classes &nbsp;·&nbsp; **30** functions &nbsp;·&nbsp; **57** methods
 
 ### [`periodic_table_info.py`](periodic-table-info.md)
 This file contains a readonly service (info) for periodic table data.
@@ -137,12 +147,12 @@ Non-blocking toast notifications for IsotopeTrack.
 ### [`undo_manager.py`](undo-manager.md)
 In-session undo/redo for IsotopeTrack's editable analysis state.
 
-**1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **16** methods
+**1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **15** methods
 
 ### [`update_checker.py`](update-checker.md)
 tools/update_checker.py
 
-**4** classes &nbsp;·&nbsp; **12** functions &nbsp;·&nbsp; **18** methods
+**4** classes &nbsp;·&nbsp; **12** functions &nbsp;·&nbsp; **19** methods
 
 ### [`welcome.py`](welcome.md)
 Welcome / Home screen for IsotopeTrack.

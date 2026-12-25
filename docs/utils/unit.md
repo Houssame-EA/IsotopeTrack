@@ -88,9 +88,7 @@ Read :attr:`current` (or use the shortcuts) to show a value; connect to
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `kind_of` | `(text) → str \| None` | The kind of quantity a label or data key is in, from its base unit. |
-| `_is_number` | `(v)` | True for a real number, numpy ones included, but not a bool. |
-| `convert_particle` | `(particle, u)` | A copy of one particle dict with its unit fields in the units *u*. |
-| `convert_table` | `(table, u)` | The particles of a table with their unit fields in the units *u*. |
+| `convert_table` | `(table, u)` | The particles with their unit fields in the units *u*. |
 | `base_label` | `(text, u)` | *text* with the units of *u* put back to the base units. |
 | `load_units` | `() → ExportUnits` | Load the user's saved preferences, falling back to defaults for any |
 | `save_units` | `(u: ExportUnits) → None` |  |

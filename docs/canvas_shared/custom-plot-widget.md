@@ -163,22 +163,7 @@ so the region can ask the owner to apply the chosen action.
 | `_find_closest_scatter` | `(self, scene_pos, threshold_px=20)` |  |
 | `_find_closest_curve` | `(self, scene_pos, threshold_px=15)` |  |
 | `wheelEvent` | `(self, event)` |  |
-| `update_plot` | `(self, time_array, data)` |  |
 | `mouse_moved` | `(self, pos)` |  |
-| `clear_plot` | `(self)` |  |
-
-### `BasicPlotWidget` *(extends `pg.PlotWidget`)*
-
-| Method | Signature | Description |
-|--------|-----------|-------------|
-| `__init__` | `(self, parent=None)` |  |
-| `setup_basic_appearance` | `(self)` |  |
-| `_install_autorange_button` | `(self)` |  |
-| `_reposition_autorange_btn` | `(self)` |  |
-| `resizeEvent` | `(self, event)` |  |
-| `update_plot` | `(self, time_array, data)` |  |
-| `clear_plot` | `(self)` |  |
-| `setTitle` | `(self, title)` |  |
 
 ### `StyledPlotWidget` *(extends `EnhancedPlotWidget`)*
 
@@ -278,7 +263,7 @@ box in the top-right corner of the plot.
 | `_on_action` | `(self)` | Run the callback of the button under the message. |
 | `open_plot_settings` | `(self)` | Open the shared Plot Settings dialog (fonts, grid, traces). |
 | `set_units` | `(self, units)` | Set the intensity units, unless the user renamed the left axis. |
-| `set_spectrum` | `(self, key, masses, intensity)` | Show a spectrum; nothing is redrawn when the same sample is shown again. |
+| `set_spectrum` | `(self, key, masses, intensity)` | Show a spectrum; nothing is redrawn when the same one is shown again. |
 | `set_isotope` | `(self, target, windows, rows, markers=None)` | Mark the selected isotope and zoom onto its peak. |
 | `zoom_to_isotope` | `(self)` | Zoom onto the selected isotope. |
 | `show_full_spectrum` | `(self)` | Show the whole mass range. |

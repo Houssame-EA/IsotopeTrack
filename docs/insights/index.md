@@ -12,7 +12,7 @@ Detectors that search particle data for findings worth a plot node.
 ### [`engine.py`](engine.md)
 The Insights engine: what to search, and the detectors that search it.
 
-**6** classes &nbsp;·&nbsp; **67** functions &nbsp;·&nbsp; **26** methods
+**6** classes &nbsp;·&nbsp; **66** functions &nbsp;·&nbsp; **26** methods
 
 ### [`evidence.py`](evidence.md)
 Numbers behind a finding's figure, measured on the particles the figure draws.

@@ -20,7 +20,6 @@ tests, the benchmark and training data. Nothing here touches Qt.
 
 | Name | Value |
 |------|-------|
-| `METHOD_KEYS` | `{'Force through zero': 'zero', 'Simple linear': 'simple',…` |
 | `SUMMARY_COLUMNS` | `['sample', 'run', 'element', 'particles', 'particles_per_…` |
 
 ## Classes
@@ -79,18 +78,17 @@ Args:
 | `__init__` | `(self, window, runs=None, groups=None)` | Bind to the window. |
 | `available` | `(window)` | Whether *window* holds raw signals at all. |
 | `run_names` | `(self)` | Return the runs with raw data. |
-| `_elements` | `(self)` | Return ``(element_key, label, symbol, mass)`` of the selected isotopes, by mass. |
-| `_channels` | `(self, run)` | Return the ``{mass: array}`` channels of a run. |
-| `_channel` | `(self, run, mass)` | Return the signal array of the channel nearest *mass*, or ``None``. |
+| `_isotopes` | `(self)` | Return the selected isotopes, by mass. |
+| `_signals_of` | `(self, run)` | Return the ``{isotope: array}`` signals of a run. |
 | `_time` | `(self, run)` | Return the time axis of a run in s, or ``None``. |
 | `labels` | `(self, run)` | Return the labels of the selected isotopes present in *run*. |
 | `trace` | `(self, run, label)` | Return the time axis and the signal of one channel. |
-| `_slope` | `(self, key)` | Return ``(slope cps/ppb, method name)`` of the ionic calibration. |
+| `_slope` | `(self, label)` | Return ``(slope cps/ppb, method name)`` of the ionic calibration. |
 | `_density` | `(self, symbol)` | Return the element density in g/cm3, or NaN. |
-| `_compound` | `(self, key, run, symbol)` | Return ``(mass fraction, density)`` of the compound set for an element. |
+| `_compound` | `(self, run, symbol)` | Return ``(mass fraction, density)`` of the compound set for an element. |
 | `_mean_diameter` | `(self, masses, density)` | Mean sphere diameter in nm of *masses* at *density*, or NaN. |
-| `_acquisition_s` | `(self, run, key)` | Analyzed acquisition time of a run, exclusions removed. |
-| `_analyzed` | `(self, run, key, y)` | Signal with excluded regions and non-finite points removed. |
+| `_acquisition_s` | `(self, run, label)` | Analyzed acquisition time of a run, exclusions removed. |
+| `_analyzed` | `(self, run, label, y)` | Signal with excluded regions and non-finite points removed. |
 | `_rows` | `(self)` | Compute one row per run and selected isotope, as the summary export does. |
 
 ## Functions

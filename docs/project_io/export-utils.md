@@ -32,10 +32,11 @@ Signals:
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `_method_cell` | `(main_window, sample_name, element_key, params)` | Return the detection method of an element for the exported parameters. |
-| `is_pure_element` | `(mass_fraction)` | Check if mass fraction indicates a pure element (effectively 1.0). |
+| `_method_cell` | `(main_window, sample_name, isotope, params)` | Return the detection method of an element for the exported parameters. |
 | `export_data` | `(main_window: MainWindow)` | Export all sample data and summary file in one unified process with mass fraction, |
 | `export_saturation_filter_info` | `(main_window, summary_file, selected_samples)` | Write the detector linear-range filter status to the summary export. |
 | `export_mass_fraction_info` | `(main_window: MainWindow, file_handle, selected_samples, data_type)` | Export mass fraction configuration information with data type and molecular weights. |
-| `export_summary_file_with_mass_fractions` | `(main_window: MainWindow, summary_file, selected_samples, all_elements` | Export summary file with mixed element/particle calculations based on mass fractions and molecular weights. |
-| `export_sample_file_with_mass_fractions` | `(main_window: MainWindow, sample_name, file_path, all_elements, ionic_` | Export individual sample file with mixed element/particle calculations based on mass fractions and molecular weights. |
+| `export_summary_file_with_mass_fractions` | `(main_window: MainWindow, summary_file, selected_samples, isotopes, sa` | Export summary file with mixed element/particle calculations based on mass fractions and molecular weights. |
+| `_signals_by_isotope` | `(main_window, sample_name, particles, isotopes, data_type)` | Counts, mass, moles and diameter of every signal of a sample, by isotope. |
+| `_particle_rows` | `(particles, signals, units)` | The lines of the per-particle results, one particle at a time. |
+| `export_sample_file_with_mass_fractions` | `(main_window: MainWindow, sample_name, file_path, isotopes, threshold_` | Export individual sample file with mixed element/particle calculations based on mass fractions and molecular weights. |

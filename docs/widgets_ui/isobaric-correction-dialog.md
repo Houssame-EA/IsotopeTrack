@@ -37,7 +37,6 @@ listed by atomic mass, lowest first. Open with:
 | `_populate_table` | `(self, select_row: int=0)` | Fill the analyte table from the current entries. |
 | `_update_row` | `(self, r: int)` | Refresh one table row from its entry after edits. |
 | `_persist_entry` | `(self, entry: dict)` | Save (or clear) the custom equation for one analyte to disk. |
-| `_raw_base_for` | `(self, sample)` | Return channel data with any previously applied corrections restored to raw. |
 | `_corrections_for` | `(self, entries)` | Build engine correction objects for the given entries. |
 | `_effective_corrections` | `(self)` | Return enabled correction objects for every analyte entry. |
 | `_selected_row` | `(self)` | Index of the selected table row, or None. |

@@ -37,12 +37,12 @@ Concentration-Comparison Plot Node – dot-and-circle strip chart.
 ### [`results_isotope.py`](results-isotope.md)
 
 
-**5** classes &nbsp;·&nbsp; **18** functions &nbsp;·&nbsp; **81** methods
+**5** classes &nbsp;·&nbsp; **18** functions &nbsp;·&nbsp; **80** methods
 
 ### [`results_matrix.py`](results-matrix.md)
 Correlation-Matrix Plot Node – pairwise Pearson-r heat-maps.
 
-**3** classes &nbsp;·&nbsp; **14** functions &nbsp;·&nbsp; **43** methods
+**3** classes &nbsp;·&nbsp; **15** functions &nbsp;·&nbsp; **43** methods
 
 ### [`results_molar_ratio.py`](results-molar-ratio.md)
 

@@ -64,26 +64,23 @@ The saved setting can be ``'light'``, ``'dark'``, or ``'system'``
 | `edge_strip_qss` | `(p: Palette) → str` |  |
 | `sidebar_logo_qss` | `(p: Palette) → str` |  |
 | `sidebar_list_label_qss` | `(p: Palette) → str` |  |
-| `calibration_panel_qss` | `(p: Palette, glass: bool=False) → str` |  |
 | `sample_table_qss` | `(p: Palette, glass: bool=False) → str` |  |
 | `parameters_table_qss` | `(p: Palette) → str` |  |
 | `theme_toggle_button_qss` | `(p: Palette) → str` |  |
 | `sidebar_toggle_button_qss` | `(p: Palette) → str` |  |
 | `primary_button_qss` | `(p: Palette) → str` | Used by batch_edit_button, show_all_signals_button, detect_button. |
 | `secondary_action_button_qss` | `(p: Palette) → str` | Neutral action button, as in the Figure Builder: the one main action |
+| `element_chip_qss` | `(p: Palette) → str` | Stylesheet for one element in the list of the plots' element picker. |
 | `view_switch_qss` | `(p: Palette) → str` | Segmented two-way switch (e.g. Time \| m/z): one track, the active side |
 | `progress_bar_qss` | `(p: Palette) → str` |  |
 | `groupbox_qss` | `(p: Palette) → str` | Used by plot, control panel, summary group boxes. |
 | `summary_label_qss` | `(p: Palette) → str` |  |
 | `results_container_qss` | `(p: Palette) → str` |  |
-| `results_header_qss` | `(p: Palette) → str` |  |
 | `results_tabs_qss` | `(p: Palette) → str` | Underline tabs that switch between the Single Element and Multi-Element tables. |
 | `results_title_qss` | `(p: Palette) → str` |  |
 | `perf_tip_qss` | `(p: Palette) → str` |  |
-| `enhanced_checkbox_qss` | `(p: Palette) → str` |  |
-| `table_header_label_qss` | `(p: Palette, bg_color: str, text_color: str) → str` | The create_table_header helper takes explicit colors; this keeps that API |
-| `context_menu_qss` | `(p: Palette) → str` |  |
-| `results_table_qss` | `(p: Palette) → str` | Styling for results_table and multi_element_table (data tables under |
+| `context_menu_qss` | `(p: Palette) → str` | The menu that a right click opens. |
+| `results_table_qss` | `(p: Palette) → str` | Styling for the tables of the results panel. |
 | `dialog_qss` | `(p: Palette) → str` | Generic QDialog styling — covers background, labels, group boxes, |
 | `export_dialog_qss` | `(p: Palette) → str` | Styling for pyqtgraph's plot-export dialogs (item picker and Save As). |
 | `tier_colors` | `(p: Palette) → dict` | Returns a dict mapping tier name -> QColor-compatible hex string. |

@@ -29,6 +29,7 @@ start calibration, which reproduces the method's ``SkipMassRanges``.
 | `edges_to_windows` | `(edges_ns, start_coef, end_coef)` | Blanked m/z windows from a list of blanker edge times. |
 | `subtract_windows` | `(windows, remove)` | Parts of ``windows`` not covered by any window in ``remove``. |
 | `_in_windows` | `(mass, windows)` |  |
+| `method_blanking` | `(run_info)` | Windows blanked by the method, from the run information alone. |
 | `read_nu_blanking` | `(folder)` | Fixed and autoblank windows of one Nu Vitesse folder. |
 | `mass_flags` | `(masses, blanking)` | Blanking state of each mass. |
 | `isotope_flag` | `(isotope_mass, flags, tol=MASS_TOL)` | Blanking state of the measured mass closest to an isotope. |

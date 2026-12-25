@@ -14,20 +14,25 @@ Storage of the sensitivity (ionic) calibration session inside a project file.
 
 **0** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **0** methods
 
+### [`element_values.py`](element-values.md)
+Mass, moles and diameter of the exported signals of one element.
+
+**1** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **3** methods
+
 ### [`export_utils.py`](export-utils.md)
 
 
-**1** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **4** methods
+**1** classes &nbsp;·&nbsp; **8** functions &nbsp;·&nbsp; **4** methods
 
 ### [`fast_project_io.py`](fast-project-io.md)
 
 
-**1** classes &nbsp;·&nbsp; **18** functions &nbsp;·&nbsp; **3** methods
+**1** classes &nbsp;·&nbsp; **17** functions &nbsp;·&nbsp; **3** methods
 
 ### [`ionic_session.py`](ionic-session.md)
+Session files of the Sensitivity window.
 
-
-**1** classes &nbsp;·&nbsp; **6** functions &nbsp;·&nbsp; **1** methods
+**1** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **1** methods
 
 ### [`isotope_reserve.py`](isotope-reserve.md)
 Reserve of unselected isotopes stored inside an IsotopeTrack project file.
@@ -38,6 +43,11 @@ Reserve of unselected isotopes stored inside an IsotopeTrack project file.
 
 
 **3** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **30** methods
+
+### [`project_reader.py`](project-reader.md)
+Read a project file part by part.
+
+**0** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **0** methods
 
 ### [`te_store.py`](te-store.md)
 Storage of the transport efficiency (TE) calibration inside a project file.

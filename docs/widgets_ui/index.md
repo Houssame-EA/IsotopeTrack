@@ -12,7 +12,7 @@ Reusable dialogs, tables, and UI widgets.
 ### [`calibration_info.py`](calibration-info.md)
 
 
-**1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **36** methods
+**1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **33** methods
 
 ### [`canvas_layout.py`](canvas-layout.md)
 Automatic layout of the Workflow Builder canvas.
@@ -47,7 +47,7 @@ ICP-MS Interference Database for spICP-ToF-MS
 ### [`isobaric_correction_dialog.py`](isobaric-correction-dialog.md)
 Isobaric Correction dialog — calculator-style equation editor.
 
-**1** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **29** methods
+**1** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **28** methods
 
 ### [`modern_controls.py`](modern-controls.md)
 Small custom controls shared by the Settings, Application Log and help windows.
@@ -62,12 +62,12 @@ Small custom controls shared by the Settings, Application Log and help windows.
 ### [`periodic_table_widget.py`](periodic-table-widget.md)
 
 
-**4** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **68** methods
+**4** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **67** methods
 
 ### [`results_table_view.py`](results-table-view.md)
 Fast model/view table for the Single Element and Multi-Element results.
 
-**2** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **22** methods
+**2** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **23** methods
 
 ### [`row_highlight.py`](row-highlight.md)
 Highlighting sample rows like files in the Finder, and acting on all of them at once.
@@ -92,12 +92,12 @@ Rows of widgets that wrap onto more lines when the window is narrow.
 ### [`help_dialogs.py`](help-dialogs.md)
 
 
-**11** classes &nbsp;·&nbsp; **26** functions &nbsp;·&nbsp; **67** methods
+**11** classes &nbsp;·&nbsp; **30** functions &nbsp;·&nbsp; **64** methods
 
 ### [`tutorial.py`](tutorial.md)
 
 
-**1** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **10** methods
+**1** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **9** methods
 
 ### [`element_picker.py`](element-picker.md)
 tools/element_picker.py
@@ -105,16 +105,16 @@ tools/element_picker.py
 **2** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **15** methods
 
 ### [`parameters_table.py`](parameters-table.md)
-Drop-in replacement for the QTableWidget used as the parameters table in
+The table of the detection settings: one row per isotope of the open sample.
 
-**6** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **63** methods
+**4** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **34** methods
 
 ### [`info_file.py`](info-file.md)
 File information display dialogs and menus for viewing method and run information.
 
-**10** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **25** methods
+**10** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **25** methods
 
 ### [`signal_selector_dialog.py`](signal-selector-dialog.md)
 
 
-**2** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **32** methods
+**2** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **31** methods

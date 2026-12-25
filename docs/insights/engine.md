@@ -252,7 +252,6 @@ Signals:
 | `shows_in` | `(s, key: str) → bool` | Whether a card belongs under the list entry *key*. |
 | `symbol_of` | `(label: str) → str` | Element symbol of an isotope label such as ``"56Fe"`` or ``"Fe56"``. |
 | `shown_unit` | `(data_key: str) → str` | Unit to write after a value of *data_key* in card text: the app's chosen one. |
-| `_safe_float` | `(v) → float \| None` | Coerce *v* to a positive float, or ``None`` if it is not usable. |
 | `_build_matrix` | `(particles, data_key: str='elements') → tuple[dict[str, np.ndarray], d` | Build the element matrix in a single sparse pass. |
 | `_correlate_pair` | `(a: np.ndarray, b: np.ndarray, min_overlap: int=MIN_CORR_OVERLAP) → di` | Correlate two element columns both parametrically and by rank. |
 | `_fmt_q` | `(q: float) → str` | Write a corrected p-value for a card, without printing a bare zero. |

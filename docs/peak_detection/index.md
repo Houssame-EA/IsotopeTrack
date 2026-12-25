@@ -12,4 +12,4 @@ Registry of single-particle detection threshold methods.
 ### [`peak_detection.py`](peak-detection.md)
 
 
-**4** classes &nbsp;·&nbsp; **22** functions &nbsp;·&nbsp; **48** methods
+**4** classes &nbsp;·&nbsp; **23** functions &nbsp;·&nbsp; **34** methods
