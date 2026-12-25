@@ -2038,7 +2038,9 @@ class PeakDetection:
             time                  (ndarray):        Time array
             raw_signal            (ndarray):        Raw signal
             lambda_bkgd   (float|ndarray):          Background level
-            threshold     (float|ndarray):          Detection threshold
+            threshold     (float|ndarray):          Detection threshold; one that was
+                                                    typed is a number, also when the
+                                                    background follows the signal
             min_width             (int):            Minimum particle width (samples)
             min_continuous_points (int):            Minimum consecutive above-threshold points
             integration_method    (str):            "Background", "Threshold", or "Midpoint"
@@ -2051,6 +2053,8 @@ class PeakDetection:
             list[dict]: Detected particle dictionaries
         """
         signal = self.optimize_data_types(raw_signal)
+        if np.ndim(lambda_bkgd) and not np.ndim(threshold):
+            threshold = np.full(len(signal), float(threshold))
         integration_level = self._compute_integration_level(
             lambda_bkgd, threshold, integration_method
         )
