@@ -32,7 +32,7 @@ def runs(tmp_path):
 @pytest.fixture
 def window(runs, monkeypatch):
     """Three samples with iron and titanium that are detected. A message box fails the test."""
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     app = QApplication.instance() or QApplication([])
     for kind in ("critical", "warning", "question", "information"):
         monkeypatch.setattr(QMessageBox, kind, lambda *a: pytest.fail(str(a[1:])))

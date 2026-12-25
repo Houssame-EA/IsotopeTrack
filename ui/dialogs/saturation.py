@@ -7,7 +7,7 @@ change the filter's state, and refresh the window afterwards.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QBrush, QColor, QFont
+from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -116,7 +116,7 @@ def refresh_all(window):
     """
     for sample in window.sample_detected_peaks:
         detection.build_particles(window, sample)
-    window._mark_results_changed()
+    window.results_canvas.mark()
     window.show_open_sample()
 
 
@@ -166,12 +166,8 @@ def show_menu(window, pos):
     """
     f = window.saturation_filter
     menu = QMenu(window)
-
-    configure_action = QAction("Limits and settings…", window)
-    configure_action.triggered.connect(window.configure_saturation_filter)
-    menu.addAction(configure_action)
-
-    highlight_action = QAction("Highlight particles above the limit in the plot", window)
+    menu.addAction("Limits and settings…").triggered.connect(lambda: configure(window))
+    highlight_action = menu.addAction("Highlight particles above the limit in the plot")
     highlight_action.setCheckable(True)
     highlight_action.setChecked(f.highlight)
 
@@ -181,8 +177,6 @@ def show_menu(window, pos):
         window.show_open_sample()
 
     highlight_action.toggled.connect(_set_highlight)
-    menu.addAction(highlight_action)
-
     menu.addSeparator()
     if f.remove:
         excl_ms = f.excluded_time() * 1000.0
@@ -190,11 +184,9 @@ def show_menu(window, pos):
                 f"{excl_ms:.1f} ms of analysis time (current sample)")
     else:
         text = "Particles above the limit are kept and only highlighted"
-    info_action = QAction(text, window)
-    info_action.setEnabled(False)
-    menu.addAction(info_action)
-
+    menu.addAction(text).setEnabled(False)
     menu.exec(window.saturation_filter_button.mapToGlobal(pos))
+    menu.deleteLater()
 
 
 def _limit_text(limit):

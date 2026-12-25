@@ -7,9 +7,9 @@ and relabel matched particles' composition dicts under their assigned
 group label, as described in the particle classifier design notes §5, §6, §7.
 
 Composition-dict aggregation policy (confirmed against the app's actual
-Mass Fraction Calculator semantics — see ``mainwindow.py``'s
-``get_mass_fraction``/``get_molecular_weight`` and the per-particle
-calculation loop around ``particle['particle_mass_fg'] = ...``):
+Mass Fraction Calculator semantics — see
+``tools/mass_fraction_utils/mass_fraction_service.py`` and the per-particle
+calculation in ``core/calibration/amounts.py``):
 
 - ``elements`` (counts), ``element_mass_fg``, ``element_moles_fmol`` are
   raw, additive, MFC-independent quantities — always safely summed across

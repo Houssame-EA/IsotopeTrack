@@ -281,7 +281,7 @@ a = Analysis(
         're',
         'dataclasses',
 
-        'mainwindow',
+        'ui.main_window',
 
         'calibration_methods',
         'calibration_methods.ionic_CAL',

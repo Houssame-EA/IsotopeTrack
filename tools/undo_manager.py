@@ -18,7 +18,7 @@ undoable.
 from __future__ import annotations
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
 
 import pickle
 import logging
@@ -189,7 +189,7 @@ class UndoManager(QObject):
         """Rebuild the input-facing UI from restored state without side effects."""
         mw = self.mw
         try:
-            mw.detection_panel.show_sigma()
+            mw.detection_panel.show_choices()
             mw.isotope_chooser.mark_selection()
             mw.sample_table.refresh()
             mw.sample_table.open()
@@ -207,12 +207,4 @@ class UndoManager(QObject):
 
     def _update_actions(self):
         """Keep the Edit-menu Undo/Redo actions' enabled state in sync."""
-        try:
-            ua = getattr(self.mw, '_undo_action', None)
-            ra = getattr(self.mw, '_redo_action', None)
-            if ua is not None:
-                ua.setEnabled(self.can_undo())
-            if ra is not None:
-                ra.setEnabled(self.can_redo())
-        except RuntimeError:
-            pass
+        self.mw.menus.allow_undo(self.can_undo(), self.can_redo())

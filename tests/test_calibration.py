@@ -113,7 +113,7 @@ def test_every_sample_has_limits_after_a_calibration(window):
     """Not only the open one; and isotopes do not end up among the samples."""
     names = window.samples.names()
     calibrate(window)
-    assert window.unsaved_changes and window._results_attention
+    assert window.unsaved_changes and window.results_canvas.is_outdated
     assert window.samples.names() == names and len(names) == 2
     for name in names:
         limits = window.element_limits[name]
@@ -170,7 +170,7 @@ def test_looking_at_the_information_window(window, monkeypatch, ticked, changed)
     calibrate(window)
     window.handle_calibration_result("Mass Method", 0.03)
     window.unsaved_changes = False
-    window._set_results_attention(False)
+    window.results_canvas.take_changed()
     shown = []
 
     def use(dialog):
@@ -185,7 +185,7 @@ def test_looking_at_the_information_window(window, monkeypatch, ticked, changed)
     monkeypatch.setattr(CalibrationInfoDialog, "exec", use)
     window.show_calibration_info()
     assert window.average_transport_rate == pytest.approx(0.03 if changed else 0.02)
-    assert window.unsaved_changes is changed and window._results_attention is changed
+    assert window.unsaved_changes is changed and window.results_canvas.is_outdated is changed
     limits = window.element_limits[window.current_sample]
     assert shown == [f"{limits[key]['MDL']:.2e}" for key in (FE, AU)]
 
@@ -209,7 +209,7 @@ def test_compounds_for_all_or_some_samples(window):
 
 def test_limits_kept_under_an_isotope_by_older_versions(window, tmp_path):
     """They made a sample that does not exist; opening the project leaves it out."""
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     from save_export.fast_project_io import save_project_v2
     calibrate(window)
     names = window.samples.names()

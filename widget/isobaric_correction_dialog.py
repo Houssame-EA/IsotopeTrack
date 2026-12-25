@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 import utils.isobaric_correction as isobaric
 from app.isobaric import corrected, measured_masses, measured_signals
 from core.model import Isotope
+from ui.dialogs import isobaric as isobaric_ui
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.widget.isobaric_correction_dialog")
 
@@ -529,10 +530,9 @@ class IsobaricCorrectionDialog(QDialog):
         try:
             already = self._corrected_targets()
             if already:
-                self.mw.revert_isobaric_correction(already)
+                isobaric_ui.revert(self.mw, already)
             effective = self._effective_corrections()
-            changed = self.mw.apply_isobaric_correction(
-                sample_names=targets, corrections=effective)
+            changed = isobaric_ui.apply(self.mw, targets, effective)
         except Exception as e:
             QMessageBox.critical(self, "Isobaric Correction", f"Apply failed:\n{e}")
             return
@@ -546,14 +546,14 @@ class IsobaricCorrectionDialog(QDialog):
     def _on_revert(self):
         """Restore the raw signal of the samples chosen in "Apply to".
 
-        Delegates to MainWindow.revert_isobaric_correction, then refreshes
-        the main plot and the preview so the user sees the raw data again.
+        Refreshes the main plot and the preview, so the user sees the raw data
+        again.
         """
         targets = self._corrected_targets()
         if not targets:
             return
         try:
-            self.mw.revert_isobaric_correction(targets)
+            isobaric_ui.revert(self.mw, targets)
         except Exception as e:
             QMessageBox.critical(self, "Isobaric Correction", f"Revert failed:\n{e}")
             return

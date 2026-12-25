@@ -141,6 +141,27 @@ class HomePanel(QWidget):
 
     # -- data ------------------------------------------------------------------
 
+    def follow(self, table):
+        """Show the panel while a table is empty, and never over a plot.
+
+        Args:
+            table (QTableWidget): The list of the samples.
+        """
+        def show_or_hide(*_):
+            if not (_alive(self) and _alive(table)):
+                return
+            empty = table.rowCount() == 0
+            if empty:
+                self.refresh()
+                self.setGeometry(self._overlay_target.rect())
+            self.setVisible(empty)
+            if empty:
+                self.raise_()
+
+        table.model().rowsInserted.connect(show_or_hide)
+        table.model().rowsRemoved.connect(show_or_hide)
+        show_or_hide()
+
     def refresh(self):
         """Re-read recovery sessions + recent projects and rebuild the panel."""
         # Recovery card

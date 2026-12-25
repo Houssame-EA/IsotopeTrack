@@ -13,6 +13,7 @@ import numpy as np
 import pyqtgraph as pg
 from pathlib import Path
 from scipy import stats as sp_stats
+from results.shared_plot_utils import release_window
 from tools.help_plot import HelpPlot
 
 from tools.theme import theme
@@ -1965,6 +1966,12 @@ class HelpManager:
             self.calibration_dialog = CalibrationMethodsDialog(self.parent)
         self.calibration_dialog.show()
         self.calibration_dialog.raise_()
+
+    def show_about(self):
+        """Show the version of the app and its links."""
+        dialog = AboutDialog(self.parent)
+        dialog.exec()
+        release_window(dialog)
 
 
 # ---------------------------------------------------------------------------

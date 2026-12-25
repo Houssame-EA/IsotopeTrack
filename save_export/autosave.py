@@ -29,7 +29,7 @@ reload the most recent one.
 from __future__ import annotations
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
 
 import os
 import time
@@ -88,12 +88,14 @@ def recovery_dir() -> Path:
 def _pid_alive(pid: int) -> bool:
     """Best-effort check whether ``pid`` belongs to a still-running process.
 
-    Used to avoid offering to recover a session that is currently open in
-    another running instance. Where this cannot be determined we err toward
-    'not alive' so a genuine crash is still recoverable.
+    Used to avoid offering to recover a session that is currently open, in
+    another window or in another running instance. Where this cannot be
+    determined we err toward 'not alive' so a genuine crash is still recoverable.
     """
     if pid <= 0:
         return False
+    if pid == os.getpid():
+        return True
     if os.name == "nt":
         return False
     try:
@@ -325,6 +327,24 @@ class AutosaveManager(QObject):
                     p.unlink()
             except OSError:
                 _itk_log.exception("Could not remove recovery file %s", p)
+
+    def take_over(self, heavy_path):
+        """Keep the copy of a session that was recovered in this window as its own.
+
+        So it goes away with the window's own copies, once the project is saved
+        or the window is closed, and is offered again after another crash.
+
+        Args:
+            heavy_path (str | Path): The heavy recovery file.
+        """
+        self.clear()
+        for own in (self._heavy_path(), self._light_path()):
+            kept = Path(heavy_path).with_suffix(own.suffix)
+            try:
+                if kept.exists():
+                    os.replace(kept, own)
+            except OSError:
+                _itk_log.exception("Could not take over the recovery file %s", kept)
 
     @staticmethod
     def apply_light_overlay(mw: MainWindow, heavy_path):

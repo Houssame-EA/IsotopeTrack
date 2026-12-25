@@ -50,7 +50,7 @@ def project_window(monkeypatch):
     """
     from PySide6.QtWidgets import QApplication, QMessageBox
     app = QApplication.instance() or QApplication([])
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     for kind in ("critical", "warning", "question", "information"):
         monkeypatch.setattr(QMessageBox, kind, lambda *a: pytest.fail(str(a[2:])))
     window = MainWindow()
@@ -62,7 +62,7 @@ def project_window(monkeypatch):
     window.parameters_table_clicked(names.index("56Fe"), 0)
     app.processEvents()
     window.unsaved_changes = False
-    window._set_results_attention(False)
+    window.results_canvas.take_changed()
     yield window
     window.unsaved_changes = False
     window.close()

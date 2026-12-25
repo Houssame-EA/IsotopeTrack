@@ -104,7 +104,9 @@ def _add_samples(window, paths, kind, config):
         list[str]: Names of the new samples, none when the user changed their
         mind.
     """
-    window.log_status(f"Processing {len(paths)} {SAMPLES_ARE[kind]}")
+    text = f"Processing {len(paths)} {SAMPLES_ARE[kind]}"
+    window.set_status(text)
+    window.logger.info(text)
     if not window.sample_to_folder_map:
         window.all_masses = None
     elif not _may_join(window, paths, kind, config):
@@ -333,7 +335,7 @@ def change_isotopes(window, chosen, from_calibration=False):
     if not window.sample_table.open():
         window.detection_panel.refresh()
     if loaded and (added or removed):
-        window._mark_results_changed()
+        window.results_canvas.mark()
     window.unsaved_changes = True
 
 

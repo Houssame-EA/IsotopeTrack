@@ -149,7 +149,7 @@ def test_report_samples_writes_totals_and_largest(caplog):
 def test_save_and_load_log_the_sample_memory(tmp_path, caplog):
     from pathlib import Path
 
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     from save_export import fast_project_io as fio
     QApplication.instance() or QApplication([])
     fixture = Path(__file__).resolve().parent / "data" / "old_project_v2.itproj"
@@ -186,7 +186,7 @@ def test_views_count_the_buffer_holding_their_data_once():
 def test_loaded_project_signals_are_counted():
     from pathlib import Path
 
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     from save_export import fast_project_io as fio
     QApplication.instance() or QApplication([])
     w = MainWindow()

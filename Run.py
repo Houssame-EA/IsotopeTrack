@@ -44,7 +44,7 @@ from utils.native_menu import install_native_menus
 from utils import crash_trace
 from ui.busy_lock import is_busy, keep_window_when_busy
 from utils.worker_pool import stop_worker_pool
-from mainwindow import MainWindow
+from ui.main_window import MainWindow
 
 apply_pyqtgraph_patches()
 install_file_dialog_memory()
@@ -154,7 +154,7 @@ if __name__ == "__main__":
         except Exception:
             _itk_log.exception("Could not release the AI models")
 
-    for w in app.main_windows:
+    for w in list(app.main_windows):
         try:
             w.close()
         except Exception:

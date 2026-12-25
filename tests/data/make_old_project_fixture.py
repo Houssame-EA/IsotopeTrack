@@ -37,6 +37,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
 
 from core.model import isotopes_by_name
+from ui.dialogs import saturation as saturation_ui
 
 PROJECT = HERE / "old_project_v2.itproj"
 EXPECTED = HERE / "old_project_v2_expected.pkl"
@@ -139,7 +140,7 @@ def build(w, run_root):
         w.plot_widget.add_exclusion_region(0.05 + k / 100, 0.08 + k / 100, scope="sample")
         w.plot_widget.add_exclusion_region(1.20, 1.25, scope="element")
         app.processEvents()
-    w.on_saturation_filter_toggled(True)
+    saturation_ui.on_toggled(w, True)
     app.processEvents()
     w.on_sample_selected(w.sample_table.item(0, 0))
     app.processEvents()
@@ -175,7 +176,7 @@ def snapshot(w):
 def main():
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     from save_export import fast_project_io as fio
 
     with tempfile.TemporaryDirectory(prefix="itk_old_project_") as tmp:

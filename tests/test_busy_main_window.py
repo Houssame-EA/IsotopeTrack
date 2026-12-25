@@ -19,7 +19,7 @@ PROJECT = pathlib.Path(__file__).parent / "data" / "old_project_v2.itproj"
 @pytest.fixture
 def window(monkeypatch):
     """A main window whose buttons only count their clicks."""
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     app = QApplication.instance() or QApplication([])
     for kind in ("critical", "warning", "question", "information"):
         monkeypatch.setattr(QMessageBox, kind, lambda *a: pytest.fail(str(a[2:])))

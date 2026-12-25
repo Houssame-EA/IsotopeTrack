@@ -9,7 +9,7 @@ import logging
 import weakref
 
 import qtawesome as qta
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
@@ -40,6 +40,7 @@ from tools.parameters_table import (
     ParametersModel,
     ParametersTableView,
 )
+from tools.signal_selector_dialog import SignalSelectorDialog
 from tools.theme import (
     groupbox_qss,
     parameters_table_qss,
@@ -105,7 +106,7 @@ class DetectionPanel(QGroupBox):
         layout.addWidget(WrapRow([self._build_search(), self._build_sigma(),
                                   self._build_single_ion(window)], spacing=20))
         layout.addWidget(self._build_table(window))
-        layout.addWidget(self._build_buttons(window))
+        layout.addWidget(self._build_buttons())
 
         self._timer = QTimer(self)
         self._timer.setInterval(ATTENTION_MS)
@@ -169,18 +170,18 @@ class DetectionPanel(QGroupBox):
         self.table = ParametersTableView()
         self.table.setMinimumHeight(180)
         self.table.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.table.installEventFilter(window)
+        self.table.installEventFilter(self)
         self.table.cellClicked.connect(window.parameters_table_clicked)
         self.table.cellChanged.connect(self._setting_edited)
         return self.table
 
-    def _build_buttons(self, window):
+    def _build_buttons(self):
         self.batch_edit_button = QPushButton("Batch Edit Parameters")
         self.batch_edit_button.clicked.connect(self.edit_several)
 
         self.show_all_signals_button = QPushButton("Multi-Signal View")
         self.show_all_signals_button.setToolTip("Open multi-signal display with particle detection")
-        self.show_all_signals_button.clicked.connect(window.show_signal_selector)
+        self.show_all_signals_button.clicked.connect(self.show_all_signals)
 
         self.detect_button = QPushButton("Detect Peaks")
         self.detect_button.setToolTip(DETECT_TIP)
@@ -199,7 +200,8 @@ class DetectionPanel(QGroupBox):
             "concentrations.\n\n"
             "Left-click: toggle the filter on/off.\n"
             "Right-click: limits per isotope and highlighting.")
-        self.saturation_filter_button.toggled.connect(window.on_saturation_filter_toggled)
+        self.saturation_filter_button.toggled.connect(
+            lambda on: saturation_ui.on_toggled(self._window(), on))
         self.saturation_filter_button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.saturation_filter_button.customContextMenuRequested.connect(
             lambda position: saturation_ui.show_menu(self._window(), position))
@@ -299,14 +301,19 @@ class DetectionPanel(QGroupBox):
         self._show_rows()
         self.update_attention()
 
-    def show_sigma(self):
-        """Show the sigma and the sigma mode of the project."""
+    def show_choices(self):
+        """Show the sigma, its mode and the linear-range filter of the project.
+
+        To be called when they changed elsewhere, such as in a project that was
+        opened.
+        """
         window = self._window()
         own = window._sigma_mode == "per_isotope"
         with QSignalBlocker(self.sigma_spinbox), QSignalBlocker(self.sigma_global_radio):
             self.sigma_spinbox.setValue(window._global_sigma)
             (self.sigma_per_isotope_radio if own else self.sigma_global_radio).setChecked(True)
         window.sia_manager.refresh_source_label()
+        saturation_ui.sync_button(window)
 
     def use_sigma(self, sigma):
         """Use a sigma for the samples, as if the user had typed it.
@@ -379,6 +386,41 @@ class DetectionPanel(QGroupBox):
             window, "Parameters Updated",
             f"Updated parameters for {len(isotopes)} elements across {len(samples)} samples.")
 
+    def show_all_signals(self):
+        """Let the user choose signals of several isotopes and samples to look at together."""
+        window = self._window()
+        window.user_action_logger.log_dialog_open("Signal Selector", "Multi-Signal View")
+        if not window.selected_isotopes:
+            QMessageBox.warning(window, "No Elements", "Please select elements first.")
+        elif not window.data:
+            QMessageBox.warning(window, "No Data", "Please load data first.")
+        else:
+            dialog = SignalSelectorDialog(window, window)
+            dialog.exec()
+            release_window(dialog)
+
+    def eventFilter(self, table, event):
+        """Open the isotope above or below with the arrow keys, and go back to the samples with Shift+Tab.
+
+        Args:
+            table (ParametersTableView): The table of the settings.
+            event (QEvent): Any of its events.
+
+        Returns:
+            bool: True when the table has nothing more to do.
+        """
+        if event.type() == QEvent.Type.KeyPress:
+            step = {Qt.Key.Key_Up: -1, Qt.Key.Key_Down: 1}.get(event.key(), 0)
+            row = table.currentRow() + step
+            if step and 0 <= row < table.rowCount():
+                table.setCurrentCell(row, 0)
+                self._window().parameters_table_clicked(row, 0)
+                return True
+            if event.key() == Qt.Key.Key_Backtab:
+                self._window().sample_table.setFocus()
+                return True
+        return super().eventFilter(table, event)
+
     def _show_detect_menu(self, position):
         """Show the right-click menu of the Detect Peaks button.
 
@@ -442,7 +484,7 @@ class DetectionPanel(QGroupBox):
             window.unsaved_changes = True
             self.refresh()
             window.show_open_sample()
-            window._mark_results_changed(changed)
+            window.results_canvas.mark(changed)
             window.set_progress(visible=False)
         failed = _count(detection.waiting(window))
         if failed:

@@ -17,7 +17,7 @@ FE, AU = 55.93494, 196.96655
 @pytest.fixture
 def window(monkeypatch):
     """An empty main window. A message box fails the test."""
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     app = QApplication.instance() or QApplication([])
     for kind in ("critical", "warning", "question", "information"):
         monkeypatch.setattr(QMessageBox, kind, lambda *a: pytest.fail(str(a[1:])))

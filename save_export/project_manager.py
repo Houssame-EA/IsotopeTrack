@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
 
 import sys
 import numpy as np
@@ -446,7 +446,7 @@ Terminal=false
         if not self._ui_progress(msg=f"Project saved: {filepath}", visible=False):
             return
         self.main_window.unsaved_changes = False
-        self.main_window.update_window_title(filepath)
+        self.main_window.take_project_file(filepath)
         try:
             from save_export.te_store import apply_te_store_after_save
             apply_te_store_after_save(self.main_window, filepath)
@@ -519,12 +519,14 @@ Terminal=false
                 on_complete(False)
             return False
         
-    def load_project(self, filepath=None):
+    def load_project(self, filepath=None, recovered=False):
         """
         Load a previously saved project.
         
         Args:
             filepath: Filepath of the project. If None, user input will be taken via a file dialog
+            recovered (bool): The file is a copy that autosave kept of a session. The
+                project then has no file of its own, and saving it asks for one.
 
         Returns:
             bool: True if load was successful, False otherwise
@@ -541,13 +543,14 @@ Terminal=false
             return False
 
         with busy(self.main_window, "Opening project", can_close=True):
-            return self._load_project(filepath)
+            return self._load_project(filepath, recovered)
 
-    def _load_project(self, filepath):
+    def _load_project(self, filepath, recovered):
         """Load a project file, reporting its progress.
 
         Args:
             filepath (str): Project file to open.
+            recovered (bool): See :meth:`load_project`.
 
         Returns:
             bool: True if load was successful, False otherwise
@@ -584,7 +587,7 @@ Terminal=false
                                      visible=False):
                 return False
             self.main_window.unsaved_changes = False
-            self.main_window.update_window_title(filepath)
+            self.main_window.take_project_file(None if recovered else filepath)
             return True
 
         except ProjectLoadCancelled:
@@ -592,6 +595,7 @@ Terminal=false
             return False
 
         except Exception as e:
+            _itk_log.exception("Could not open the project %s", filepath)
             self._ui_progress(visible=False)
             QMessageBox.critical(
                 self.main_window if _alive(self.main_window) else None,
@@ -618,7 +622,7 @@ Terminal=false
 
         self._migrate_sample_parameters()
         detection.update_opened_project(mw)
-        mw.detection_panel.show_sigma()
+        mw.detection_panel.show_choices()
         if not mw.sample_table.open():
             mw.detection_panel.refresh()
 
@@ -716,15 +720,11 @@ Terminal=false
         self.main_window.saturation_excluded_time_s = project_data.get('saturation_excluded_time_s', {})
         self.main_window.sample_flow_rate_ul_s = project_data.get('sample_flow_rate_ul_s')
         self.main_window.sample_flow_rate_unit = project_data.get('sample_flow_rate_unit', 'µL/min')
-        if hasattr(self.main_window, '_sync_saturation_filter_ui'):
-            self.main_window._sync_saturation_filter_ui()
         self.main_window.detection_states = project_data.get('detection_states', {})
         
         needs_initial_detection_list = project_data.get('needs_initial_detection', [])
         self.main_window.needs_initial_detection = set(needs_initial_detection_list)
         
-        self.main_window.sidebar_width = project_data.get('sidebar_width', 200)
-        self.main_window.sidebar_visible = project_data.get('sidebar_visible', True)
         self.main_window.current_sample = project_data.get('current_sample', None)
         
         self.main_window.element_parameter_hashes = project_data.get('element_parameter_hashes', {})
@@ -1141,7 +1141,7 @@ Terminal=false
         Args:
             None
         """
-        self.main_window.detection_panel.show_sigma()
+        self.main_window.detection_panel.show_choices()
 
         if self.main_window.selected_isotopes and self.main_window.all_masses:
             self.main_window.isotope_chooser.prepare()
@@ -1151,10 +1151,6 @@ Terminal=false
         self.main_window.calculate_mass_limits()
         self.main_window.sample_table.open()
 
-        if hasattr(self.main_window, 'sidebar') and hasattr(self.main_window, 'sidebar_visible'):
-            if not self.main_window.sidebar_visible:
-                self.main_window.toggle_sidebar()
-    
     def _check_version_compatibility(self, file_version):
         """
         Check if the file version is compatible with current version.

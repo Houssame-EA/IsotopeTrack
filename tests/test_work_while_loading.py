@@ -25,7 +25,7 @@ AU = 196.9666
 @pytest.fixture
 def window(monkeypatch):
     """A main window that fails the test when it shows a message."""
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     app = QApplication.instance() or QApplication([])
     for kind in ("critical", "warning", "question", "information"):
         monkeypatch.setattr(QMessageBox, kind, lambda *a: pytest.fail(str(a[2:])))
@@ -285,7 +285,7 @@ def test_closing_the_window_forgets_the_waiting_periodic_table(window, runs):
 
 def test_closing_the_window_stops_the_import(window, runs):
     """No further sample is read once the window is gone."""
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     other = MainWindow()
     other.show()
 

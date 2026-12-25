@@ -119,7 +119,7 @@ def test_whole_numbers_and_missing_values():
 def test_an_autosave_from_before_the_tables_is_restored(tmp_path):
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     from save_export.autosave import AutosaveManager
     from save_export.fast_project_io import build_metadata
     held = particles()

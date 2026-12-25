@@ -265,7 +265,7 @@ def test_switching_samples_reads_no_signals(tmp_path, monkeypatch):
     """After the import, a click on a sample does not go back to its file."""
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     files = [str(write_file(tmp_path / f"{n}.h5")) for n in "ab"]
     window = MainWindow()
     window.import_samples(files)

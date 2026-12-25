@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
 
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QGroupBox,
                                QCheckBox, QDialogButtonBox,

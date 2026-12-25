@@ -75,7 +75,7 @@ def mw(app, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     w = MainWindow()
     w.unsaved_changes = False
     yield w

@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_every_old_attribute_is_still_used():
     """One that no code uses any more can leave ``LEGACY_FIELDS``."""
-    files = [ROOT / "mainwindow.py"]
+    files = []
     for folder in ("app", "ui", "save_export", "widget", "calibration_methods", "results"):
         files += (ROOT / folder).rglob("*.py")
     src = "\n".join(f.read_text(encoding="utf-8") for f in files)

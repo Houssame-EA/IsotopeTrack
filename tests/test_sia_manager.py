@@ -37,7 +37,7 @@ def mw(monkeypatch, tmp_path):
     """Main window with message boxes silenced and a temporary history file."""
     QApplication.instance() or QApplication([])
     monkeypatch.setattr(sia_stats, "default_history_path", lambda: str(tmp_path / "sia_history.json"))
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     w = MainWindow()
     mgr = w.sia_manager
     mgr._history = None

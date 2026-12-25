@@ -98,9 +98,9 @@ def test_the_dilution_window_fills_names_in_and_applies_to_many(window):
 
 def test_every_dilution_is_kept_in_the_real_main_window():
     """Saving one sample's dilution once erased those of all the others."""
-    import mainwindow
+    from ui.main_window import MainWindow
     QApplication.instance() or QApplication([])
-    window = mainwindow.MainWindow()
+    window = MainWindow()
     names = [f"LiqQuant_13kyrBP_TGP85DA_N151_{i}_2022-12-13_16h40m23s" for i in range(7)] + ["Blank"]
     for name in names:
         window.sample_to_folder_map[name] = f"/data/{name}"

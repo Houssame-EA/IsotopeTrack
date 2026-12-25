@@ -28,7 +28,7 @@ TI, FE, AU = {"Ti": [47.94795]}, {"Fe": [55.93494]}, {"Au": [196.96655]}
 
 @pytest.fixture
 def window():
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     app = QApplication.instance() or QApplication([])
     win = MainWindow()
     win.show()

@@ -26,7 +26,7 @@ def _relabeled(*args, **kwargs):
 
 def _particle(elements, sample='SampleA'):
     """A particle with every composition dict this module touches populated,
-    mirroring mainwindow.py's real per-particle calculation output."""
+    mirroring the app's real per-particle calculation output."""
     return {
         'elements': dict(elements),
         'element_mass_fg': {k: v * 0.1 for k, v in elements.items()},

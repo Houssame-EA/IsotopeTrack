@@ -9,6 +9,7 @@ from nu_run import write_run
 from PySide6.QtWidgets import QApplication
 
 from save_export import autosave
+from ui import session
 
 FE, AU = {"Fe": [55.93494]}, {"Au": [196.96655]}
 
@@ -16,7 +17,7 @@ FE, AU = {"Fe": [55.93494]}, {"Au": [196.96655]}
 @pytest.fixture
 def new_window(monkeypatch, tmp_path):
     """Makes main windows whose recovery files are in a folder of the test."""
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     app = QApplication.instance() or QApplication([])
     folder = tmp_path / "recovery"
     folder.mkdir()
@@ -57,7 +58,7 @@ def test_an_isotope_that_was_added_later_is_recovered(new_window, tmp_path):
         shutil.copy(path, kept.with_suffix(path.suffix))
 
     again = new_window()
-    again._recover_session(str(kept))
+    assert session.recover(again, str(kept))
     assert {name: list(signals) for name, signals in again.data_by_sample.items()} == {
         name: ["56Fe", "197Au"] for name in "AB"}
     assert np.array_equal(again.data["197Au"], window.data["197Au"])

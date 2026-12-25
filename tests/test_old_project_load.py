@@ -57,7 +57,7 @@ def assert_same(a, b, path="state"):
 def window():
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     w = MainWindow()
     yield w
     w.unsaved_changes = False
@@ -101,7 +101,7 @@ def test_old_project_loads_to_the_recorded_state(window, expected):
 
 def test_saving_it_again_and_reloading_keeps_the_state(window, expected, tmp_path):
     from PySide6.QtWidgets import QApplication
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     from save_export import fast_project_io as fio
 
     _load(window, PROJECT)

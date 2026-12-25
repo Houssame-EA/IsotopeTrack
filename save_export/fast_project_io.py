@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
 
 import hashlib
 import io
@@ -667,7 +667,6 @@ def _restore_metadata(mw: MainWindow, metadata):
         'transport_rate_methods',
         'all_masses',
         'element_parameter_hashes',
-        'sidebar_width', 'sidebar_visible',
         'saturation_filter_enabled', 'saturation_filtered_peaks',
         'saturation_windows', 'saturation_excluded_time_s',
         'saturation_remove', 'saturation_limit_overrides',
@@ -690,10 +689,6 @@ def _restore_metadata(mw: MainWindow, metadata):
     for attr in mass_fraction_service_attrs:
         if attr in metadata:
             setattr(mw.mass_fraction_service, attr, metadata[attr])
-
-
-    if hasattr(mw, '_sync_saturation_filter_ui'):
-        mw._sync_saturation_filter_ui()
 
     if not hasattr(mw, '_sigma_mode') or mw._sigma_mode is None:
         mw._sigma_mode = 'global'

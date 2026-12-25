@@ -4,7 +4,7 @@ import pathlib
 import numpy as np
 import pytest
 from nu_run import write_run
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from core.model import LEGACY_FIELDS, SampleFlagView, SampleStore, SampleView
 
@@ -12,7 +12,7 @@ from core.model import LEGACY_FIELDS, SampleFlagView, SampleStore, SampleView
 @pytest.fixture
 def make_window():
     QApplication.instance() or QApplication([])
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     made = []
 
     def make():
@@ -87,13 +87,12 @@ def _fill_every_field(w, name):
 
 
 def test_remove_sample_drops_all_its_fields_and_keeps_the_others(make_window, monkeypatch):
-    import mainwindow
     w = make_window()
     _fill_every_field(w, "S1")
     _fill_every_field(w, "S2")
-    monkeypatch.setattr(mainwindow.QMessageBox, "question",
-                        staticmethod(lambda *a, **k: mainwindow.QMessageBox.StandardButton.Yes))
-    monkeypatch.setattr(mainwindow.QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
     w.sample_table.remove("S1")
     left = [legacy for legacy in LEGACY_FIELDS if "S1" in getattr(w, legacy)]
     assert left == []
@@ -114,9 +113,8 @@ def test_filled_count_counts_values_and_flags_that_are_on():
 
 def test_a_sample_that_cannot_be_read_is_named_and_the_others_are_loaded(
         make_window, tmp_path, monkeypatch):
-    import mainwindow
     shown = []
-    monkeypatch.setattr(mainwindow.QMessageBox, "warning",
+    monkeypatch.setattr(QMessageBox, "warning",
                         staticmethod(lambda *a, **k: shown.append(a[2])))
     w = make_window()
     w.import_samples([write_run(tmp_path, name) for name in "ABC"])

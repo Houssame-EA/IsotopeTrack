@@ -160,7 +160,7 @@ def test_split_by_windows_uses_the_apex_and_drops_none():
 def window():
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     w = MainWindow()
     yield w
     w.unsaved_changes = False
@@ -302,8 +302,8 @@ def test_toggling_puts_the_particles_of_every_sample_together_again(window):
 
     sui.on_toggled(window, True)
     assert particles("S") == particles("T") == [{"208Pb": 100.0}]
-    assert window.take_changed_samples() is None
-    window._set_results_attention(False)
+    assert window.results_canvas.take_changed() is None
+    assert not window.results_canvas.is_outdated
     sui.on_toggled(window, False)
     assert particles("S") == particles("T") == [{"208Pb": 100.0}, {"208Pb": 100.0, "63Cu": 100.0}]
-    assert window._results_attention
+    assert window.results_canvas.is_outdated

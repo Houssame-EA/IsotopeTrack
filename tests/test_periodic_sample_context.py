@@ -58,7 +58,7 @@ def test_the_table_is_about_the_open_sample_when_it_is_on_screen(tmp_path):
     QApplication.instance() or QApplication([])
     from nu_run import MASSES, write_run
 
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     window = MainWindow()
     window.import_samples([write_run(tmp_path, "A"), write_run(tmp_path, "B", masses=MASSES[:3])])
     table = window.periodic_table_widget

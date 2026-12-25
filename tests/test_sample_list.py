@@ -28,6 +28,24 @@ def test_the_keys_open_the_sample_above_or_below(window):
         assert window.current_sample == name and samples.currentRow() == samples.names().index(name)
 
 
+def test_the_keys_go_to_the_settings_and_back(window):
+    """Shift+Tab went to another cell of the settings instead."""
+    samples, settings = window.sample_table, window.parameters_table
+    window.show()
+    assert QTest.qWaitForWindowActive(window)
+    samples.setFocus()
+    QTest.keyClick(samples, Qt.Key.Key_Tab)
+    assert settings.hasFocus() and settings.currentRow() >= 0
+    settings.setCurrentCell(0, 0)
+    names = [settings.item(row, 0).text() for row in range(settings.rowCount())]
+    for key, row in ((Qt.Key.Key_Down, 1), (Qt.Key.Key_Down, 2), (Qt.Key.Key_Down, 2),
+                     (Qt.Key.Key_Up, 1), (Qt.Key.Key_Up, 0), (Qt.Key.Key_Up, 0)):
+        QTest.keyClick(settings, key)
+        assert settings.currentRow() == row and window.open_isotope.name == names[row]
+    QTest.keyClick(settings, Qt.Key.Key_Backtab)
+    assert samples.hasFocus()
+
+
 def test_opening_a_sample(window):
     samples = window.sample_table
     assert samples.open(SECOND) and window.current_sample == SECOND

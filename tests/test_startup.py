@@ -40,7 +40,7 @@ def watch(name, *args, **kwargs):
     return original(name, *args, **kwargs)
 builtins.__import__ = watch
 import Run
-print(seen[0], 'umap' in sys.modules, 'mainwindow' in sys.modules)
+print(seen[0], 'umap' in sys.modules, 'ui.main_window' in sys.modules)
 """
     assert _python(code)[-3:] == ["True", "False", "True"]
 

@@ -18,7 +18,7 @@ from save_export import fast_project_io as fio
 @pytest.fixture
 def mw():
     QApplication.instance() or QApplication([])
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     w = MainWindow()
     w.selected_isotopes = {"Ag": [106.905], "Au": [196.967]}
     rng = np.random.default_rng(1)

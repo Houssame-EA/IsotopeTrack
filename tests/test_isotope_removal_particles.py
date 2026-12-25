@@ -7,10 +7,11 @@ one isotope left each detected peak is exactly one particle.
 """
 import sys
 from pathlib import Path
-from unittest import mock
 
 import pytest
 from PySide6.QtWidgets import QApplication
+
+from ui.dialogs import saturation as saturation_ui
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "data"))
 
@@ -22,10 +23,10 @@ AU = {"Au": [196.966569]}
 @pytest.fixture(params=[False, True], ids=["filter_off", "filter_on"])
 def window(request, tmp_path):
     app = QApplication.instance() or QApplication([])
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     w = MainWindow()
     build(w, tmp_path)
-    w.on_saturation_filter_toggled(request.param)
+    saturation_ui.on_toggled(w, request.param)
     w.on_sample_selected(w.sample_table.item(0, 0))
     app.processEvents()
     yield w
@@ -40,8 +41,7 @@ def _labels(particles):
 
 def test_removed_isotopes_leave_every_sample_s_particles(window):
     assert len(_labels(window.sample_particle_data[window.current_sample])) == 3
-    with mock.patch("mainwindow.QMessageBox.question"):
-        window.handle_isotopes_selected(dict(AU))
+    window.handle_isotopes_selected(dict(AU))
     for sname in window.sample_detected_peaks:
         particles = window.sample_particle_data[sname]
         peaks = window.sample_detected_peaks[sname]["197Au"]

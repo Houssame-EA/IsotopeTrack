@@ -884,7 +884,7 @@ def release_window(dlg) -> None:
     Called right after a modal ``exec()`` returns. The dialog is deleted
     once control is back in the event loop, never by Python's garbage
     collector, the path that crashed pyqtgraph windows before (see
-    ``MainWindow.open_isobaric_correction``).
+    ``ui.dialogs.isobaric.open_dialog``).
     """
     if not isinstance(dlg, QObject) or not _figure_alive(dlg):
         return

@@ -25,7 +25,7 @@ FE = {"Fe": [55.9349]}
 @pytest.fixture
 def new_window(monkeypatch):
     """Makes main windows; a message box fails the test."""
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     QApplication.instance() or QApplication([])
     for kind in ("critical", "warning", "question", "information"):
         monkeypatch.setattr(QMessageBox, kind, lambda *a: pytest.fail(str(a[2:])))

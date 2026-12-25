@@ -122,7 +122,7 @@ def _collect_main_windows():
     Uses ``QApplication.topLevelWidgets`` so that windows opened via the
     Windows taskbar (which bypass the ``app.main_windows`` list) are also
     included.  Identifies MainWindow instances by the presence of
-    ``window_number`` to avoid a circular import with mainwindow.py.
+    ``window_number`` to avoid a circular import with ``ui/main_window.py``.
 
     Args:
         None

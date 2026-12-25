@@ -4,7 +4,7 @@ from argparse import ArgumentParser
 
 from PySide6.QtCore import QObject, Signal, QTimer
 from PySide6.QtWidgets import QApplication
-from mainwindow import MainWindow
+from ui.main_window import MainWindow
 from tools.cli_utils import get_selected_isotopes, CliArguments
 from tools.logging_utils import logging_manager
 from widget.periodic_table_widget import PeriodicTableWidget
