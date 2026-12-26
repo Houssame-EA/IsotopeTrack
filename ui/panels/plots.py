@@ -82,7 +82,7 @@ class PlotPanel(QWidget):
         layout.addWidget(self._build_card())
 
     def _build_header(self):
-        header = QHBoxLayout()
+        header = self._header = QHBoxLayout()
         header.setContentsMargins(14, 0, 8, 0)
         header.setSpacing(8)
         self._title = QLabel("Data Visualization")
@@ -95,6 +95,15 @@ class PlotPanel(QWidget):
         header.addWidget(self.element_picker, 0, Qt.AlignmentFlag.AlignVCenter)
         header.addWidget(self._build_switch(), 0, Qt.AlignmentFlag.AlignVCenter)
         return header
+
+    def add_to_header(self, widget):
+        """Put a widget above the plot, before the choice of the isotope.
+
+        Args:
+            widget (QWidget): Taken by the panel.
+        """
+        self._header.insertWidget(self._header.indexOf(self.element_picker), widget, 0,
+                                  Qt.AlignmentFlag.AlignVCenter)
 
     def _build_switch(self):
         """The buttons of the views, next to each other like one switch."""

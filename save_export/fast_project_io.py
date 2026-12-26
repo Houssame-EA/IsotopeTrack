@@ -99,6 +99,7 @@ def build_metadata(mw: MainWindow):
         'saturation_filter_enabled': getattr(mw, 'saturation_filter_enabled', False),
         'saturation_remove': getattr(mw, 'saturation_remove', True),
         'saturation_limit_overrides': getattr(mw, 'saturation_limit_overrides', {}),
+        'saturation_sample_limits': getattr(mw, 'saturation_sample_limits', {}),
         'saturation_filtered_peaks': getattr(mw, 'saturation_filtered_peaks', {}),
         'saturation_windows': getattr(mw, 'saturation_windows', {}),
         'saturation_excluded_time_s': getattr(mw, 'saturation_excluded_time_s', {}),
@@ -669,7 +670,7 @@ def _restore_metadata(mw: MainWindow, metadata):
         'element_parameter_hashes',
         'saturation_filter_enabled', 'saturation_filtered_peaks',
         'saturation_windows', 'saturation_excluded_time_s',
-        'saturation_remove', 'saturation_limit_overrides',
+        'saturation_remove', 'saturation_limit_overrides', 'saturation_sample_limits',
         'sample_flow_rate_ul_s', 'sample_flow_rate_unit',
     ]
     

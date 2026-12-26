@@ -36,6 +36,7 @@ from calibration_methods.ionic_manual import ManualTab
 from calibration_methods.ionic_results import ResultsTab, separator
 from calibration_methods.ionic_runs import add_standards
 from calibration_methods.ionic_table import LEFT_OUT, ConcentrationTable
+from calibration_methods.ionic_warnings import SensitivityWarnings
 from calibration_methods.te_common import (
     action_button,
     base_stylesheet,
@@ -117,6 +118,7 @@ class IonicCalibrationWindow(QMainWindow):
         self._icons = []
         self.periodic_table = PeriodicTableWidget()
         self.periodic_table.selection_confirmed.connect(self.on_selection_confirmed)
+        self.destroyed.connect(self.periodic_table.deleteLater)
 
         self.table = ConcentrationTable(self.standards)
         self.table.changed.connect(self._mark_changed)
@@ -133,9 +135,11 @@ class IonicCalibrationWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(8, 8, 8, 4)
         layout.setSpacing(6)
-        layout.addWidget(self._build_toolbar())
+        toolbar = self._build_toolbar()
+        layout.addWidget(toolbar)
         self.tab_widget = QTabWidget()
         self.tab_widget.setDocumentMode(True)
+        self.tab_widget.tabBar().setDrawBase(False)
         self.tab_widget.addTab(self._build_data_tab(), "Data Management")
         self.tab_widget.addTab(self.manual_tab, "Manual Sensitivity")
         self.tab_widget.addTab(self.results_tab, "Calibration Results")
@@ -143,6 +147,8 @@ class IonicCalibrationWindow(QMainWindow):
             lambda index: _log("CLICK", f"Ionic Calibration tab: {self.tab_widget.tabText(index)}"))
         layout.addWidget(self.tab_widget)
         self.setCentralWidget(page)
+        self.warnings = SensitivityWarnings(self, toolbar, lambda button: toolbar.layout().insertWidget(
+            toolbar.layout().count() - 1, button))
         self.statusBar().showMessage("Ready")
         self.resize(1280, 900)
         for keys, step in (("Ctrl+Tab", 1), ("Ctrl+Shift+Tab", -1)):
@@ -219,7 +225,7 @@ class IonicCalibrationWindow(QMainWindow):
         button.setDefaultAction(action)
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         button.setAutoRaise(True)
-        self._icons.append((button, icon, False))
+        self._icons.append((action, icon, False))
         return button
 
     def _build_data_tab(self):
@@ -277,8 +283,8 @@ class IonicCalibrationWindow(QMainWindow):
         """Use the colours of the present theme."""
         p = theme.palette
         self.setStyleSheet(base_stylesheet(p))
-        for button, name, on_accent in (*self._icons, *self.results_tab.icons):
-            button.setIcon(qta.icon(name, color=p.text_inverse if on_accent else p.text_secondary))
+        for owner, name, on_accent in (*self._icons, *self.results_tab.icons):
+            owner.setIcon(qta.icon(name, color=p.text_inverse if on_accent else p.text_secondary))
         self.return_button.setStyleSheet(return_button_style(p))
         self.return_button.setIcon(qta.icon("fa6s.house", color=return_button_icon_color(p)))
         style_remove_button(self.remove_samples_btn, p)
@@ -313,6 +319,7 @@ class IonicCalibrationWindow(QMainWindow):
         if to_save:
             self._mark_changed()
         self._share_results()
+        self.warnings.refresh()
 
     def _share_results(self):
         """Give the fits to the main window, which uses them from then on."""
@@ -330,6 +337,7 @@ class IonicCalibrationWindow(QMainWindow):
         self.fits.use(results, chosen)
         self.manual_tab.refresh()
         self.results_tab.set_isotopes(self._isotopes())
+        self.warnings.refresh()
 
     def _isotopes(self):
         """list[Isotope]: The chosen isotopes, by mass."""
@@ -347,6 +355,7 @@ class IonicCalibrationWindow(QMainWindow):
         self.manual_tab.set_isotopes(isotopes)
         self.results_tab.set_isotopes(isotopes)
         self._draw_signal()
+        self.warnings.look()
 
     def on_selection_confirmed(self, selection):
         """Calibrate the isotopes that the user chose in the periodic table, and tell the main window.
@@ -401,6 +410,7 @@ class IonicCalibrationWindow(QMainWindow):
         self.table.add(new)
         self.update_periodic_table()
         self._draw_signal()
+        self.warnings.look()
         self._mark_changed()
         mark_project_unsaved(self)
         self.statusBar().showMessage(f"Added {len(new)} sample(s)", 5000)
@@ -426,6 +436,7 @@ class IonicCalibrationWindow(QMainWindow):
         self.manual_tab.refresh()
         self.results_tab.refresh()
         self._draw_signal()
+        self.warnings.look()
         self._mark_changed()
         mark_project_unsaved(self)
         _log("DATA_REMOVE", "Removed calibration samples", samples=names)
@@ -448,6 +459,41 @@ class IonicCalibrationWindow(QMainWindow):
         """
         self._shown = path, isotope
         self._draw_signal()
+
+    def show_standard(self, path, isotope):
+        """Go to the tab with the signals, and show an isotope of a standard.
+
+        Args:
+            path (str): Path of the standard.
+            isotope (str): Name of the isotope.
+        """
+        self.tab_widget.setCurrentIndex(0)
+        self.show_signal(path, isotope)
+
+    def show_fit(self, isotope):
+        """Go to the tab with the results, and show the fit of an isotope.
+
+        Args:
+            isotope (str): Its name.
+        """
+        self.tab_widget.setCurrentWidget(self.results_tab)
+        self.results_tab.show_isotope(isotope)
+
+    def leave_out(self, isotopes, path, out):
+        """Leave a standard out of the fits of isotopes, or take it back.
+
+        Args:
+            isotopes (list[str]): Their names.
+            path (str): Path of the standard.
+            out (bool): False to take it back.
+        """
+        for isotope in isotopes:
+            paths = self.fits.results.get(isotope, {}).get("folders", [])
+            if path in paths and (path in self.fits.left_out.get(isotope, ())) != out:
+                self.fits.toggle(isotope, paths.index(path))
+        _log("DATA_OP", f"Standard {'left out' if out else 'taken back'} from a warning", isotopes=len(isotopes))
+        self.results_tab.refresh()
+        self._fit_changed(True)
 
     def _signal(self):
         """What is on the plot: the cell that was clicked last, or else the first one.
@@ -474,11 +520,11 @@ class IonicCalibrationWindow(QMainWindow):
         with QSignalBlocker(plot):
             plot.set_exclusion_regions([] if signal is None else regions_of(standard.regions, isotope.name))
         if signal is None:
-            plot.setTitle(f"{isotope.name} was not measured in {standard.name}" if standard and isotope
+            plot.setTitle(f"{isotope.superscript} was not measured in {standard.name}" if standard and isotope
                           else "Count vs Time - No cell selected")
             return
         add_line(plot, standard.time, signal / standard.dwell if in_cps else signal, isotope.name)
-        plot.setTitle(f"{isotope.name} - {standard.name}")
+        plot.setTitle(f"{isotope.superscript} in {standard.name}")
         plot.enableAutoRange()
 
     def _keep_regions(self):
@@ -488,6 +534,17 @@ class IonicCalibrationWindow(QMainWindow):
             standard.regions = after_editing(
                 standard.regions, self.count_vs_time_widget.get_exclusion_regions(), isotope.name)
             mark_project_unsaved(self)
+            self.warnings.look()
+
+    def regions_changed(self):
+        """Use the standards again after a warning left out a time range of one, or took it back."""
+        self._draw_signal()
+        mark_project_unsaved(self)
+        if self.fits.results:
+            tab = self.tab_widget.currentIndex()
+            self.calculate_calibration()
+            self.tab_widget.setCurrentIndex(tab)
+        self.warnings.look()
 
     @busy_while("Calculating the calibration", own_progress=True, delay=0.4)
     def calculate_calibration(self):
@@ -516,6 +573,7 @@ class IonicCalibrationWindow(QMainWindow):
         self.results_tab.refresh()
         self._mark_changed()
         self._share_results()
+        self.warnings.refresh()
         self.statusBar().showMessage("Calibration complete", 3000)
         self._check(record=True)
         self.tab_widget.setCurrentWidget(self.results_tab)
@@ -599,6 +657,7 @@ class IonicCalibrationWindow(QMainWindow):
         with QSignalBlocker(self.drift_action):
             self.drift_action.setChecked(self.fits.corrects_drift)
         self.table.restore(state.get("table_data"), paths)
+        self.warnings.clear()
         self.use_isotopes(state.get("selected_isotopes") or {})
         if self.fits.results:
             self.results_tab.refresh()

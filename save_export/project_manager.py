@@ -714,6 +714,7 @@ Terminal=false
         self.main_window.saturation_filter_enabled = project_data.get('saturation_filter_enabled', False)
         self.main_window.saturation_remove = project_data.get('saturation_remove', True)
         self.main_window.saturation_limit_overrides = project_data.get('saturation_limit_overrides', {})
+        self.main_window.saturation_sample_limits = project_data.get('saturation_sample_limits', {})
         self.main_window.saturation_filtered_peaks = project_data.get('saturation_filtered_peaks', {})
         particles_as_tables(self.main_window)
         self.main_window.saturation_windows = project_data.get('saturation_windows', {})

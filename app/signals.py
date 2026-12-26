@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from core.detection.exclusions import kept_points, regions_of
 from core.detection.points import peaks_in
 from core.model import Isotope
 
@@ -44,6 +45,25 @@ class Trace:
         after = np.searchsorted(self.time, end, side="right")
         return [peak for peak in self.peaks or ()
                 if peak["left_idx"] < after and peak["right_idx"] >= first]
+
+
+def used_signal(window, sample, name, signal):
+    """A signal without the times that the user leaves out.
+
+    Args:
+        window (MainWindow): Window holding the project.
+        sample (str): Name of the sample.
+        name (str): Name of the isotope.
+        signal (np.ndarray): Its counts.
+
+    Returns:
+        np.ndarray: NaN at these times; the signal itself when there are none.
+    """
+    time = window.time_array_by_sample.get(sample)
+    regions = regions_of(window._exclusion_regions_by_sample.get(sample), name)
+    if not regions or time is None or len(time) != len(signal):
+        return signal
+    return np.where(kept_points(time, regions), signal, np.nan)
 
 
 def trace_of(window, sample, isotope):

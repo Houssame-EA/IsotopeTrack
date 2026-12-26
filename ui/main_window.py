@@ -80,6 +80,7 @@ from ui.sidebar import Sidebar
 from ui.sidebar import install_window_attributes as install_sidebar_attributes
 from ui.status_bar import StatusBar
 from ui.status_bar import install_window_attributes as install_status_attributes
+from ui.warnings.main_window import MainWarnings
 from utils import dilution
 from utils.unit import units
 
@@ -219,6 +220,7 @@ class MainWindow(QMainWindow):
         self.status_bar = StatusBar(self)
         self.setStatusBar(self.status_bar)
         self.toasts = ToastManager(self)
+        self.warnings = MainWarnings(self)
         self.help_manager = HelpManager(self)
         self.home_panel = HomePanel(
             self.plot_widget, on_open_project=self.load_project,
@@ -387,6 +389,7 @@ class MainWindow(QMainWindow):
             self.results_panel.show_peaks()
             self.summary_panel.refresh()
             self.plot_panel.refresh()
+            self.warnings.refresh()
 
     def clear_all_displays(self):
         """Show nothing any more, after the last sample was removed."""
@@ -472,6 +475,7 @@ class MainWindow(QMainWindow):
         self.results_panel.show_peaks()
         self.summary_panel.refresh()
         self.plot_panel.refresh()
+        self.warnings.refresh()
 
     def detect_particles(self):
         """Detect the isotopes that wait, see :meth:`ui.panels.detection.DetectionPanel.detect`."""
@@ -568,6 +572,7 @@ class MainWindow(QMainWindow):
         self.user_action_logger.log_file_operation("Project Load", "project file", success=opened)
         if opened:
             self.notify("Project loaded", "success")
+            self.warnings.look()
         return opened
 
     def take_project_file(self, path):
@@ -589,6 +594,8 @@ class MainWindow(QMainWindow):
         self.all_masses = None
         self.current_sample = None
         self.saturation_limit_overrides = {}
+        self.saturation_sample_limits = {}
+        self.saturation_filter.measured.forget()
         self.saturation_remove = True
         self.mass_fraction_service.reset()
         self._calibration_snapshot = None
@@ -604,6 +611,7 @@ class MainWindow(QMainWindow):
                 window.deleteLater()
                 setattr(self, name, None)
         invalidate_context_cache()
+        self.warnings.clear()
         self.sample_table.setRowCount(0)
         self.parameters_table.setRowCount(0)
         self._show_results()

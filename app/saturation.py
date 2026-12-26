@@ -1,10 +1,11 @@
 """The detector linear-range filter applied to a project's samples.
 
-:class:`SaturationFilter` keeps the filter's settings, works out each
-isotope's count limit per sample and moves the particles of events above the
-limit out of the detection results, and back again. The limits and windows
-are computed in :mod:`core.detection.saturation`; its button, menu and
-settings dialog are in :mod:`ui.dialogs.saturation`.
+:class:`SaturationFilter` keeps the filter's settings and moves the particles of
+events above the limit of an isotope out of the detection results, and back
+again. The limits are found in the samples themselves, see
+:mod:`app.linear_limits`, or typed; the windows are computed in
+:mod:`core.detection.saturation`. The button, menu and settings dialog of the
+filter are in :mod:`ui.dialogs.saturation`.
 """
 from __future__ import annotations
 
@@ -14,21 +15,16 @@ import weakref
 import numpy as np
 from PySide6.QtCore import QSettings
 
+from app.linear_limits import LinearLimits
+from app.window_attributes import forward_attributes
 from core.detection.saturation import (
-    REF_ACCUMULATIONS,
     above_limit,
     find_saturation_windows,
+    merge_time_windows,
     particle_apex_time,
-    day_factor,
-    isotope_pairs,
-    linear_limit,
-    pair_limit,
-    run_accumulations,
-    run_period_ns,
     split_by_windows,
 )
-from app.window_attributes import forward_attributes
-from core.model import Isotope, isotope_at, isotopes_by_name
+from core.model import Isotope
 
 _itk_log = logging.getLogger("IsotopeTrack.app.saturation")
 
@@ -42,27 +38,13 @@ WINDOW_ATTRIBUTES = {
     "saturation_highlight": "highlight",
     "saturation_remove": "remove",
     "saturation_limit_overrides": "overrides",
+    "saturation_sample_limits": "sample_overrides",
 }
 """The main window's setting attributes -> :class:`SaturationFilter` fields."""
 
-SOURCE_EQUATION = "equation"
+SOURCE_MEASURED = "measured"
 SOURCE_TYPED = "typed"
 SOURCE_NONE = "none"
-
-
-CHANNEL_MATCH_DA = 0.3
-
-
-def _closest(masses, target, tol=CHANNEL_MATCH_DA):
-    best = None
-    for m in masses:
-        try:
-            d = abs(float(m) - float(target))
-        except (TypeError, ValueError):
-            continue
-        if d <= tol and (best is None or d < best[0]):
-            best = (d, m)
-    return None if best is None else best[1]
 
 
 def _sort_by_left(particles):
@@ -81,7 +63,10 @@ class SaturationFilter:
         highlight (bool): Whether particles above the limit are highlighted in the plot.
         remove (bool): True to remove events above the limit on all isotopes
             and take their time out; False to keep them and only highlight them.
-        overrides (dict): Typed limits, ``{isotope: counts per point}``.
+        overrides (dict): Limits typed for all samples, ``{isotope: counts per point}``.
+        sample_overrides (dict): Limits typed for one sample,
+            ``{sample: {isotope: counts per point}}``.
+        measured (app.linear_limits.LinearLimits): The limits that were found.
     """
 
     def __init__(self, window):
@@ -95,8 +80,9 @@ class SaturationFilter:
         self.highlight = True
         self.remove = True
         self.overrides = {}
+        self.sample_overrides = {}
+        self.measured = LinearLimits(window)
         self._triggers = {}
-        self._factor_cache = None
         self.load_settings()
 
     @property
@@ -116,108 +102,11 @@ class SaturationFilter:
         for field, (key, _default) in SETTINGS_KEYS.items():
             settings.setValue(key, getattr(self, field))
 
-    def _isotope_table(self):
-        try:
-            from utils.interference_detection import default_elements, isotope_table
-            return isotope_table(default_elements())
-        except Exception:
-            _itk_log.exception("Handled exception reading the natural isotope table")
-            return {}
-
-    def _channel(self, sample_name, mass):
-        """Signal of one mass in a sample: selected, deselected this session, or stored reserve.
-
-        Args:
-            sample_name (str): Sample.
-            mass (float): Isotope mass.
-
-        Returns:
-            ndarray | None: Counts per point, or None when the sample has no
-            channel within :data:`CHANNEL_MATCH_DA` of *mass*.
-        """
-        w = self._window
-        for held in (getattr(w, 'data_by_sample', None), getattr(w, 'session_reserve', None)):
-            signals = (held or {}).get(sample_name) or {}
-            name = isotope_at(mass, signals, CHANNEL_MATCH_DA)
-            if name is not None:
-                return np.asarray(signals[name])
-        path = getattr(w, '_project_filepath', None)
-        stored = (getattr(w, 'sample_reserve_masses', {}) or {}).get(sample_name) or []
-        hit = _closest(stored, mass)
-        if path and hit is not None:
-            try:
-                from save_export.isotope_reserve import read_reserve_channel
-                return np.asarray(read_reserve_channel(path, sample_name, hit))
-            except Exception:
-                _itk_log.exception("Handled exception reading reserve mass %s of %s", hit, sample_name)
-        return None
-
-    def _factor_key(self):
-        w = self._window
-        data = getattr(w, 'data_by_sample', {}) or {}
-        return (
-            tuple(sorted((name, id(d), len(d)) for name, d in data.items())),
-            tuple(sorted((getattr(w, 'selected_isotopes', {}) or {}).keys())),
-            getattr(w, '_project_filepath', None),
-        )
-
-    def factor_info(self):
-        """The project's day correction ``k`` and the isotope pairs it was measured on.
-
-        For every selected element with a usable pair of isotopes (see
-        :func:`core.detection.saturation.isotope_pairs`), each sample's
-        large particles give a measured limit of the major isotope; ``k`` is
-        the median of measured / equation over all pairs and samples. The
-        isotopes may be selected or come from the project's reserve. The
-        result is kept until the samples, the selection or the project
-        file change.
-
-        Returns:
-            dict: ``{'factor', 'measured', 'pairs'}``; ``factor`` is 1.0 and
-            ``measured`` False when no pair could be measured. Each pair is
-            ``{'sample', 'element', 'major', 'reference', 'measured', 'equation'}``.
-        """
-        key = self._factor_key()
-        if self._factor_cache is not None and self._factor_cache[0] == key:
-            return self._factor_cache[1]
-        info = self._measure_factor()
-        self._factor_cache = (key, info)
-        return info
-
-    def _measure_factor(self):
-        w = self._window
-        elements = list((getattr(w, 'selected_isotopes', {}) or {}).keys())
-        pairs = isotope_pairs(self._isotope_table(), elements) if elements else []
-        measured = []
-        for sample_name in list((getattr(w, 'data_by_sample', {}) or {}).keys()):
-            run_info = (getattr(w, 'sample_run_info', {}) or {}).get(sample_name) or {}
-            acc = run_accumulations(run_info)
-            period = run_period_ns(run_info)
-            if acc is None:
-                continue
-            for symbol, major, reference, ratio in pairs:
-                try:
-                    a = self._channel(sample_name, major)
-                    if a is None or a.size == 0:
-                        continue
-                    if float(np.max(a) - np.median(a)) < 0.5 * linear_limit(major, 1.0, acc, period):
-                        continue
-                    b = self._channel(sample_name, reference)
-                    if b is None:
-                        continue
-                    result = pair_limit(a, b, major, ratio, acc, period)
-                except Exception:
-                    _itk_log.exception("Handled exception measuring %s in %s", symbol, sample_name)
-                    continue
-                if result is not None:
-                    measured.append({
-                        'sample': sample_name, 'element': symbol, 'major': major,
-                        'reference': reference, 'measured': result[0], 'equation': result[1]})
-        k = day_factor([(p['measured'], p['equation']) for p in measured])
-        return {'factor': 1.0 if k is None else k, 'measured': k is not None, 'pairs': measured}
-
     def limit_info(self, sample_name, isotopes=None):
         """Each isotope's limit in a sample, with where it comes from.
+
+        A limit typed for the sample comes first, then one typed for all
+        samples, then the one that the sample shows by itself.
 
         Args:
             sample_name (str): Sample.
@@ -225,33 +114,42 @@ class SaturationFilter:
                 sample's detected isotopes when None.
 
         Returns:
-            dict: ``{isotope: {'limit', 'source', 'accumulations'}}``; ``limit``
-            is None when the sample has no Nu run info and nothing was typed.
+            dict: ``{isotope: {'limit', 'source'}}``; ``limit`` is None when
+            the sample does not show it and nothing was typed.
         """
-        w = self._window
         if isotopes is None:
-            isotopes = list((w.sample_detected_peaks.get(sample_name) or {}).keys())
-        run_info = (getattr(w, 'sample_run_info', {}) or {}).get(sample_name) or {}
-        acc = run_accumulations(run_info)
-        nu = 'MassCalCoefficients' in run_info and acc is not None
-        period = run_period_ns(run_info) if nu else None
-        factor = None
-        selected = isotopes_by_name(getattr(w, 'selected_isotopes', None))
+            isotopes = list((self._window.sample_detected_peaks.get(sample_name) or {}).keys())
+        here = self.sample_overrides.get(sample_name) or {}
         out = {}
         for name in isotopes:
-            typed = self.overrides.get(name)
+            isotope = Isotope.named(name)
+            typed = here.get(name, self.overrides.get(name))
+            found = self.measured.known(sample_name, isotope.element) if typed is None else None
             if typed is not None:
-                limit, source = float(typed), SOURCE_TYPED
-            elif nu:
-                if factor is None:
-                    factor = self.factor_info()['factor']
-                mass = (selected.get(name) or Isotope.named(name)).mass
-                limit = linear_limit(mass, factor, acc, period)
-                source = SOURCE_EQUATION
+                out[name] = {'limit': float(typed), 'source': SOURCE_TYPED}
+            elif found is not None:
+                out[name] = {'limit': found.limit_at(isotope.mass), 'source': SOURCE_MEASURED}
             else:
-                limit, source = None, SOURCE_NONE
-            out[name] = {'limit': limit, 'source': source, 'accumulations': acc if nu else None}
+                out[name] = {'limit': None, 'source': SOURCE_NONE}
         return out
+
+    def set_limit(self, sample_name, isotope, limit):
+        """Type the limit of an isotope in one sample.
+
+        Args:
+            sample_name (str): Sample.
+            isotope (str): Such as ``"197Au"``.
+            limit (float | None): Counts per point; None to go back to the one
+                that the sample shows.
+        """
+        here = self.sample_overrides.setdefault(sample_name, {})
+        if limit is None:
+            here.pop(isotope, None)
+        else:
+            here[isotope] = float(limit)
+        if not here:
+            del self.sample_overrides[sample_name]
+        self._triggers.pop(sample_name, None)
 
     def limits(self, sample_name, isotopes=None):
         """Each isotope's limit in a sample, in counts per point.
@@ -266,19 +164,6 @@ class SaturationFilter:
         """
         return {name: v['limit'] for name, v in self.limit_info(sample_name, isotopes).items()}
 
-    def accumulations_measured(self, sample_name):
-        """Whether a sample was acquired at the accumulations the limits were measured at.
-
-        Args:
-            sample_name (str): Sample.
-
-        Returns:
-            bool: True at 8 accumulations, or when the run does not say.
-        """
-        run_info = (getattr(self._window, 'sample_run_info', {}) or {}).get(sample_name) or {}
-        acc = run_accumulations(run_info)
-        return acc is None or acc == REF_ACCUMULATIONS
-
     def particles_above(self, sample_name, isotope, limit):
         """Particles of one isotope above *limit*, kept or already removed.
 
@@ -290,10 +175,7 @@ class SaturationFilter:
         Returns:
             list: Particle dictionaries.
         """
-        w = self._window
-        kept = (w.sample_detected_peaks.get(sample_name) or {}).get(isotope) or []
-        removed = (w.saturation_filtered_peaks.get(sample_name) or {}).get(isotope) or []
-        return [p for p in list(kept) + list(removed) if above_limit(p, limit)]
+        return [p for p in self.particles_of(sample_name, isotope) if above_limit(p, limit)]
 
     def _merge_back(self, sample_name, detected):
         w = self._window
@@ -305,8 +187,46 @@ class SaturationFilter:
         w.saturation_windows.pop(sample_name, None)
         w.saturation_excluded_time_s.pop(sample_name, None)
 
-    def apply(self, samples=None):
+    def particles_of(self, sample_name, isotope):
+        """The particles of one isotope, kept or already removed.
+
+        Args:
+            sample_name (str): Sample.
+            isotope (str): Such as ``"56Fe"``.
+
+        Returns:
+            list: Particle dictionaries.
+        """
+        w = self._window
+        return [*((w.sample_detected_peaks.get(sample_name) or {}).get(isotope) or ()),
+                *((w.saturation_filtered_peaks.get(sample_name) or {}).get(isotope) or ())]
+
+    def forget_events(self, sample_name=None):
+        """Look for the particles above the limits again when they are asked for.
+
+        Args:
+            sample_name (str | None): Sample; all of them when None.
+        """
+        if sample_name is None:
+            self._triggers.clear()
+        else:
+            self._triggers.pop(sample_name, None)
+
+    def events_above(self, sample_name):
+        """Particle events of a sample that go above the limit of any isotope.
+
+        Args:
+            sample_name (str): Sample.
+
+        Returns:
+            int: Events that overlap count once.
+        """
+        return len(merge_time_windows([(start, end) for start, end, *_ in self.trigger_events(sample_name)]))
+
+    def apply(self, samples=None, alive=None):
         """Re-evaluate the filter from scratch for each sample.
+
+        Limits that are not known yet are looked for first.
 
         Previously filtered particles are first merged back (entries whose
         isotope is no longer selected are discarded). A time window is then
@@ -323,6 +243,8 @@ class SaturationFilter:
         Args:
             samples (list | None): Samples to evaluate; every sample with
                 detection results when None.
+            alive (callable | None): Called again and again while limits are
+                looked for, to keep the window drawn.
 
         Returns:
             int: Number of particle events excluded, or flagged when
@@ -330,6 +252,7 @@ class SaturationFilter:
         """
         w = self._window
         target = samples if samples is not None else list(w.sample_detected_peaks.keys())
+        self.measured.look(target, alive=alive)
         n_out = 0
         for sname in target:
             detected = w.sample_detected_peaks.get(sname)
@@ -535,7 +458,9 @@ class SaturationFilter:
 
 install_window_attributes = forward_attributes(
     "saturation_filter", WINDOW_ATTRIBUTES,
-    convert={"saturation_limit_overrides": lambda limits: dict(limits or {})})
+    convert={"saturation_limit_overrides": lambda limits: dict(limits or {}),
+             "saturation_sample_limits": lambda limits: {
+                 sample: dict(typed) for sample, typed in (limits or {}).items() if typed}})
 """Class decorator: the main window's setting attributes, backed by ``saturation_filter``.
 
 Projects save and load the filter's settings through them.

@@ -5,19 +5,27 @@ import weakref
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QColor
 
 from app.signals import trace_of
 from core.detection.exclusions import after_editing, regions_of
 from core.detection.points import highest_points, integrated_points, peaks_in
 from tools.theme import theme
-from ui.widgets.signal_curves import add_line, add_points, draw_detection, label_plot
+from ui.widgets.signal_curves import (
+    PROBLEM,
+    PROBLEM_MS,
+    add_line,
+    add_points,
+    draw_detection,
+    flash,
+    label_plot,
+    show_level,
+)
 from widget.colors import element_colors
 from widget.custom_plot_widget import EnhancedPlotWidget
 
 NO_TIME_AXIS = "No time axis is loaded for this sample yet; select the sample again to plot it."
-FLASH_MS = 1500
 
 
 class SignalPlot(EnhancedPlotWidget):
@@ -212,7 +220,7 @@ class SignalPlot(EnhancedPlotWidget):
         self.showGrid(x=False, y=False)
         label_plot(self)
         self.enableAutoRange(enable=False)
-        self._flash(start, end)
+        flash(self, start, end)
 
     def _mark_particle(self, start, end):
         """Show where a particle starts and ends."""
@@ -223,11 +231,35 @@ class SignalPlot(EnhancedPlotWidget):
         for edge in self._edges:
             self.addItem(edge)
 
-    def _flash(self, start, end):
-        """Make a particle light up for a moment."""
-        flash = pg.LinearRegionItem([start, end], movable=False, brush=pg.mkBrush(255, 215, 0, 80))
-        self.addItem(flash)
-        QTimer.singleShot(FLASH_MS, self, lambda: self.removeItem(flash))
+    def show_heights(self, limit=None):
+        """Show the whole run from zero counts, and light up what is above a limit.
+
+        Args:
+            limit (float | None): In counts.
+        """
+        self.leave_particle()
+        window = self._window()
+        trace = trace_of(window, window.current_sample, window.open_isotope)
+        if trace is None or trace.time is None or not len(trace.signal):
+            return
+        highest = 1.05 * float(np.nanmax(trace.signal))
+        self.setXRange(float(trace.time[0]), float(trace.time[-1]), padding=0.01)
+        self.setYRange(0, highest, padding=0)
+        if limit is not None and limit < highest:
+            flash(self, limit, highest, PROBLEM, PROBLEM_MS, "horizontal")
+
+    def show_time(self, start, end, level, marked=None):
+        """Zoom to a part of the run in which the background can be seen well.
+
+        Args:
+            start (float): Start of the part, in seconds.
+            end (float): End of the part.
+            level (float): Highest background there, in counts.
+            marked (tuple[float, float] | None): Start and end of what lights
+                up for a moment.
+        """
+        self.leave_particle()
+        show_level(self, start, end, level, marked)
 
     def _draw_peaks(self, trace, peaks, dark, light):
         """Draw the points of an isotope's peaks in a particle, and say what each peak is."""

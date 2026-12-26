@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 
 from core.detection.points import highest_points, integrated_points, peaks_in
@@ -19,6 +19,46 @@ BACKGROUND = (128, 128, 128)
 THRESHOLD = (220, 20, 60)
 INTEGRATED = (255, 165, 0, 200)
 HIGHEST = (46, 204, 113, 240)
+
+FLASH, FLASH_MS = (255, 215, 0, 80), 1500
+"""Colour of a part that lights up, and for how long."""
+
+PROBLEM, PROBLEM_MS = (33, 150, 243, 70), 4000
+"""The same for what a warning is about."""
+
+
+def flash(plot, start, end, color=FLASH, duration=FLASH_MS, orientation="vertical"):
+    """Make a part of a plot light up for a moment.
+
+    Args:
+        plot (pyqtgraph.PlotWidget): The plot.
+        start (float): Start of the part, on the axis of the time.
+        end (float): Its end.
+        color (tuple): Red, green, blue and how opaque.
+        duration (int): In milliseconds.
+        orientation (str): ``"horizontal"`` for a part between two counts.
+    """
+    part = pg.LinearRegionItem([start, end], orientation=orientation, movable=False,
+                               brush=pg.mkBrush(*color), pen=pg.mkPen(None))
+    plot.addItem(part)
+    QTimer.singleShot(duration, plot, lambda: plot.removeItem(part))
+
+
+def show_level(plot, start, end, level, marked=None):
+    """Zoom to a part of a run in which the background can be seen well.
+
+    Args:
+        plot (pyqtgraph.PlotWidget): The plot.
+        start (float): Start of the part, in seconds.
+        end (float): End of the part.
+        level (float): Highest background there, in counts.
+        marked (tuple[float, float] | None): Start and end of what lights up
+            for a moment.
+    """
+    plot.setXRange(start, end, padding=0.01)
+    plot.setYRange(0, 2.5 * level + 10, padding=0)
+    if marked is not None:
+        flash(plot, *marked, PROBLEM, PROBLEM_MS)
 
 
 def add_line(plot, time, counts, name, color=SIGNAL, style=Qt.PenStyle.SolidLine):

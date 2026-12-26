@@ -66,7 +66,8 @@ def test_every_command_opens_what_it_says(window, opened, name, no_errors):
 
 def test_no_command_is_left_out_of_the_test():
     names = [entry[0] for _icon, entries in MENUS.values() for entry in entries if entry]
-    tested_elsewhere = {"New Window", "Exit", "Undo", "Redo", "Toggle Sidebar", "Check for Updates…"}
+    tested_elsewhere = {"New Window", "Exit", "Undo", "Redo", "Toggle Sidebar", "Check for Updates…",
+                        "Check the Signals"}
     assert len(names) == len(set(names)) and set(names) == set(OPENS) | tested_elsewhere
 
 

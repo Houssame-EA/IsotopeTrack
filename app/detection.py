@@ -241,11 +241,12 @@ def detect(window, jobs, progress=lambda done: None):
         particles that the filter took out or marked.
     """
     linear_range = window.saturation_filter
-    windows = window.saturation_windows.copy()
+    windows, total = window.saturation_windows.copy(), sum(map(len, jobs.values()))
     if linear_range.enabled:
         linear_range.restore()
     _detect(window, jobs, progress)
-    removed = linear_range.apply() if linear_range.enabled else 0
+    linear_range.forget_events()
+    removed = linear_range.apply(alive=lambda: progress(total)) if linear_range.enabled else 0
     changed = [sample for sample in window.sample_detected_peaks
                if sample in jobs
                or (window.saturation_windows.get(sample) or []) != (windows.get(sample) or [])]

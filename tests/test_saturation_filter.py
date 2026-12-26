@@ -1,118 +1,49 @@
-"""The linear-range filter: limits and windows in core, settings and actions in app."""
+"""The linear-range filter: windows in core, limits, settings and actions in app."""
 import numpy as np
 import pytest
 
+from core.checks.linear_range import counted
 from core.detection.saturation import (
-    LIMIT_COEFF,
-    LIMIT_MASS_EXP,
     above_limit,
-    accumulation_factor,
-    clean_isotopes,
-    day_factor,
     find_saturation_windows,
-    isotope_pairs,
-    linear_limit,
     merge_time_windows,
-    pair_limit,
     particle_apex_time,
-    run_accumulations,
-    run_period_ns,
     split_by_windows,
 )
 
-RUN_INFO = {
-    "MassCalCoefficients": [-0.21525465415495937, 0.0006136135564601879],
-    "SampleRateGsSec": 2.0,
-    "SegmentInfo": [{"AcquisitionTriggerDelayNs": 7650.0, "AcquisitionPeriodNs": 25550.0}],
-    "NumAccumulations1": 8,
-    "NumAccumulations2": 1,
-}
-
-TABLE = {
-    "Cu": [(63, 62.9296, 0.6915), (65, 64.9278, 0.3085)],
-    "Fe": [(54, 53.9396, 0.0585), (56, 55.9349, 0.9175), (57, 56.9354, 0.0212), (58, 57.9333, 0.0028)],
-    "Ni": [(58, 57.9353, 0.6808), (60, 59.9308, 0.2622), (61, 60.9311, 0.0114), (62, 61.9283, 0.0363)],
-    "Cr": [(52, 51.9405, 0.8379), (54, 53.9389, 0.0237)],
-    "Ag": [(107, 106.9051, 0.5184), (109, 108.9048, 0.4816)],
-    "Au": [(197, 196.9666, 1.0)],
-}
-
-TRUE_FACTOR = 0.65
+CU63, CU65 = 62.9296, 64.9278
 
 
-def _saturating_pair(mass=62.9296, ratio=0.6915 / 0.3085, factor=TRUE_FACTOR, n=60000, seed=3):
-    """Whole-run signals of a major and a reference isotope with large particles.
+def saturating_pair(end=900.0, particles=2500, largest=4000.0, seed=3, ratio=0.446):
+    """Whole-run signals of 63Cu, which the detector counts up to *end*, and of 65Cu.
 
-    The major isotope follows m = t * (1 + (t / L') ** 4) ** -0.25, which has
-    lost 3 % at t = 0.60 L'; L' is set so that this happens at
-    ``factor`` times the equation limit.
+    Args:
+        end (float): The most counts of a point of 63Cu.
+        particles (int): How many particles, twenty points apart.
+        largest (float): Highest real point, in counts.
+        seed (int): Start of the random numbers.
+        ratio (float): Natural ratio of the second isotope over the first,
+            for another element than copper.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray, np.ndarray]: Both signals, and the first
+        point of each particle.
     """
     rng = np.random.default_rng(seed)
-    t3 = factor * linear_limit(mass)
-    knee = t3 / ((0.97 ** -4 - 1.0) ** 0.25)
-    true = np.zeros(n)
-    starts = rng.choice(np.arange(5, n - 5, 6), size=2500, replace=False)
-    heights = np.exp(rng.uniform(np.log(30.0), np.log(4.0 * t3), size=starts.size))
-    for s0, h in zip(starts, heights):
-        true[s0:s0 + 3] += h * np.array([0.4, 1.0, 0.4])
-    measured = true * (1.0 + (true / knee) ** 4) ** -0.25
-    major = rng.poisson(2.0 + measured).astype(float)
-    reference = rng.poisson(1.0 + true / ratio).astype(float)
-    return major, reference
+    starts = 5 + 20 * np.arange(particles)
+    heights = np.exp(rng.uniform(np.log(30.0), np.log(largest), size=particles))
+    real = np.zeros(20 * particles + 10)
+    for step, part in enumerate((0.4, 1.0, 0.4)):
+        real[starts + step] = heights * part
+    return (rng.poisson(2.0 + counted(real, end)).astype(float),
+            rng.poisson(1.0 + counted(ratio * real, end)).astype(float), starts)
 
 
-def test_limit_follows_the_mass_at_8_accumulations():
-    assert linear_limit(208.0) == pytest.approx(LIMIT_COEFF * 208.0 ** LIMIT_MASS_EXP)
-    assert linear_limit(207.9767) == pytest.approx(1470, rel=0.01)
-    assert linear_limit(62.9296) == pytest.approx(948, rel=0.01)
-    assert linear_limit(208.0, 0.64) == pytest.approx(0.64 * linear_limit(208.0))
-
-
-def test_accumulation_factor_is_linear_then_levels_off():
-    assert accumulation_factor(8, 25550.0) == 1.0
-    assert accumulation_factor(4, 25550.0) == pytest.approx(0.52, abs=0.02)
-    assert accumulation_factor(16, 25550.0) == pytest.approx(1.72, abs=0.03)
-    assert accumulation_factor(64, 25550.0) == pytest.approx(2.26, abs=0.05)
-    assert linear_limit(208.0, 1.0, 4, 25550.0) == pytest.approx(
-        0.52 * linear_limit(208.0), rel=0.05)
-
-
-def test_clean_isotopes_leave_out_shared_masses():
-    clean = clean_isotopes(TABLE)
-    assert [n for n, _m, _f in clean["Ni"]] == [60, 62, 61]
-    assert [n for n, _m, _f in clean["Fe"]] == [56, 57]
-    assert "Cr" not in clean and "Au" not in clean
-
-
-def test_isotope_pairs_need_an_abundance_gap_and_skip_the_hydride_mass():
-    pairs = {(s, round(a), round(b)) for s, a, b, _r in isotope_pairs(TABLE, TABLE)}
-    assert pairs == {("Cu", 63, 65), ("Ni", 60, 62)}
-    assert isotope_pairs(TABLE, ["Au", "Ag"]) == []
-
-
-def test_pair_limit_finds_the_3_percent_loss():
-    major, reference = _saturating_pair()
-    measured, equation = pair_limit(major, reference, 62.9296, 0.6915 / 0.3085)
-    assert equation == pytest.approx(linear_limit(62.9296))
-    assert measured / equation == pytest.approx(TRUE_FACTOR, rel=0.12)
-
-
-def test_pair_limit_needs_large_particles_and_a_strong_reference():
-    major, reference = _saturating_pair()
-    small = np.minimum(major, 0.3 * linear_limit(62.9296))
-    assert pair_limit(small, reference, 62.9296, 2.24) is None
-    assert pair_limit(major, reference, 62.9296, 100.0) is None
-
-
-def test_day_factor_is_the_median_ratio():
-    assert day_factor([(60.0, 100.0), (70.0, 100.0), (200.0, 100.0)]) == pytest.approx(0.7)
-    assert day_factor([]) is None
-
-
-def test_run_info_fields():
-    assert run_accumulations(RUN_INFO) == 8
-    assert run_period_ns(RUN_INFO) == 25550.0
-    assert run_accumulations({}) is None and run_period_ns({}) is None
+def peaks_of(signal, starts):
+    """Detected particles of three points each."""
+    return [{"left_idx": int(start), "right_idx": int(start) + 2, "peak_time": None,
+             "max_height": float(signal[start:start + 3].max()), "total_counts": float(signal[start:start + 3].sum())}
+            for start in starts]
 
 
 def test_merge_time_windows():
@@ -175,7 +106,7 @@ def _load(window):
     window.time_array_by_sample["S"] = t
     window.selected_isotopes = {"Cu": [62.9296], "Pb": [207.9767]}
     window.sample_detected_peaks["S"] = {"208Pb": [normal, big], "63Cu": [cu]}
-    window.sample_run_info["S"] = dict(RUN_INFO)
+    window.saturation_limit_overrides = {"208Pb": 1500.0}
     window.current_sample = "S"
     return normal, big, cu
 
@@ -191,45 +122,93 @@ def test_window_setting_attributes_are_the_filter_settings(window):
     assert window.saturation_filter_enabled is True
 
 
-def test_limits_come_from_the_equation_then_typed(window):
-    from app.saturation import SOURCE_EQUATION, SOURCE_TYPED
-    _load(window)
-    info = window.saturation_filter.limit_info("S")
-    pb = info["208Pb"]
-    assert pb["source"] == SOURCE_EQUATION
-    assert pb["limit"] == pytest.approx(linear_limit(207.9767))
-    window.saturation_limit_overrides = {"208Pb": 1500.0}
-    pb = window.saturation_filter.limit_info("S")["208Pb"]
-    assert pb["source"] == SOURCE_TYPED and pb["limit"] == 1500.0
+@pytest.fixture
+def copper(window):
+    """A sample whose 63Cu is selected and whose 65Cu is only kept from the import."""
+    own, rarer, starts = saturating_pair()
+    window.selected_isotopes = {"Cu": [CU63]}
+    window.data_by_sample["S"] = {"63Cu": own}
+    window.session_reserve["S"] = {"65Cu": rarer}
+    window.time_array_by_sample["S"] = np.arange(len(own)) * 2.044e-4
+    window.sample_detected_peaks["S"] = {"63Cu": peaks_of(own, starts)}
+    window.current_sample = "S"
+    return window
 
 
-def test_day_factor_is_1_and_not_measured_without_isotope_pairs(window):
-    _load(window)
-    info = window.saturation_filter.factor_info()
-    assert info == {"factor": 1.0, "measured": False, "pairs": []}
+def test_each_sample_shows_its_own_limit(copper):
+    from app.saturation import SOURCE_MEASURED, SOURCE_NONE
+    linear = copper.saturation_filter
+    assert linear.limit_info("S")["63Cu"] == {"limit": None, "source": SOURCE_NONE}, "not looked for yet"
+    own, rarer, starts = saturating_pair(end=1500.0, seed=4)
+    copper.data_by_sample["T"], copper.session_reserve["T"] = {"63Cu": own}, {"65Cu": rarer}
+    copper.sample_detected_peaks["T"] = {"63Cu": peaks_of(own, starts)}
+    alive = []
+    linear.measured.look(["S", "T"], alive=lambda: alive.append(1))
+    first, second = (linear.limit_info(sample)["63Cu"] for sample in "ST")
+    assert first["source"] == second["source"] == SOURCE_MEASURED and alive
+    assert first["limit"] == pytest.approx(0.597 * 900, rel=0.06)
+    assert second["limit"] == pytest.approx(0.597 * 1500, rel=0.06)
+    assert linear.measured.known("S", "Cu").limit_at(CU65) > first["limit"]
 
 
-def test_day_factor_is_measured_from_the_project_and_scales_the_limits(window):
-    _load(window)
-    major, reference = _saturating_pair()
-    window.data_by_sample["S"] = {"63Cu": major}
-    window.session_reserve["S"] = {"65Cu": reference}
-    window.selected_isotopes = {"Cu": [62.9296], "Pb": [207.9767]}
-    info = window.saturation_filter.factor_info()
-    assert info["measured"] and len(info["pairs"]) == 1
-    pair = info["pairs"][0]
-    assert pair["element"] == "Cu" and round(pair["reference"]) == 65
-    assert info["factor"] == pytest.approx(TRUE_FACTOR, rel=0.12)
-    pb = window.saturation_filter.limit_info("S")["208Pb"]
-    assert pb["limit"] == pytest.approx(info["factor"] * linear_limit(207.9767))
+def test_the_filter_looks_for_the_limits_by_itself(copper):
+    linear = copper.saturation_filter
+    before = copper.sample_detected_peaks["S"]["63Cu"]
+    linear.enabled = True
+    taken = linear.apply()
+    limit = linear.limits("S")["63Cu"]
+    assert taken == sum(peak["max_height"] > limit for peak in before) > 100
+    assert linear.events_above("S") == taken
+    assert linear.restore() == taken and len(copper.sample_detected_peaks["S"]["63Cu"]) == len(before)
 
 
-def test_no_run_info_means_no_limit(window):
-    from app.saturation import SOURCE_NONE
-    _load(window)
-    window.sample_run_info.pop("S")
-    info = window.saturation_filter.limit_info("S")
-    assert info["208Pb"] == {"limit": None, "source": SOURCE_NONE, "accumulations": None}
+def test_a_typed_limit_comes_first_and_the_one_of_the_sample_before_all(copper):
+    from app.saturation import SOURCE_MEASURED, SOURCE_TYPED
+    linear = copper.saturation_filter
+    linear.measured.look(["S"])
+    copper.saturation_limit_overrides = {"63Cu": 1000.0}
+    assert linear.limit_info("S")["63Cu"] == {"limit": 1000.0, "source": SOURCE_TYPED}
+    linear.set_limit("S", "63Cu", 700)
+    assert linear.limits("S") == {"63Cu": 700.0} and linear.limits("T", ["63Cu"]) == {"63Cu": 1000.0}
+    linear.set_limit("S", "63Cu", None)
+    assert linear.sample_overrides == {} and linear.limits("S") == {"63Cu": 1000.0}
+    copper.saturation_limit_overrides = {}
+    assert linear.limit_info("S")["63Cu"]["source"] == SOURCE_MEASURED
+
+
+def test_a_limit_is_looked_for_again_only_when_the_signals_change(copper, monkeypatch):
+    from app import linear_limits
+    measured, calls, real = copper.saturation_filter.measured, [], linear_limits.find_linear_range
+    monkeypatch.setattr(linear_limits, "find_linear_range", lambda *a: calls.append(1) or real(*a))
+    measured.look(["S"])
+    measured.look(["S"])
+    assert len(calls) == 1
+    copper.data_by_sample["S"]["63Cu"] = copper.data_by_sample["S"]["63Cu"] + 1
+    measured.look(["S"])
+    assert len(calls) == 2
+    del copper.data_by_sample["S"]
+    list(measured.search())
+    assert measured.known("S", "Cu") is None, "forgotten with its sample"
+
+
+def test_why_there_is_no_limit(copper):
+    linear = copper.saturation_filter
+    peaks = copper.sample_detected_peaks["S"]["63Cu"]
+    copper.sample_detected_peaks["S"] = {"63Cu": peaks, "197Au": list(peaks), "107Ag": list(peaks), "48Ti": []}
+    assert linear.measured.elements("S") == ["Cu", "Au", "Ag"], "no large particles of Ti"
+    linear.measured.look(["S"])
+    assert linear.limits("S")["197Au"] is None
+    why = linear.measured.why_not
+    assert "only one isotope" in why("S", "Au") and "too much alike" in why("S", "Ag")
+    copper.session_reserve["S"] = {}
+    assert "No rarer isotope" in why("S", "Cu")
+
+
+def test_an_element_without_large_particles_is_not_looked_for(copper):
+    small = [{**peak, "max_height": 40.0} for peak in copper.sample_detected_peaks["S"]["63Cu"]]
+    copper.sample_detected_peaks["S"]["63Cu"] = small
+    copper.saturation_filter.measured.look(["S"])
+    assert copper.saturation_filter.measured._known == {}
 
 
 def test_filter_and_restore_round_trip_on_the_window(window):
@@ -294,7 +273,6 @@ def test_toggling_puts_the_particles_of_every_sample_together_again(window):
              for name, mine in window.sample_detected_peaks["S"].items()}
     for sample in ("S", "T"):
         window.time_array_by_sample[sample] = window.time_array_by_sample["S"]
-        window.sample_run_info[sample] = dict(RUN_INFO)
         window.sample_detected_peaks[sample] = {name: list(mine) for name, mine in peaks.items()}
 
     def particles(sample):

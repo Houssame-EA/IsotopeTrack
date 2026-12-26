@@ -524,14 +524,8 @@ def export_saturation_filter_info(main_window, summary_file, selected_samples):
     if enabled and f is not None:
         summary_file.write(
             f"Particles above the limit,{'Removed' if f.remove else 'Kept (highlighted only)'}\n")
-        try:
-            factor_info = f.factor_info()
-        except Exception:
-            _itk_log.exception("Could not measure the day correction of the linear-range limits")
-            factor_info = {'factor': 1.0, 'measured': False, 'pairs': []}
         summary_file.write(
-            f"Day correction k,{_fmt(factor_info['factor'], '.3f')},"
-            f"{'Measured on ' + str(len(factor_info['pairs'])) + ' isotope pair(s)' if factor_info['measured'] else 'Not measured (k = 1)'}\n")
+            "Limits,Measured in each sample from the isotopes of the element (5 % of the counts lost) or typed\n")
         summary_file.write("Sample,Isotope,Limit (counts/point),Source\n")
         for sample_name in selected_samples:
             try:

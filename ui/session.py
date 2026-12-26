@@ -114,6 +114,7 @@ def recover(window, path):
     window.unsaved_changes = True
     window.set_status("Recovered unsaved session")
     window.notify("Recovered unsaved session", "success")
+    window.warnings.look()
     return True
 
 

@@ -35,6 +35,7 @@ _LINEAR_RANGE_FIELDS = (
     'saturation_filter_enabled',
     'saturation_remove',
     'saturation_limit_overrides',
+    'saturation_sample_limits',
 )
 _MAIN_WINDOW_FIELDS = (
     *_LINEAR_RANGE_FIELDS,
@@ -193,6 +194,7 @@ class UndoManager(QObject):
             mw.isotope_chooser.mark_selection()
             mw.sample_table.refresh()
             mw.sample_table.open()
+            mw.warnings.refresh()
         except Exception:
             _itk_log.exception("Undo UI refresh failed")
 

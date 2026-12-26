@@ -25,18 +25,32 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from calibration_methods.result_tiles import number_text
 from calibration_methods.te_common import action_button, save_csv
-from core.calibration.regression import compute_outlier_indices
 from core.calibration.sensitivity import FITS
 from core.calibration.sensitivity_fits import BEST, MANUAL
+from core.checks.linearity import off_the_line
+from core.model import Isotope
 from tools.theme import theme
 from widget.custom_plot_widget import CalibrationPlotWidget
 
 ALL = "All Results"
 """What the filter shows of every isotope: all of its fits, or else the one that is used."""
 
-TITLES = ("Isotope", "Method", "Slope (cps/conc)", "Intercept (cps)", "BEC", "R-squared",
-          "Density (g/cm³)", "LOD", "LOQ")
+TITLES = ("Isotope", "Method", "Slope (cps/ppb)", "Intercept (cps)", "BEC (ppb)", "R²",
+          "Density (g/cm³)", "LOD (ppb)", "LOQ (ppb)")
+
+
+class _Number(QTableWidgetItem):
+    """A cell with a number, which is sorted by its value."""
+
+    def __init__(self, text, value):
+        super().__init__(text)
+        self.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.value = value if isinstance(value, (int, float)) and np.isfinite(value) else -np.inf
+
+    def __lt__(self, other):
+        return self.value < other.value if isinstance(other, _Number) else super().__lt__(other)
 
 
 def r_squared_text(value, digits=4):
@@ -226,6 +240,14 @@ class ResultsTab(QWidget):
         for isotope in isotopes:
             self.element_isotope_combo.addItem(isotope.name, isotope.name)
 
+    def show_isotope(self, isotope):
+        """Show another isotope.
+
+        Args:
+            isotope (str): Its name.
+        """
+        self.element_isotope_combo.setCurrentIndex(max(self.element_isotope_combo.findData(isotope), 0))
+
     def _go(self, step, around=False):
         """Show the isotope before or after this one."""
         combo = self.element_isotope_combo
@@ -257,12 +279,11 @@ class ResultsTab(QWidget):
             x_data=found["x"], y_data=found["y"], y_std=found["y_std"], method=FITS[method], y_fit=fit["y_fit"],
             key=self.isotope, excluded_indices=numbers, folder_names=[Path(path).name for path in paths],
             fit_stats={key: fit[key] for key in ("slope", "intercept", "r_squared")},
-            outlier_indices=compute_outlier_indices(
-                found["y"], fit["y_fit"], [path not in left_out for path in paths]),
+            outlier_indices=off_the_line(found["x"], found["y"], [path not in left_out for path in paths]),
             unit_label="ppb")
         self.calibration_widget.setLabel("bottom", "Concentration [ppb]")
         self.calibration_widget.setLabel("left", "Signal [cps]")
-        self.calibration_widget.setTitle(f"Calibration Results for {self.isotope} ({method})")
+        self.calibration_widget.setTitle(f"{Isotope.named(self.isotope).superscript} · {method}")
         self.exclusion_status_label.setText(
             f"{len(left_out)}/{len(paths)} excluded  (click to toggle)" if left_out
             else f"{len(paths)} points  (click a point to exclude it)" if paths else "")
@@ -272,7 +293,7 @@ class ResultsTab(QWidget):
             with QSignalBlocker(self.manual_slope_input):
                 self.manual_slope_input.setValue(fit["slope"])
         self.results_table.setRowCount(1)
-        self._write_row(0, self.isotope, method, digits=6)
+        self._write_row(0, self.isotope, method, digits=7)
 
     def _choose_method(self, method):
         """Use another fit for the isotope that is shown."""
@@ -341,7 +362,7 @@ class ResultsTab(QWidget):
         self.changed.emit(True)
         self.told.emit(f"Reset exclusions for {self.isotope}", 3000)
 
-    def _write_row(self, row, isotope, method, digits=2):
+    def _write_row(self, row, isotope, method, digits=4):
         """Write a fit of an isotope in a row of the table.
 
         Returns:
@@ -350,11 +371,12 @@ class ResultsTab(QWidget):
         found = self._fits.results[isotope]
         fit, density = found[FITS[method]], found.get("density", "N/A")
         slope, intercept, bec, lod, loq = (
-            f"{fit.get(key, 0):.{digits}e} {unit}" for key, unit in
-            (("slope", "cps/ppb"), ("intercept", "cps"), ("bec", "ppb"), ("lod", "ppb"), ("loq", "ppb")))
-        items = [QTableWidgetItem(text) for text in (
-            isotope, method, slope, intercept, bec, r_squared_text(fit.get("r_squared", 0), max(4, digits)),
-            f"{density:.4f}" if isinstance(density, (int, float)) else str(density), lod, loq)]
+            _Number(number_text(fit.get(key, 0), digits), fit.get(key, 0))
+            for key in ("slope", "intercept", "bec", "lod", "loq"))
+        r2 = fit.get("r_squared", 0)
+        items = [QTableWidgetItem(isotope), QTableWidgetItem(method), slope, intercept, bec,
+                 _Number(r_squared_text(r2, max(4, digits - 1)), r2),
+                 _Number(f"{density:.4f}" if isinstance(density, (int, float)) else str(density), density), lod, loq]
         for column, item in enumerate(items):
             self.results_table.setItem(row, column, item)
         return items

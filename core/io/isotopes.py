@@ -17,7 +17,7 @@ BY_ISOTOPE = ("isotope_method_preferences", "saturation_limit_overrides")
 """Entries of a project that are ``{isotope: value}``."""
 
 BY_SAMPLE = ("sample_parameters", "element_thresholds", "element_limits", "detection_states",
-             "element_parameter_hashes")
+             "element_parameter_hashes", "saturation_sample_limits")
 """Entries of a project that are ``{sample: {isotope: value}}``."""
 
 PEAKS_BY_SAMPLE = ("sample_detected_peaks", "saturation_filtered_peaks")

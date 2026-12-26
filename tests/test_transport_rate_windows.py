@@ -234,7 +234,9 @@ def test_the_rate_of_the_mass_method_is_the_same_in_every_unit(mass, messages):
             table.cellWidget(row, 2).setCurrentText(unit)
         mass.ionic.calculate_calibration()
         rates[unit] = rate_of(mass)
-        assert mass.transport_rate_table.item(0, 1).text().endswith(" counts/s per ppb")
+        titles, values, units = zip(*mass.tiles.texts())
+        assert titles[0] == "Transport rate" and units[:3] == ("µL/s", "counts/fg", "counts/s per ppb")
+        assert float(values[0].replace(",", "")) == pytest.approx(rates[unit], rel=1e-3)
     assert rates == pytest.approx(dict.fromkeys(UNITS, rates["ppb"]))
     counts = float(mass.file_info_table.item(0, 3).text())
     per_fg = counts / particle_mass_from_diameter(60, 19.3)["mass_fg"]
@@ -277,7 +279,7 @@ def test_the_rate_uses_the_fit_that_is_chosen(mass, messages):
 def test_a_standard_that_is_left_out_of_the_fit(mass, messages):
     """With a click on its point, or -1 as its concentration; two of them have to stay."""
     ionic, whole = mass.ionic, rate_of(mass)
-    ionic.toggle_view()
+    assert ionic._plots.currentWidget() is ionic.calibration_widget
     ionic.calibration_widget.point_exclusion_toggled.emit(3)
     without = rate_of(mass)
     assert without != whole and "1/4 excluded" in ionic.ionic_exclusion_status_label.text()
@@ -328,7 +330,7 @@ def test_nothing_of_another_isotope_stays(mass, messages):
     messages.clear()
     mass.handle_isotopes_selected(SILVER)
     assert mass._regression is None and mass.ionic.fit is None and not mass.ionic.view_toggle_button.isEnabled()
-    assert mass.transport_rate_table.rowCount() == 0 and not mass.regression_plot.listDataItems()
+    assert mass.tiles.texts() == [] and not mass.regression_plot.listDataItems()
     assert [mass.file_info_table.item(0, column).text() for column in (1, 2, 3)] == ["60.0", "10.5", "N/A"]
     mass.calculate_transport_rate()
     mass.calculate_mass_and_regression()
@@ -344,7 +346,7 @@ def test_removing_a_standard_takes_the_fit_with_it(mass, messages, agreed):
     ionic.remove_selected_standards()
     assert [run.name for run in ionic.standards.values()] == ["blank", "Au 1 ppb", "Au 10 ppb"]
     assert [text for text, _ in ionic._typed().values()] == ["0", "1.0", "10.0"]
-    assert ionic.fit is None and mass.transport_rate_table.rowCount() == 0 and not ionic._points_left_out
+    assert ionic.fit is None and mass.tiles.texts() == [] and not ionic._points_left_out
     assert mass._regression is not None and rate_of(mass) > 0
 
 

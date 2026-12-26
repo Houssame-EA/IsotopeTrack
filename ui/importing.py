@@ -80,6 +80,7 @@ def import_samples(window, paths):
         window.sample_table.refresh()
         if window.selected_isotopes:
             _read_new_samples(window)
+            window.warnings.look()
         window.isotope_chooser.show_after_import()
     except _Closed:
         return
@@ -335,6 +336,7 @@ def change_isotopes(window, chosen, from_calibration=False):
         window.detection_panel.refresh()
     if loaded and (added or removed):
         window.results_canvas.mark()
+        window.warnings.look()
     window.unsaved_changes = True
 
 

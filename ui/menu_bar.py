@@ -40,6 +40,8 @@ MENUS = {
         ("Mass Fraction Calculator", "fa6s.calculator", "Ctrl+Shift+M", calibration.open_mass_fractions),
         ("Sensitivity", "fa6s.gear", "Ctrl+Shift+I", calibration.open_sensitivity),
         ("Dilution Factor", "fa6s.flask", "Ctrl+Shift+D", open_dilution_factor_dialog),
+        ("Check the Signals", "fa6s.chart-line", None,
+         lambda window: window.warnings.look_again()),
         None,
         ("Settings…", "fa6s.gear", "Ctrl+,", open_settings),
     )),

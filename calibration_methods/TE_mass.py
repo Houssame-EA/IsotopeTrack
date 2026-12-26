@@ -26,14 +26,16 @@ from PySide6.QtWidgets import (
 )
 from scipy import stats
 
+from calibration_methods.result_tiles import ResultTiles, number_text
 from calibration_methods.te_common import (
     action_button,
-    add_row,
     fixed_item,
     hint_label,
     mark_project_unsaved,
     panel_header,
     particle_mass_from_diameter,
+    row_of,
+    scroll_to,
     texts_of,
     theme_plot,
 )
@@ -47,6 +49,9 @@ _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.TE_mass")
 
 FG_PER_UL = 1000.0
 """How many fg are in a µL at 1 ppb."""
+
+LEFT_OUT = -1.0
+"""The diameter of a sample that is not used."""
 
 COLORS = ((30, 144, 255, 180), (50, 205, 50, 180), (255, 69, 0, 180), (147, 112, 219, 180),
           (255, 215, 0, 180), (0, 191, 255, 180), (255, 127, 80, 180), (32, 178, 170, 180))
@@ -69,8 +74,13 @@ class MassMethodWidget(ParticleMethod):
     """The fit through the particles: its ``points``, ``slope`` in counts per fg, ``intercept`` and ``r2``."""
     _rate = None
     """The transport rate that was calculated last, in µL/s."""
+    _source = ()
+    """What it is from, see :meth:`_show_rate`."""
     _sizes = ()
     """Label, nominal and measured diameters of each sample, in nm."""
+
+    _left_out = {}
+    """The samples of each size that a warning left out, with their diameters, by diameter and density."""
 
     def __init__(self, parent=None):
         """Build the window, still without samples.
@@ -135,6 +145,8 @@ class MassMethodWidget(ParticleMethod):
         self.calibration_section, layout = self._add_section("5 ·  Ionic Calibration")
         self.ionic = IonicStandards()
         self.ionic.removed.connect(self._clear_rate)
+        self.ionic.signals_changed.connect(self.signals_changed)
+        self.ionic.fit_changed.connect(self.fits_changed)
         layout.addWidget(self.ionic)
         self.analysis_section, layout = self._add_section("6 ·  Mass Analysis & Transport Rate")
         layout.setSpacing(10)
@@ -152,7 +164,8 @@ class MassMethodWidget(ParticleMethod):
         self.file_info_table = QTableWidget(0, 4)
         self.file_info_table.setHorizontalHeaderLabels(
             ["File Name", "Diameter (nm)", "Density (g/cm³)", "Avg Total Count"])
-        self.file_info_table.horizontalHeader().setStretchLastSection(True)
+        self.file_info_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.file_info_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.file_info_table.setAlternatingRowColors(True)
         self.file_info_table.setMinimumHeight(200)
         self.file_info_table.itemChanged.connect(self._keep_typed)
@@ -165,24 +178,29 @@ class MassMethodWidget(ParticleMethod):
         self.regression_plot.setLabel("bottom", "Particle Mass", units="fg")
         self.regression_plot.setMinimumHeight(320)
         self.regression_plot.legend.anchor((1, 1), (1, 1), offset=(-20, -60))
-        self.transport_rate_table = QTableWidget(0, 4)
-        self.transport_rate_table.setHorizontalHeaderLabels([
-            "Particle Calibration Slope", "Ionic Calibration Slope", "Calibrated Transport Rate (μL/s)",
-            "R² (Ionic Calibration)"])
-        self.transport_rate_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.transport_rate_table.setAlternatingRowColors(True)
+        self.tiles = ResultTiles()
         self.diameter_distribution_plot = StyledPlotWidget()
         self.diameter_distribution_plot.setLabel("left", "Particles")
         self.diameter_distribution_plot.setLabel("bottom", "Diameter", units="nm")
         self.diameter_distribution_plot.setMinimumHeight(320)
-        for part in (
-                panel_header("Particle Mass Analysis"), self.regression_plot,
-                action_button("Calculate Mass and Regression", self.calculate_mass_and_regression,
-                              main=True, height=40),
-                panel_header("Calibrated Transport Rate"), self.transport_rate_table,
-                action_button("Calculate Transport Rate", self.calculate_transport_rate, main=True, height=40),
-                panel_header("Particle Size Distribution"), self.diameter_distribution_plot):
-            layout.addWidget(part)
+        self.diameter_distribution_plot.legend.hide()
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        for title, plot, button in (
+                ("Particle Mass Analysis", self.regression_plot, action_button(
+                    "Calculate Mass and Regression", self.calculate_mass_and_regression, main=True, height=36)),
+                ("Particle Size Distribution", self.diameter_distribution_plot, action_button(
+                    "Calculate Transport Rate", self.calculate_transport_rate, main=True, height=36))):
+            panel = QWidget()
+            column = QVBoxLayout(panel)
+            column.setContentsMargins(4, 0, 4, 0)
+            column.setSpacing(8)
+            column.addWidget(panel_header(title))
+            column.addWidget(plot)
+            column.addLayout(row_of(button))
+            splitter.addWidget(panel)
+        layout.addWidget(splitter)
+        layout.addWidget(self.tiles)
 
     def _runs(self):
         return [*self.samples.values(), *self.ionic.standards.values()]
@@ -230,7 +248,6 @@ class MassMethodWidget(ParticleMethod):
                 table.setItem(row, 0, fixed_item(run.name, run.path))
                 for column, value in enumerate((*self._size_of(run), average), 1):
                     table.setItem(row, column, QTableWidgetItem(str(value)))
-        table.resizeColumnsToContents()
 
     def _keep_typed(self, item):
         """Keep a diameter or a density that the user typed, also after a new detection.
@@ -257,7 +274,7 @@ class MassMethodWidget(ParticleMethod):
 
     def _clear_rate(self):
         self._rate = None
-        self.transport_rate_table.setRowCount(0)
+        self._show_rate(())
 
     def calculate_mass_and_regression(self):
         """Fit a line through the average counts of the samples and the mass of their particles.
@@ -278,20 +295,108 @@ class MassMethodWidget(ParticleMethod):
                                 if any(run.found for run in self.samples.values())
                                 else "Please detect particles first.")
             return
-        points = [{"diameter": diameter, "mass": particle_mass_from_diameter(diameter, density)["mass_fg"],
+        points = [{"diameter": diameter, "density": density,
+                   "mass": particle_mass_from_diameter(diameter, density)["mass_fg"],
                    "mean": float(np.mean(counts)), "sd": float(np.std(counts, ddof=1)) if len(counts) > 1 else 0.0,
                    "n": len(counts)} for (diameter, density), counts in sorted(groups.items())]
-        if len(points) == 1:
-            slope, intercept, r2 = points[0]["mean"] / points[0]["mass"], 0.0, None
-        else:
-            line = stats.linregress([0.0, *(point["mass"] for point in points)],
-                                    [0.0, *(point["mean"] for point in points)])
-            slope, intercept, r2 = line.slope, line.intercept, line.rvalue ** 2
+        slope, intercept, r2 = _line_through(points)
         self._regression = {"points": points, "slope": slope, "intercept": intercept, "r2": r2}
         self.analysis_section.expand()
         self._draw_regression()
+        self.fits_changed.emit()
         if r2 is None:
             QMessageBox.information(self, "Regression Results", f"Slope: {slope:.2e}")
+
+    @property
+    def standards(self):
+        """dict[str, Run]: The ionic standards, by the path of their run."""
+        return self.ionic.standards
+
+    def show_standard(self, path):
+        """Show the signal of an ionic standard, and scroll to it.
+
+        Args:
+            path (str): Path of its run.
+
+        Returns:
+            EnhancedPlotWidget: The plot.
+        """
+        self.calibration_section.expand()
+        self.ionic.show_standard(list(self.standards).index(path))
+        scroll_to(self.ionic.calibration_raw_plot)
+        return self.ionic.calibration_raw_plot
+
+    def show_line(self, of_standards):
+        """Scroll to a line of the calibration.
+
+        Args:
+            of_standards (bool): The one through the ionic standards, False
+                for the one through the particles.
+        """
+        section, plot = ((self.calibration_section, self.ionic.calibration_widget) if of_standards
+                         else (self.analysis_section, self.regression_plot))
+        section.expand()
+        if of_standards:
+            self.ionic.show_fit()
+        scroll_to(plot)
+
+    def used_sizes(self):
+        """list[dict]: The points of the line through the particles, empty without one."""
+        return self._regression["points"] if self._regression else []
+
+    def effect_without(self, diameter, density):
+        """What leaving a size out does to the line through the particles.
+
+        Args:
+            diameter (float): Diameter of the particles, in nm.
+            density (float | None): Their density, in g/cm³.
+
+        Returns:
+            tuple[float, float, float] | None: R² with it and without it, and
+            the change of the slope; None when too few would be left.
+        """
+        rest = [point for point in self.used_sizes()
+                if (point["diameter"], point.get("density")) != (diameter, density)]
+        if len(rest) < 2 or not self._regression["slope"]:
+            return None
+        slope, _, r2 = _line_through(rest)
+        return self._regression["r2"], r2, slope / self._regression["slope"] - 1
+
+    def is_size_left_out(self, diameter, density):
+        """Whether a warning left out the samples of a size.
+
+        Args:
+            diameter (float): Diameter of the particles, in nm.
+            density (float | None): Their density, in g/cm³.
+        """
+        return any(run.diameter == LEFT_OUT for run in self._left_out.get((diameter, density), {}))
+
+    def leave_out_size(self, diameter, density, out):
+        """Leave the samples of a size out of the line, or take them back.
+
+        Args:
+            diameter (float): Diameter of the particles, in nm.
+            density (float | None): Their density, in g/cm³.
+            out (bool): False to take them back.
+        """
+        key = diameter, density
+        if out:
+            runs = {run: run.diameter for run in self.samples.values()
+                    if self._size_of(run)[0] == diameter and density in (None, self._size_of(run)[1])}
+            self._left_out = {**self._left_out, key: runs}
+            for run in runs:
+                run.diameter = LEFT_OUT
+        else:
+            for run, before in self._left_out.pop(key, {}).items():
+                run.diameter = before
+        mark_project_unsaved(self)
+        self.fill_calibration_table()
+        self.calculate_mass_and_regression()
+
+    def calculate_again(self):
+        """Calculate the transport rate again, when there was one, after a line changed."""
+        if self._rate is not None and self._regression and self.ionic.fit:
+            self.calculate_transport_rate()
 
     def _draw_regression(self):
         """Draw the mean ± SD of each diameter, and the line through them."""
@@ -336,23 +441,43 @@ class MassMethodWidget(ParticleMethod):
                                 "Check the diameters of the particles and the concentrations of the standards.")
             return
         self._rate = fit["slope"] / FG_PER_UL / slope
-        self.transport_rate_table.setRowCount(0)
-        add_row(self.transport_rate_table, [
-            f"{slope:.2e} counts/fg", f"{fit['slope']:.2e} counts/s per ppb", self._rate_text(),
-            f"{fit['r_squared']:.4f}"])
+        self._show_rate((slope, fit["slope"], fit["r_squared"]))
         self.calibration_completed.emit("Mass Method", self._rate)
         self._sizes = self._measure_sizes(slope)
         self._draw_sizes()
 
-    def _rate_text(self):
-        """str: The transport rate, with the efficiency when a flow rate is set."""
-        efficiency = self._efficiency(self._rate)
-        return f"{self._rate:.4f}" + (f" · efficiency {efficiency:.1f} %" if efficiency is not None else "")
+    def _show_rate(self, source):
+        """Show the transport rate and what it is from.
+
+        Args:
+            source (tuple[float, float, float] | tuple[()]): Slope of the
+                particles in counts per fg, slope of the standards in counts/s
+                per ppb and its R²; empty to show nothing.
+        """
+        self._source = source
+        self.refresh_efficiency()
 
     def refresh_efficiency(self):
-        """Write the transport rate again after the sample flow rate changed."""
-        if self._rate is not None:
-            self.transport_rate_table.setItem(0, 2, QTableWidgetItem(self._rate_text()))
+        """Show the transport rate again, such as after the sample flow rate changed."""
+        if self._rate is None or not self._source:
+            self.tiles.show_results([])
+            return
+        efficiency = self._efficiency(self._rate)
+        particles, standards, r2 = self._source
+        self.tiles.show_results([
+            ("Transport rate", number_text(self._rate), "µL/s"),
+            *([("Efficiency", f"{efficiency:.1f}", "%")] if efficiency is not None else ()),
+            ("Slope of the particles", number_text(particles), "counts/fg"),
+            ("Slope of the standards", number_text(standards), "counts/s per ppb"),
+            ("R² of the standards", f"{r2:.4f}", "")])
+
+    def _rate_row(self):
+        """list[str]: The transport rate in the texts of the table that version 1.15 has for it."""
+        efficiency = self._efficiency(self._rate)
+        particles, standards, r2 = self._source
+        return [f"{particles:.2e} counts/fg", f"{standards:.2e} counts/s per ppb",
+                f"{self._rate:.4f}" + (f" · efficiency {efficiency:.1f} %" if efficiency is not None else ""),
+                f"{r2:.4f}"]
 
     def _measure_sizes(self, slope):
         """The diameters of the detected particles.
@@ -397,9 +522,11 @@ class MassMethodWidget(ParticleMethod):
             highest = max(highest, int(counts.max()))
             plot.addItem(pg.BarGraphItem(
                 x=middles, height=counts, width=(middles[1] - middles[0]) * 0.8,
-                brush=pg.mkBrush(*COLORS[number % len(COLORS)]), pen=pg.mkPen(None), name=label))
+                brush=pg.mkBrush(*COLORS[number % len(COLORS)]), pen=pg.mkPen(None)))
             mean = float(np.mean(diameters))
-            lines.append(f"<b>{label}</b>: {mean:.1f} nm (median {np.median(diameters):.1f}, n={len(diameters)})")
+            red, green, blue, _ = COLORS[number % len(COLORS)]
+            lines.append(f"<span style='color: rgb({red},{green},{blue})'>■</span> <b>{label}</b>: {mean:.1f} nm "
+                         f"(median {np.median(diameters):.1f}, n={len(diameters)})")
             if nominal > 0:
                 means.setdefault(nominal, []).append(mean)
         same = [f"<b>{nominal:g} nm</b> ({len(found)} files): {np.mean(found):.1f} ± {np.std(found, ddof=1):.1f} nm"
@@ -444,7 +571,7 @@ class MassMethodWidget(ParticleMethod):
                                  if run.density is not None},
             "regression": self._regression,
             "particle_slope": self._regression["slope"] if self._regression else None,
-            "transport_rows": texts_of(self.transport_rate_table),
+            "transport_rows": [self._rate_row()] if self._rate is not None and self._source else [],
             **self.ionic.state(),
         }
 
@@ -469,8 +596,24 @@ class MassMethodWidget(ParticleMethod):
             self._regression = state["regression"]
             self._draw_regression()
         for texts in state.get("transport_rows") or ():
-            add_row(self.transport_rate_table, texts)
-            self._rate = float(texts[2].split()[0])
+            particles, standards, self._rate, r2 = (float(text.split()[0]) for text in texts)
+            self._show_rate((particles, standards, r2))
+
+
+def _line_through(points):
+    """Fit a line through the particles and through 0 counts at 0 fg.
+
+    Args:
+        points (list[dict]): The ``mass`` in fg and the ``mean`` counts of each size.
+
+    Returns:
+        tuple[float, float, float | None]: Slope in counts per fg, intercept
+        and R². A single point has no R², its line starts at 0.
+    """
+    if len(points) == 1:
+        return points[0]["mean"] / points[0]["mass"], 0.0, None
+    line = stats.linregress([0.0, *(point["mass"] for point in points)], [0.0, *(point["mean"] for point in points)])
+    return line.slope, line.intercept, line.rvalue ** 2
 
 
 def _add_box(plot, lines, size, x, y):

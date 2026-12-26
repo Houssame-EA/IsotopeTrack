@@ -158,6 +158,7 @@ class SampleList(QTableWidget):
         count = removed.filled_count() if removed is not None else 0
         window.status_label.setText(f"Removed sample '{name}' and cleaned {count} data structures")
         window.unsaved_changes = True
+        window.warnings.look()
         QMessageBox.information(
             window, "Sample Removed",
             f"Sample '{name}' has been successfully removed.\n\n"

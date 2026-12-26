@@ -29,7 +29,7 @@ class Window:
         self.selected_isotopes = MASSES
         self.isotopes = isotopes_of(MASSES)
         self.peak_detector = pd.PeakDetection()
-        self.saturation_filter = types.SimpleNamespace(enabled=False)
+        self.saturation_filter = types.SimpleNamespace(enabled=False, forget_events=lambda: None)
         self.overlap_threshold_percentage = 75.0
         self._global_sigma = 0.55
         for i in range(samples):

@@ -287,7 +287,8 @@ SECTION_MAIN_WINDOW = dict(
                 body="""
                 <p>Excludes particles above the detector's linear range:
                 when one point of a particle is higher than its isotope's
-                limit, the event is removed for all isotopes. <b>Left-click</b>
+                limit, the event is removed for all isotopes. The limit is
+                measured in each sample. <b>Left-click</b>
                 toggles the filter; <b>right-click</b> opens the menu with the
                 limits per isotope. The button shows the state and how many
                 events were removed, e.g. <i>ON (7,518 removed)</i>. See the
@@ -1636,26 +1637,28 @@ SECTION_DETECTION = dict(
                     title="How the limit is set",
                     rect=(0.012, 0.015, 0.976, 0.104),
                     body="""
-                    <p>The limit, in counts per point, grows with the mass and
-                    with the width of the isotope's peak in the stored
-                    spectrum: <i>110 · FWHM(m) [ns] · m<sup>0.35</sup></i>,
-                    measured at 8 accumulations per point. Without a
-                    spectrum it comes from the mass only. At another number
-                    of accumulations it is scaled, because the loss happens
-                    in each extraction.</p>
+                    <p>Each element finds its limit in its own sample. The
+                    abundant isotope is compared with the rarer isotopes of
+                    the same element in the same particles: while the
+                    detector is linear their ratio stays the same, and it
+                    changes when the abundant one is counted too little. The
+                    limit is where 5 % of the counts are lost.</p>
+                    <p>An element with one isotope, or with too few large
+                    particles, has no limit. Nothing is removed for it,
+                    unless you type a limit.</p>
                     """),
                 dict(
                     id="table",
                     title="Limits of the current sample",
                     rect=(0.012, 0.128, 0.976, 0.657),
                     body="""
-                    <p>One row per isotope: the peak width read from the
-                    spectrum, the limit, where it comes from
-                    (<i>spectrum</i>, <i>mass only</i> or <i>typed</i>) and how
-                    many particles are above it. Double-click a limit to
+                    <p>One row per isotope: the limit, where it comes from
+                    (<i>measured</i>, <i>typed</i> or <i>not found</i>) and
+                    how many particles are above it. Double-click a limit to
                     type your own value for that isotope; clear it to go
-                    back to the automatic value. A typed limit applies to
-                    every sample of the project and is saved with it.</p>
+                    back to the measured one. A typed limit is for this
+                    sample, or for all samples when you tick the box, and is
+                    saved with the project.</p>
                     """),
                 dict(
                     id="choice",

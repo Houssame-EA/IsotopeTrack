@@ -3,11 +3,12 @@ import csv
 import logging
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QDoubleValidator
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -84,6 +85,16 @@ def base_stylesheet(p) -> str:
         border-radius: 6px;
         padding: 10px;
     }}
+    QFrame#resultMain, QFrame#resultCard {{
+        background: {p.bg_secondary};
+        border: 1px solid {p.border_subtle};
+        border-radius: 8px;
+    }}
+    QFrame#resultMain {{ border-left: 3px solid {p.accent}; }}
+    QLabel#resultTitle {{ color: {p.text_muted}; font-size: 11px; font-weight: 600; }}
+    QLabel#resultValue {{ color: {p.text_primary}; font-size: 17px; font-weight: 700; }}
+    QFrame#resultMain QLabel#resultValue {{ color: {p.accent}; font-size: 24px; }}
+    QLabel#resultUnit {{ color: {p.text_secondary}; font-size: 12px; padding-top: 4px; }}
     QPushButton#secondaryBtn {{ min-width: 80px; }}
     QPushButton#warningBtn {{
         background: {p.warning_bg};
@@ -220,6 +231,28 @@ def show_status(label, text, done=True):
     label.setObjectName("statusOk" if done else "statusMuted")
     label.style().unpolish(label)
     label.style().polish(label)
+
+
+def row_of(*parts):
+    """A row of widgets at the left, as wide as they need.
+
+    Args:
+        *parts (QWidget | None): The widgets; what comes after None is at the
+            right.
+
+    Returns:
+        QHBoxLayout: The row.
+    """
+    row = QHBoxLayout()
+    row.setSpacing(8)
+    for part in parts:
+        if part is None:
+            row.addStretch()
+        else:
+            row.addWidget(part)
+    if None not in parts:
+        row.addStretch()
+    return row
 
 
 def action_button(text, slot, main=False, height=0, width=0, tip=""):
@@ -512,6 +545,22 @@ def mark_project_unsaved(widget):
     main = widget.window().parent() if widget.window() is not None else None
     if main is not None and hasattr(main, 'unsaved_changes'):
         main.unsaved_changes = True
+
+
+def scroll_to(widget):
+    """Scroll every scroll area around a widget to it, once the page has its new layout.
+
+    Args:
+        widget (QWidget): The widget.
+    """
+    def scroll():
+        part = widget.parentWidget()
+        while part is not None:
+            if isinstance(part, QScrollArea) and part.widget() is not None and part.widget().isAncestorOf(widget):
+                part.ensureWidgetVisible(widget, 0, 40)
+            part = part.parentWidget()
+
+    QTimer.singleShot(0, widget, scroll)
 
 
 # ──────────────────────────────────────────────────────────────────────────────

@@ -704,6 +704,26 @@ TOPIC_SENSITIVITY = [
      LOD = 3·456/2412 = <b>0.567 ppb</b> and
      LOQ = 10·456/2412 = <b>1.89 ppb</b> — the exact LOD/LOQ values shown
      in the Calibration Results table (5.67×10⁻¹ and 1.89×10⁰ ppb).</p>"""),
+    ("h", """
+     <h3>Not linear: a standard away from the line of the others</h3>
+     <p>Each standard is compared with the line through all the others, fitted
+     with weights 1/signal², so that every standard counts by its distance in
+     percent. The one without which the others fit best is pointed out. The
+     particle sizes of the mass method are compared in the same way.</p>"""),
+    ("eq", r"d_i = \frac{S_i - \hat{S}_{-i}(C_i)}{\hat{S}_{-i}(C_i)}"),
+    ("eq", r"\mathrm{not\ linear} \Leftrightarrow |d_i| \geq 0.10 \ \mathrm{and}\ |d_i| \geq 2\,\max_{j \neq i} |d_j|"),
+    ("where", [
+        ("S_i", "mean signal of standard i"),
+        ("Ŝ₋ᵢ(Cᵢ)", "signal at its concentration, on the line of the others"),
+        ("dᵢ", "its distance from that line"),
+    ]),
+    ("ex", """
+     <p>Au standards of 0, 2, 5, 10 and 20 ppb with 0.01, 7.13, 13.07, 33.19
+     and 81.78 counts: the line of the others gives 18.3 counts at 5 ppb, so
+     d = (13.07 − 18.3) / 18.3 = <b>−29 %</b>. The others are at most 12 %
+     away from their line, so 5 ppb is pointed out. At least three other
+     concentrations above zero are needed; two are enough for the highest
+     standard when it is too low, because the detector may count too little.</p>"""),
     ("refs", ["currie1968", "miller2010"]),
 ]
 
@@ -955,40 +975,42 @@ TOPIC_DETECTION = [
      nested doublets.</p>"""),
     ("h", """
      <h3>Detector linear-range (saturation) filter</h3>
-     <p>The detector (ADC) under-counts a particle when one point of its
-     signal is higher than a limit that depends on the isotope. The limit
-     (3&nbsp;% loss, 8 accumulations per point) was fitted on Vitesse data
-     from Si to Pb and grows with the mass.</p>"""),
-    ("eq", r"L(m) = 204 \cdot m^{0.37} \cdot k"),
-    ("eq", r"\mathrm{flagged} \Leftrightarrow \max_{points} C > L(m)"),
+     <p>The detector (ADC) counts too little when one point of a particle is
+     higher than a limit. Each element shows its limit in each sample by
+     itself: an isotope and the rarer isotopes of the same element come in
+     the same particles in a fixed ratio. In small particles all are counted
+     well. In large ones the abundant isotope reaches the end of the linear
+     range first, and its share of the counts goes down.</p>"""),
+    ("eq", r"c = \frac{C}{\left(1 + (C/E)^{3.5}\right)^{1/3.5}}"),
+    ("eq", r"L:\; c = 0.95\,C \;\Rightarrow\; L = 0.597\,E"),
+    ("eq", r"\mathrm{flagged} \Leftrightarrow \max_{points} c > L"),
     ("where", [
-        ("L(m)", "limit of the isotope, in counts per point"),
-        ("m", "isotope mass"),
-        ("k", "day correction of the project (1 when it cannot be measured)"),
-        ("C", "counts of one point of the particle"),
+        ("c", "measured counts of one point of a particle"),
+        ("C", "real counts of the point"),
+        ("E", "the most counts that a point can have"),
+        ("L", "limit of the isotope in the sample, in counts per point: 5 % are lost there"),
     ]),
     ("h", """
-     <p>k corrects for the state of the instrument on the day (tuning,
-     detector). It is measured in the project itself: for each element with
-     two isotopes that do not share their mass with another element, the
-     major isotope is compared, in the large particles, with a reference
-     isotope at least 1.5 times less abundant; the expected signal at which
-     the major has lost 3&nbsp;% is that pair's measured limit. k is the
-     median of measured limit / L(m) with k = 1, over all pairs and
-     samples, using selected and unselected (reserve) isotopes. A reference
-     one mass above the major is not used, because the major's hydride ion
-     lands there. At another number of accumulations N the limit is scaled
-     by S(N)/S(8), with S(N) = erf(N·τ / (2√2·σ)) for extractions spaced τ
-     apart and a particle transient of width σ (FWHM 0.41 ms), because the
-     loss happens in each extraction. Any isotope's limit can be typed
-     instead.</p>"""),
+     <p>For each group of points with the same total counts, the share of the
+     abundant isotope is compared with the one that follows from E and from
+     the ratio r of the isotopes, which are both fitted (points up to 1.5 E).
+     The rarer isotopes reach their own end, which is a little higher for a
+     heavier isotope, E ∝ m<sup>0.37</sup>. The form of the curve is the same for all
+     elements; E and r come from the sample alone. The rarer isotopes do
+     not have to be selected, they are read from the project. An isotope that
+     shares its mass with another element is not used.</p>
+     <p>A limit is believed when at least 3 particles go above it, its own
+     error is below 5 %, and the curve is clearly better than a straight
+     line, and r is at most a factor of 2 from the natural ratio. It is not
+     found for an element with one isotope, such as Au, or
+     with two isotopes that are nearly equal, such as Ag: nothing is
+     filtered then, and a limit can be typed.</p>"""),
     ("ex", """
-     <p>With k = 1, ²⁰⁸Pb gives L = 204 · 208<sup>0.37</sup> ≈ <b>1 470
-     counts per point</b>; on a day measured at k = 0.64 it is ≈ 940. A Pb
-     particle whose highest point holds 1 600 counts is above the linear
-     range → its time window is excluded for <b>all</b> isotopes and its
-     duration is subtracted from the analysis time used for concentrations
-     (or, if chosen, it is only highlighted).</p>"""),
+     <p>In a steel sample, ⁵²Cr and ⁵³Cr give E = 753 counts, so
+     L = 0.597 · 753 = <b>450 counts per point</b>. A particle whose highest
+     point has 620 counts is above it → its time window is excluded for
+     <b>all</b> isotopes and its duration is subtracted from the analysis time
+     used for concentrations (or, if chosen, it is only highlighted).</p>"""),
     ("refs", ["gundlach2018", "hendriks2019", "lockwood2025",
               "lockwood2025b", "gundlach2023", "fenton1960",
               "currie1968"]),

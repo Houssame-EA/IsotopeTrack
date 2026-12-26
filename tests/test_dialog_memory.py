@@ -140,3 +140,18 @@ def test_theme_switch_after_dialogs_are_gone(app):
     dlg.deleteLater()
     flush(app)
     theme.themeChanged.emit("dark" if theme.is_dark else "light")
+
+
+def test_calibration_windows_take_all_their_parts_with_them(app):
+    """The periodic table and the methods that are not shown have no parent."""
+    from calibration_methods.ionic_CAL import IonicCalibrationWindow
+    from calibration_methods.TE import TransportRateCalibrationWindow
+    sensitivity = IonicCalibrationWindow()
+    transport = TransportRateCalibrationWindow(["Liquid weight", "Number based", "Mass based"])
+    parts = [sensitivity.periodic_table, sensitivity.warnings.board.card, transport.warnings.board.card,
+             *transport._method_widgets.values()]
+    for window in (sensitivity, transport):
+        window.deleteLater()
+    flush(app)
+    flush(app)
+    assert not any(shiboken6.isValid(part) for part in parts)

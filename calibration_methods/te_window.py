@@ -39,6 +39,8 @@ from calibration_methods.te_common import (
     panel_header,
     remove_menu_icon,
     remove_menu_label,
+    row_of,
+    scroll_to,
     section_stylesheet,
     show_status,
     style_remove_button,
@@ -97,6 +99,12 @@ class ParticleMethod(QMainWindow):
 
     calibration_completed = Signal(str, float)
     """Name of the method and transport rate in µL/s, after a calculation."""
+
+    signals_changed = Signal()
+    """There are other signals, or other time ranges are left out of them."""
+
+    fits_changed = Signal()
+    """Particles were detected again, or a line was calculated again."""
 
     NAME = ""
     """Name of the method, in the progress while a project opens."""
@@ -272,9 +280,9 @@ class ParticleMethod(QMainWindow):
         layout.addLayout(row)
         layout.addWidget(self.detection_params_table)
         self.detect_button = action_button(
-            "Detect Particles for All Samples", self.detect_particles_all_samples, main=True, height=40)
+            "Detect Particles for All Samples", self.detect_particles_all_samples, main=True, height=36)
         self.detect_button.setEnabled(False)
-        layout.addWidget(self.detect_button)
+        layout.addLayout(row_of(self.detect_button))
 
     def _build_plot(self):
         group = QGroupBox("Signal Visualization")
@@ -432,6 +440,7 @@ class ParticleMethod(QMainWindow):
         if self._shown() is None or self._shown().signal is None:
             self._choose(next(iter(self._ready()), None))
         self.show_sample()
+        self.signals_changed.emit()
 
     def fill_calibration_table(self):
         """Show what the calculation starts from: the particles of each sample."""
@@ -474,6 +483,7 @@ class ParticleMethod(QMainWindow):
             self._choose(next((run for run in samples if run.found), None))
         self.fill_calibration_table()
         self.show_sample()
+        self.fits_changed.emit()
         if problems:
             show_not_read(self, problems, "Detection Error",
                           "The particles of these samples could not be detected:")
@@ -481,6 +491,35 @@ class ParticleMethod(QMainWindow):
     def _detect(self, run, settings):
         """Detect the particles of a sample outside the ranges that are left out."""
         run.found = detect_sample(self._peak_detector, run.signal, run.time, settings, run.regions)
+
+    def show_run(self, path):
+        """Show a sample, and scroll to its plot.
+
+        Args:
+            path (str): Path of its run.
+
+        Returns:
+            EnhancedPlotWidget: The plot.
+        """
+        self._choose(self.samples[path])
+        self.show_sample()
+        scroll_to(self.plot_widget)
+        return self.plot_widget
+
+    def use_settings(self, path, settings):
+        """Change detection settings of a sample, and detect it again when it was detected before.
+
+        Args:
+            path (str): Path of its run.
+            settings (dict): The new values.
+        """
+        self.detection_params_table.change(path, settings)
+        mark_project_unsaved(self)
+        run = self.samples[path]
+        if run.found is not None:
+            self._detect(run, self.detection_params_table.settings_of(path))
+            self.fill_calibration_table()
+            self._draw_again()
 
     def show_sample(self):
         """Show the sample above the plot: its signal, and its particles once they were detected."""
@@ -527,6 +566,7 @@ class ParticleMethod(QMainWindow):
         run.regions = [{"bounds": (start, end), "scope": "sample", "element_key": None}
                        for start, end, _scope in self.plot_widget.get_exclusion_regions()]
         mark_project_unsaved(self)
+        self.signals_changed.emit()
         if run.found is None:
             return
         self._detect(run, run.found["params"])
@@ -648,6 +688,7 @@ class ParticleMethod(QMainWindow):
         self._show_samples()
         self.fill_calibration_table()
         self.show_sample()
+        self.signals_changed.emit()
         mark_project_unsaved(self)
 
     def attach_project_store(self, project_path, index):

@@ -150,6 +150,27 @@ class SensitivityFits:
             self.typed[isotope] = new["manual"] = self._typed_fit(isotope, self.typed[isotope]["slope"])
         return True
 
+    def without(self, isotope, path):
+        """The fits of an isotope as they would be without a standard. Nothing is changed.
+
+        Args:
+            isotope (str): Its name.
+            path (str): Path of the standard.
+
+        Returns:
+            dict | None: The fits; None when too few standards would be left.
+        """
+        found, before = self.results[isotope], self.left_out.get(isotope)
+        x, y, y_std = (np.asarray(found.get(f"{key}_raw", found[key]), dtype=float) for key in ("x", "y", "y_std"))
+        self.left_out[isotope] = {*(before or ()), path}
+        try:
+            return self._fit(isotope, x, y, y_std, found["folders"], found.get("density", "N/A"))
+        finally:
+            if before is None:
+                del self.left_out[isotope]
+            else:
+                self.left_out[isotope] = before
+
     def toggle(self, isotope, number):
         """Leave a standard out of the fits of an isotope, or take it back.
 

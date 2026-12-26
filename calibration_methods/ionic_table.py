@@ -136,6 +136,7 @@ class ConcentrationTable(QTableWidget):
             header = QTableWidgetItem(f"{name} [ppb]")
             header.setData(KEY, name)
             self.setHorizontalHeaderItem(column, header)
+            self.setColumnWidth(column, self.horizontalHeader().sectionSizeHint(column) + 14)
 
     def add(self, standards):
         """Give new standards a row.
@@ -172,6 +173,7 @@ class ConcentrationTable(QTableWidget):
             item.setToolTip(f"{isotope.name} was not measured in this run.")
         else:
             item = QTableWidgetItem(LEFT_OUT if text == NOT_MEASURED else text)
+        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setItem(row, column, item)
 
     def _can_change(self, row, column):

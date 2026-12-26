@@ -16,9 +16,13 @@ from calibration_methods.te_common import fixed_item
 from core.detection.settings import default_settings
 from processing import detection_registry
 from ui.widgets.no_wheel import NoWheelComboBox, NoWheelIntSpinBox, NoWheelSpinBox
+from ui.widgets.tight_table import TightTable
 
 WATERSHED = "1D Watershed"
 """The way to split peaks that uses the valley ratio."""
+
+WINDOW_POINTS = 500, 100_000
+"""Fewest and most points of the moving window for the background."""
 
 COLUMNS = (
     ("Sample Name", 150, ""),
@@ -61,7 +65,7 @@ class DetectionSettingsTable(QTableWidget):
             self.horizontalHeaderItem(column).setToolTip(tip)
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.setAlternatingRowColors(True)
-        self.setMinimumHeight(150)
+        TightTable(self)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
 
@@ -187,7 +191,7 @@ def _editors():
                          "Typical range: 0.3 – 0.8 depending on instrument noise."),
         "iterative": _check("Enable iterative background estimation.\nRecommended for most data sets."),
         "use_window_size": _check("Enable a custom rolling-window size for background estimation"),
-        "window_size": _whole(500, 100_000, 100, "Number of points used for the rolling background window"),
+        "window_size": _whole(*WINDOW_POINTS, 100, "Number of points used for the rolling background window"),
         "integration_method": _choice(["Background", "Threshold", "Midpoint"],
                                       "How particle signal is integrated:\n"
                                       "  Background – subtract background level\n"

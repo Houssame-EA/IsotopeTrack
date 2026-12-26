@@ -300,6 +300,7 @@ class DetectionPanel(QGroupBox):
                 detection.choose_alphas(window, sample, [window.isotope_named(name)])
         self._show_rows()
         self.update_attention()
+        window.warnings.refresh()
 
     def show_choices(self):
         """Show the sigma, its mode and the linear-range filter of the project.
@@ -382,6 +383,7 @@ class DetectionPanel(QGroupBox):
                 detection.change_settings(window, sample, name, values)
         self.refresh()
         self.update_attention()
+        window.warnings.refresh()
         QMessageBox.information(
             window, "Parameters Updated",
             f"Updated parameters for {len(isotopes)} elements across {len(samples)} samples.")
@@ -496,6 +498,7 @@ class DetectionPanel(QGroupBox):
         window.status_label.setText(text)
         saturation_ui.update_button_text(window)
         self.update_attention()
+        window.warnings.look()
 
     def update_attention(self):
         """Let Detect Peaks blink while an isotope waits for a detection.

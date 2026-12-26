@@ -124,6 +124,11 @@ Sample
 | Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly |
 | Add a command to a menu, or a button to the sidebar | `MENUS` (`ui/menu_bar.py`); `CALIBRATION` or `SAMPLES` (`ui/sidebar.py`). Each entry has a name, an icon and what is called with the window |
 | Tell the user something | `window.set_status(text)` and `window.set_progress(percent)` for the status bar, `window.notify(text)` for a message that goes away by itself |
+| Change what counts as signal drift | `core/checks/drift.py` finds it in the background of a run, `app/drift.py` goes through a project and lets the detection follow a drift (Window Size). The runs of a calibration are looked at by the same search |
+| Change how the limit of the detector is found | `core/checks/linear_range.py`: an element is compared with its rarer isotopes in its own sample, there is no equation. `app/linear_limits.py` finds and keeps the limits of a project, `app/saturation.py` is the filter, with the limits that the user typed |
+| Change what counts as "not linear" | `core/checks/linearity.py`, for the standards and for the particle sizes. The orange ring on the plot of a calibration is the same point |
+| Add a warning about the data | the check in `core/checks/`, without a window; then a `Kind` (`ui/warnings/board.py`) that gives a `Message` (`ui/warnings/card.py`) for each problem: what it is, a small drawing, what helps, and a button that does it. A long search is a generator that runs in `InSteps` (`ui/warnings/steps.py`). The kinds of the main window are in `ui/warnings/main_window.py`, those of the calibrations in `calibration_methods/ionic_warnings.py` and `te_warnings.py`, with their shared part in `run_warnings.py`. Nothing is changed before the user clicks, and everything can be taken back |
+| Show the result of a transport rate | `ResultTiles` (`calibration_methods/result_tiles.py`), with `number_text()` for numbers that can be read |
 | Change particles or their amounts | call `window.results_canvas.mark(samples)` after it: the Results button stands out, and the canvas reads these samples again when it is opened |
 | Change what happens when a window opens or closes, or after a crash | `ui/session.py`; what is kept for a crash in `save_export/autosave.py` |
 | Change what is saved in a project | `core/io/project.py`, and keep old projects loading |
@@ -156,6 +161,11 @@ Sample
   Never connect a signal to a method of a plain `QWidget`, such as
   `box.setFixedWidth`: after that no plain widget in the app gets its background
   from a style sheet any more. Connect it to a method of your own class.
+  A second `QPropertyAnimation` for the same property of a widget stops the
+  first one, with its whole group and without `finished`: do not move a widget
+  whose closing waits for that signal. An effect such as a shadow is worked out
+  again each time something behind the widget changes: keep its picture
+  (`ui/widgets/glass_card.py`).
 - **pyqtgraph traps**: nothing that is kept on a plot may hold the plot (a
   closure, an attribute): Python then frees it at a random moment, which can
   crash. Use `weakref`, and close a figure window with `close_for_good()`.
@@ -247,7 +257,6 @@ named in the two packaging specs), `widget/theme_switch.py`; the pictures
 
 | File | Names |
 |---|---|
-| `app/saturation.py` | `accumulations_measured` |
 | `loading/SIA_manager.py` | `get_calculated_sigma`, `get_sia_info`, `is_overlay_loaded` |
 | `loading/csv/exclusions.py` | `redo_label` |
 | `loading/tofwerk_loading.py` | `calibrate_index_to_mass` |
@@ -347,7 +356,8 @@ Agreed, to be built after the steps of section 5.
 | Settings check | Compares the instrument settings of the samples with those of the calibration runs, and of the samples with each other, and warns when they differ: attenuation, detector voltage, cell gases, nebulizer gas, torch position, spray chamber temperature. A calibration measured at another attenuation gives wrong masses and sizes. | The settings of the samples are already read (`loading/instrument_tuning.py`, and `run_attenuation` in `loading/vitesse_loading.py`); the calibration windows have to read them for their runs too. The comparison goes to `core/calibration/`, the warning to the calibration windows. |
 | Run length check | Warns when a run has clearly fewer points than its method asked for, because it was stopped early. | `run.info`: `AcquisitionCount` ÷ accumulations is what was planned, `TotalAcquisitions` what was recorded. A few points less is normal. |
 | Names of the isotopes | The user controls the name of the isotopes that are analysed, by one rule for the whole app: settings, plots, results, canvas, figures and exports show the same name. Still open, to be chosen when it is built: (1) one way of writing for all isotopes, such as ⁵⁶Fe, 56Fe, Fe-56 or Fe; (2) an own name for one isotope, such as "TiO₂" for 48Ti; (3) an own signal from an equation, such as "Ag total" = 107Ag + 109Ag. | `"56Fe"` stays the only name in the data and in projects, the name of the user is only shown. One function next to `Isotope.superscript` (`core/model/isotope.py`) gives it, and everything that shows an isotope asks it. Today `superscript`, `format_element_label()` (`results/figures/base/names.py`) and `pretty()` (Figure Builder) each write it in their own way. The chosen names are saved in the project. For (3) the equation makes a new signal in the sample, which is detected and calibrated as an isotope of its own. |
-| Signal drift message | A message pops up when a signal drifts, with the isotope, the sample and how much it changed, so that the user can decide what to do before trusting the results. Still open: drift during a run, from one sample to the next, or both; and which signal shows it, such as the background, the particles or an internal standard. | The signals of all samples are in memory after the import (`window.data_by_sample`). One function in `core/` says how much a signal drifts. Two places look for drift already and are to use it too: the checks of the Sensitivity window (`repeat_standard_drift()` in `core/calibration/sensitivity_checks.py`) and Insights (`analyse_time()` in `results/insights/discovery.py`). |
+| Drift from one run to the next | The message "Signal drift" looks inside each run. Repeats of a sample can also differ from each other while no single run drifts. Still open: which signal shows it, such as the background, the particles or an internal standard. | The repeats of a standard are compared already (`StandardDrift` in `calibration_methods/ionic_warnings.py`). Two functions do it and are to be one in `core/checks/`: `repeat_standard_drift()` in the calibration and `analyse_time()` in `results/insights/discovery.py`. |
+| Autoblanker in the message | The times that the autoblanker closed are shown with a transparent grey band, and the message offers to leave them out. Never by itself: the user decides. | A `Kind` like `ui/warnings/drift.py`, with `Sketch.bands` for the grey band, and the exclusion regions (`core/detection/exclusions.py`). |
 
 Still unread in a Nu run folder: the laser pulses (`.pulse`, with the image name
 and line number in `run.info`) and the two trigger times of each autoblanking
