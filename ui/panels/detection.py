@@ -54,7 +54,6 @@ from ui.dialogs import saturation as saturation_ui
 from ui.panels.coincidence import CoincidenceChoice
 from ui.widgets.no_wheel import NoWheelSpinBox
 from widget.batch_parameters import BatchElementParametersDialog
-from widget.modern_controls import arrows_qss
 from widget.windows import release_window
 from widget.wrap_row import EqualButtonRow, WrapRow
 
@@ -224,7 +223,7 @@ class DetectionPanel(QGroupBox):
     def apply_theme(self):
         """Use the colours of the current theme."""
         p = theme.palette
-        self.setStyleSheet(groupbox_qss(p) + arrows_qss(p))
+        self.setStyleSheet(groupbox_qss(p))
         self.table.setStyleSheet(parameters_table_qss(p))
         for button, icon in self._icons.items():
             main = button is self.detect_button
@@ -374,7 +373,7 @@ class DetectionPanel(QGroupBox):
             QMessageBox.warning(window, "No Elements", "Please select elements first.")
             return
         dialog = BatchElementParametersDialog(
-            window, {isotope.name: isotope.name for isotope in window.isotopes},
+            window, {isotope.name: isotope.name for isotope in sorted(window.isotopes)},
             window.sample_parameters.get(window.current_sample, {}),
             list(window.sample_to_folder_map))
         accepted = dialog.exec() == QDialog.DialogCode.Accepted

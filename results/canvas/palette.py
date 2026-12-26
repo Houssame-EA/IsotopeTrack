@@ -106,8 +106,8 @@ class _CollapsibleGroup(QWidget):
     def __init__(self, title, parent=None):
         super().__init__(parent)
         self._expanded = True
-        self._title = title
-        self._btn = QPushButton(f"  ▾  {title}")
+        self._title = title.replace("&", "&&")
+        self._btn = QPushButton(f"  ▾  {self._title}")
         self._btn.setCursor(QCursor(Qt.PointingHandCursor))
         self._btn.clicked.connect(self.toggle)
         self._container = QWidget()

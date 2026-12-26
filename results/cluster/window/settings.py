@@ -479,7 +479,7 @@ class ClusteringSettingsDialog(QDialog):
         vl.addWidget(self.algo_stack)
         layout.addWidget(g)
 
-        g = QGroupBox("Evaluation & Metrics")
+        g = QGroupBox("Evaluation && Metrics")
         fl = QFormLayout(g)
         w = QWidget()
         hl = QHBoxLayout(w)

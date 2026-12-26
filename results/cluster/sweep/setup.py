@@ -213,7 +213,7 @@ class SetupPart:
         dr_grid.addWidget(dr_note, (len(parametrised) + 1) // 2, 0, 1, 2)
         v.addWidget(dr_group)
 
-        algo_group = QGroupBox("Algorithms & parameters "
+        algo_group = QGroupBox("Algorithms && parameters "
                                "(tick to include; ranges build the sweep)")
         grid = QGridLayout(algo_group)
         grid.setSpacing(10)

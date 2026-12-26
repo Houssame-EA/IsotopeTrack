@@ -255,6 +255,8 @@ class WarningCard(GlassCard):
         self.page.setText(f"{page + 1} of {pages}")
         for part in (self.page, self.back, self.forward):
             part.setVisible(pages > 1)
+        self.ensurePolished()
+        self.layout().activate()
         self.adjustSize()
         self.changed()
         self.look_behind_soon()

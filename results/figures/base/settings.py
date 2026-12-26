@@ -161,7 +161,7 @@ class SettingsWindow(QDialog):
         Returns:
             QFormLayout: Where its settings go.
         """
-        box = QGroupBox(title)
+        box = QGroupBox(title.replace("&", "&&"))
         self._boxes.addWidget(box)
         return QFormLayout(box)
 

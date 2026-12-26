@@ -3015,6 +3015,15 @@ class DetectionMethodsDialog(QDialog):
             ("Coincidence", "fa6s.object-group",
              "Which peaks of different isotopes belong to one particle.",
              self._tab_coincidence),
+            ("Signal Drift", "fa6s.arrow-trend-up",
+             "The background changes during the run: how it is found, and how a moving window follows it.",
+             self._tab_drift),
+            ("Saturation", "fa6s.gauge-high",
+             "Particles that are too high for the detector, and the limit that is measured in your sample.",
+             self._tab_saturation),
+            ("Autoblanker", "fa6s.ban",
+             "Times in which a mass was closed, and why they have to be left out.",
+             self._tab_closed),
             ("Lookup Table", "fa6s.table-cells",
              "Compound Poisson-lognormal detection thresholds for each λ and σ.",
              self._tab_lut),
@@ -3120,6 +3129,33 @@ class DetectionMethodsDialog(QDialog):
         """
         from tools.help_coincidence import CoincidenceVisualizer
         return self._page_to_redraw(CoincidenceVisualizer())
+
+    def _tab_drift(self):
+        """Build the Signal Drift page, with a simulated run.
+
+        Returns:
+            QWidget: Page content.
+        """
+        from tools.help_warnings import DriftVisualizer
+        return self._page_to_redraw(DriftVisualizer())
+
+    def _tab_saturation(self):
+        """Build the Saturation page, with simulated particles.
+
+        Returns:
+            QWidget: Page content.
+        """
+        from tools.help_warnings import SaturationVisualizer
+        return self._page_to_redraw(SaturationVisualizer())
+
+    def _tab_closed(self):
+        """Build the Autoblanker page, with a simulated run.
+
+        Returns:
+            QWidget: Page content.
+        """
+        from tools.help_warnings import ClosedVisualizer
+        return self._page_to_redraw(ClosedVisualizer())
 
     def _page_to_redraw(self, page):
         """Keep a page, so that it is drawn again in the colours of another theme."""

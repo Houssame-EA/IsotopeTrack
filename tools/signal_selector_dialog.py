@@ -10,6 +10,7 @@ import numpy as np
 
 from core.model import isotopes_of
 from tools.theme import theme
+from widget.modern_controls import check_icon
 
 
 DEFAULT_SAMPLE_COLORS = [
@@ -72,7 +73,7 @@ def _style_checkbox() -> str:
         QCheckBox::indicator:checked {{
             border: 2px solid {p.accent};
             background-color: {p.accent};
-            image: url(none);
+            image: url({check_icon('#ffffff')});
         }}
         QCheckBox::indicator:checked:hover {{
             background-color: {p.accent_hover};

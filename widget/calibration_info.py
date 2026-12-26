@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtGui import QColor, QBrush
 from PySide6.QtCore import Qt
 from tools.theme import theme
+from widget.modern_controls import check_icon
 from utils.unit import units
 from calibration_methods import calibration_registry
 from core.calibration.sensitivity import fit_in_use
@@ -239,6 +240,10 @@ class CalibrationInfoDialog(QDialog):
             spacing: 6px;
         }}
 
+        QTableWidget QCheckBox {{
+            padding: 0px 8px;
+        }}
+
         QCheckBox::indicator {{
             width: 16px;
             height: 16px;
@@ -253,7 +258,7 @@ class CalibrationInfoDialog(QDialog):
         QCheckBox::indicator:checked {{
             border: 2px solid {p.accent};
             background-color: {p.accent};
-            image: url(data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTIiIGhlaWdodD0iOSIgdmlld0JveD0iMCAwIDEyIDkiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9Ik0xIDQuNUw0LjUgOEwxMSAxIiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgo8L3N2Zz4K);
+            image: url({check_icon('#ffffff')});
         }}
         """
 

@@ -46,22 +46,46 @@ def chevron_icon(color: str, up: bool) -> str:
     return path.replace(os.sep, "/")
 
 
-def arrows_qss(palette) -> str:
-    """Style sheet that draws the arrows of lists and number boxes, which Qt leaves empty.
+def marks_qss(palette, inside="", boxes=False) -> str:
+    """Style sheet with the marks that Qt leaves out of lists, number boxes and checkboxes.
 
     Args:
         palette (tools.theme.Palette): Colours of the theme.
+        inside (str): Start of each selector, such as ``"QDialog "``.
+        boxes (bool): Whether to draw the box of a checkbox too, for a style
+            sheet that does not do so itself.
 
     Returns:
         str: To add to the style sheet of the widget around them.
     """
     up = chevron_icon(palette.text_secondary, True)
     down = chevron_icon(palette.text_secondary, False)
-    return f"""
-        QComboBox::down-arrow {{ image: url({down}); width: 10px; height: 10px; }}
-        QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ border: none; }}
-        QDoubleSpinBox::up-arrow {{ image: url({up}); width: 9px; height: 9px; }}
-        QDoubleSpinBox::down-arrow {{ image: url({down}); width: 9px; height: 9px; }}
+    tick = check_icon("#ffffff")
+
+    def both(part):
+        return ", ".join(f"{inside}{kind}::{part}" for kind in ("QSpinBox", "QDoubleSpinBox"))
+
+    box = f"""
+        {inside}QCheckBox::indicator {{
+            width: 14px; height: 14px; border: 1px solid {palette.text_muted};
+            border-radius: 4px; background: {palette.bg_secondary};
+        }}
+        {inside}QCheckBox::indicator:hover {{ border-color: {palette.accent}; }}
+        {inside}QCheckBox::indicator:checked {{
+            background: {palette.accent}; border-color: {palette.accent};
+        }}
+        {inside}QCheckBox::indicator:disabled {{
+            background: {palette.bg_tertiary}; border-color: {palette.border};
+        }}
+        {inside}QCheckBox::indicator:checked:disabled {{ background: {palette.text_muted}; }}
+    """ if boxes else ""
+    return box + f"""
+        {inside}QComboBox::drop-down {{ border: none; width: 20px; }}
+        {inside}QComboBox::down-arrow {{ image: url({down}); width: 10px; height: 10px; }}
+        {both("up-button")}, {both("down-button")} {{ border: none; width: 18px; }}
+        {both("up-arrow")} {{ image: url({up}); width: 9px; height: 9px; }}
+        {both("down-arrow")} {{ image: url({down}); width: 9px; height: 9px; }}
+        {inside}QCheckBox::indicator:checked {{ image: url({tick}); }}
     """
 
 

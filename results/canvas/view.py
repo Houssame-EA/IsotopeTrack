@@ -200,14 +200,14 @@ class CanvasView(QGraphicsView):
             f.setBold(True)
             painter.setFont(f)
             painter.drawText(
-                QRectF(cx - 240, cy - 30, 480, 30),
+                QRectF(cx - 400, cy - 30, 800, 30),
                 Qt.AlignCenter, "Drag a result block onto the canvas to begin")
             f.setPointSize(11)
             f.setBold(False)
             painter.setFont(f)
             painter.setPen(QPen(QColor(p.text_muted)))
             painter.drawText(
-                QRectF(cx - 240, cy + 4, 480, 24),
+                QRectF(cx - 400, cy + 4, 800, 24),
                 Qt.AlignCenter,
                 "Choose a visualization from the panel on the left, then connect a sample")
             painter.restore()

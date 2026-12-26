@@ -58,6 +58,7 @@ from results.particle_reader import (
 from results.results_periodic import IsotopeChipSelector
 from tools.theme import theme as _app_theme
 from utils.dilution import combined_meta
+from widget.modern_controls import check_icon
 from widget.windows import release_window
 
 _itk_log = logging.getLogger("IsotopeTrack.tools.particle_filter")
@@ -1063,6 +1064,7 @@ class ParticleFilterDialog(QDialog):
         QGroupBox::indicator:checked {{
             background: {p.accent};
             border-color: {p.accent};
+            image: url({check_icon('#ffffff')});
         }}
         QComboBox, QSpinBox, QDoubleSpinBox {{
             background: {p.bg_secondary};

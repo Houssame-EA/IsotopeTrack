@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QFrame,
     QTabWidget, QPushButton, QToolTip,
 )
-from PySide6.QtCore import Qt, Signal, QRectF, QPointF, QSize
+from PySide6.QtCore import Qt, Signal, QRect, QRectF, QPointF, QSize
 from PySide6.QtGui import QPixmap, QPainter, QColor, QPen, QFont
 
 from pathlib import Path
@@ -39,6 +39,15 @@ def get_resource_path(relative_path):
     return Path(base_path) / relative_path
 
 
+LARGEST = 0.75
+"""Widest that a picture is shown, over its width in pixels. The pictures have
+two pixels for each point of the screen, so a small menu does not fill the page."""
+
+
+BESIDE = 24
+"""Pixels that a scroll bar takes from the width of a page, at most."""
+
+
 class HotspotImage(QWidget):
     """Paint a screenshot scaled to the widget width and overlay
     clickable, hover-highlighted hotspot regions."""
@@ -57,11 +66,15 @@ class HotspotImage(QWidget):
         super().__init__(parent)
         self._pixmap = QPixmap(str(image_path))
         self._image_name = Path(str(image_path)).name
+        self._scaled = None
+        self._room = -1
         self._hotspots = hotspots
         self._hover_id = None
         self._selected_id = None
         self.setMouseTracking(True)
         self.setMinimumWidth(360)
+        if not self._pixmap.isNull():
+            self.setMaximumWidth(max(360, int(self._pixmap.width() * LARGEST)))
 
     def _aspect(self):
         """Return the height/width ratio of the loaded screenshot.
@@ -74,13 +87,23 @@ class HotspotImage(QWidget):
         return self._pixmap.height() / self._pixmap.width()
 
     def resizeEvent(self, event):
-        """Keep the widget height locked to the image aspect ratio.
+        """Give the widget the height of the image.
+
+        The height stays when only the scroll bar of the page takes some width.
+        Else the bar could come and go without end, because the lower image does
+        not need it any more.
 
         Args:
             event (QResizeEvent): Resize event from Qt.
         """
-        self.setFixedHeight(int(self.width() * self._aspect()))
+        if not 0 <= self._room - self.width() <= BESIDE:
+            self._room = self.width()
+            self.setFixedHeight(self._image_height())
         super().resizeEvent(event)
+
+    def _image_height(self):
+        """int: Height of the image in the width that it has now."""
+        return int(self.width() * self._aspect())
 
     def sizeHint(self):
         """Return the preferred size of the widget.
@@ -100,11 +123,12 @@ class HotspotImage(QWidget):
             QRectF: Rectangle in widget pixel coordinates.
         """
         x, y, w, h = spot["rect"]
-        return QRectF(x * self.width(), y * self.height(),
-                      w * self.width(), h * self.height())
+        height = self._image_height()
+        return QRectF(x * self.width(), y * height,
+                      w * self.width(), h * height)
 
     def _spot_at(self, pos):
-        """Return the hotspot under a mouse position, if any.
+        """Return the hotspot under a mouse position, the smallest one when there are more.
 
         Args:
             pos (QPointF): Position in widget coordinates.
@@ -113,10 +137,8 @@ class HotspotImage(QWidget):
             dict | None: Hotspot definition or None.
         """
         pt = QPointF(pos)
-        for spot in self._hotspots:
-            if self._hotspot_rect(spot).contains(pt):
-                return spot
-        return None
+        under = [spot for spot in self._hotspots if self._hotspot_rect(spot).contains(pt)]
+        return min(under, key=lambda spot: spot["rect"][2] * spot["rect"][3], default=None)
 
     def mouseMoveEvent(self, event):
         """Track hover state and switch the cursor over hotspots.
@@ -172,6 +194,13 @@ class HotspotImage(QWidget):
         self._selected_id = spot_id
         self.update()
 
+    def _picture(self):
+        """The screenshot in the size it is shown, made once for each size so that its text stays readable."""
+        size = QSize(self.width(), self._image_height()) * self.devicePixelRatioF()
+        if self._scaled is None or self._scaled.size() != size:
+            self._scaled = self._pixmap.scaled(size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        return self._scaled
+
     def paintEvent(self, event):
         """Draw the screenshot and the hotspot overlays.
 
@@ -185,7 +214,7 @@ class HotspotImage(QWidget):
             painter.drawText(self.rect(), Qt.AlignCenter,
                              f"Screenshot not found: images/{self._image_name}")
             return
-        painter.drawPixmap(self.rect(), self._pixmap)
+        painter.drawPixmap(QRect(0, 0, self.width(), self._image_height()), self._picture())
         accent = QColor(theme.palette.accent)
         for spot in self._hotspots:
             rect = self._hotspot_rect(spot)
@@ -290,6 +319,7 @@ class InteractiveImagePage(QWidget):
         self._btn_prev = QPushButton("◀")
         self._btn_next = QPushButton("▶")
         for btn in (self._btn_prev, self._btn_next):
+            btn.setStyleSheet("QPushButton { padding: 0; }")
             btn.setFixedSize(30, 24)
             btn.setCursor(Qt.PointingHandCursor)
         self._btn_prev.setToolTip("Previous region")
@@ -414,5 +444,5 @@ def build_section_widget(section, parent=None):
     tabs = QTabWidget(parent)
     tabs.setUsesScrollButtons(True)
     for page in pages:
-        tabs.addTab(LazyPage(lambda page=page: InteractiveImagePage(page)), page["title"])
+        tabs.addTab(LazyPage(lambda page=page: InteractiveImagePage(page)), page["title"].replace("&", "&&"))
     return tabs

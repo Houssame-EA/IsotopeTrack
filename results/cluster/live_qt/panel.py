@@ -1176,7 +1176,7 @@ class SettingsDialog(QDialog):
         self.legend_on.toggled.connect(self._on_legend_on)
         lay.addWidget(self.legend_on)
 
-        b = QPushButton('Reset size & position')
+        b = QPushButton('Reset size && position')
         b.clicked.connect(self.reset_boxes)
         lay.addWidget(b)
         lay.addStretch(1)

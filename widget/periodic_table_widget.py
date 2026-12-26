@@ -11,6 +11,7 @@ from tools import window_glass
 from core.model import Isotope, element_data
 from loading import nu_blanking
 from utils.qt_layouts import remove_widgets
+from widget.modern_controls import marks_qss
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.widget.periodic_table_widget")
 
@@ -880,7 +881,7 @@ class PeriodicTableWidget(QDialog):
                     border: 1px solid {p.border};
                     outline: 0;
                 }}
-            """)
+            """ + marks_qss(p))
 
         toolbar_style = self._toolbar_btn_style(p)
         for btn in getattr(self, "_toolbar_buttons", []):

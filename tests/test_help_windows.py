@@ -59,14 +59,14 @@ def test_detection_methods_open_without_the_other_pages(show, monkeypatch):
     """Only the simulator is made at first; the other pages follow on a click."""
     built = []
     for name in ("_tab_simulator", "_tab_integration", "_tab_iterative", "_tab_watershed",
-                 "_tab_coincidence", "_tab_lut"):
+                 "_tab_coincidence", "_tab_drift", "_tab_saturation", "_tab_closed", "_tab_lut"):
         real = getattr(help_dialogs.DetectionMethodsDialog, name)
         monkeypatch.setattr(help_dialogs.DetectionMethodsDialog, name,
                             lambda self, n=name, f=real: built.append(n) or f(self))
     window = show(help_dialogs.DetectionMethodsDialog)
     assert built == ["_tab_simulator"]
     width = window.width()
-    for index in (3, 1, 4, 2, 0, 3, 5):
+    for index in (3, 1, 4, 2, 0, 3, 8):
         window.show_page(index)
         QApplication.processEvents()
         assert window._help_stack.currentIndex() == index
@@ -102,7 +102,7 @@ def test_the_guide_searches_pages_that_are_not_built(show):
         item.setData(Qt.ItemDataRole.UserRole, entry)
         window._on_result_clicked(item)
         QApplication.processEvents()
-        assert window._tabs.tabText(window._tabs.currentIndex()) == section
+        assert window._tabs.tabText(window._tabs.currentIndex()).replace("&&", "&") == section
         page = window._tabs.currentWidget().content()
         if isinstance(page, QTabWidget):
             page = page.currentWidget().content()

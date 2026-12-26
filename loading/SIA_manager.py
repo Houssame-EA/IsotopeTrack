@@ -940,6 +940,9 @@ class SingleIonDistributionManager(QObject):
         nu_btn     = msg.addButton("Nu Vitesse Folder", QMessageBox.ActionRole)
         tof_btn    = msg.addButton("TOFWERK .h5 File",  QMessageBox.ActionRole)
         cancel_btn = msg.addButton(QMessageBox.Cancel)
+        for button in msg.buttons():
+            button.ensurePolished()
+            button.setMinimumWidth(button.sizeHint().width())
         msg.exec()
         release_window(msg)
 

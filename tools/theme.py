@@ -376,6 +376,23 @@ theme = ThemeManager()
 # --------------------------------------------------------------------------- #
 # --------------------------------------------------------------------------- #
 
+def _marks_qss(p: Palette, inside: str = "", boxes: bool = False) -> str:
+    """The arrows of lists and number boxes and the tick of checkboxes.
+
+    Qt leaves them out as soon as a style sheet draws the box around them.
+
+    Args:
+        p (Palette): Active palette.
+        inside (str): Start of each selector, such as ``"QDialog "``.
+        boxes (bool): Whether to draw the box of a checkbox too.
+
+    Returns:
+        str: To add to the style sheet of a window.
+    """
+    from widget.modern_controls import marks_qss
+    return marks_qss(p, inside, boxes)
+
+
 def main_window_qss(p: Palette) -> str:
     return f"""
         QMainWindow, QWidget {{
@@ -753,7 +770,7 @@ def main_window_qss(p: Palette) -> str:
             border: 1px solid {p.border};
             border-radius: 4px;
         }}
-    """
+    """ + _marks_qss(p, boxes=True)
         
 
 def _rgba(hex_color: str, alpha: float) -> str:
@@ -1472,7 +1489,7 @@ def dialog_qss(p: Palette) -> str:
             border: 1px solid {p.accent};
             background-color: {p.accent};
         }}
-    """
+    """ + _marks_qss(p, "QDialog ")
 
 
 def export_dialog_qss(p: Palette) -> str:
@@ -1837,4 +1854,4 @@ def app_qss(p: Palette) -> str:
         border: 1px solid {p.border};
         padding: 4px 6px;
     }}
-    """
+    """ + _marks_qss(p)

@@ -129,6 +129,7 @@ Sample
 | Change how the limit of the detector is found | `core/checks/linear_range.py`: an element is compared with its rarer isotopes in its own sample, there is no equation. `app/linear_limits.py` finds and keeps the limits of a project, `app/saturation.py` is the filter, with the limits that the user typed |
 | Change what counts as "not linear" | `core/checks/linearity.py`, for the standards and for the particle sizes. The orange ring on the plot of a calibration is the same point |
 | Change which peaks make one particle | `core/detection/particles.py` puts peaks together that overlap, `core/detection/coincidence.py` those with close centres: it learns the usual distance of each isotope and the allowed one from the peaks of the project. `app/coincidence.py` holds the choice of the user and what was learned, `ui/panels/coincidence.py` is the setting above the parameters table |
+| Change a help page | `tools/guide_content.py` has the texts and the click areas of the User Guide (0 to 1 of the picture, in `images/`); `tools/interactive_guide.py` shows them. Pages of Detection Methods: `tools/help_dialogs.py`, `tools/help_coincidence.py` with real events in `help_coincidence_data.py`, and `tools/help_warnings.py`, which runs the checks of `core/checks/` on a simulated run. Equations: `tools/equations_reference.py` |
 | Add a warning about the data | the check in `core/checks/`, without a window; then a `Kind` (`ui/warnings/board.py`) that gives a `Message` (`ui/warnings/card.py`) for each problem: what it is, a small drawing, what helps, and a button that does it. A long search is a generator that runs in `InSteps` (`ui/warnings/steps.py`). The kinds of the main window are in `ui/warnings/main_window.py`, those of the calibrations in `calibration_methods/ionic_warnings.py` and `te_warnings.py`, with their shared part in `run_warnings.py`. Nothing is changed before the user clicks, and everything can be taken back |
 | Show the result of a transport rate | `ResultTiles` (`calibration_methods/result_tiles.py`), with `number_text()` for numbers that can be read |
 | Change particles or their amounts | call `window.results_canvas.mark(samples)` after it: the Results button stands out, and the canvas reads these samples again when it is opened |
@@ -208,7 +209,7 @@ and after. When one is done, take it off this list.
 | `results/insights/engine.py` | 2,944 | the data of the analysis, the searches, the worker |
 | `results/insights/panel.py` | 2,279 | the panel, the cards, the button |
 | `widget/custom_plot_widget.py` | 3,339 | 15 classes: the signal plot, the spectrum plot, the settings window, the tools |
-| `tools/help_dialogs.py` | 3,660 | one file for each help window and each animation |
+| `tools/help_dialogs.py` | 3,730 | one file for each help window and each animation |
 
 **Then**
 
@@ -221,7 +222,7 @@ and after. When one is done, take it off this list.
 | `widget/periodic_table_widget.py`, `results/results_periodic.py` | 2,005 and 1,309 | two periodic tables: see together what they can share |
 | `results/figure_builder/ui/dialog.py` | 1,858 | the node, the window, the preview |
 | `results/cluster/live.py` | 1,847 | the data of the view, the workers, the controller |
-| `tools/theme.py` | 1,840 | the colors, and one file for each style sheet |
+| `tools/theme.py` | 1,860 | the colors, and one file for each style sheet |
 | `tools/particle_classifier_simple_dialog.py` | 1,650 | one class of 1,477 lines: a file for each part of the window |
 | `tools/logging_utils.py` | 1,573 | the logging, the log window |
 | `save_export/export_utils.py` | 1,291 | three long functions: the data, the sample file, the summary file |
@@ -234,7 +235,7 @@ and after. When one is done, take it off this list.
 | `processing/peak_detection.py` | 2,341 | thresholds, peak finding, compound Poisson, into `core/detection/`. All results depend on it: compare on real runs |
 
 **Can stay**: a little over the limit and about one topic, or mostly text.
-`tools/guide_content.py` (3,180, text), `tools/equations_reference.py` (1,356,
+`tools/guide_content.py` (3,700, text), `tools/equations_reference.py` (1,460,
 text), `results/ai/benchmark.py` (1,823), `results/ai/widgets.py` (1,489),
 `results/ai/analysis.py` (1,139), `results/cluster/live_qt/panel.py` (1,464) and
 `scatter.py` (1,319), `loading/csv/preview_model.py` (1,415),

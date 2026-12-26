@@ -32,6 +32,7 @@
 - **Five detection methods** — Automatic, Gaussian, Compound Poisson Log-Normal, CPLN lookup table, and Manual threshold
 - **Single-ion distribution (SIA)** support — per-isotope σ fitted from real single-ion data
 - **Detector linear-range filter** — particles above each isotope's linear limit (measured in each sample from the isotopes of the element) removed or highlighted
+- **Coincidence** — peaks of different isotopes become one particle by their overlap (percentage of your choice), or by the distance of their centres, learned from your samples (Dev new)
 - **Warnings about the data** — signal drift, saturation and masses closed by the autoblanker in the main window, signal drift, closed masses and points off the line in Sensitivity and Transport Rate, each with a suggestion that can be applied and taken back
 - **Transport rate calibration** — liquid weight, particle number, and particle mass methods
 - **Ionic calibration** — automatic model selection (force through zero, linear, weighted linear)
@@ -39,7 +40,7 @@
 - Supports **Nu Vitesse folders** (`run.info`), **TOFWERK** (`.h5`), and **CSV** formats
 - Built-in **materials database** with mass fraction and density lookup
 - **Batch processing** and CSV export
-- **Interactive in-app documentation** — Help → User Guide (clickable screenshots of every window) and Help → Equations (every equation in LaTeX with worked examples and linked references)
+- **Interactive in-app documentation** — Help → User Guide (clickable screenshots of every window), Help → Detection Methods (each method with an example that you can change) and Help → Equations (every equation in LaTeX with worked examples and linked references)
 
 ---
 
@@ -51,22 +52,25 @@ Click **Import Data** in the *File* menu or sidebar. Load all samples you plan t
 ### 2 · Choose Isotopes
 Use the periodic table interface to select the isotopes of interest. Selected isotopes are carried automatically into all calibration panels.
 
-### 3 · Ionic Calibration (Sensitivity)
+### 3 · Look at the Warnings
+A blue button at the top right says when a signal drifts, when particles are too high for the detector, or when the autoblanker closed a mass. Each message has a suggestion that you can apply and take back. Nothing is changed by itself.
+
+### 4 · Ionic Calibration (Sensitivity)
 Configure ionic calibration to convert raw counts to mass. Use `-1` to exclude samples from specific calibration sets. IsotopeTrack evaluates three calibration models and automatically selects the best R². Manual override is available.
 
-### 4 · Transport Rate Calibration
+### 5 · Transport Rate Calibration
 Calibrate aerosol transport efficiency using one of three methods: liquid weight, particle number, or particle mass. Average multiple measurements or select the most reliable single value.
 
-### 5 · Mass Fraction & Density
+### 6 · Mass Fraction & Density
 For each sample, specify the mass fraction of the target element and the particle density from the built-in materials database.
 
-### 6 · Set Detection Parameters
-Configure detection method, alpha error rate, minimum peak points, watershed splitting and more for each element individually or via **Batch Edit Parameters**.
+### 7 · Detect the Particles
+Start with the **Automatic** method. Change the alpha error rate, minimum points, watershed splitting and more for each element or via **Batch Edit Parameters**, choose how coincident peaks are put together, then click **Detect Peaks**.
 
-### 7 · Review Results in Canvas
+### 8 · Review Results in Canvas
 Use the drag-and-drop results canvas to visualize and validate the analysis. Add plot nodes, adjust parameters, and explore multi-element relationships interactively.
 
-### 8 · Export Data
+### 9 · Export Data
 Export a **summary file** (all samples and elements, statistics, concentrations, calibration info) and/or **sample files** (individual particle data per sample).
 
 ---
@@ -87,8 +91,12 @@ The main window is organised around five areas:
 - **Sidebar** — calibration tools (Transport Rate, Sensitivity, Calibration Info) and sample management (Import Data, Add/Edit Elements, Results, Export, Sample List).
 - **Data Visualization** — the raw signal of the selected isotope with zoom/pan, Time, Count and Spectrum views, and the detection overlay after running Detect Peaks.
 - **Particle summary statistics** — per-element particle counts, background, threshold, masses and concentrations.
-- **Particle peak detection parameters** — one row per isotope: detection method, sigma, manual threshold, min points, alpha, iterative background, window size, integration method, watershed splitting and valley ratio. Below it: Batch Edit Parameters, Multi-Signal View, Detect Peaks, and the Linear-range filter.
+- **Particle peak detection parameters** — one row per isotope: detection method, sigma, manual threshold, min points, alpha, iterative background, window size, integration method, watershed splitting and valley ratio. Above it: the search, sigma, the single-ion distribution and the **coincidence** method. Below it: Batch Edit Parameters, Multi-Signal View, Detect Peaks, and the Linear-range filter.
 - **Results** — the detected peaks of the selected element (Single Element) or the multi-element particles of the selected sample.
+
+When something may be wrong with the open sample, a **blue button** and a message appear at the top right — signal drift, saturation, or times that the autoblanker closed — with a suggestion that you can apply and take back:
+
+<img src="images/warning_card.png" width="600">
 
 </details>
 
@@ -120,7 +128,7 @@ Every user action, warning and error of the session is recorded in the **Applica
 
 <br>
 
-**Left-click** an element to select its most abundant low-interference isotope; **right-click** to choose specific isotopes. Gray elements are not present in the dataset. Selections can be saved as named presets.
+**Left-click** an element to select its most abundant low-interference isotope; **right-click** to choose specific isotopes. Elements in white were not measured in the open sample. Common standard solutions are in the preset list, and a selection can be saved in a file.
 
 <img src="images/periodic_table.png" width="750">
 
@@ -136,7 +144,7 @@ Selecting a row in the results table highlights that particle in red:
 
 <img src="images/element_signal.png" width="850">
 
-**Multi-Signal View** plots several isotopes together — coincident peaks reveal multi-element particles, with a per-particle composition box:
+**Multi-Signal View** plots several isotopes together — coincident peaks reveal multi-element particles. Selecting one in the results shows every isotope of it:
 
 <img src="images/multi_signal_display.png" width="450">
 <img src="images/particle_signal.png" width="850">
@@ -169,7 +177,7 @@ The **detector linear-range filter** flags particles whose highest point is abov
 
 <br>
 
-**Ionic Calibration Analysis** (sidebar → Sensitivity): load standards, enter concentrations (`-1` excludes a sample), and review the fits — slope, intercept, BEC, R², LOD and LOQ per isotope. Click a point to exclude it from the fit.
+**Ionic Calibration** (sidebar → Sensitivity): load standards, enter concentrations (`-1` excludes a sample), and review the fits — slope, intercept, BEC, R², LOD and LOQ per isotope. Click a point to exclude it from the fit; an orange ring marks one that is not on the line of the others.
 
 <img src="images/calibration_1.png" width="850">
 <img src="images/calibration_2.png" width="850">
@@ -178,6 +186,7 @@ The **detector linear-range filter** flags particles whose highest point is abov
 
 <img src="images/TE.png" width="850">
 <img src="images/TE_mass_based.png" width="850">
+<img src="images/TE_number_based.png" width="850">
 
 **Calibration Information** summarises everything: which transport methods are in use, and the full per-isotope table with MDL/MQL (fg) and SDL/SQL (nm):
 
@@ -200,10 +209,14 @@ The **Mass Fraction Calculator** converts compound formulas (e.g. TiO2, Fe3O4) i
 
 <br>
 
-The results canvas is a **Workflow Builder**: drag data blocks (Single Sample, Multiple Sample, Batch Windows, Particle Filter) and visualization blocks (histogram, correlation, clustering, ternary, network, dashboard…) onto the canvas and connect them.
+The results canvas is a **Workflow Builder**: drag data blocks (Single Sample, Multiple Sample, Batch Windows, Particle Filter) and visualization blocks (histogram, correlation, clustering, ternary, network, Figure Builder…) onto the canvas and connect them.
 
 <img src="images/Canvas_results_1.png" width="850">
 <img src="images/Canvas_results_2.png" width="850">
+
+**Insights** searches the samples by itself and lists what stands out, with the plot that shows it:
+
+<img src="images/insights.png" width="350">
 
 Sample nodes select and group samples (replicates can be combined automatically); the **Particle Filter** node keeps particles by elemental composition, element count, or per-element signal thresholds:
 
@@ -240,9 +253,10 @@ Choose the data type (Element or Particle), the samples, and the outputs: **samp
 - **Data files** — Delimited/spreadsheet time-series data (`csv`, `txt`, `xls`, `xlsx`, `xlsm`, `xlsb`)
 
 ### CSV Format Requirements
-- First column must be **Time** (units: `ms`, `ns`, or `s`)
-- Each element column must include mass number + element symbol (e.g., `107Ag`, `56Fe`)
-- Data must be provided in counts
+- One row per dwell, one column per isotope. The import window finds the row with the column names; lines above it are fine
+- **Detect isotopes** reads names such as `107Ag`, `Ag107` or `Fe56 -> 56`; any other column can be mapped by hand
+- A time column (`s`, `ms`, `µs` or `ns`), or a dwell time that you type
+- Data in counts or counts per second
 
 ### Example Data
 Example datasets for trying out IsotopeTrack (ionic calibration sets, transport efficiency standards, and multi-element nanoparticle samples) are available as zip files in the [example-data release](https://github.com/Houssame-EA/IsotopeTrack/releases/tag/example-data). Download, unzip, and import via **File → Import Data**.
@@ -258,6 +272,8 @@ Example datasets for trying out IsotopeTrack (ionic calibration sets, transport 
 | **Compound Poisson Log-Normal** | Threshold from the compound Poisson–log-normal distribution of ToF single-ion signals |
 | **CPLN table** | Same quantile drawn from a precomputed λ×σ lookup table for speed and accuracy |
 | **Manual** | User-defined threshold value |
+
+The table is about the threshold. **Help → Detection Methods** also explains, with examples that you can change, how peaks are integrated and split, how they are put together (**Coincidence**), and what the app does about **signal drift**, **saturation** and the **autoblanker**.
 
 Every equation behind these methods — with parameter definitions, worked numerical examples, and clickable literature references — is documented in the app under **Help → Equations**.
 

@@ -26,6 +26,34 @@ _itk_log = logging.getLogger("IsotopeTrack.tools.equations_reference")
 _PIXMAP_CACHE = {}
 
 REFERENCES = {
+    "rousseeuw1993": dict(
+        label="Rousseeuw & Croux 1993",
+        citation="Rousseeuw, P. J. &amp; Croux, C. (1993). Alternatives to the "
+                 "median absolute deviation. <i>Journal of the American "
+                 "Statistical Association</i>, 88(424), 1273–1283.",
+        url="https://doi.org/10.1080/01621459.1993.10476408",
+        used="Robust Z-score scaling (Clustering node)."),
+    "aitchison1986": dict(
+        label="Aitchison 1986",
+        citation="Aitchison, J. (1986). <i>The Statistical Analysis of "
+                 "Compositional Data</i>. Chapman &amp; Hall, London.",
+        url=None,
+        used="Centred log-ratio, CLR (Clustering node)."),
+    "egozcue2003": dict(
+        label="Egozcue 2003",
+        citation="Egozcue, J. J., Pawlowsky-Glahn, V., Mateu-Figueras, G. "
+                 "&amp; Barceló-Vidal, C. (2003). Isometric logratio "
+                 "transformations for compositional data analysis. "
+                 "<i>Mathematical Geology</i>, 35(3), 279–300.",
+        url="https://doi.org/10.1023/A:1023818214614",
+        used="Isometric log-ratio, ILR (Clustering node)."),
+    "mcinnes2018": dict(
+        label="McInnes 2018",
+        citation="McInnes, L., Healy, J. &amp; Melville, J. (2018). UMAP: "
+                 "Uniform Manifold Approximation and Projection for Dimension "
+                 "Reduction. <i>arXiv</i>, 1802.03426.",
+        url="https://arxiv.org/abs/1802.03426",
+        used="UMAP reduction (Clustering node)."),
     "currie1968": dict(
         label="Currie 1968",
         citation="Currie, L. A. (1968). Limits for qualitative detection "
@@ -637,9 +665,7 @@ TOPIC_SENSITIVITY = [
      S = 0, 4 824, 12 059, 24 118, 48 236 cps.</p>
      <p>Σ CᵢSᵢ = 2·4824 + 5·12059 + 10·24118 + 20·48236 = 1 275 843;
      Σ Cᵢ² = 4 + 25 + 100 + 400 = 529.</p>
-     <p><b>a = 1 275 843 / 529 = 2 412 cps/ppb</b>, R² = 0.9997 — exactly
-     the fit shown in the Calibration Results screenshot
-     (y = 2412·x, R² = 0.99970).</p>"""),
+     <p><b>a = 1 275 843 / 529 = 2 412 cps/ppb</b>, R² = 0.9997.</p>"""),
     ("h", """
      <h3>2 · Simple linear (OLS)</h3>
      <p>Ordinary least squares with a free intercept — accounts for a
@@ -702,8 +728,7 @@ TOPIC_SENSITIVITY = [
     ("ex", """
      <p>⁸⁰Se: σ_blank = 456 cps, a = 2 412 cps/ppb →
      LOD = 3·456/2412 = <b>0.567 ppb</b> and
-     LOQ = 10·456/2412 = <b>1.89 ppb</b> — the exact LOD/LOQ values shown
-     in the Calibration Results table (5.67×10⁻¹ and 1.89×10⁰ ppb).</p>"""),
+     LOQ = 10·456/2412 = <b>1.89 ppb</b>.</p>"""),
     ("h", """
      <h3>Not linear: a standard away from the line of the others</h3>
      <p>Each standard is compared with the line through all the others, fitted
@@ -754,8 +779,7 @@ TOPIC_TRANSPORT = [
      <p>Vial: 50.000 g → 48.000 g (2.000 g consumed); waste container
      gains 1.200 g; t = 1 800 s.</p>
      <p>m_plasma = 2.000 − 1.200 = 0.800 g →
-     η_V = 800 µL / 1800 s = <b>0.444 µL/s</b> — matching the average
-     rate (0.443 µL/s) shown in Calibration Information.</p>"""),
+     η_V = 800 µL / 1800 s = <b>0.444 µL/s</b>.</p>"""),
     ("h", """
      <h3>2 · Particle number method</h3>
      <p>A reference nanoparticle standard of certified size and mass
@@ -805,8 +829,8 @@ TOPIC_TRANSPORT = [
     ("ex", """
      <p>If only the Particle Method (0.4430 µL/s) is ticked in
      Calibration Information → Transport Rate, then
-     η̄_V = <b>0.4430 µL/s</b> from 1 selected method — exactly the
-     status line shown in that dialog.</p>"""),
+     η̄_V = <b>0.4430 µL/s</b>. With the Mass Method
+     (0.4570 µL/s) ticked too, it is (0.4430 + 0.4570) / 2 = 0.4500 µL/s.</p>"""),
     ("refs", ["pace2011", "hadioui2019"]),
 ]
 
@@ -1011,6 +1035,49 @@ TOPIC_DETECTION = [
      point has 620 counts is above it → its time window is excluded for
      <b>all</b> isotopes and its duration is subtracted from the analysis time
      used for concentrations (or, if chosen, it is only highlighted).</p>"""),
+    ("h", """
+     <h3>Background that changes: signal drift</h3>
+     <p>The background of each isotope is worked out in pieces of 0.25 s. A
+     moment is found when at least 3 isotopes (or one in ten of them) leave
+     their usual level together. A slow change is found when the background
+     goes steadily up or down over the run.</p>"""),
+    ("eq", r"\mathrm{moment} \Leftrightarrow \left|\frac{b_p}{\tilde{b}} - 1\right| > 0.15"
+           r"\ \mathrm{and}\ > 3\,s"),
+    ("eq", r"\mathrm{slow} \Leftrightarrow \frac{b_{last}}{b_{first}} \geq 1.25\ "
+           r"\mathrm{or}\ \leq 0.8"),
+    ("where", [
+        ("b_p", "background in one piece"),
+        ("b̃", "median of the background in the 15 s around it"),
+        ("s", "usual noise of b_p / b̃ (1.4826 × median of the distances)"),
+        ("b_first, b_last", "mean background in the first and in the last quarter of the run"),
+    ]),
+    ("ex", """
+     <p>²³Na has 9.0 counts in the first quarter and 13.5 in the last one:
+     13.5 / 9.0 = 1.50, so the drift is <b>+50 %</b>. A moving window of 10 s
+     follows it: with a dwell time of 0.2 ms these are 50 000 points.</p>"""),
+    ("h", """
+     <h3>Coincidence: peaks of one particle</h3>
+     <p><b>Overlap</b> puts two peaks in one particle when they share enough
+     of the time of the shorter one. <b>Peak centre (Dev new)</b> compares the
+     moments when half of the counts have arrived. The usual distance of each
+     isotope and the allowed distance are learned from all peaks of your
+     samples.</p>"""),
+    ("eq", r"\mathrm{one\ particle} \Leftrightarrow \frac{\min(e_1, e_2) - \max(s_1, s_2)}"
+           r"{\min(e_1 - s_1,\ e_2 - s_2)} \geq p"),
+    ("eq", r"\mathrm{one\ particle} \Leftrightarrow |(t_2 - o_2) - (t_1 - o_1)| \leq w"),
+    ("where", [
+        ("s, e", "start and end of a peak"),
+        ("p", "overlap percentage (70 % in a new project)"),
+        ("t", "peak centre: when half of the counts of the peak have arrived"),
+        ("o", "how much earlier or later this isotope usually comes"),
+        ("w", "allowed distance, shown beside the setting (such as ± 0.51 ms)"),
+    ]),
+    ("ex", """
+     <p>A peak from 10.0 to 12.0 ms and one from 11.0 to 12.5 ms share 1.0 ms.
+     The shorter one lasts 1.5 ms: 1.0 / 1.5 = 67 %, less than 70 %, so
+     Overlap makes <b>two</b> particles. Their centres are at 11.1 and
+     11.4 ms. The distance of 0.3 ms is below 0.51 ms, so Peak centre makes
+     <b>one</b>.</p>"""),
     ("refs", ["gundlach2018", "hendriks2019", "lockwood2025",
               "lockwood2025b", "gundlach2023", "fenton1960",
               "currie1968"]),
@@ -1112,8 +1179,8 @@ TOPIC_QUANTIFICATION = [
     ("ex", """
      <p>⁵⁶Fe: LOD_MDL = 16.5 counts, f = 5.445 counts/fg →
      MDL = <b>3.03 fg</b>, MQL = <b>10.1 fg</b>. With ρ_Fe =
-     7.87 g/cm³: SDL = <b>90 nm</b>, SQL = <b>135 nm</b> — the values
-     reported in Calibration Information → Ionic Calibration.
+     7.87 g/cm³: SDL = <b>90 nm</b>, SQL = <b>135 nm</b>.
+     They are in Calibration Information → Ionic Calibration.
      Background: λ = 0.05 counts per 0.1 ms dwell → 500 cps →
      C_bkg = 500/2412·1000 = <b>207 ppt</b>.</p>"""),
     ("refs", ["pace2011", "laborda2014"]),
@@ -1127,21 +1194,33 @@ TOPIC_CLUSTERING = [
      feature scaling → optional dimensionality reduction → clustering
      algorithm → validity indices to score the partition and choose the
      number of clusters.</p>
-     <h3>Feature scaling (z-scores)</h3>
-     <p>Elements have very different signal magnitudes, so every feature
-     is standardised first — otherwise the largest element dominates all
-     distances.</p>"""),
-    ("eq", r"z = \frac{x - \bar{x}}{s}"),
+     <h3>Scaling</h3>
+     <p>Without scaling the element with the most counts decides all
+     distances. There are four choices. <b>None</b> uses the values as they
+     are.</p>
+     <p><b>Robust Z-score</b> <a href='ref:rousseeuw1993'>[Rousseeuw &amp;
+     Croux 1993]</a>: each element is compared with its own median and its
+     own spread. A few very large particles do not change them.</p>"""),
+    ("eq", r"z = \frac{x - \mathrm{median}(x)}{1.4826\cdot MAD}"),
+    ("h", """
+     <p><b>CLR</b> <a href='ref:aitchison1986'>[Aitchison 1986]</a>, the
+     centred log-ratio: each element is compared with the geometric mean of
+     its particle. The size of the particle does not count any more, only its
+     composition. <b>ILR</b> <a href='ref:egozcue2003'>[Egozcue 2003]</a> is
+     the same information in D − 1 independent values.</p>"""),
+    ("eq", r"\mathrm{clr}(x)_i = \ln\frac{x_i}{(x_1 x_2 \cdots x_D)^{1/D}}"),
+    ("eq", r"\mathrm{ilr}(x) = \mathrm{clr}(x)\,V, \qquad V^{T}V = I_{D-1}"),
     ("where", [
-        ("x", "feature value (e.g. Fe mass of one particle)"),
-        ("x̄, s", "mean and standard deviation of that feature over all "
-                  "particles"),
+        ("x", "value of one element in a particle (counts, mass or moles)"),
+        ("MAD", "median of |x − median(x)| over all particles"),
+        ("D", "number of elements; an element that is not in the particle gets a very small value first"),
+        ("V", "matrix whose D − 1 columns are independent directions"),
     ]),
     ("ex", """
-     <p>Fe masses average 300 fg with s = 120 fg. A particle with
-     540 fg becomes z = (540−300)/120 = <b>2.0</b> — two standard
-     deviations above the mean, directly comparable with the z-scores of
-     Ni or Co no matter their absolute scale.</p>"""),
+     <p>A particle with 100 fg Fe, 25 fg Ni and 10 fg Co has a geometric mean
+     of (100·25·10)<sup>1/3</sup> = 29.2 fg, so clr = (ln 3.42, ln 0.856,
+     ln 0.342) = <b>(1.23, −0.16, −1.07)</b>. A particle ten times heavier
+     with the same composition has the same three values.</p>"""),
     ("h", """
      <h3>Dimensionality reduction</h3>
      <p><b>PCA</b> <a href='ref:pearson1901'>[Pearson 1901]</a> rotates
@@ -1158,11 +1237,11 @@ TOPIC_CLUSTERING = [
      distances between far clusters are not quantitative.</p>"""),
     ("eq", r"KL(P\Vert Q) = \sum_{i \neq j} p_{ij}\,"
            r"\ln\frac{p_{ij}}{q_{ij}}"),
-    ("ex", """
-     <p>42 samples × 54 isotopes → PCA first: PC1 captures the
-     Fe–Ni–Co alloy axis (72 % of variance), PC2 separates Si-rich
-     particles. Clustering on 2 PCs instead of 54 raw features is faster
-     and less noisy.</p>"""),
+    ("h", """
+     <p><b>UMAP</b> <a href='ref:mcinnes2018'>[McInnes 2018]</a> also keeps
+     neighbours together, by comparing two graphs of neighbours. It is faster
+     than t-SNE for many particles. Here too, distances between clusters that
+     are far apart say little.</p>"""),
     ("h", """
      <h3>Partitioning methods</h3>
      <p><b>K-Means</b> <a href='ref:lloyd1982'>[Lloyd 1982]</a> — picks
@@ -1317,15 +1396,16 @@ TOPIC_CLUSTERING = [
           "the closest pair of centroids.</p>"),
     ("eq", r"XB = \frac{\sum_i \Vert x_i - \mu_{c(i)} \Vert^2}"
            r"{n \cdot \min_{i \neq j} d^2(c_i, c_j)}"),
-    ("h", "<p><b>Dunn</b> <a href='ref:dunn1974'>[Dunn 1974]</a> "
-          "(higher better): smallest inter-cluster distance over the "
-          "largest cluster diameter.</p>"),
+    ("h", "<p><b>Dunn-Symmetric</b> <a href='ref:dunn1974'>[Dunn 1974]</a> "
+          "(higher better): smallest distance between two clusters over the "
+          "largest cluster diameter. The diameter is measured to the mirror "
+          "image of each particle on the other side of the centroid.</p>"),
     ("eq", r"D = \frac{\min_{i \neq j} d(C_i, C_j)}"
            r"{\max_k\ \mathrm{diam}(C_k)}"),
     ("ex", """
-     <p>Closest clusters are 1.5 apart (z-units) and the widest cluster
-     has diameter 0.6 → D = 1.5/0.6 = <b>2.5</b>; anything above 1
-     means clusters are separated by more than their own size.</p>"""),
+     <p>The closest clusters are 1.5 apart and the widest cluster has a
+     diameter of 0.6 → D = 1.5/0.6 = <b>2.5</b>. Above 1 the clusters are
+     farther apart than their own size.</p>"""),
     ("h", "<p><b>C-index</b> <a href='ref:hubert1976'>[Hubert &amp; "
           "Levin 1976]</a> (lower better): compares the sum of "
           "within-cluster distances with the best and worst possible "
@@ -1337,8 +1417,9 @@ TOPIC_CLUSTERING = [
      2001]</a> (lower better) complete the panel — PBM rewards compact,
      well-separated partitions relative to the unclustered data; S_Dbw
      combines average cluster scatter with inter-cluster density.
-     IsotopeTrack evaluates all eight indices across a range of k and
-     highlights the consensus optimum.</p>"""),
+     Silhouette, Calinski–Harabasz and Davies–Bouldin are used unless you
+     choose others. When they do not agree on k, look at the clusters
+     before you decide.</p>"""),
     ("where", [
         ("a(i)", "mean distance of particle i to its own cluster"),
         ("b(i)", "mean distance of particle i to the nearest other "
@@ -1350,14 +1431,12 @@ TOPIC_CLUSTERING = [
                 "are its best/worst possible values"),
     ]),
     ("ex", """
-     <p><b>Full workflow example.</b> 2 709a+2 710a mixture, 1 550
-     particles, features = z-scored masses of Fe, Ni, Co, Si. PCA → 2
-     components (81 %). HDBSCAN finds 3 clusters + 2 % noise. Scores:
-     silhouette 0.71, CH 1 840, DB 0.42, Dunn 1.8 — consistent, so the
-     partition is trusted. Cluster 1 (Fe:Ni:Co ≈ 0.71:0.19:0.10, n=612)
-     is the FeNiCo alloy; cluster 2 is pure Fe (n=803); cluster 3 is
-     Si-rich (n=104). The composition wheel and heatmap nodes then
-     visualise exactly these groups.</p>"""),
+     <p><b>All steps together.</b> Masses of Fe, Ni, Co and Si in every
+     particle → CLR, so that small and large particles of one alloy are
+     together → HDBSCAN, which finds the number of clusters and leaves odd
+     particles out as noise → silhouette and Davies–Bouldin, to compare it
+     with other settings → the map, the dendrogram and the composition of
+     each cluster, to see whether the groups make sense.</p>"""),
     ("refs", [
         "tharaud2022", "erfani2023", "cuss2025",
         "lloyd1982", "sculley2010", "dempster1977", "ester1996",
@@ -1365,6 +1444,7 @@ TOPIC_CLUSTERING = [
         "vonluxburg2007", "zhang1996", "kohonen1982", "pearson1901",
         "vandermaaten2008", "rousseeuw1987", "calinski1974", "davies1979",
         "xie1991", "dunn1974", "hubert1976", "pakhira2004", "halkidi2001",
+        "rousseeuw1993", "aitchison1986", "egozcue2003", "mcinnes2018",
     ]),
 ]
 

@@ -14,7 +14,7 @@ from tests.test_saturation_filter import peaks_of, saturating_pair
 from tools.parameters_table import COLUMN_OF
 from tools.theme import theme
 from ui.busy_lock import busy
-from ui.warnings.card import percent, some
+from ui.warnings.card import WarningCard, percent, some
 from ui.warnings.sketch import Line, Sketch, SketchView, levels_sketch
 
 pytestmark = pytest.mark.usefixtures("no_errors")
@@ -108,6 +108,16 @@ def test_the_warning_suggests_a_moving_window(window):
     assert "Suggestion" in advice.text() and "500 points (1 s)" in advice.text()
     assert advice.height() >= advice.heightForWidth(advice.width())
     assert card(window).action_button.text() == "Apply window"
+
+
+def test_the_first_card_has_room_for_all_its_text(window):
+    """It was cut when it opened for the first time, before its style was worked out."""
+    window.show()
+    fresh = WarningCard(window)
+    QApplication.processEvents()
+    fresh.show_message("Signal drift", window.warnings.board.message(), 0, 1)
+    assert fresh.height() == fresh.layout().sizeHint().height()
+    fresh.deleteLater()
 
 
 def test_the_card_is_at_the_top_right_and_moves_with_the_window(window):

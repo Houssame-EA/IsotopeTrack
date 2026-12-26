@@ -13,6 +13,7 @@ import numpy as np
 
 from tools.theme import theme as _app_theme
 
+from widget.modern_controls import marks_qss
 from widget.plot_text import TextStyle, style_plot, write_axis_name, write_title
 from widget.windows import release_window
 import logging
@@ -176,7 +177,7 @@ def _editor_dialog_qss():
             background-color: {p.bg_primary};
             color: {p.text_primary};
         }}
-    """
+    """ + marks_qss(p)
 
 
 def _editor_header_qss():
