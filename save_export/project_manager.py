@@ -841,7 +841,7 @@ Terminal=false
             'unclassified_color', 'group_pooling_policies',
             '_has_unresolved_issues', 'confound_dismissals',
             'saved_cluster_state',
-            # Custom Cluster Test sweep snapshot (results/cluster/tools.py)
+            # Custom Cluster Test sweep snapshot (results/cluster/sweep/)
             '_cluster_test_state'
         ]
 
@@ -1066,7 +1066,7 @@ Terminal=false
             'unclassified_color', 'group_pooling_policies',
             '_has_unresolved_issues', 'confound_dismissals',
             'saved_cluster_state',
-            # Custom Cluster Test sweep snapshot (results/cluster/tools.py)
+            # Custom Cluster Test sweep snapshot (results/cluster/sweep/)
             '_cluster_test_state'
         ]
 

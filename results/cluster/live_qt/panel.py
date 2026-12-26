@@ -686,9 +686,6 @@ class ControlPanel(QWidget):
             '%(stroke)s;border-radius:5px;padding:3px 6px;}'
             'QSpinBox,QDoubleSpinBox{background:%(chip)s;color:%(text)s;'
             'border:1px solid %(stroke)s;border-radius:5px;padding:2px 6px;}'
-            'QSpinBox::up-button,QSpinBox::down-button,'
-            'QDoubleSpinBox::up-button,QDoubleSpinBox::down-button'
-            '{width:0px;border:none;}'
             'QCheckBox{color:%(text)s;font-size:11px;}'
             % {'panel': THEME.panel, 'text': THEME.text, 'muted': THEME.muted,
                'chip': THEME.chip, 'accent': THEME.accent,

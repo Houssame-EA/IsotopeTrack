@@ -1,35 +1,32 @@
 """Everything clustering, in one package.
 
-Grouped here so the whole clustering feature — the dialog, the parameter
-sweep, the animated teaching view and its browser assets — can be reasoned
-about and changed in one place.
+The computing knows no window, the window computes nothing itself:
 
-Modules
--------
+``fitter``
+    :class:`~results.cluster.fitter.Fitter` — prepares the particles of a
+    node, clusters them, scores the clusterings and describes the clusters.
+    It stands on ``fits`` (one clustering), ``som`` (the self-organizing map),
+    ``metrics`` (the scores), ``best_k`` (the number of clusters they pick),
+    ``prep`` (reductions), ``particle_matrix``, ``options`` and ``params``
+    (what can be chosen) and ``names`` (names and order of the clusters).
+``helper``, ``eta``, ``safe_switch``
+    The helper process that makes Stop immediate, the time estimates and the
+    memory check.
+``evaluation_figure``, ``sample_figures``, ``overview_figure``, ``look``
+    The matplotlib figures of the window and their fonts and colours.
+``window``
+    The clustering window: ``main`` puts the parts together, one file each
+    (evaluation, overview, clustering, stability, progress, results, figure
+    tools), with ``settings``, ``style`` and the background ``workers``.
+``sweep``
+    "Everything at once": trying many preparations and algorithms, with or
+    without known samples.
+``live``, ``live_engine``, ``detail``, ``live_qt``
+    The ③ Clusters tab. It takes the fit of the window whenever one applies,
+    so a clustering is never computed twice.
+``node``, ``output``, ``export_workbook``, ``methods_text``
+    The node of the canvas, what it sends on, the workbook and the paragraph
+    for an article.
 ``dialog``
-    :class:`ClusteringDisplayDialog` / :class:`ClusteringPlotNode` — the main
-    clustering dialog: evaluate K, cluster, strips, heatmaps and exports.
-``tools``
-    "Everything everywhere all at once" — the pipeline sweep that scores many
-    preprocessing/algorithm combinations, with or without ground truth.
-``live``
-    The Qt tab hosting the *how it works* view. It reuses ``dialog``'s fit
-    whenever one applies, so a clustering is never computed twice.
-``live_engine``
-    Preprocessing, validity metrics and the algorithm parameter schema.
-``detail``
-    Turns a finished fit into the per-algorithm *detail view* (dendrogram,
-    reachability plot, U-matrix, objective curves …) and worked example.
-``live_qt``
-    The live tab's Qt widgets — scatter, legends, control panel, detail plots,
-    worked example and export.
-``palette``
-    Per-cluster colour overrides shared by the dialog and the live tab.
-
-The "① Evaluate K" sweep and its matplotlib panel live in ``dialog`` itself
-(``_run_evaluation`` / ``_EvalWorker`` / ``_build_eval_tab``), not in a
-separate module.
-
-Nothing is imported eagerly: the dialog pulls in the heavier pieces only when
-the corresponding tab is opened, so importing this package stays cheap.
+    Only the name under which saved projects hold the trained map.
 """

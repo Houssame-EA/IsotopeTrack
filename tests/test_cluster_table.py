@@ -4,14 +4,18 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from core.model import ParticleTable
 from results import particle_reader as reader
-from results.cluster import dialog as D
+from results.cluster import eta
+from results.cluster.fitter import Fitter
 from results.cluster.live import build_view
+from results.cluster.node import ClusteringPlotNode
+from results.cluster.options import DATA_KEY_MAP
 from results.cluster.output import UNCLASSIFIED, cluster_output
-from results.cluster.tools import Preprocessor
+from results.cluster.sweep.fit import Preprocessor
+from results.cluster.window.main import ClusteringDisplayDialog
 from tests import one_by_one
 from utils.unit import ExportUnits, convert_table
 
@@ -24,7 +28,7 @@ def _particles(count=300, seed=0):
     for i in range(count):
         mine = rng.choice([*ELEMENTS, "208Pb"], rng.integers(0, 5), replace=False).tolist()
         p = {key: dict(zip(mine, rng.lognormal(2, 1, len(mine)).tolist()))
-             for key in set(D.DATA_KEY_MAP.values())}
+             for key in set(DATA_KEY_MAP.values())}
         p["source_sample"] = "AB"[i % 2]
         if i % 3:
             p["original_sample"] = f"{'AB'[i % 2]}_{i % 3}"
@@ -45,11 +49,11 @@ def test_same_matrix_everywhere(data_type):
     config = {"data_type_display": data_type, "min_particle_type_count": 3}
     particles = _particles()
     data = _input(particles)
-    host = SimpleNamespace(node=SimpleNamespace(config=config, input_data=data))
-    _, samples, kept, raw, _ = D.ClusteringDisplayDialog._scaled_matrix(host, ELEMENTS)
+    host = Fitter(SimpleNamespace(config=config, input_data=data))
+    _, samples, kept, raw, _ = host.scaled_matrix(ELEMENTS)
     view = build_view(data, config, ELEMENTS)
     sweep = Preprocessor(data["particle_data"], ELEMENTS, min_type_count=3)
-    held = one_by_one.values(particles, D.DATA_KEY_MAP[data_type])
+    held = one_by_one.values(particles, DATA_KEY_MAP[data_type])
     expected = np.array([[held[i].get(e, 0) for e in ELEMENTS] for i in kept])
     if data_type.endswith("%"):
         expected *= 100 / expected.sum(axis=1, keepdims=True)
@@ -92,15 +96,15 @@ def qapp():
 def make_window(monkeypatch, qapp):
     """Opens clustering windows, and closes them after the test."""
     for name in ("warning", "critical", "information"):
-        monkeypatch.setattr(D.QMessageBox, name, lambda *a, **k: None)
-    monkeypatch.setattr(D.eta, "_save", lambda: None)
+        monkeypatch.setattr(QMessageBox, name, lambda *a, **k: None)
+    monkeypatch.setattr(eta, "_save", lambda: None)
     opened = []
 
     def make(data):
-        node = D.ClusteringPlotNode(None)
+        node = ClusteringPlotNode(None)
         node.config.update(enabled_algorithms=["K-Means", "Hierarchical"], dim_reduction="None")
         node.process_data(data)
-        opened.append(D.ClusteringDisplayDialog(node, None))
+        opened.append(ClusteringDisplayDialog(node, None))
         return opened[-1]
 
     yield make

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
-from results.cluster import dialog as D
 from results.cluster import eta
+from results.cluster.node import ClusteringPlotNode
+from results.cluster.window.main import ClusteringDisplayDialog
 
 
 @pytest.fixture
@@ -21,19 +22,20 @@ def dlg(monkeypatch):
         for _ in range(400):
             parts.append({"elements": {k: float(v * rng.lognormal(0, 0.1)) for k, v in centre.items()},
                           "source_sample": "S1"})
-    node = D.ClusteringPlotNode(None)
+    node = ClusteringPlotNode(None)
     node.config["enabled_algorithms"] = ["K-Means", "Hierarchical"]
     node.config["dim_reduction"] = "None"
     node.input_data = {"type": "sample_data", "particle_data": parts, "sample_names": ["S1"],
                        "selected_isotopes": [{"label": e} for e in ("Al", "Si", "Ti", "Fe", "Ce")]}
-    monkeypatch.setattr(D.QMessageBox, "warning", lambda *a, **k: None)
-    monkeypatch.setattr(D.QMessageBox, "critical", lambda *a, **k: None)
-    monkeypatch.setattr(D.QMessageBox, "information", lambda *a, **k: None)
-    d = D.ClusteringDisplayDialog(node, None)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: None)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    d = ClusteringDisplayDialog(node, None)
     d.show()
     app.processEvents()
     yield app, d
     import gc
+
     import shiboken6
     d._bar_timer.stop()
     d.close()
@@ -112,7 +114,7 @@ def test_stop_ends_a_long_cluster_fit_at_once(dlg):
         {"elements": {"Fe": float(rng.lognormal(3, 0.6)), "Si": float(rng.lognormal(2, 0.6)),
                       "Ti": float(rng.lognormal(2.5, 0.6))}, "source_sample": "S1"}
         for _ in range(6000)]
-    d._data_matrix_cache = None
+    d.fitter.matrix = None
     before = dict(d.final_results)
     finished_runs = []
     d._on_cluster_done = lambda payload: finished_runs.append(payload)
@@ -136,12 +138,12 @@ def test_evaluate_k_is_the_same_with_the_helper(dlg):
     """Scoring every K in the helper gives the same table as in the app."""
     import threading
     app, d = dlg
-    data = d._prepare_data(d._get_elements())
+    data = d.fitter.prepare(d.fitter.elements())
     d.node.config["max_clusters"] = 6
-    plain = d._evaluate_data(data, collect_som=False)
+    plain = d.fitter.evaluate(data, collect_som=False)
     out = {}
-    t = threading.Thread(target=lambda: d._run_with_helper(
-        lambda: out.setdefault("r", d._evaluate_data(data, collect_som=False))))
+    t = threading.Thread(target=lambda: d.fitter.run_with_helper(
+        lambda: out.setdefault("r", d.fitter.evaluate(data, collect_som=False))))
     t.start()
     t.join(120)
     helped = out["r"]
@@ -161,7 +163,7 @@ def _slow_dataset(d, n=6000):
         {"elements": {"Fe": float(rng.lognormal(3, 0.6)), "Si": float(rng.lognormal(2, 0.6)),
                       "Ti": float(rng.lognormal(2.5, 0.6))}, "source_sample": "S1"}
         for _ in range(n)]
-    d._data_matrix_cache = None
+    d.fitter.matrix = None
 
 
 def _pump(app, seconds):
@@ -197,7 +199,7 @@ def test_stop_ends_bootstrap_at_once_and_keeps_finished_passes(dlg):
     _wait(app, d._eval_worker)
     assert d.eval_results
     _slow_dataset(d, n=4000)
-    d._data_matrix_cache = d._prepare_data(d._get_elements())
+    d.fitter.matrix = d.fitter.prepare(d.fitter.elements())
     d.node.config["enabled_algorithms"] = ["K-Means", "Mean Shift"]
     d.node.config["bootstrap_n"] = 20
     got = []
@@ -215,13 +217,14 @@ def test_stop_ends_bootstrap_at_once_and_keeps_finished_passes(dlg):
 def test_stop_ends_a_clusters_tab_projection_at_once(dlg):
     """Stop during a ③ Clusters t-SNE ends it within a second; no new view is drawn."""
     import time
+
     from results.cluster import live
     app, d = dlg
     _slow_dataset(d, n=6000)
-    d._prepare_stop(raises=True)
+    d.fitter.arm_stop(raises=True)
     d._start_job("③ Clusters", 30.0)
     got = {"done": [], "stopped": 0}
-    w = live._ProjWorker(d.node.input_data, d.node.config, d._get_elements(), "t-SNE", 2,
+    w = live._ProjWorker(d.node.input_data, d.node.config, d.fitter.elements(), "t-SNE", 2,
                          dialog=d)
     w.done.connect(lambda v: got["done"].append(v))
     w.stopped.connect(lambda: got.__setitem__("stopped", got["stopped"] + 1))
@@ -245,7 +248,7 @@ def test_som_cluster_fills_the_som_tab_and_stops_at_once(dlg):
     d._run_clustering()
     _wait(app, d._cluster_worker)
     assert "SOM" in d.final_results
-    assert d._som_obj is not None and d._som_neuron_labels is not None
+    assert d.fitter.som is not None and d.fitter.som_labels is not None
     before = d.final_results["SOM"]["labels"].copy()
 
     d.node.config.update({"som_rows": 25, "som_cols": 25, "som_n_iter": 3_000_000,

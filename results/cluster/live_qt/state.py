@@ -17,18 +17,14 @@ import re
 from dataclasses import dataclass, field
 
 import numpy as np
-
 from PySide6.QtGui import QPainterPath
+
+from results.figures.base.palette import COLORS
 
 PALETTE = ['#2563EB', '#DC2626', '#16A34A', '#D97706', '#7C3AED', '#0891B2',
            '#DB2777', '#65A30D', '#EA580C', '#4F46E5', '#0D9488', '#C026D3']
 
-ELEMENT_PALETTE = [
-    '#2563EB', '#DC2626', '#16A34A', '#D97706', '#7C3AED',
-    '#0891B2', '#DB2777', '#65A30D', '#EA580C', '#4F46E5',
-    '#0D9488', '#C026D3', '#CA8A04', '#E11D48', '#2DD4BF',
-    '#6366F1', '#F59E0B', '#10B981', '#EF4444', '#8B5CF6',
-    '#0EA5E9', '#A855F7', '#F97316', '#84CC16', '#06B6D4']
+ELEMENT_PALETTE = COLORS
 
 VIRIDIS_FALLBACK = ['#440154', '#482878', '#3E4989', '#31688E', '#26828E',
                     '#1F9E89', '#35B779', '#6DCD59', '#B4DE2C', '#FDE725']
@@ -154,7 +150,7 @@ def cluster_tag(c):
     """Return the user-facing name of a cluster.
 
     Labels are 0-based internally but shown from 1, matching
-    ``_cluster_label_short`` in the main dialog so C1 means the same thing in
+    ``cluster_label_short`` of the clustering window so C1 means the same thing in
     both places.
 
     Args:
@@ -171,7 +167,7 @@ def element_color(key, elements=None):
 
     The palette index is the element's position in the dataset's element list,
     so the same symbol keeps one colour across redraws and matches
-    ``_element_color`` in the main dialog. Elements absent from the list fall
+    the figures. Elements absent from the list fall
     back to a hash of the key so the colour is still stable.
 
     Args:

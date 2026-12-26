@@ -6,7 +6,8 @@ project file is read with it. A new figure needs one entry here.
 
 from dataclasses import dataclass
 
-from results.cluster.dialog import ClusteringDisplayDialog, ClusteringPlotNode
+from results.cluster.node import ClusteringPlotNode
+from results.cluster.window.main import ClusteringDisplayDialog
 from results.figure_builder import FigureBuilderDialog, FigureBuilderNode
 from results.figures.bar_chart.node import ElementBarChartPlotNode
 from results.figures.bar_chart.window import BarChartWindow

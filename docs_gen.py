@@ -85,7 +85,9 @@ SECTIONS = [
     ("Clustering", "cluster",
      "The clustering feature in one package: the dialog, the pipeline sweep, "
      "the animated teaching view and its NumPy stepper engine.",
-     _glob("results/cluster/*.py", exclude=("__init__.py",))),
+     _glob("results/cluster/*.py", exclude=("__init__.py",))
+     + _glob("results/cluster/sweep/*.py", exclude=("__init__.py",))
+     + _glob("results/cluster/window/*.py", exclude=("__init__.py",))),
     ("AI Assistant", "ai",
      "The AI Data Assistant: the particle table and spICP-ToF-MS analyses the "
      "model calls, model-drawn figures, the sandbox, prompts, exploration and "

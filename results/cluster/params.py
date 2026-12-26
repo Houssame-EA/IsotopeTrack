@@ -19,7 +19,7 @@ METRIC_OPTIONS = ['euclidean', 'manhattan', 'cosine', 'chebyshev',
 """Distance metrics offered wherever an algorithm accepts one.
 
 Shared by the Settings panel here and the custom-sweep grid in
-:mod:`results.cluster.tools`, so a metric can never be swept but not selectable
+:mod:`results.cluster.sweep.options`, so a metric can never be swept but not selectable
 by hand, or the reverse. Only metrics scikit-learn accepts without a companion
 parameter are listed: ``minkowski`` needs ``p``, ``seuclidean`` needs ``V`` and
 ``mahalanobis`` needs ``VI``.

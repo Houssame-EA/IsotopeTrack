@@ -18,7 +18,7 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 | `processing/` | Peak detection and the registry of detection methods. |
 | `calibration_methods/` | Transport efficiency (number, mass, input) and sensitivity (ionic) calibration windows and maths. |
 | `save_export/` | Project save/load (`.itproj`), autosave, CSV/Excel export, calibration storage. |
-| `results/` | The figures of the results canvas (`figures/`, all on `figures/base/`), the canvas itself with its nodes, links and figure windows (`canvas/`), clustering (`cluster/`), Insights (`insights/`), Figure Builder (`figure_builder/`), AI assistant (`ai/`). |
+| `results/` | The figures of the results canvas (`figures/`, all on `figures/base/`), the canvas itself with its nodes, links and figure windows (`canvas/`), clustering (`cluster/`: the computing in `fitter.py` and its neighbours, without a window; the window in `window/`, the sweep in `sweep/`), Insights (`insights/`), Figure Builder (`figure_builder/`), AI assistant (`ai/`). |
 | `widget/` | Reusable widgets. |
 | `tools/` | A mix: theme, logging, help and tutorial, particle classifier, mass-fraction calculator, update checker, dialogs. |
 | `utils/` | Small helpers: units, dilution, interferences, isobaric correction, number formatting. |
@@ -34,7 +34,7 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
    particles built from them, filtered copies, mass fields stored inside each
    particle, copies made by the canvas.
 3. **Interface, logic and data are mixed** in some files outside the main
-   window, such as the clustering window (`results/cluster/dialog.py`).
+   window, such as `widget/custom_plot_widget.py`.
 
 ## 2. Where we are going
 
@@ -169,7 +169,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 | 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ✅ Done: `mainwindow.py` is gone. The window is `ui/main_window.py`, with the menus, the sidebar, the status bar, the results canvas and the session in files of their own next to it; the panels are in `ui/panels/`, the steps behind the buttons in `app/`, the reading of samples in `loading/sample_reader.py` and of projects in `save_export/project_reader.py` |
 | 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
 | 4 | One isotope key everywhere | ✅ Done: signals, parameters, detected peaks, thresholds, limits, detection states, exclusion regions, linear range limits, calibration, particles and exports use `"56Fe"` |
-| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Figures done: the 14 figures of the canvas are packages in `results/figures/` on one base, `results/shared_plot_utils.py` is split by topic. Merged so far: the Transport Rate windows of the number and the mass method have one base, `ParticleMethod` (`calibration_methods/te_window.py`), and read their runs with the readers of the main window. The Sensitivity window reads, fills in, draws and fits with the same code; it was one file of 4,500 lines. The canvas (one file of 7,000 lines) is split by topic in `results/canvas/`. Still large: `results/cluster/dialog.py` and `tools.py`, `tools/help_dialogs.py`, `widget/custom_plot_widget.py` |
+| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Figures done: the 14 figures of the canvas are packages in `results/figures/` on one base, `results/shared_plot_utils.py` is split by topic. Merged so far: the Transport Rate windows of the number and the mass method have one base, `ParticleMethod` (`calibration_methods/te_window.py`), and read their runs with the readers of the main window. The Sensitivity window reads, fills in, draws and fits with the same code; it was one file of 4,500 lines. The canvas (one file of 7,000 lines) is split by topic in `results/canvas/`. The clustering (two files of 12,000 lines together) is split by topic in `results/cluster/`: `Fitter` prepares, clusters, scores and describes without a window, and the helper process uses the same class. `results/cluster/dialog.py` stays as a few lines, because saved projects find the trained map under that name. Still large: `tools/help_dialogs.py`, `widget/custom_plot_widget.py` |
 | 6 | Remove the old dictionaries and the compatibility layer | — |
 
 ### Where today's files are expected to go

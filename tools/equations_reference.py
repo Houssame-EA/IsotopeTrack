@@ -10,7 +10,7 @@ All formulas mirror the actual implementation in
 core/calibration/regression.py, calibration_methods/te_common.py,
 calibration_methods/TE_mass.py, processing/peak_detection.py,
 loading/SIA_manager.py, core/calibration/, utils/dilution.py,
-tools/mass_fraction_calculator.py and results/cluster/dialog.py.
+tools/mass_fraction_calculator.py and results/cluster/.
 """
 
 from PySide6.QtWidgets import (

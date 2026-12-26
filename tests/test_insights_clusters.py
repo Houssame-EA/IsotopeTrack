@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from results.cluster.dialog import ClusteringPlotNode
+from results.cluster.node import ClusteringPlotNode
 from results.insights import engine as rr
 from results.insights.panel import describe_scope
 

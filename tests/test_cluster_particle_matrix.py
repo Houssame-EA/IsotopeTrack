@@ -8,14 +8,15 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from results.cluster.dialog import DATA_KEY_MAP, ClusteringDisplayDialog
+from results.cluster.fitter import Fitter
 from results.cluster.live import build_view
+from results.cluster.options import DATA_KEY_MAP
 from results.cluster.particle_matrix import (
     SHARES,
     common_types,
     particle_matrix,
 )
-from results.cluster.tools import Preprocessor
+from results.cluster.sweep.fit import Preprocessor
 
 ELEMENTS = [f"{i}X" for i in range(11)]
 
@@ -59,8 +60,8 @@ def test_particle_mass_share_uses_the_compound_masses():
 def test_every_share_can_be_prepared_for_clustering(data_type):
     data = {"type": "sample_data", "particle_data": make_particles(300)}
     config = {"data_type_display": data_type, "scaling": "None", "min_particle_type_count": 1}
-    dlg = SimpleNamespace(node=SimpleNamespace(config=config, input_data=data))
-    matrix = ClusteringDisplayDialog._scaled_matrix(dlg, ELEMENTS)[0]
+    dlg = Fitter(SimpleNamespace(config=config, input_data=data))
+    matrix = dlg.scaled_matrix(ELEMENTS)[0]
     assert len(matrix) > 0 and np.allclose(matrix.sum(axis=1), 100)
     assert np.array_equal(build_view(data, config, ELEMENTS)["raw"], matrix)
 
@@ -78,8 +79,8 @@ def test_the_three_places_agree():
     particles = make_particles(500)
     config = {"scaling": "CLR", "min_particle_type_count": 3}
     data = {"type": "multiple_sample_data", "particle_data": particles, "sample_names": ["A", "B"]}
-    dlg = SimpleNamespace(node=SimpleNamespace(config=config, input_data=data))
-    scaled, samples, kept, raw, _ = ClusteringDisplayDialog._scaled_matrix(dlg, ELEMENTS)
+    dlg = Fitter(SimpleNamespace(config=config, input_data=data))
+    scaled, samples, kept, raw, _ = dlg.scaled_matrix(ELEMENTS)
     view = build_view(data, config, ELEMENTS)
     sweep = Preprocessor(particles, ELEMENTS, min_type_count=3)
     assert 0 < len(raw) < 500

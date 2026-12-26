@@ -3,8 +3,14 @@
 import numpy as np
 import pytest
 
+from results.cluster.node import ClusteringPlotNode
 from results.cluster.output import (
-    UNCLASSIFIED, cluster_output, cluster_views, matches, reduction_info, tree_info,
+    UNCLASSIFIED,
+    cluster_output,
+    cluster_views,
+    matches,
+    reduction_info,
+    tree_info,
 )
 from results.particle_reader import as_dicts
 
@@ -192,7 +198,6 @@ class _Node:
 def test_the_node_has_an_output_and_pushes_it_to_connected_nodes(qapp):
     from PySide6.QtWidgets import QGraphicsScene
 
-    from results.cluster.dialog import ClusteringPlotNode
     from results.canvas.figure_items import ClusteringPlotNodeItem
 
     class Sink:
@@ -225,7 +230,6 @@ def test_the_node_has_an_output_and_pushes_it_to_connected_nodes(qapp):
 def test_deleting_the_node_frees_its_clustering_and_window(qapp):
     from PySide6.QtWidgets import QDialog
 
-    from results.cluster.dialog import ClusteringPlotNode
     from results.canvas.flow import let_go
 
     node = ClusteringPlotNode()
