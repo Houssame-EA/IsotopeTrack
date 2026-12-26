@@ -755,7 +755,7 @@ Terminal=false
             return None
 
         try:
-            from widget.canvas_widgets import StickyNoteItem
+            from results.canvas.notes import StickyNoteItem
         except ImportError:
             _itk_log.debug("Handled exception in _serialize_canvas_state")
             StickyNoteItem = None
@@ -950,7 +950,9 @@ Terminal=false
             return
         
         try:
-            from widget.canvas_widgets import _NODE_FACTORIES, CanvasResultsDialog, StickyNoteItem
+            from results.canvas.kinds import NODE_KINDS
+            from results.canvas.notes import StickyNoteItem
+            from results.canvas.window import CanvasResultsDialog
         except ImportError as e:
             QMessageBox.warning(
                 self.main_window,
@@ -982,10 +984,10 @@ Terminal=false
             node_type = node_data.get('node_type')
             node_id = node_data.get('id')
             
-            if node_type not in _NODE_FACTORIES:
+            if node_type not in NODE_KINDS:
                 _itk_log.warning("A node of the project is of an unknown kind: %s", node_type)
             else:
-                workflow_node = _NODE_FACTORIES[node_type](self.main_window)
+                workflow_node = NODE_KINDS[node_type](self.main_window)
 
                 self._deserialize_node_config(workflow_node, node_data)
                 
@@ -1004,10 +1006,7 @@ Terminal=false
         # would compute N times, re-pulling its own upstream each time),
         # which makes load time balloon as the workflow graph grows. A single
         # flush_data_flow() pass afterwards computes each node once instead.
-        _prev_enforce = getattr(scene, '_enforce_connection_rules', True)
-        scene._enforce_connection_rules = False
-        scene._suppress_data_flow = True
-        try:
+        with scene.restoring():
             for link_data in canvas_state.get('workflow_links', []):
                 source_node_id = link_data.get('source_node_id')
                 sink_node_id = link_data.get('sink_node_id')
@@ -1021,9 +1020,6 @@ Terminal=false
                     link = scene.add_link(source_node, source_channel, sink_node, sink_channel)
                     if link and 'enabled' in link_data:
                         link.enabled = link_data['enabled']
-        finally:
-            scene._enforce_connection_rules = _prev_enforce
-            scene._suppress_data_flow = False
         scene.flush_data_flow()
 
         for note_data in canvas_state.get('sticky_notes', []):

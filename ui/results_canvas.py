@@ -7,7 +7,7 @@ from app.amounts import update_amounts
 from app.results import mean_signals
 from app.window_attributes import forward_attributes
 from tools.dilution_utils import maybe_prompt_dilution
-from widget.canvas_widgets import CanvasResultsDialog
+from results.canvas.window import CanvasResultsDialog
 
 install_window_attributes = forward_attributes("results_canvas", {"canvas_results_dialog": "dialog"})
 """Class decorator: the canvas under the name that projects, figures and dialogs know it by."""

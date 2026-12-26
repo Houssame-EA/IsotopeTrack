@@ -213,7 +213,7 @@ def _place_branch(scene, nodes, source=None) -> None:
         nodes: Workflow nodes of the branch, left to right.
         source: Workflow node the branch hangs off, or ``None``.
     """
-    from widget.canvas_layout import branch_slot
+    from results.canvas.layout import branch_slot
     items = [scene.node_items[n] for n in nodes if n in scene.node_items]
     if not items:
         return
@@ -1990,13 +1990,13 @@ class SmartInsightsPanel(QWidget):
         node_type = node_type or s.node_type
         config = s.config if config is None else config
         try:
-            from widget.canvas_widgets import _NODE_FACTORIES
+            from results.canvas.kinds import NODE_KINDS
         except ImportError:
-            _itk_log.exception("[Insights] Could not import _NODE_FACTORIES")
+            _itk_log.exception("[Insights] Could not import NODE_KINDS")
             self._flash_status("Could not reach the node factory")
             return
 
-        factory = _NODE_FACTORIES.get(node_type)
+        factory = NODE_KINDS.get(node_type)
         if factory is None:
             _itk_log.error(f"[Insights] Unknown node_type: {node_type}")
             self._flash_status(f"No node type '{node_type}'")
@@ -2016,7 +2016,7 @@ class SmartInsightsPanel(QWidget):
             self._flash_status(f"Added plot, connected to node {self._scope.node_number}")
             return
 
-        selector = self._build_scoped_selector(s, _NODE_FACTORIES, narrow_elements)
+        selector = self._build_scoped_selector(s, NODE_KINDS, narrow_elements)
         source = selector or _find_source_node(scene)
         parked = QPointF(-1900, -1900)
         branch = [plot_node]

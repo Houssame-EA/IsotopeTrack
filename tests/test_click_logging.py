@@ -37,7 +37,7 @@ def dialog():
     """A Workflow Builder window with no data."""
     from PySide6.QtTest import QTest
     QApplication.instance() or QApplication([])
-    from widget.canvas_widgets import CanvasResultsDialog
+    from results.canvas.window import CanvasResultsDialog
     owner = QMainWindow()
     dlg = CanvasResultsDialog(owner)
     dlg.resize(1400, 800)

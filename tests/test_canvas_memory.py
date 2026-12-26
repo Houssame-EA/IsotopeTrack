@@ -26,19 +26,20 @@ def particles(n, name, seed):
 def canvas():
     """A canvas with a multi-sample selector over two loaded samples."""
     app = QApplication.instance() or QApplication([])
-    from widget.canvas_widgets import CanvasResultsDialog, _NODE_FACTORIES
+    from results.canvas.kinds import NODE_KINDS
+    from results.canvas.window import CanvasResultsDialog
     owner = QMainWindow()
     owner.sample_particle_data = {"A": particles(300, "A", 1), "B": particles(300, "B", 2)}
     owner.selected_isotopes = {}
     dlg = CanvasResultsDialog(owner)
     sc = dlg.canvas.scene
-    multi = _NODE_FACTORIES["multiple_sample_selector"](owner)
+    multi = NODE_KINDS["multiple_sample_selector"](owner)
     multi.selected_samples = ["A", "B"]
     multi.selected_isotopes = [{"label": lab, "symbol": lab[2:], "mass": float(lab[:2]), "key": lab}
                                for lab in LABELS]
     sc.add_node(multi, QPointF(0, 0))
     app.processEvents()
-    yield app, sc, multi, owner, _NODE_FACTORIES
+    yield app, sc, multi, owner, NODE_KINDS
     dlg.done(0)
 
 
@@ -59,7 +60,7 @@ def test_deleted_node_lets_go_of_its_particles(canvas):
     sc.delete_node(sc.node_items[plot])
     app.processEvents()
     assert plot.input_data is None
-    assert any(entry[0] == "delete_node" and entry[1]["wf_node"] is plot for entry in sc._undo_stack)
+    assert any(entry[0] == "delete_node" and entry[1]["node"] is plot for entry in sc._done)
 
 
 def test_undo_brings_the_node_back_with_its_data_and_links(canvas):
@@ -94,10 +95,10 @@ def test_undo_of_a_middle_node_feeds_what_it_fed_again(canvas):
 def test_selector_fed_by_a_batch_drops_the_batch_when_deleted(canvas):
     """A selector's copy of the batch it was fed goes with it."""
     app, sc, multi, owner, factories = canvas
-    from widget.canvas_widgets import EnhancedCanvasScene
+    from results.canvas.flow import let_go
     multi.batch_particle_data = [{"elements": {"56Fe": 1.0}}]
     multi.batch_samples = ["A"]
-    EnhancedCanvasScene._release_node_data(multi)
+    let_go(multi)
     assert multi.batch_particle_data is None and multi.batch_samples is None
     assert multi.selected_samples == ["A", "B"]
 
@@ -119,11 +120,11 @@ def test_deleting_a_batch_selector_empties_the_insights_caches(canvas):
     """A selector holding batch particles changes what Insights searches."""
     app, sc, multi, owner, factories = canvas
     from results.insights import engine
-    from widget.canvas_widgets import EnhancedCanvasScene
+    from results.canvas.flow import let_go
     batch = particles(50, "A", 4)
     split = engine._split_batch(batch)
     multi.batch_particle_data = batch
-    EnhancedCanvasScene._release_node_data(multi)
+    let_go(multi)
     assert engine._split_batch(batch) is not split
 
 
@@ -288,9 +289,9 @@ def test_clearing_the_canvas_frees_nodes_and_their_windows(canvas):
     dlg = view.dialog
     dlg.close()
     app.processEvents()
-    assert plot.input_data and sc._undo_stack
+    assert plot.input_data and sc._done
     sc.clear_workflow()
     flush(app)
     assert not shiboken6.isValid(dlg)
     assert plot.input_data is None
-    assert not sc._undo_stack and not sc.workflow_nodes and not sc.node_items
+    assert not sc._done and not sc.workflow_nodes and not sc.node_items

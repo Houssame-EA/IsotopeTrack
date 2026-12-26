@@ -58,7 +58,7 @@ SECTIONS = [
      _glob("calibration_methods/*.py")),
     ("Canvas & Shared", "canvas_shared",
      "Workflow canvas and shared plotting infrastructure.",
-     [ROOT / "widget/canvas_widgets.py", ROOT / "widget/custom_plot_widget.py",
+     [ROOT / "widget/custom_plot_widget.py",
       ROOT / "widget/plot_text.py", ROOT / "widget/windows.py",
       *_glob("results/canvas/*.py", exclude=("__init__.py",)),
       ROOT / "results/utils_sort.py",
@@ -94,7 +94,7 @@ SECTIONS = [
     ("Widgets & UI", "widgets_ui",
      "Reusable dialogs, tables, and UI widgets.",
      [p for p in _glob("widget/*.py")
-      if p.name not in ("canvas_widgets.py", "custom_plot_widget.py", "colors.py",
+      if p.name not in ("custom_plot_widget.py", "colors.py",
                         "plot_text.py", "windows.py")]
      + [ROOT / "tools/help_dialogs.py", ROOT / "tools/tutorial.py",
         ROOT / "tools/element_picker.py", ROOT / "tools/parameters_table.py",

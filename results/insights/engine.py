@@ -256,7 +256,7 @@ class Suggestion:
         confidence: Ranking weight in ``0.0`` to ``1.0``. This is a heuristic
             priority score used for sorting and deduplication, not a
             statistical confidence level.
-        node_type: Key into ``widget.canvas_widgets._NODE_FACTORIES``, naming
+        node_type: Key into ``results.canvas.kinds.NODE_KINDS``, naming
             the node to create when the card's Add button is pressed.
         config: Pre-set configuration merged into the new node, such as the
             elements to plot on each axis.

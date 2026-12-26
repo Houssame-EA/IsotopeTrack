@@ -76,8 +76,8 @@ def test_figure_nodes_receive_the_chosen_units(qapp):
 
 def test_canvas_redraws_every_figure_when_units_change(qapp):
     """Choosing other units sends the data through the canvas again."""
-    from widget.canvas_widgets import EnhancedCanvasScene
-    scene = EnhancedCanvasScene()
+    from results.canvas.scene import CanvasScene
+    scene = CanvasScene()
     calls = []
     scene.flush_data_flow = lambda: calls.append(1)
     unit_mod.units.set(ExportUnits(mass_unit="pg"))

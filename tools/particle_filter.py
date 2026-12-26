@@ -19,28 +19,47 @@ multi-sample data with their ``source_sample`` tags, so every downstream
 figure node consumes the result transparently.
 """
 
+import logging
 import re
 
 import numpy as np
+from PySide6.QtCore import QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton,
-    QComboBox, QSpinBox, QDoubleSpinBox, QGroupBox, QFormLayout,
-    QDialogButtonBox, QApplication, QGraphicsItem, QListWidget,
-    QListWidgetItem, QSplitter, QScrollArea, QFrame, QLineEdit, QCheckBox,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QFrame,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Qt, QObject, Signal, QTimer, QPointF, QRectF
-from PySide6.QtGui import QPen, QColor
 
 from results.filter_rules import passing
 from results.particle_reader import (
-    isotope_labels, join_particles, particle_values, regrouped, split_by_sample,
+    isotope_labels,
+    join_particles,
+    particle_values,
+    regrouped,
+    split_by_sample,
     take_particles,
 )
-from tools.theme import theme as _app_theme
 from results.results_periodic import IsotopeChipSelector
-from widget.windows import release_window
+from tools.theme import theme as _app_theme
 from utils.dilution import combined_meta
-import logging
+from widget.windows import release_window
+
 _itk_log = logging.getLogger("IsotopeTrack.tools.particle_filter")
 
 _FILTERABLE_TYPES = ('sample_data', 'single_sample_data',
@@ -1015,12 +1034,12 @@ class ParticleFilterDialog(QDialog):
         """Build the dialog stylesheet for the current app theme.
 
         Returns:
-            str: ``_dialog_base_style()`` plus the group-box, list and
+            str: ``dialog_style()`` plus the group-box, list and
                 spin/combo styling this dialog needs.
         """
-        from widget.canvas_widgets import _dialog_base_style
+        from results.canvas.style import dialog_style
         p = _app_theme.palette
-        return _dialog_base_style() + f"""
+        return dialog_style() + f"""
         QGroupBox {{
             border: 1px solid {p.border};
             border-radius: 8px;
@@ -2060,7 +2079,7 @@ class ParticleFilterDialog(QDialog):
         someone who has already acknowledged it: it is application-wide and
         permanent, stored in :mod:`tools.render_settings` and shared with
         the sample-selector nodes' copy of the same reminder
-        (``widget.canvas_widgets._warn_before_apply_changes``), so ticking
+        (``results.canvas.node_item.warn_before_changes``), so ticking
         it here silences every node on the canvas and stays silenced after
         a restart.
         """
@@ -2099,10 +2118,12 @@ class ParticleFilterDialog(QDialog):
             release_window(box)
             if box.clickedButton() is not proceed:
                 return
-        from tools.render_settings import (stale_warning_suppressed,
-                                           set_stale_warning_suppressed)
+        from tools.render_settings import (
+            set_stale_warning_suppressed,
+            stale_warning_suppressed,
+        )
         if not (self._suppress_stale_warning or stale_warning_suppressed()):
-            from PySide6.QtWidgets import QMessageBox, QCheckBox
+            from PySide6.QtWidgets import QCheckBox, QMessageBox
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Warning)
             box.setWindowTitle("Downstream plots may change")
@@ -2359,7 +2380,7 @@ class ParticleFilterNode(QObject):
             sig (str): This pair's signature — the key the chosen
                 resolution is remembered under.
         """
-        from PySide6.QtWidgets import QMessageBox, QInputDialog
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
         reason = ("the same sample name" if new_entry['name'] == existing_entry['name']
                   else "the same particle count")
         box = QMessageBox(parent_window)
@@ -2513,7 +2534,7 @@ class ParticleFilterNode(QObject):
         own settings, and regroup the result for downstream figures.
 
         Wrapped in a broad try/except: this runs inside a background
-        ``_CalculationWorker`` thread (``widget/canvas_widgets.py``), whose
+        ``CalculationWorker`` thread (``results/canvas/node_item.py``), whose
         caller only logs failures at ``_itk_log.error`` level and otherwise
         drops them silently — a downstream plot window would keep showing
         whatever data it last received with no visible sign the recompute
@@ -2825,159 +2846,3 @@ class ParticleFilterNode(QObject):
                                 'stale_labels': self._stale})
             return True
         return False
-
-
-def build_particle_filter_node_item():
-    """Create the ParticleFilterNodeItem class bound to the canvas widgets.
-
-    Imported lazily so this module never imports ``widget.canvas_widgets``
-    at module level, avoiding a circular import. Call this from
-    ``canvas_widgets`` after its base classes are defined.
-
-    Returns:
-        type: The ParticleFilterNodeItem class.
-    """
-    from widget.canvas_widgets import (
-        NodeItem, _StatusNodeMixin, ModernNodeTooltip, DS)
-
-    class ParticleFilterNodeItem(NodeItem, _StatusNodeMixin):
-        """Funnel icon node item for the Particle Filter."""
-
-        def __init__(self, wf, pw=None):
-            super().__init__(wf)
-            self.parent_window = pw
-            wf.configuration_changed.connect(self.update)
-            wf.configuration_changed.connect(self._trigger)
-            self.setAcceptHoverEvents(True)
-            self._tooltip_widget = ModernNodeTooltip()
-            self._tooltip_widget.hide()
-            self.hover_timer = QTimer()
-            self.hover_timer.setSingleShot(True)
-            self.hover_timer.timeout.connect(self._show_tooltip)
-            self.hover_pos = None
-
-        def itemChange(self, change, value):
-            """Track scene membership so the node can pull via its links.
-
-            Returns:
-                object: Result of the base implementation.
-            """
-            if change == QGraphicsItem.ItemSceneHasChanged:
-                self.workflow_node.scene_ref = value
-            return super().itemChange(change, value)
-
-        def paint(self, painter, option, widget=None):
-            """Draw the teal funnel icon, status badge, stale warning ring
-            and the live summary line.
-            """
-            wf = self.workflow_node
-            stale = bool(wf.stale_labels())
-            if stale:
-                badge, bc = "⚠", DS.WARNING
-            elif wf.is_active():
-                badge, bc = "✓", DS.SUCCESS
-            elif wf.input_data:
-                badge, bc = "⟳", DS.PURPLE
-            else:
-                badge, bc = "", None
-            if self._is_calc_busy():
-                badge, bc = "⏳", DS.WARNING
-            self.paint_icon_node(
-                painter, (DS.TEAL, "#0D9488"),
-                "fa6s.filter", "Filter",
-                badge, bc,
-            )
-            cx = self.width / 2
-            cy = self.icon_d / 2 + 4
-            r = self.icon_d / 2
-            if stale:
-                painter.setPen(QPen(QColor(DS.WARNING), 2.5))
-                painter.setBrush(Qt.NoBrush)
-                painter.drawEllipse(QPointF(cx, cy), r + 5, r + 5)
-            summary = wf.summary_text()
-            painter.setFont(DS.font(DS.FONT_TINY))
-            color = DS.WARNING if stale else _app_theme.palette.text_muted
-            painter.setPen(QPen(QColor(color)))
-            painter.drawText(
-                QRectF(-20, cy + r + 24, self.width + 40, 14),
-                Qt.AlignHCenter | Qt.AlignTop, summary)
-
-        def _trigger(self):
-            """Run the node calculation in a background thread on change."""
-            self._run_calculation_async()
-
-        def configure_node(self):
-            """Open the filter configuration dialog (double-click)."""
-            if self.parent_window:
-                self.workflow_node.configure(self.parent_window)
-
-        def _build_tooltip_lines(self):
-            """Compose the tooltip content.
-
-            Returns:
-                list: Lines describing the per-sample filter configuration.
-            """
-            wf = self.workflow_node
-            lines = ["Particle Filter"]
-            incoming = getattr(wf, '_incoming_names', []) or []
-            if wf.selected_sources is not None:
-                sel = ", ".join(wf.selected_sources) or "none"
-                lines.append(f"Samples: {sel}"
-                             + (f" (of {len(incoming)})" if incoming else ""))
-            elif len(incoming) > 1:
-                lines.append(f"Samples: all ({len(incoming)})")
-            shown = 0
-            for name, cfg in wf.sample_filters.items():
-                if not active_axes(cfg):
-                    continue
-                if shown >= 4:
-                    rest = sum(1 for c in wf.sample_filters.values()
-                               if active_axes(c)) - shown
-                    lines.append(f"… and {rest} more filtered sample(s)")
-                    break
-                lines.append(f"{name}: {summarize_config(cfg)}")
-                shown += 1
-            if len(lines) == 1:
-                lines.append("No filter — transparent passthrough")
-            if wf.stale_labels():
-                lines.append("⚠ Stale (not in upstream data): "
-                             + ", ".join(wf.stale_labels()))
-            return lines
-
-        def _show_tooltip(self):
-            """Show the floating tooltip next to the cursor."""
-            if not self.isUnderMouse() or self.hover_pos is None:
-                return
-            lines = self._build_tooltip_lines()
-            self._tooltip_widget.set_content(lines, accent_color=DS.TEAL)
-            pos = self.hover_pos
-            tw = self._tooltip_widget
-            x = pos.x() + 14
-            y = pos.y() - tw.height() - 8
-            screen = QApplication.primaryScreen().availableGeometry()
-            if x + tw.width() > screen.right():
-                x = pos.x() - tw.width() - 14
-            if y < screen.top():
-                y = pos.y() + 20
-            tw.move(int(x), int(y))
-            tw.show()
-            tw.raise_()
-
-        def hoverEnterEvent(self, event):
-            super().hoverEnterEvent(event)
-            self.hover_pos = event.screenPos()
-            self.hover_timer.start(400)
-
-        def hoverMoveEvent(self, event):
-            super().hoverMoveEvent(event)
-            self.hover_pos = event.screenPos()
-            if not self._tooltip_widget.isVisible():
-                self.hover_timer.start(400)
-
-        def hoverLeaveEvent(self, event):
-            self.hover_timer.stop()
-            self._tooltip_widget.hide()
-            super().hoverLeaveEvent(event)
-            self.hover_pos = None
-
-    return ParticleFilterNodeItem

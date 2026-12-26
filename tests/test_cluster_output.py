@@ -193,7 +193,7 @@ def test_the_node_has_an_output_and_pushes_it_to_connected_nodes(qapp):
     from PySide6.QtWidgets import QGraphicsScene
 
     from results.cluster.dialog import ClusteringPlotNode
-    from widget.canvas_widgets import ClusteringPlotNodeItem
+    from results.canvas.figure_items import ClusteringPlotNodeItem
 
     class Sink:
         def __init__(self):
@@ -226,7 +226,7 @@ def test_deleting_the_node_frees_its_clustering_and_window(qapp):
     from PySide6.QtWidgets import QDialog
 
     from results.cluster.dialog import ClusteringPlotNode
-    from widget.canvas_widgets import EnhancedCanvasScene
+    from results.canvas.flow import let_go
 
     node = ClusteringPlotNode()
     node.input_data = data()
@@ -234,7 +234,7 @@ def test_deleting_the_node_frees_its_clustering_and_window(qapp):
     node._insights_pool = (("key",), {"Cluster 1 · A": []})
     window = QDialog()
     node._figure_dialog = window
-    EnhancedCanvasScene._release_node_data(node)
+    let_go(node)
     assert node.input_data is None
     assert node.saved_cluster_state is None
     assert node._insights_pool is None

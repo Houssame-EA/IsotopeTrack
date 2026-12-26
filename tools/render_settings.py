@@ -12,7 +12,7 @@ as an escape hatch for machines where the Clusters tab misbehaves.
 The same store also holds the application-wide opt-out for the "Downstream
 plots may change" reminder raised when a canvas node's configuration is
 applied. That reminder is shown by two independent implementations —
-``widget.canvas_widgets._warn_before_apply_changes`` for the sample-selector
+``results.canvas.node_item.warn_before_changes`` for the sample-selector
 family and ``tools.particle_filter.ParticleFilterDialog._try_accept`` for the
 Particle Filter — so the flag lives here, outside both, and ticking "Don't
 show this again" in either one silences all of them for good.

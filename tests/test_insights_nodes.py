@@ -27,7 +27,8 @@ def particles(n, seed, shift=1.0):
 def canvas():
     """A real canvas with a Multi-Sample node (two sum groups) and a Single Sample node."""
     app = QApplication.instance() or QApplication([])
-    from widget.canvas_widgets import CanvasResultsDialog, _NODE_FACTORIES
+    from results.canvas.kinds import NODE_KINDS
+    from results.canvas.window import CanvasResultsDialog
     owner = QMainWindow()
     owner.sample_particle_data = {
         "A_1": particles(120, 1), "A_2": particles(120, 2),
@@ -35,12 +36,12 @@ def canvas():
     }
     dlg = CanvasResultsDialog(owner)
     sc = dlg.canvas.scene
-    multi = _NODE_FACTORIES["multiple_sample_selector"](owner)
+    multi = NODE_KINDS["multiple_sample_selector"](owner)
     multi.selected_samples = ["A_1", "A_2", "B_1", "B_2"]
     multi.sample_config = {s: {"included": True, "sum_group": s[0], "custom_name": s}
                            for s in multi.selected_samples}
     multi.selected_isotopes = [{"label": "56Fe"}, {"label": "48Ti"}]
-    single = _NODE_FACTORIES["sample_selector"](owner)
+    single = NODE_KINDS["sample_selector"](owner)
     single.selected_sample = "C"
     sc.add_node(multi, QPointF(300, 100))
     sc.add_node(single, QPointF(300, 400))
@@ -54,17 +55,17 @@ def canvas():
 def test_selector_nodes_get_numbers_that_stay_put(canvas):
     """Numbers start at 1, survive removing a node, and fill the gap for the next one."""
     app, _dlg, sc, multi, single, owner = canvas
-    from widget.canvas_widgets import _NODE_FACTORIES
+    from results.canvas.kinds import NODE_KINDS
     assert (multi.insights_number, single.insights_number) == (1, 2)
-    third = _NODE_FACTORIES["sample_selector"](owner)
+    third = NODE_KINDS["sample_selector"](owner)
     sc.add_node(third, QPointF(300, 700))
     assert third.insights_number == 3
     sc.delete_node(sc.node_items[multi])
     assert (single.insights_number, third.insights_number) == (2, 3)
-    fourth = _NODE_FACTORIES["multiple_sample_selector"](owner)
+    fourth = NODE_KINDS["multiple_sample_selector"](owner)
     sc.add_node(fourth, QPointF(300, 900))
     assert fourth.insights_number == 1
-    plot = _NODE_FACTORIES["histogram_plot"](owner)
+    plot = NODE_KINDS["histogram_plot"](owner)
     sc.add_node(plot, QPointF(600, 100))
     assert not getattr(plot, "insights_number", 0)
 
@@ -72,11 +73,11 @@ def test_selector_nodes_get_numbers_that_stay_put(canvas):
 def test_saved_numbers_are_kept_and_clashes_resolved(canvas):
     """A node arriving with a free number keeps it; one clashing with another gets a new one."""
     _app, _dlg, sc, _multi, _single, owner = canvas
-    from widget.canvas_widgets import _NODE_FACTORIES
-    kept = _NODE_FACTORIES["sample_selector"](owner)
+    from results.canvas.kinds import NODE_KINDS
+    kept = NODE_KINDS["sample_selector"](owner)
     kept.insights_number = 7
     sc.add_node(kept, QPointF(0, 0))
-    clash = _NODE_FACTORIES["sample_selector"](owner)
+    clash = NODE_KINDS["sample_selector"](owner)
     clash.insights_number = 7
     sc.add_node(clash, QPointF(0, 200))
     assert kept.insights_number == 7 and clash.insights_number == 3
@@ -206,8 +207,8 @@ def test_switching_nodes_while_searching_does_not_abort(canvas, panel):
 def test_node_calculation_worker_is_released_after_it_ends(canvas):
     """A selector's background calculation is released on the GUI thread when it finishes."""
     app, _dlg, sc, multi, single, owner = canvas
-    from widget.canvas_widgets import _NODE_FACTORIES
-    plot = _NODE_FACTORIES["histogram_plot"](owner)
+    from results.canvas.kinds import NODE_KINDS
+    plot = NODE_KINDS["histogram_plot"](owner)
     sc.add_node(plot, QPointF(700, 400))
     sc.add_link(single, "output", plot, "input")
     item = sc.node_items[single]

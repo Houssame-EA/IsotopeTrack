@@ -7,7 +7,7 @@ import pytest
 from core.model import ParticleTable
 from tests.test_batch_kept_windows import app  # noqa: F401
 from tests.test_canvas_memory import particles
-from widget import canvas_widgets as cw
+from results.canvas import batch as batch_module, batch_dialog, samples, selector_items, selectors
 
 
 def table(count, sample, seed):
@@ -32,9 +32,13 @@ class Window:
 def batch(app, monkeypatch):  # noqa: F811
     """A batch over two windows, and the list of windows that are open."""
     windows = [Window(1, ["a1", "a2"]), Window(2, ["b1"])]
-    monkeypatch.setattr(cw, "_collect_main_windows", lambda: list(windows))
-    monkeypatch.setattr(cw, "_sample_concentration_meta", lambda w, s: None)
-    node = cw.BatchSampleSelectorNode()
+    monkeypatch.setattr(samples, "main_windows", lambda: list(windows))
+    monkeypatch.setattr(batch_module, "main_windows", lambda: list(windows))
+    monkeypatch.setattr(batch_dialog, "main_windows", lambda: list(windows))
+    monkeypatch.setattr(selector_items, "main_windows", lambda: list(windows))
+    monkeypatch.setattr(selectors, "concentration_meta_of", lambda w, s: None)
+    monkeypatch.setattr(batch_module, "concentration_meta_of", lambda w, s: None)
+    node = batch_module.BatchSampleSelectorNode()
     node.selected_windows = list(windows)
     return node, windows
 
@@ -96,7 +100,7 @@ def test_grouping_does_not_rename_the_batch_s_particles(batch):
     node, _ = batch
     data = node.get_output_data()
     before = data["particle_data"].to_dicts()
-    multi = cw.MultipleSampleSelectorNode(None)
+    multi = selectors.MultipleSampleSelectorNode(None)
     multi.process_data(data)
     multi.selected_samples = data["sample_names"]
     multi.sample_config = {s: {"included": True, "sum_group": "All", "custom_name": s}

@@ -1,11 +1,21 @@
 """Tests for the Particle Classifier node's Stage 2 connectivity rules
-(tools/particle_classifier_node.py + the validate_classifier_link hook in
-widget/canvas_widgets.py). A bug here would let the canvas silently wire up
+(tools/particle_classifier_node.py + the rules in
+results/canvas/rules.py). A bug here would let the canvas silently wire up
 a connection design §2 says must be hard-blocked, so the allow/deny boundary
 is worth pinning down; the rest of the node (placeholder paint, registry
 wiring) is exercised via one smoke instantiation, not exhaustively.
 """
 import pytest
+from PySide6.QtCore import QPointF
+from PySide6.QtWidgets import QMessageBox
+
+from results.ai.node import AIAssistantNode
+from results.canvas.classifier_item import ParticleClassifierNodeItem
+from results.canvas.kinds import NODE_ITEMS, NODE_KINDS
+from results.canvas.scene import CanvasScene
+from results.canvas.selectors import SampleSelectorNode, TempPassThroughNode
+from results.figures.catalog import FIGURES
+from tools.particle_filter import ParticleFilterNode
 
 from tools import particle_classifier_node as pcn
 
@@ -71,7 +81,7 @@ def pcn_viz_types():
 
 
 # --------------------------------------------------------------------------- #
-# validate_classifier_link — exercised through the real canvas (Qt required)
+# The rules of the links — exercised through the real canvas (Qt required)
 # --------------------------------------------------------------------------- #
 @pytest.fixture(scope="module")
 def qapp():
@@ -82,27 +92,25 @@ def qapp():
 
 @pytest.fixture
 def cw(qapp, monkeypatch):
-    import widget.canvas_widgets as cw
-    monkeypatch.setattr(cw.QMessageBox, "warning", lambda *a, **kw: None)
-    return cw
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **kw: None)
 
 
 class TestAddLinkEnforcement:
     def test_allowed_upstream_link_is_created(self, cw):
         from tools.particle_classifier_node import ParticleClassifierNode
         from tools.particle_filter import ParticleFilterNode
-        scene = cw.EnhancedCanvasScene(parent_window=None)
+        scene = CanvasScene(parent_window=None)
         pf, clf = ParticleFilterNode(), ParticleClassifierNode()
-        scene.add_node(pf, cw.QPointF(0, 0))
-        scene.add_node(clf, cw.QPointF(200, 0))
+        scene.add_node(pf, QPointF(0, 0))
+        scene.add_node(clf, QPointF(200, 0))
         assert scene.add_link(pf, "output", clf, "input") is not None
 
     def test_disallowed_upstream_link_is_blocked(self, cw):
         from tools.particle_classifier_node import ParticleClassifierNode
-        scene = cw.EnhancedCanvasScene(parent_window=None)
-        hist, clf = cw.FIGURES["histogram_plot"].node(), ParticleClassifierNode()
-        scene.add_node(hist, cw.QPointF(0, 0))
-        scene.add_node(clf, cw.QPointF(200, 0))
+        scene = CanvasScene(parent_window=None)
+        hist, clf = FIGURES["histogram_plot"].node(), ParticleClassifierNode()
+        scene.add_node(hist, QPointF(0, 0))
+        scene.add_node(clf, QPointF(200, 0))
         assert scene.add_link(hist, "output", clf, "input") is None
 
     def test_excluded_downstream_link_is_blocked(self, cw):
@@ -111,25 +119,25 @@ class TestAddLinkEnforcement:
         formerly-WIP node like ClusteringPlotNode no longer belongs here
         (see TestFormerlyWipDownstream)."""
         from tools.particle_classifier_node import ParticleClassifierNode
-        scene = cw.EnhancedCanvasScene(parent_window=None)
-        clf, ai = ParticleClassifierNode(), cw.AIAssistantNode()
-        scene.add_node(clf, cw.QPointF(0, 0))
-        scene.add_node(ai, cw.QPointF(200, 0))
+        scene = CanvasScene(parent_window=None)
+        clf, ai = ParticleClassifierNode(), AIAssistantNode()
+        scene.add_node(clf, QPointF(0, 0))
+        scene.add_node(ai, QPointF(200, 0))
         assert scene.add_link(clf, "output", ai, "input") is None
 
     def test_allowed_viz_downstream_link_is_created(self, cw):
         from tools.particle_classifier_node import ParticleClassifierNode
-        scene = cw.EnhancedCanvasScene(parent_window=None)
-        clf, hist = ParticleClassifierNode(), cw.FIGURES["histogram_plot"].node()
-        scene.add_node(clf, cw.QPointF(0, 0))
-        scene.add_node(hist, cw.QPointF(200, 0))
+        scene = CanvasScene(parent_window=None)
+        clf, hist = ParticleClassifierNode(), FIGURES["histogram_plot"].node()
+        scene.add_node(clf, QPointF(0, 0))
+        scene.add_node(hist, QPointF(200, 0))
         assert scene.add_link(clf, "output", hist, "input") is not None
 
     def test_unrelated_link_pair_is_unaffected(self, cw):
-        scene = cw.EnhancedCanvasScene(parent_window=None)
-        ss, pf = cw.SampleSelectorNode(), cw.ParticleFilterNode()
-        scene.add_node(ss, cw.QPointF(0, 0))
-        scene.add_node(pf, cw.QPointF(200, 0))
+        scene = CanvasScene(parent_window=None)
+        ss, pf = SampleSelectorNode(), ParticleFilterNode()
+        scene.add_node(ss, QPointF(0, 0))
+        scene.add_node(pf, QPointF(200, 0))
         assert scene.add_link(ss, "output", pf, "input") is not None
 
 
@@ -147,12 +155,11 @@ class TestAddLinkEnforcement:
 def cw_capture(qapp, monkeypatch):
     """Like `cw`, but captures the warning dialog's message text instead of
     swallowing it, so tests can assert on the refusal wording."""
-    import widget.canvas_widgets as cw_mod
     msgs = []
     monkeypatch.setattr(
-        cw_mod.QMessageBox, "warning",
+        QMessageBox, "warning",
         staticmethod(lambda *a, **kw: msgs.append(a[-1] if a else '')))
-    return cw_mod, msgs
+    return None, msgs
 
 
 _FORMERLY_WIP_NODES = [
@@ -166,11 +173,11 @@ class TestFormerlyWipDownstream:
     def test_direct_link_now_allowed(self, cw_capture, node_type):
         from tools.particle_classifier_node import ParticleClassifierNode
         cw_mod, msgs = cw_capture
-        scene = cw_mod.EnhancedCanvasScene(parent_window=None)
+        scene = CanvasScene(parent_window=None)
         clf = ParticleClassifierNode()
-        viz = cw_mod.FIGURES[node_type].node()
-        scene.add_node(clf, cw_mod.QPointF(0, 0))
-        scene.add_node(viz, cw_mod.QPointF(200, 0))
+        viz = FIGURES[node_type].node()
+        scene.add_node(clf, QPointF(0, 0))
+        scene.add_node(viz, QPointF(200, 0))
         result = scene.add_link(clf, "output", viz, "input")
         assert result is not None
         assert not msgs
@@ -179,13 +186,13 @@ class TestFormerlyWipDownstream:
     def test_allowed_through_temp_node(self, cw_capture, node_type):
         from tools.particle_classifier_node import ParticleClassifierNode
         cw_mod, msgs = cw_capture
-        scene = cw_mod.EnhancedCanvasScene(parent_window=None)
+        scene = CanvasScene(parent_window=None)
         clf = ParticleClassifierNode()
-        temp = cw_mod.TempPassThroughNode()
-        viz = cw_mod.FIGURES[node_type].node()
-        scene.add_node(clf, cw_mod.QPointF(0, 0))
-        scene.add_node(temp, cw_mod.QPointF(200, 0))
-        scene.add_node(viz, cw_mod.QPointF(400, 0))
+        temp = TempPassThroughNode()
+        viz = FIGURES[node_type].node()
+        scene.add_node(clf, QPointF(0, 0))
+        scene.add_node(temp, QPointF(200, 0))
+        scene.add_node(viz, QPointF(400, 0))
         assert scene.add_link(clf, "output", temp, "input") is not None
         result = scene.add_link(temp, "output", viz, "input")
         assert result is not None
@@ -194,20 +201,20 @@ class TestFormerlyWipDownstream:
     def test_ai_assistant_keeps_its_own_non_wip_message(self, cw_capture):
         from tools.particle_classifier_node import ParticleClassifierNode
         cw_mod, msgs = cw_capture
-        scene = cw_mod.EnhancedCanvasScene(parent_window=None)
-        clf, ai = ParticleClassifierNode(), cw_mod.AIAssistantNode()
-        scene.add_node(clf, cw_mod.QPointF(0, 0))
-        scene.add_node(ai, cw_mod.QPointF(200, 0))
+        scene = CanvasScene(parent_window=None)
+        clf, ai = ParticleClassifierNode(), AIAssistantNode()
+        scene.add_node(clf, QPointF(0, 0))
+        scene.add_node(ai, QPointF(200, 0))
         assert scene.add_link(clf, "output", ai, "input") is None
         assert msgs and "work in progress" not in msgs[0]
         assert "AI Data Assistant" in msgs[0]
 
     def test_non_wip_viz_still_allowed(self, cw):
         from tools.particle_classifier_node import ParticleClassifierNode
-        scene = cw.EnhancedCanvasScene(parent_window=None)
-        clf, corr = ParticleClassifierNode(), cw.FIGURES["correlation_plot"].node()
-        scene.add_node(clf, cw.QPointF(0, 0))
-        scene.add_node(corr, cw.QPointF(200, 0))
+        scene = CanvasScene(parent_window=None)
+        clf, corr = ParticleClassifierNode(), FIGURES["correlation_plot"].node()
+        scene.add_node(clf, QPointF(0, 0))
+        scene.add_node(corr, QPointF(200, 0))
         assert scene.add_link(clf, "output", corr, "input") is not None
 
 
@@ -216,15 +223,15 @@ class TestFormerlyWipDownstream:
 # --------------------------------------------------------------------------- #
 class TestRegistration:
     def test_registered_in_node_factories_and_item_map(self, cw):
-        assert cw._NODE_FACTORIES["particle_classifier"] is \
+        assert NODE_KINDS["particle_classifier"] is \
             pcn.ParticleClassifierNode
-        assert "particle_classifier" in cw._NODE_ITEM_MAP
+        assert "particle_classifier" in NODE_ITEMS
 
     def test_placeholder_item_constructs_and_paints(self, cw):
         from PySide6.QtWidgets import QGraphicsScene
         from PySide6.QtGui import QPixmap, QPainter
         wf = pcn.ParticleClassifierNode()
-        item = cw.ParticleClassifierNodeItem(wf)
+        item = ParticleClassifierNodeItem(wf)
         scene = QGraphicsScene()
         scene.addItem(item)
         pix = QPixmap(50, 50)
@@ -247,7 +254,7 @@ class TestDuplicateNodeCopiesConfig:
         of classifier state must be present in it."""
         from tools.particle_classifier_node import (
             ParticleClassifierNode, new_definition_id)
-        scene = cw.EnhancedCanvasScene(parent_window=None)
+        scene = CanvasScene(parent_window=None)
         clf = ParticleClassifierNode()
         clf.definitions = [{
             'id': new_definition_id(), 'target_sample': 'SampleA',
@@ -260,7 +267,7 @@ class TestDuplicateNodeCopiesConfig:
         clf.group_pooling_policies = {'Mix': 'keep'}
         clf.confound_dismissals = [{'id_a': 'x', 'id_b': 'y',
                                     'expr_a': '60Ni', 'expr_b': '60Ni+107Ag'}]
-        scene.add_node(clf, cw.QPointF(0, 0))
+        scene.add_node(clf, QPointF(0, 0))
 
         item = scene.duplicate_node(scene.node_items[clf])
         assert item is not None
@@ -350,7 +357,7 @@ class TestStaleDefinitionsAfterRewire:
     def test_real_canvas_duplicate_and_relink_end_to_end(self, cw):
         """Same scenario driven through the REAL canvas mechanics --
         scene.add_link/duplicate_node, not direct process_data() calls --
-        so a real add_link's _trigger_data_flow is what refreshes
+        so a real add_link's send_over is what refreshes
         _incoming_names, exactly like an actual user duplicating a
         configured node and connecting it to a different source."""
         from PySide6.QtCore import QObject, Signal, QPointF
@@ -390,7 +397,7 @@ class TestStaleDefinitionsAfterRewire:
                     'concentration_meta': {n: {} for n in names},
                     'parent_window': None}
 
-        scene = cw.EnhancedCanvasScene(parent_window=None)
+        scene = CanvasScene(parent_window=None)
         old_source = _StubSource(multi(['Hello', 'Sir'], [['60Ni']]))
         parent = ParticleClassifierNode()
         scene.add_node(old_source, QPointF(0, 0))
@@ -411,7 +418,7 @@ class TestStaleDefinitionsAfterRewire:
         new_source = _StubSource(multi(['NewSample'], [['56Fe']]))
         scene.add_node(new_source, QPointF(0, 300))
         assert scene.add_link(new_source, "output", dup, "input") is not None
-        # process_data fired for real via _trigger_data_flow.
+        # process_data fired for real via send_over.
         assert dup._incoming_names == ['NewSample']
         assert dup._active_definitions() == []
         assert len(dup.definitions) == 1  # stale IronOre def preserved
@@ -551,7 +558,7 @@ class TestClassifierPropagatesDownstream:
         from tools.particle_classifier_node import (
             ParticleClassifierNode, new_definition_id)
         from results.figures.matrix.node import CorrelationMatrixNode
-        scene = cw.EnhancedCanvasScene(parent_window=None)
+        scene = CanvasScene(parent_window=None)
         clf = ParticleClassifierNode()
         clf.definitions = [
             {'id': new_definition_id(), 'target_sample': 'S1',
@@ -560,8 +567,8 @@ class TestClassifierPropagatesDownstream:
         clf.groups = {'tirewear': '#E11D48'}
         clf.unmatched_mode = 'unclassified'
         mat = CorrelationMatrixNode()
-        scene.add_node(clf, cw.QPointF(0, 0))
-        scene.add_node(mat, cw.QPointF(200, 0))
+        scene.add_node(clf, QPointF(0, 0))
+        scene.add_node(mat, QPointF(200, 0))
         clf.process_data(_multi_sample(n_initial))
         assert scene.add_link(clf, 'output', mat, 'input') is not None
         return scene, clf, mat
@@ -599,12 +606,12 @@ class TestClassifierPropagatesDownstream:
         calls = []
         orig = clf.get_output_data
         clf.get_output_data = lambda: (calls.append(1), orig())[1]
-        scene._suppress_data_flow = True
+        scene._held = True
         try:
             clf.process_data(_multi_sample(3))
             qapp.processEvents()
         finally:
-            scene._suppress_data_flow = False
+            scene._held = False
         assert calls == []
 
     def test_flush_delivers_without_double_pushing(self, cw, qapp):
@@ -625,10 +632,10 @@ class TestClassifierPropagatesDownstream:
         """Regression guard on the asymmetry itself. If a new transforming
         node item is added without downstream wiring, this fails rather than
         waiting for someone to notice a stale plot."""
-        import re, io
+        import glob
+        import re
         wired, sinks = [], {'FigureNodeItem', 'AIAssistantNodeItem'}
-        for path in ('widget/canvas_widgets.py', 'tools/particle_filter.py',
-                     'tools/particle_classifier_node.py'):
+        for path in glob.glob('results/canvas/*item*.py'):
             lines = open(path, encoding='utf-8').read().split('\n')
             hits = [(i, m.group(1)) for i, l in enumerate(lines)
                     for m in [re.match(

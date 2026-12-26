@@ -18,8 +18,8 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 | `processing/` | Peak detection and the registry of detection methods. |
 | `calibration_methods/` | Transport efficiency (number, mass, input) and sensitivity (ionic) calibration windows and maths. |
 | `save_export/` | Project save/load (`.itproj`), autosave, CSV/Excel export, calibration storage. |
-| `results/` | The figures of the results canvas (`figures/`, all on `figures/base/`), its nodes and figure windows (`canvas/`), clustering (`cluster/`), Insights (`insights/`), Figure Builder (`figure_builder/`), AI assistant (`ai/`). |
-| `widget/` | Reusable widgets, and the canvas itself (`canvas_widgets.py`). |
+| `results/` | The figures of the results canvas (`figures/`, all on `figures/base/`), the canvas itself with its nodes, links and figure windows (`canvas/`), clustering (`cluster/`), Insights (`insights/`), Figure Builder (`figure_builder/`), AI assistant (`ai/`). |
+| `widget/` | Reusable widgets. |
 | `tools/` | A mix: theme, logging, help and tutorial, particle classifier, mass-fraction calculator, update checker, dialogs. |
 | `utils/` | Small helpers: units, dilution, interferences, isobaric correction, number formatting. |
 | `tests/` | pytest suite (≈4,400 tests). |
@@ -34,7 +34,7 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
    particles built from them, filtered copies, mass fields stored inside each
    particle, copies made by the canvas.
 3. **Interface, logic and data are mixed** in some files outside the main
-   window, such as the nodes of the results canvas (`widget/canvas_widgets.py`).
+   window, such as the clustering window (`results/cluster/dialog.py`).
 
 ## 2. Where we are going
 
@@ -118,6 +118,8 @@ Sample
 | Read a mass, an abundance or a density | `element_data()` in `core/model/elements.py`, the periodic table of the app |
 | Add a figure to the canvas | a package in `results/figures/`, with one line in `FIGURES` (`results/figures/catalog.py`): the palette, the icon, the menu and the projects follow from it. In the package, `node.py` has the node (`FigureNode`), `data.py` its settings and its numbers, without Qt, `settings.py` the settings window (`SettingsWindow`) and `window.py` the drawing (`PlotWindow` for pyqtgraph, `MatplotlibWindow` for Matplotlib) |
 | Change something in all figures | `results/figures/base/`. One file for each topic: `axes`, `bars`, `bins`, `histograms`, `scatters`, `legends`, `marks` (lines, bands, text boxes), `cuts` (a part left out of the y axis), `color_bars`, `tables`, `pies`, `palette`, `names` (how an isotope is written), `fonts`, `typed_texts` (titles and axis names that the user typed), `boxes` and `settings` (settings windows), `export` |
+| Add a kind of node to the canvas | the node, a `WorkflowNode` (`results/canvas/node.py`), what is drawn of it, a `NodeItem` (`node_item.py`), and a line for each in `NODE_KINDS` and `NODE_ITEMS` (`kinds.py`). What it takes in and gives out is in `IN_AND_OUT` (`rules.py`) |
+| Change the canvas | `results/canvas/`: `scene.py` has the nodes, links and undo, `rules.py` which nodes can be linked, `flow.py` how the data goes over the links and who lets go of it, `link_drag.py` links drawn with the mouse, `view.py` zoom and scrolling, `palette.py` the list on the left, `window.py` the window, `style.py` its colours. Several links change inside `with scene.data_held():`, then `scene.flush_data_flow()` sends the data once |
 | Change how figure windows open, close, show their small picture or are saved | `results/canvas/figure_windows.py`. A setting of a figure keeps its name, as projects are read by older versions too |
 | Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly |
 | Add a command to a menu, or a button to the sidebar | `MENUS` (`ui/menu_bar.py`); `CALIBRATION` or `SAMPLES` (`ui/sidebar.py`). Each entry has a name, an icon and what is called with the window |
@@ -167,7 +169,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 | 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ✅ Done: `mainwindow.py` is gone. The window is `ui/main_window.py`, with the menus, the sidebar, the status bar, the results canvas and the session in files of their own next to it; the panels are in `ui/panels/`, the steps behind the buttons in `app/`, the reading of samples in `loading/sample_reader.py` and of projects in `save_export/project_reader.py` |
 | 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
 | 4 | One isotope key everywhere | ✅ Done: signals, parameters, detected peaks, thresholds, limits, detection states, exclusion regions, linear range limits, calibration, particles and exports use `"56Fe"` |
-| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Figures done: the 14 figures of the canvas are packages in `results/figures/` on one base, `results/shared_plot_utils.py` is split by topic. Merged so far: the Transport Rate windows of the number and the mass method have one base, `ParticleMethod` (`calibration_methods/te_window.py`), and read their runs with the readers of the main window. The Sensitivity window reads, fills in, draws and fits with the same code; it was one file of 4,500 lines. Still large: `widget/canvas_widgets.py`, `results/cluster/dialog.py` and `tools.py`, `tools/help_dialogs.py`, `widget/custom_plot_widget.py` |
+| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Figures done: the 14 figures of the canvas are packages in `results/figures/` on one base, `results/shared_plot_utils.py` is split by topic. Merged so far: the Transport Rate windows of the number and the mass method have one base, `ParticleMethod` (`calibration_methods/te_window.py`), and read their runs with the readers of the main window. The Sensitivity window reads, fills in, draws and fits with the same code; it was one file of 4,500 lines. The canvas (one file of 7,000 lines) is split by topic in `results/canvas/`. Still large: `results/cluster/dialog.py` and `tools.py`, `tools/help_dialogs.py`, `widget/custom_plot_widget.py` |
 | 6 | Remove the old dictionaries and the compatibility layer | — |
 
 ### Where today's files are expected to go
@@ -181,7 +183,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 | `save_export/fast_project_io.py`, `isotope_reserve.py`, `zip_copy.py`, stores | `core/io/` |
 | `save_export/project_manager.py`, `autosave.py`, `export_utils.py` | `app/project.py`, `app/export.py` |
 | `utils/dilution.py`, `unit.py`, `interference_detection.py`, `isobaric_correction.py` | `core/` (by topic) |
-| `widget/` | `ui/widgets/`; `canvas_widgets.py` → `results/canvas/` |
+| `widget/` | `ui/widgets/` |
 | `tools/theme.py`, `logging_utils.py`, `window_glass.py`, … | `ui/` (shell and look) or `app/` (logging) |
 | `tools/particle_classifier_*` | `results/classifier/` |
 | `tools/help_dialogs.py`, `tutorial.py`, `guide_content.py`, `welcome.py` | `ui/help/` |

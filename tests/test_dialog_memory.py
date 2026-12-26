@@ -109,7 +109,7 @@ def theme_receivers_left_by(app, make):
                                   "editor_dialog", "figure_builder_style"])
 def test_theme_hooks_end_with_their_widget(app, kind):
     """A deleted widget no longer stays on the app-wide theme signal."""
-    import widget.canvas_widgets as cw
+    from results.canvas import sample_dialog, samples_dialog
     from results.figure_builder.ui import look
     from results.results_periodic import CompactPeriodicTableWidget, IsotopeChipSelector
     from widget.custom_plot_widget import _install_theme_subscription
@@ -121,8 +121,8 @@ def test_theme_hooks_end_with_their_widget(app, kind):
         return dlg
 
     make = {
-        "sample_selector": lambda: cw.SampleSelectorDialog(owner, ["A"], "A", [], False, {}),
-        "multiple_sample_selector": lambda: cw.MultipleSampleSelectorDialog(owner, ["A"], ["A"], [], {}),
+        "sample_selector": lambda: sample_dialog.SampleSelectorDialog(owner, ["A"], "A", [], False, {}),
+        "multiple_sample_selector": lambda: samples_dialog.MultipleSampleSelectorDialog(owner, ["A"], ["A"], [], {}),
         "chip_selector": lambda: IsotopeChipSelector(owner),
         "periodic_table": lambda: CompactPeriodicTableWidget(owner),
         "editor_dialog": lambda: styled(_install_theme_subscription),
@@ -133,10 +133,10 @@ def test_theme_hooks_end_with_their_widget(app, kind):
 
 def test_theme_switch_after_dialogs_are_gone(app):
     """Switching theme once those dialogs are freed raises nothing."""
-    import widget.canvas_widgets as cw
+    from results.canvas import sample_dialog, samples_dialog
     from tools.theme import theme
     owner = QMainWindow()
-    dlg = cw.SampleSelectorDialog(owner, ["A"], "A", [], False, {})
+    dlg = sample_dialog.SampleSelectorDialog(owner, ["A"], "A", [], False, {})
     dlg.deleteLater()
     flush(app)
     theme.themeChanged.emit("dark" if theme.is_dark else "light")

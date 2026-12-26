@@ -134,11 +134,11 @@ def test_figure_builder_insert_menu_does_not_pile_up_submenus(app):
 def test_clearing_the_canvas_empties_the_insights_caches(app):
     """Insights stops holding the particles of a canvas that was cleared."""
     from results.insights import engine
-    from widget.canvas_widgets import EnhancedCanvasScene
+    from results.canvas.scene import CanvasScene
     batch = [{"elements": {"56Fe": 1.0}, "source_sample": "A"}]
     engine._split_batch(batch)
     engine._CTX_CACHE["old"] = object()
-    EnhancedCanvasScene().clear_workflow()
+    CanvasScene().clear_workflow()
     assert engine._BATCH_SPLITS == {} and engine._CTX_CACHE == {}
 
 
@@ -147,10 +147,10 @@ def test_insights_menus_keep_one_action_group(app):
     from PySide6.QtGui import QActionGroup
     from PySide6.QtWidgets import QMainWindow
     from results.insights.panel import SmartInsightsPanel
-    from widget.canvas_widgets import EnhancedCanvasScene
+    from results.canvas.scene import CanvasScene
     owner = QMainWindow()
     owner.sample_particle_data = {}
-    panel = SmartInsightsPanel(EnhancedCanvasScene(owner), owner)
+    panel = SmartInsightsPanel(CanvasScene(owner), owner)
     panel._poll.stop()
     for symbols in (["Fe"], ["Fe", "Ti"], [], ["Ce", "La", "Fe"]):
         panel._fill_focus_menu(symbols)

@@ -9,11 +9,11 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
 
-import widget.canvas_widgets as cw
-from widget.canvas_widgets import (
-    MultipleSampleSelectorDialog, SampleSelectorDialog, SampleSelectorNode,
-    sample_particle_counts, suggest_group_name,
-)
+from results.canvas import batch, node, sample_dialog, samples_dialog, selectors
+from results.canvas.sample_dialog import SampleSelectorDialog
+from results.canvas.samples import sample_particle_counts, suggest_group_name
+from results.canvas.samples_dialog import MultipleSampleSelectorDialog
+from results.canvas.selectors import SampleSelectorNode
 
 SAMPLES = ['Influent_Day1_1', 'Influent_Day1_2', 'Influent_Day1_3',
            'Effluent_Day1_1', 'Effluent_Day1_2', 'Blank_1']
@@ -56,10 +56,12 @@ def test_counts_and_group_suggestion():
 def test_shift_click_ticks_a_range(app, monkeypatch):
     """Shift-click from the first to the fourth sample ticks all four."""
     d = MultipleSampleSelectorDialog(FakeWindow(), SAMPLES, counts={})
-    monkeypatch.setattr(cw, '_shift_held', lambda: False)
+    monkeypatch.setattr(sample_dialog, "shift_held", lambda: False)
+    monkeypatch.setattr(samples_dialog, "shift_held", lambda: False)
     d._row_widgets[SAMPLES[0]][1].setChecked(True)
     d._on_clicked(SAMPLES[0], True)
-    monkeypatch.setattr(cw, '_shift_held', lambda: True)
+    monkeypatch.setattr(sample_dialog, "shift_held", lambda: True)
+    monkeypatch.setattr(samples_dialog, "shift_held", lambda: True)
     d._row_widgets[SAMPLES[3]][1].setChecked(True)
     d._on_clicked(SAMPLES[3], True)
     ticked = [s for s, (_, cb, _) in d._row_widgets.items() if cb.isChecked()]
@@ -117,8 +119,8 @@ def test_node_applies_steps_live_and_cancel_restores(app, monkeypatch):
     node.selected_sample = SAMPLES[0]
     changes = []
     node.configuration_changed.connect(lambda: changes.append(node.selected_sample))
-    monkeypatch.setattr(cw, '_warn_before_apply_changes', lambda parent, n: True)
-    monkeypatch.setattr(cw, '_ual', lambda: None)
+    monkeypatch.setattr(selectors, "warn_before_changes", lambda parent, n: True)
+    monkeypatch.setattr(batch, "warn_before_changes", lambda parent, n: True)
 
     def fake_exec(dlg):
         """Step twice, then cancel."""
@@ -136,8 +138,8 @@ def test_node_keeps_the_stepped_sample_on_ok(app, monkeypatch):
     win = FakeWindow()
     node = SampleSelectorNode(win)
     node.selected_sample = SAMPLES[0]
-    monkeypatch.setattr(cw, '_warn_before_apply_changes', lambda parent, n: True)
-    monkeypatch.setattr(cw, '_ual', lambda: None)
+    monkeypatch.setattr(selectors, "warn_before_changes", lambda parent, n: True)
+    monkeypatch.setattr(batch, "warn_before_changes", lambda parent, n: True)
 
     def fake_exec(dlg):
         """Step once and accept."""
