@@ -3,13 +3,8 @@
 Qt-free helpers used to tell the user which masses the instrument blanked:
 
 * fixed windows set by the method (``Blanker<N>EdgeTimesNs`` in ``run.info``),
-* extra windows closed by autoblanking during the run (``.autob`` files),
-  with the fraction of the run each one lasted.
-
-Edge times are converted to m/z with the blanker mass calibration
-(``BlMassCalStartCoef`` / ``BlMassCalEndCoef``). With these coefficients the
-start of a blanked window follows the end calibration and its end follows the
-start calibration, which reproduces the method's ``SkipMassRanges``.
+* extra windows closed by autoblanking during the run, with how long each one
+  lasted, see :mod:`loading.nu_autoblank`.
 """
 
 from __future__ import annotations
@@ -18,61 +13,13 @@ import json
 import logging
 from pathlib import Path
 
-import numpy as np
-
+from loading.nu_autoblank import closed_windows, edges_to_windows, subtract_windows
 from loading.tofwerk_tuning import near_notch
 from loading.vitesse_loading import collect_nu_autob_data, read_run_info
 
 _log = logging.getLogger("IsotopeTrack.loading.nu_blanking")
 
-TICK_NS = 1.25
 MASS_TOL = 0.5
-
-
-def edges_to_windows(edges_ns, start_coef, end_coef):
-    """Blanked m/z windows from a list of blanker edge times.
-
-    Args:
-        edges_ns (array-like): Edge times in ns, in on/off pairs.
-        start_coef (tuple[float, float]): ``BlMassCalStartCoef``.
-        end_coef (tuple[float, float]): ``BlMassCalEndCoef``.
-
-    Returns:
-        list[tuple[float, float]]: Sorted (low, high) m/z windows.
-    """
-    e = np.asarray(edges_ns, dtype=float)
-    out = []
-    for i in range(0, len(e) - 1, 2):
-        lo = (end_coef[0] + end_coef[1] * e[i]) ** 2
-        hi = (start_coef[0] + start_coef[1] * e[i + 1]) ** 2
-        if hi > lo:
-            out.append((float(lo), float(hi)))
-    return sorted(out)
-
-
-def subtract_windows(windows, remove):
-    """Parts of ``windows`` not covered by any window in ``remove``.
-
-    Args:
-        windows (list[tuple[float, float]]): Windows to trim.
-        remove (list[tuple[float, float]]): Windows to cut out.
-
-    Returns:
-        list[tuple[float, float]]: Remaining pieces, sorted.
-    """
-    pieces = list(windows)
-    for rlo, rhi in remove:
-        nxt = []
-        for lo, hi in pieces:
-            if rhi <= lo or rlo >= hi:
-                nxt.append((lo, hi))
-                continue
-            if lo < rlo:
-                nxt.append((lo, rlo))
-            if rhi < hi:
-                nxt.append((rhi, hi))
-        pieces = nxt
-    return sorted(p for p in pieces if p[1] - p[0] > 1e-6)
 
 
 def _in_windows(mass, windows):
@@ -121,27 +68,17 @@ def read_nu_blanking(folder):
     sc, ec = info["BlMassCalStartCoef"], info["BlMassCalEndCoef"]
     acc = int(info.get("NumAccumulations1", 1) or 1) * int(info.get("NumAccumulations2", 1) or 1)
 
-    auto = []
     try:
         with open(root / "autob.index", encoding="utf-8", errors="replace") as fp:
-            index = json.load(fp)
-        events = collect_nu_autob_data(root, index)
-    except Exception:
+            events = collect_nu_autob_data(root, json.load(fp))
+    except (OSError, ValueError, KeyError):
         _log.debug("No autoblank data in %s", root)
         events = []
-    start = None
-    for ev in events:
-        kind = int(ev["type"][0])
-        if kind == 0 and start is None:
-            start = ev
-        elif kind == 1 and start is not None:
-            n = int(start["num_edges"][0])
-            trip = edges_to_windows(start["edges"][0][:n] * TICK_NS, sc, ec)
-            a0 = int(start["acq_number"][0] // acc)
-            a1 = int(ev["acq_number"][0] // acc)
-            for lo, hi in subtract_windows(trip, fixed):
-                auto.append((lo, hi, max(0, a1 - a0)))
-            start = None
+    cycles = {int(event["cyc_number"][0]) for event in events}
+    length = blanking["total_acquisitions"] // max(1, len(cycles))
+    auto = [(low, high, closed.end - closed.first)
+            for closed in closed_windows(events, acc, sc, ec, dict.fromkeys(cycles, length))
+            for low, high in subtract_windows([(closed.low, closed.high)], fixed)]
     return {**blanking, "auto": auto}
 
 

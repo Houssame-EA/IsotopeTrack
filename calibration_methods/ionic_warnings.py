@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from calibration_methods.run_warnings import (
+    CalibrationClosed,
     CalibrationDrift,
     CalibrationWarnings,
     NotLinearKind,
@@ -163,7 +164,9 @@ class SensitivityWarnings(CalibrationWarnings):
     """
 
     def __init__(self, window, toolbar, add_button):
-        super().__init__(window, toolbar, add_button, StandardDrift(window), StandardsNotLinear(window))
+        drift = StandardDrift(window)
+        super().__init__(window, toolbar, add_button, drift, StandardsNotLinear(window),
+                         CalibrationClosed(window, drift))
         window.count_vs_time_widget.sigRangeChanged.connect(self.board.card.look_behind_soon)
         window.tab_widget.currentChanged.connect(self.board.card.look_behind_soon)
 

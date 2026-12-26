@@ -303,12 +303,13 @@ def test_a_standard_of_the_mass_method(transport):
 def test_the_warnings_are_about_the_method_that_is_shown(transport):
     dialog, mass = transport
     calculated(dialog, mass)
-    kinds = dialog.warnings.board.buttons
+    kinds = {kind: button for kind, button in dialog.warnings.board.buttons.items()
+             if kind is not dialog.warnings.closed}
     assert all(button.isVisible() for button in kinds.values())
     for method in ("Liquid weight", "Number based"):
         dialog.method_combo.setCurrentText(method)
         wait_for(dialog.warnings)
-        assert not any(button.isVisible() for button in kinds.values()) and not dialog.warnings.board.card.isVisible()
+        assert not any(button.isVisible() for button in dialog.warnings.board.buttons.values()) and not dialog.warnings.board.card.isVisible()
     dialog.method_combo.setCurrentText("Mass based")
     wait_for(dialog.warnings)
     assert all(button.isVisible() for button in kinds.values())
@@ -332,3 +333,55 @@ def test_the_number_method_looks_at_its_samples(tmp_path, new_window, silent):
     wait_for(dialog.warnings)
     (message,) = dialog.warnings.drift.messages()
     assert message.fact == "during the run" and message.action == "Apply window"
+
+
+def close(signal, first, last):
+    """What the autoblanker does to a signal, between two times in seconds."""
+    signal[int(first / STEP):int(last / STEP)] = np.nan
+
+
+def test_a_standard_that_the_autoblanker_closed(sensitivity):
+    """It has no mean until the time is left out, for its isotope alone."""
+    window = sensitivity()
+    slope = window.fits.results["197Au"]["zero"]["slope"]
+    close(window.standards["5 ppb"].signals[:, 1], 10, 12)
+    window.warnings.look()
+    wait_for(window.warnings)
+    (message,), visible = shown(window.warnings, window.warnings.closed)
+    assert visible and message.isotope == "¹⁹⁷Au" and message.place == "in 5 ppb" and message.value == "5.0 % closed"
+    assert message.fact == "10.0 to 12.0 s" and "Its mean cannot be used now" in message.advice
+    message.show()
+    assert window.count_vs_time_widget.viewRange()[0] == pytest.approx([8, 14], abs=0.2)
+    message.act("")
+    wait_for(window.warnings)
+    (region,) = window.standards["5 ppb"].regions
+    assert region["bounds"] == pytest.approx((10, 12), abs=0.01)
+    assert (region["scope"], region["element_key"]) == ("element", "197Au")
+    assert window.fits.results["197Au"]["zero"]["slope"] == pytest.approx(slope, rel=0.01)
+    (solved,) = window.warnings.closed.messages()
+    assert solved.solved and solved.action == "Take back"
+    solved.act("")
+    assert window.standards["5 ppb"].regions == []
+
+
+def test_a_particle_sample_that_the_autoblanker_closed(transport):
+    dialog, mass = transport
+    calculated(dialog, mass)
+    run = mass.samples["/80 nm"]
+    before, run.signal = len(run.particles), run.signal.copy()
+    close(run.signal, 4, 8)
+    close(mass.standards["/2 ppb"].signal, 1, 2)
+    mass.detect_particles_all_samples()
+    assert not run.particles
+    mass.signals_changed.emit()
+    wait_for(dialog.warnings)
+    of_sample, of_standard = dialog.warnings.closed.messages()
+    assert of_sample.place == "in 80 nm" and of_standard.place == "in 2 ppb"
+    of_sample.act("")
+    assert [region["scope"] for region in run.regions] == ["sample"]
+    assert len(run.particles) == pytest.approx(0.9 * before, abs=3)
+    of_standard.act("")
+    wait_for(dialog.warnings)
+    assert all(message.solved for message in dialog.warnings.closed.messages())
+    mass.ionic.calculate_calibration()
+    assert np.isfinite(mass.ionic.fit["slope"])

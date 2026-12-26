@@ -12,6 +12,7 @@ from app.signals import trace_of
 from core.detection.exclusions import after_editing, regions_of
 from core.detection.points import highest_points, integrated_points, peaks_in
 from tools.theme import theme
+from ui.widgets.closed_bands import look_closed, show_closed
 from ui.widgets.signal_curves import (
     PROBLEM,
     PROBLEM_MS,
@@ -45,6 +46,8 @@ class SignalPlot(EnhancedPlotWidget):
     """Start and end of the peak that was chosen last."""
     _shown = None
     """Sample and isotope of the signal, with the ranges of its times and counts."""
+    _closed = ()
+    """The ranges that leave out what the autoblanker closed."""
     shows_particle = False
 
     def __init__(self, window):
@@ -78,7 +81,9 @@ class SignalPlot(EnhancedPlotWidget):
                 self._place = place
             if up is not None:
                 self.setYRange(*up, padding=0)
-        self._show_regions()
+        self.show_regions()
+        if trace is not None:
+            self._closed = show_closed(self, trace.time, trace.signal)
 
     def _zoomed_part(self, sample, isotope):
         """What stays in view when an isotope of a sample is shown next.
@@ -106,6 +111,7 @@ class SignalPlot(EnhancedPlotWidget):
         self._peak = None
         self._place = None
         self._shown = None
+        self._closed = ()
         self.shows_particle = False
 
     def _draw(self, trace):
@@ -299,12 +305,13 @@ class SignalPlot(EnhancedPlotWidget):
         isotope = self._window().open_isotope
         return isotope.name if isotope else None
 
-    def _show_regions(self):
+    def show_regions(self):
         """Draw the exclusion regions of the open sample that count for the open isotope."""
         window = self._window()
         regions = window._exclusion_regions_by_sample.get(window.current_sample)
         with QSignalBlocker(self):
             self.set_exclusion_regions(regions_of(regions, self._open_isotope()))
+        look_closed(self, self._closed)
 
     def _keep_regions(self):
         """Give the sample its exclusion regions, after the user changed one on the plot."""

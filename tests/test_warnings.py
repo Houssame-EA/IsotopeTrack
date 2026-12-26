@@ -273,6 +273,65 @@ def test_both_themes_and_a_drift_over_the_whole_run(window):
 
 
 @pytest.fixture
+def closed(project_window):
+    """An open sample in which the autoblanker closed 56Fe for two seconds."""
+    window = project_window
+    sample, other = list(window.data_by_sample)[:2]
+    for each in (sample, other):
+        fill(window, each)
+    iron = window.data_by_sample[sample]["56Fe"].astype(np.float32)
+    time = window.time_array_by_sample[sample]
+    iron[(time >= 10) & (time < 12)] = np.nan
+    window.data_by_sample[sample]["56Fe"] = iron
+    window._exclusion_regions_by_sample.clear()
+    window.resize(1300, 800)
+    window.show()
+    window.sample_table.open(sample)
+    look(window)
+    return window
+
+
+def test_the_autoblanker_is_only_a_suggestion(closed):
+    shown, sample = card(closed), closed.current_sample
+    assert button(closed, "closed").isVisible() and shown.title.text() == "Autoblanker"
+    assert shown.isotope.text() == "⁵⁶Fe" and shown.fact.text() == "10.0 to 12.0 s"
+    assert "No particles are found there now" in shown.advice.text() and "this mass" in shown.advice.text()
+    assert not closed._exclusion_regions_by_sample.get(sample) and shown.action_button.text() == "Leave out"
+    shown.show_button.click()
+    assert closed.open_isotope.name == "56Fe" and closed.plot_widget.viewRange()[0] == pytest.approx([8, 14], abs=0.2)
+    button(closed, "closed").click()
+    shown.action_button.click()
+    (region,) = closed._exclusion_regions_by_sample[sample]
+    assert region["element_key"] == "56Fe" and region["bounds"] == pytest.approx((10, 12), abs=0.02)
+    assert button(closed, "closed").text() == "✓ Autoblanker" and "also from the analysis time" in shown.advice.text()
+    assert len(closed.plot_widget.exclusion_items()) == 1 and closed.unsaved_changes
+    shown.action_button.click()
+    assert closed._exclusion_regions_by_sample[sample] == [] and not closed.plot_widget.exclusion_items()
+
+
+def test_a_range_that_the_user_moved_can_be_taken_back(closed):
+    sample, shown = closed.current_sample, card(closed)
+    own = {"bounds": (1.0, 2.0), "scope": "sample", "element_key": None}
+    closed._exclusion_regions_by_sample[sample] = [own]
+    shown.action_button.click()
+    closed._exclusion_regions_by_sample[sample][1]["bounds"] = (9.0, 13.0)
+    closed.warnings.refresh()
+    assert closed.warnings.closed.messages()[0].solved
+    shown.action_button.click()
+    assert closed._exclusion_regions_by_sample[sample] == [own]
+
+
+def test_the_sample_info_tells_which_masses_were_closed():
+    from core.model import Isotope
+    from ui.warnings.closed import windows_text
+    iron, gold = Isotope.named("56Fe"), Isotope.named("197Au")
+    blanking = {"fixed": [], "auto": [(33.0, 36.5, 10), (55.2, 57.1, 200)]}
+    assert windows_text(blanking, [iron]) == "m/z 55.2 – 57.1"
+    assert windows_text(blanking, [gold]) == windows_text(None, [gold]) == "this mass"
+    assert windows_text({"auto": None}, [iron, gold]) == "these masses"
+
+
+@pytest.fixture
 def iron(project_window):
     """An open sample with 56Fe that is too high for the detector, and gold as high as that."""
     window, (own, rarer, starts) = project_window, saturating_pair(ratio=0.0637)

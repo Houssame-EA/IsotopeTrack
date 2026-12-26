@@ -2064,6 +2064,14 @@ class EnhancedPlotWidget(pg.PlotWidget):
         self._excluded_regions.clear()
         self._emit_exclusion_changed()
 
+    def exclusion_items(self):
+        """The exclusion bands on the plot.
+
+        Returns:
+            list[ExclusionRegion]: In the order they were added.
+        """
+        return list(self._excluded_regions)
+
     def get_exclusion_regions(self):
         """Return excluded X-ranges as a list of (x_min, x_max, scope).
 

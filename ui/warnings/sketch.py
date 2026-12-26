@@ -19,6 +19,10 @@ def blue():
     return LIGHT_BLUE if theme.is_dark else theme.palette.accent
 
 
+MOST_BANDS = 400
+"""Grey ranges that are drawn at most; more of them cannot be told apart."""
+
+
 @dataclass(frozen=True)
 class Line:
     """A line of a sketch.
@@ -106,6 +110,28 @@ def points_sketch(deviations, number, name):
                (0.0, level + 0.07 if low < -high else max(level - 0.17, 0.0), "line of the others")))
 
 
+def closed_sketch(levels, spans, run):
+    """A signal over the whole run, with the times in which it was not measured.
+
+    Args:
+        levels (Sequence[float]): Highest counts in pieces of the run, NaN
+            where nothing was measured.
+        spans (Sequence[tuple[float, float]]): Start and end of the closed
+            times, in seconds.
+        run (tuple[float, float]): Start and end of the run.
+
+    Returns:
+        Sketch: The closed times are grey.
+    """
+    first, last = run
+    length = max(last - first, 1e-9)
+    top = max((level for level in levels if math.isfinite(level)), default=0.0) or 1.0
+    places = [(number + 0.5) / len(levels) for number in range(len(levels))]
+    return Sketch(
+        lines=(Line(tuple(places), tuple(0.04 + 0.92 * level / top for level in levels), "thin"),),
+        bands=tuple(((start - first) / length, (end - first) / length) for start, end in spans[:MOST_BANDS]))
+
+
 class SketchView(QWidget):
     """Shows a :class:`Sketch`."""
 
@@ -133,7 +159,9 @@ class SketchView(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         color, grey = QColor(blue()), QColor(theme.palette.text_secondary)
         for start, end in self._sketch.bands:
-            painter.fillRect(QRectF(self._place(start, 1), self._place(end, 0)), QColor(150, 150, 150, 70))
+            band = QRectF(self._place(start, 1), self._place(end, 0))
+            band.setWidth(max(band.width(), 1.5))
+            painter.fillRect(band, QColor(150, 150, 150, 80))
         for line in self._sketch.lines:
             self._draw_line(painter, line, color, grey)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -155,9 +183,11 @@ class SketchView(QWidget):
         points = [self._place(x, y) for x, y in zip(line.xs, line.ys) if math.isfinite(y)]
         if len(points) < 2:
             return
-        path = QPainterPath(points[0])
-        for point in points[1:]:
-            path.lineTo(point)
+        path, known = QPainterPath(points[0]), False
+        for x, y in zip(line.xs, line.ys):
+            if math.isfinite(y):
+                (path.lineTo if known or line.filled else path.moveTo)(self._place(x, y))
+            known = math.isfinite(y)
         area, soft = QPainterPath(path), QLinearGradient(0, 0, 0, self.height())
         if line.filled:
             bottom = self._place(0, 0).y()

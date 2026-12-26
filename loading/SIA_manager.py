@@ -421,7 +421,7 @@ class SIAWorker(QObject):
                 'source_folder'          : data_path,
                 'sample_name'            : sample_name,
                 'instrument_type'        : instrument_type,
-                'total_counts'           : float(np.sum(signals)),
+                'total_counts'           : float(np.nansum(signals)),
                 'num_acquisitions'       : signals.shape[0],
                 'num_masses'             : len(masses),
                 'mass_range'             : (float(masses.min()), float(masses.max())),

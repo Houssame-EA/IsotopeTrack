@@ -64,6 +64,7 @@ from processing.peak_detection import PeakDetection
 from tools.theme import theme
 from ui.busy_lock import busy_while
 from ui.dialogs.open_data import show_not_read
+from ui.widgets.closed_bands import show_closed
 from ui.widgets.collapsible import CollapsibleSection
 from ui.widgets.no_wheel import NoWheelComboBox
 from ui.widgets.signal_curves import add_legend, add_line, draw_detection, label_plot
@@ -519,7 +520,7 @@ class ParticleMethod(QMainWindow):
         if run.found is not None:
             self._detect(run, self.detection_params_table.settings_of(path))
             self.fill_calibration_table()
-            self._draw_again()
+        self._draw_again()
 
     def show_sample(self):
         """Show the sample above the plot: its signal, and its particles once they were detected."""
@@ -550,6 +551,7 @@ class ParticleMethod(QMainWindow):
             label_plot(plot, f"Raw Signal Preview - {run.name}")
         plot.enableAutoRange()
         self._show_regions(run.regions)
+        show_closed(plot, run.time, run.signal)
 
     def _show_regions(self, regions):
         """Show the time ranges that are left out of the sample above the plot."""

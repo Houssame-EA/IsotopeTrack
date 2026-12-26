@@ -194,6 +194,7 @@ def test_build_result_global_sigma_is_per_mass_mean():
 
 
 def test_build_result_leaves_out_masses_blanked_by_the_method():
+    """The first one was also closed by the autoblanker for a while."""
     from loading.SIA_manager import SIAWorker
     rng = np.random.default_rng(4)
     n_acq = 40000
@@ -201,6 +202,7 @@ def test_build_result_leaves_out_masses_blanked_by_the_method():
     for j in range(3):
         hit = rng.random(n_acq) < 0.1
         signals[hit, j] = rng.lognormal(np.log(1000), 0.5, hit.sum())
+    signals[:100, 0] = np.nan
     pos = signals[signals > 0]
     c, e = np.histogram(pos, bins="auto")
     dist = np.stack((0.5 * (e[:-1] + e[1:]), c), axis=1)
@@ -212,6 +214,7 @@ def test_build_result_leaves_out_masses_blanked_by_the_method():
     kept = sorted(d["mass"] for d in res["per_mass_distributions"].values())
     assert kept == [30.0, 63.0]
     assert res["single_ion_info"]["num_blanked_masses"] == 1
+    assert res["single_ion_info"]["total_counts"] == pytest.approx(pos.sum())
 
 
 def test_reading_many_files_deletes_each_worker_once(mw, monkeypatch):

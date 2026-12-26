@@ -1,12 +1,10 @@
 """The warning about a background that does not stay where it was."""
 from __future__ import annotations
 
-import weakref
-
 from app import drift as app_drift
 from core.model import Isotope
-from ui.warnings.board import Kind
 from ui.warnings.card import Message, percent, some
+from ui.warnings.runs import RunKind
 from ui.warnings.sketch import levels_sketch
 
 
@@ -58,70 +56,23 @@ def moving_window(points, seconds, solved):
                           "again after that."}
 
 
-class RunDriftKind(Kind):
-    """Drift inside runs. Each window says where its signals are, and what helps.
-
-    Attributes:
-        found (dict[object, list[core.checks.drift.Drift]]): What was found in
-            each run.
-
-    Args:
-        window (QWidget): The window; held weakly.
-    """
+class RunDriftKind(RunKind):
+    """Drift inside runs. What helps depends on the window."""
 
     title = "Signal drift"
 
     def __init__(self, window):
-        self._window = weakref.ref(window)
-        self._search = app_drift.DriftSearch()
+        super().__init__(window, app_drift.DriftSearch())
         self._before = {}
-        self._seen = set()
-        self.found = {}
-
-    def signals(self):
-        """Where the signals are.
-
-        Returns:
-            app.drift.SampleSignals: Or a class with the same methods.
-        """
-        raise NotImplementedError
 
     def clear(self):
         """Forget everything."""
-        self._search.forget()
+        super().clear()
         self._before.clear()
-        self.found = {}
-
-    def steps(self):
-        """Look at every run again.
-
-        Returns:
-            Iterator: For :class:`ui.warnings.steps.InSteps`.
-        """
-        self._seen = set()
-        return self._search.run(self.signals())
-
-    def take(self, result):
-        """Keep what was found in a run.
-
-        Args:
-            result (tuple[object, list[core.checks.drift.Drift]]): Run and drifts.
-
-        Returns:
-            object: The run.
-        """
-        run, drifts = result
-        self._seen.add(run)
-        if drifts:
-            self.found[run] = drifts
-        else:
-            self.found.pop(run, None)
-        return run
 
     def end(self):
         """Forget the runs that are gone."""
-        for run in set(self.found) - self._seen:
-            del self.found[run]
+        super().end()
         for key in [key for key in self._before if key[0] not in self._seen]:
             del self._before[key]
 

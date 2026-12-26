@@ -42,6 +42,7 @@ from core.checks.linearity import off_the_line
 from core.detection.exclusions import after_editing, kept_points, regions_of
 from core.io.isotopes import standard_ranges_from_project, standard_ranges_to_project
 from tools.theme import theme
+from ui.widgets.closed_bands import show_closed
 from ui.widgets.no_wheel import NoWheelComboBox
 from ui.widgets.signal_curves import add_line
 from ui.widgets.tight_table import TightTable
@@ -339,9 +340,10 @@ class IonicStandards(QWidget):
         else:
             source = SOURCES[run.kind].upper()
             add_line(plot, run.time, run.signal, "Raw Signal")
+            show_closed(plot, run.time, run.signal)
             plot.setTitle(f"Raw Data - {run.name} ({self.isotope.name}) [{source}]")
             self.calibration_sample_label.setText(
-                f"{run.name} - Avg: {np.mean(run.signal):.1f} counts [{source}]")
+                f"{run.name} - Avg: {np.nanmean(run.signal):.1f} counts [{source}]")
 
     def _keep_regions(self):
         """Keep the time ranges on the plot, for the next calculation."""

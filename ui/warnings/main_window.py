@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QObject
 
 from ui.warnings.board import WarningBoard
+from ui.warnings.closed import SampleClosedKind
 from ui.warnings.drift import DriftKind
 from ui.warnings.saturation import SaturationKind
 from ui.warnings.steps import InSteps
@@ -13,6 +14,7 @@ class MainWarnings(QObject):
     """Looks for problems in the samples of a main window, and warns about them.
 
     Attributes:
+        closed (SampleClosedKind): Isotopes that the autoblanker closed.
         drift (DriftKind): Backgrounds that change.
         saturation (SaturationKind): Particles that are too high.
         board (WarningBoard): What shows them.
@@ -23,12 +25,13 @@ class MainWarnings(QObject):
 
     def __init__(self, window):
         super().__init__(window)
-        self.drift, self.saturation = DriftKind(window), SaturationKind(window)
+        self.closed, self.drift, self.saturation = (
+            kind(window) for kind in (SampleClosedKind, DriftKind, SaturationKind))
         self.board = WarningBoard(window, window.toasts, window.plot_panel.add_to_header,
-                                  [self.drift, self.saturation])
+                                  [self.closed, self.drift, self.saturation])
         self._searches = {kind: InSteps(self, kind.steps, lambda result, kind=kind: self._take(kind, result),
                                         lambda kind=kind: self._end(kind))
-                          for kind in (self.drift, self.saturation)}
+                          for kind in self.board.buttons}
         self._asked = False
         window.plot_widget.sigRangeChanged.connect(self.board.card.look_behind_soon)
 

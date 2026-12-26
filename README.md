@@ -32,7 +32,7 @@
 - **Five detection methods** — Automatic, Gaussian, Compound Poisson Log-Normal, CPLN lookup table, and Manual threshold
 - **Single-ion distribution (SIA)** support — per-isotope σ fitted from real single-ion data
 - **Detector linear-range filter** — particles above each isotope's linear limit (measured in each sample from the isotopes of the element) removed or highlighted
-- **Warnings about the data** — signal drift and saturation in the main window, signal drift and points off the line in Sensitivity and Transport Rate, each with a suggestion that can be applied and taken back
+- **Warnings about the data** — signal drift, saturation and masses closed by the autoblanker in the main window, signal drift, closed masses and points off the line in Sensitivity and Transport Rate, each with a suggestion that can be applied and taken back
 - **Transport rate calibration** — liquid weight, particle number, and particle mass methods
 - **Ionic calibration** — automatic model selection (force through zero, linear, weighted linear)
 - **16 result plot types** on a drag-and-drop canvas — histograms, heatmaps, correlation, clustering, isotope ratios, ternary plots, network graphs, and more

@@ -18,6 +18,7 @@ from core.detection.exclusions import kept_points, regions_of
 from core.model import Isotope
 from tools.toast import ToastManager
 from ui.warnings.board import Kind, WarningBoard
+from ui.warnings.closed import ClosedKind
 from ui.warnings.card import Message, percent
 from ui.warnings.drift import RunDriftKind, drift_message
 from ui.warnings.sketch import points_sketch
@@ -160,6 +161,48 @@ class CalibrationDrift(RunDriftKind):
         self.found.setdefault(key, []).extend(drift for drift, own in kept if own == region)
         self._left_out[key] = [one for one in kept if one[1] != region]
         self.changed(key)
+
+
+class CalibrationClosed(ClosedKind):
+    """The closed times in the runs of a calibration.
+
+    The runs and how they are shown are those of the kind that looks for drift.
+
+    Args:
+        window (QWidget): The window; held weakly.
+        drift (CalibrationDrift): That kind.
+    """
+
+    not_used = "Its mean cannot be used now."
+
+    def __init__(self, window, drift):
+        super().__init__(window)
+        self.drift = drift
+
+    def signals(self):
+        """RunSignals: The chosen isotopes in every run."""
+        return self.drift.signals()
+
+    def place(self):
+        """object: What the window shows."""
+        return self.drift.place()
+
+    def name_of(self, run):
+        """str: Name of a run."""
+        return self.drift.run_of(run).name
+
+    def show(self, run, isotope):
+        """Show the signal of an isotope in a run.
+
+        Returns:
+            pyqtgraph.PlotWidget: The plot with it.
+        """
+        return self.drift.show(run, isotope)
+
+    def keep_regions(self, run, regions):
+        """Give a run its time ranges, and use it again."""
+        self.drift.run_of(run).regions = regions
+        self.drift.changed(run)
 
 
 def _seconds(drift):
@@ -312,6 +355,7 @@ class CalibrationWarnings(QObject):
     """The warnings of a calibration window. Nothing is looked for while the window is hidden.
 
     Attributes:
+        closed (CalibrationClosed): Isotopes that the autoblanker closed.
         drift (CalibrationDrift): Signals that change.
         lines (NotLinearKind): Points that are not on a line.
         board (WarningBoard): What shows them.
@@ -323,22 +367,24 @@ class CalibrationWarnings(QObject):
         add_button (callable): Puts a button into the toolbar.
         drift (CalibrationDrift): Finds signals that change.
         lines (NotLinearKind): Finds points that are not on a line.
+        closed (CalibrationClosed): Finds what the autoblanker closed.
         behind (QWidget | None): See :class:`ui.warnings.board.WarningBoard`.
     """
 
-    def __init__(self, window, toolbar, add_button, drift, lines, behind=None):
+    def __init__(self, window, toolbar, add_button, drift, lines, closed, behind=None):
         super().__init__(window)
-        self.drift, self.lines = drift, lines
+        self.closed, self.drift, self.lines = closed, drift, lines
         self.toasts = ToastManager(window, toolbar)
-        self.board = WarningBoard(window, self.toasts, add_button, [drift, lines], behind)
-        self._search = InSteps(self, drift.steps, self._take, self._end)
+        self.board = WarningBoard(window, self.toasts, add_button, [closed, drift, lines], behind)
+        self._searches = [InSteps(self, kind.steps, lambda result, kind=kind: self._take(kind, result),
+                                  lambda kind=kind: self._end(kind)) for kind in (closed, drift)]
         self._signals_changed = self._waiting = False
         window.installEventFilter(self)
 
     @property
     def is_looking(self):
         """bool: Whether the search goes on."""
-        return self._search.is_running
+        return any(search.is_running for search in self._searches)
 
     def look(self):
         """Look at all runs again, because there are other signals."""
@@ -354,11 +400,14 @@ class CalibrationWarnings(QObject):
         self.board.refresh()
         if self._signals_changed:
             self._signals_changed = False
-            self._search.start()
+            for search in self._searches:
+                search.start()
 
     def clear(self):
         """Forget everything, such as when another project is opened."""
-        self._search.stop()
+        for search in self._searches:
+            search.stop()
+        self.closed.clear()
         self.drift.clear()
         self.lines.clear()
         self.board.clear()
@@ -369,10 +418,10 @@ class CalibrationWarnings(QObject):
             self.refresh()
         return False
 
-    def _take(self, result):
-        self.drift.take(result)
+    def _take(self, kind, result):
+        kind.take(result)
         self.board.refresh()
 
-    def _end(self):
-        self.drift.end()
+    def _end(self, kind):
+        kind.end()
         self.board.refresh()

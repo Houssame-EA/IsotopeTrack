@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from app.drift import points_in
 from calibration_methods.run_warnings import (
+    CalibrationClosed,
     CalibrationDrift,
     CalibrationWarnings,
     NotLinearKind,
@@ -53,10 +54,13 @@ class RunDrift(CalibrationDrift):
         return method.show_run(path) if kind == SAMPLE else method.show_standard(path)
 
     def changed(self, key):
-        """Use a standard again, after a time range was left out or taken back."""
-        window = self._window()
-        window.method.ionic.regions_changed()
-        window.method.calculate_again()
+        """Use a run again, after a time range was left out or taken back."""
+        window, (kind, path) = self._window(), key
+        if kind == SAMPLE:
+            window.method.use_settings(path, {})
+        else:
+            window.method.ionic.regions_changed()
+            window.method.calculate_again()
         window.warnings.look()
 
     def solution(self, key, drift):
@@ -84,6 +88,13 @@ class RunDrift(CalibrationDrift):
         window.warnings.refresh()
         window.warnings.toasts.info("Calculate the transport rate again." if self.run_of(key).found else
                                     "It is used when you detect the particles.", 6000)
+
+
+class RunsClosed(CalibrationClosed):
+    """The closed times in the particle samples and the standards of the method that is shown."""
+
+    not_used = "The run cannot be used now."
+    scope = "sample"
 
 
 class MassNotLinear(NotLinearKind):
@@ -154,4 +165,5 @@ class TransportWarnings(CalibrationWarnings):
     """
 
     def __init__(self, window, toolbar, add_button, behind):
-        super().__init__(window, toolbar, add_button, RunDrift(window), MassNotLinear(window), behind)
+        drift = RunDrift(window)
+        super().__init__(window, toolbar, add_button, drift, MassNotLinear(window), RunsClosed(window, drift), behind)

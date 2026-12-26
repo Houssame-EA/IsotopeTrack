@@ -66,6 +66,7 @@ from tools.logging_utils import logging_manager
 from tools.theme import theme
 from ui.busy_lock import busy_while
 from ui.isotope_chooser import mark_isotopes
+from ui.widgets.closed_bands import show_closed
 from ui.widgets.signal_curves import add_line
 from widget.custom_plot_widget import EnhancedPlotWidget
 from widget.periodic_table_widget import PeriodicTableWidget
@@ -524,6 +525,7 @@ class IonicCalibrationWindow(QMainWindow):
                           else "Count vs Time - No cell selected")
             return
         add_line(plot, standard.time, signal / standard.dwell if in_cps else signal, isotope.name)
+        show_closed(plot, standard.time, signal)
         plot.setTitle(f"{isotope.superscript} in {standard.name}")
         plot.enableAutoRange()
 
