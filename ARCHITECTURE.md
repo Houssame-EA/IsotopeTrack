@@ -142,6 +142,15 @@ Sample
   tests; `core/` needs no display to test.
 - **Style**: `ruff check .` (settings to be added to the repository).
 - **Files** stay under ~1,000 lines; a file that grows past that is split.
+- **New scripts** are organized from the first day:
+  - one topic per file, in the package of its topic (section 3 says where);
+  - the computing in a file without a window, the window in another one. Good
+    examples: `results/cluster/fitter.py` and `results/cluster/window/`;
+  - what exists already is used, not copied: `results/figures/base/` for a
+    figure, `results/canvas/` for a node, `ParticleMethod` for a Transport Rate
+    window;
+  - nothing new goes into a file of the list "Files still to split"
+    (section 5): the new part gets a file of its own, and the old file calls it.
 - **Qt traps**: take widgets out of a layout with `remove_widgets()`
   (`utils/qt_layouts.py`), never with `itemAt()` and a delete, which can crash.
   Never connect a signal to a method of a plain `QWidget`, such as
@@ -169,8 +178,148 @@ Each step keeps the app working, is tested, and is committed on its own.
 | 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ✅ Done: `mainwindow.py` is gone. The window is `ui/main_window.py`, with the menus, the sidebar, the status bar, the results canvas and the session in files of their own next to it; the panels are in `ui/panels/`, the steps behind the buttons in `app/`, the reading of samples in `loading/sample_reader.py` and of projects in `save_export/project_reader.py` |
 | 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
 | 4 | One isotope key everywhere | ✅ Done: signals, parameters, detected peaks, thresholds, limits, detection states, exclusion regions, linear range limits, calibration, particles and exports use `"56Fe"` |
-| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Figures done: the 14 figures of the canvas are packages in `results/figures/` on one base, `results/shared_plot_utils.py` is split by topic. Merged so far: the Transport Rate windows of the number and the mass method have one base, `ParticleMethod` (`calibration_methods/te_window.py`), and read their runs with the readers of the main window. The Sensitivity window reads, fills in, draws and fits with the same code; it was one file of 4,500 lines. The canvas (one file of 7,000 lines) is split by topic in `results/canvas/`. The clustering (two files of 12,000 lines together) is split by topic in `results/cluster/`: `Fitter` prepares, clusters, scores and describes without a window, and the helper process uses the same class. `results/cluster/dialog.py` stays as a few lines, because saved projects find the trained map under that name. Still large: `tools/help_dialogs.py`, `widget/custom_plot_widget.py` |
+| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Figures done: the 14 figures of the canvas are packages in `results/figures/` on one base, `results/shared_plot_utils.py` is split by topic. Merged so far: the Transport Rate windows of the number and the mass method have one base, `ParticleMethod` (`calibration_methods/te_window.py`), and read their runs with the readers of the main window. The Sensitivity window reads, fills in, draws and fits with the same code; it was one file of 4,500 lines. The canvas (one file of 7,000 lines) is split by topic in `results/canvas/`. The clustering (two files of 12,000 lines together) is split by topic in `results/cluster/`: `Fitter` prepares, clusters, scores and describes without a window, and the helper process uses the same class. `results/cluster/dialog.py` stays as a few lines, because saved projects find the trained map under that name. The files that are still large are listed below |
 | 6 | Remove the old dictionaries and the compatibility layer | — |
+
+### Files still to split
+
+The files with more than 1,000 lines, without the tests (25 December 2026; there
+were 48 before V16). They are split one at a time, with the same results before
+and after. When one is done, take it off this list.
+
+**First**
+
+| File | Lines | How to split it |
+|---|---|---|
+| `results/insights/figures.py` | 3,178 | 118 functions: one file for each kind of finding |
+| `results/insights/discovery.py` | 3,101 | 73 functions: one file for each kind of search |
+| `results/insights/engine.py` | 2,944 | the data of the analysis, the searches, the worker |
+| `results/insights/panel.py` | 2,279 | the panel, the cards, the button |
+| `widget/custom_plot_widget.py` | 3,339 | 15 classes: the signal plot, the spectrum plot, the settings window, the tools |
+| `tools/help_dialogs.py` | 3,660 | one file for each help window and each animation |
+
+**Then**
+
+| File | Lines | How to split it |
+|---|---|---|
+| `loading/csv/dialog.py` | 2,868 | one class of 2,063 lines: the settings of the files, the preview table, the selection of columns and rows |
+| `tools/particle_filter.py` | 2,848 | the node, the window, the filter rules without a window |
+| `loading/SIA_manager.py` | 2,630 | one class of 2,174 lines: the data and its history, the plots, the windows |
+| `results/ai/dialog.py` | 2,105 | one class of 2,028 lines: the chat, running the code, the exploration, the toolbar |
+| `widget/periodic_table_widget.py`, `results/results_periodic.py` | 2,005 and 1,309 | two periodic tables: see together what they can share |
+| `results/figure_builder/ui/dialog.py` | 1,858 | the node, the window, the preview |
+| `results/cluster/live.py` | 1,847 | the data of the view, the workers, the controller |
+| `tools/theme.py` | 1,840 | the colors, and one file for each style sheet |
+| `tools/particle_classifier_simple_dialog.py` | 1,650 | one class of 1,477 lines: a file for each part of the window |
+| `tools/logging_utils.py` | 1,573 | the logging, the log window |
+| `save_export/export_utils.py` | 1,291 | three long functions: the data, the sample file, the summary file |
+| `save_export/project_manager.py` | 1,166 | saving, loading |
+
+**After the release, with care**
+
+| File | Lines | How to split it |
+|---|---|---|
+| `processing/peak_detection.py` | 2,341 | thresholds, peak finding, compound Poisson, into `core/detection/`. All results depend on it: compare on real runs |
+
+**Can stay**: a little over the limit and about one topic, or mostly text.
+`tools/guide_content.py` (3,180, text), `tools/equations_reference.py` (1,356,
+text), `results/ai/benchmark.py` (1,823), `results/ai/widgets.py` (1,489),
+`results/ai/analysis.py` (1,139), `results/cluster/live_qt/panel.py` (1,464) and
+`scatter.py` (1,319), `loading/csv/preview_model.py` (1,415),
+`results/figure_builder/core/common.py` (1,411) and `ui/editor.py` (1,082),
+`results/classifier_view.py` (1,089), `core/model/particles.py` (1,012). Split
+one when you work in it anyway.
+
+### Code that nothing uses
+
+Found on 25 December 2026, about 1,600 lines of 185,000. Nothing is removed
+yet. It goes in one step of its own, with all tests before and after; take it off
+this list then. Look at each name once more first: a search cannot see a name
+that is put together while the app runs.
+
+**Whole files**: `widget/drag_table.py`, `widget/numeric_table.py` (both are also
+named in the two packaging specs), `widget/theme_switch.py`; the pictures
+`calibration_overview.png`, `csv_file.png` and `isotrack_project.png` in
+`images/`. About 20 imports are not used either:
+`ruff check --select F401 .` lists them.
+
+**Functions, classes and methods**
+
+| File | Names |
+|---|---|
+| `app/saturation.py` | `accumulations_measured` |
+| `loading/SIA_manager.py` | `get_calculated_sigma`, `get_sia_info`, `is_overlay_loaded` |
+| `loading/csv/exclusions.py` | `redo_label` |
+| `loading/tofwerk_loading.py` | `calibrate_index_to_mass` |
+| `loading/vitesse_loading.py` | `get_dwelltime_from_info`, `is_nu_run_info_file` |
+| `processing/detection_registry.py` | `all_methods` |
+| `processing/peak_detection.py` | `_poisson_pdf_numba`, `_split_no_split`, `_standard_quantile_scalar` |
+| `results/ai/dialog.py` | `_cw`, `_update_sug_style` |
+| `results/ai/node.py` | `create_ai_assistant_node` |
+| `results/ai/servers.py` | `models_in_use` |
+| `results/canvas/node_item.py` | `_status_color`, `_status_text` |
+| `results/canvas/scene.py` | `node_boxes` |
+| `results/canvas/window.py` | `show_canvas_results` |
+| `results/classifier_view.py` | `bucket_labels`, `sort_label_dict_by_mass` |
+| `results/figure_builder/core/common.py` | `trim_values` |
+| `results/insights/engine.py` | `_group_isotopes`, `_isotope_symbol`, `_samples_of_node`, `confidence_label`, `findings_for_stream`, `grouping_label`, `has_several_groups`, `origin_label` |
+| `results/insights/figures.py` | `_by_sample` |
+| `results/insights/panel.py` | `_occupied_rects`, `_show_only`, `run_category` |
+| `results/results_periodic.py` | `clear_all_highlights`, `load_selected_isotopes`, `select_all_available_isotopes` |
+| `save_export/autosave.py` | `AutoSaveSettingsDialog` |
+| `save_export/fast_project_io.py` | `estimate_project_size` |
+| `save_export/isotope_reserve.py` | `read_payload` |
+| `save_export/project_manager.py` | `get_project_info` |
+| `tools/help_dialogs.py` | `_equation_label`, `_lut_eq`, `_lut_hline`, `_lut_scroll`, `_lut_section` |
+| `tools/info_file.py` | `create_menu`, `Divider` |
+| `tools/logging_utils.py` | `_full_render`, `add_log_message`, `log_data_operation`, `log_menu_action`, `log_performance` |
+| `tools/mass_fraction_utils/compound_database.py` | `_row_to_compound`, `get_first_compound_by_formula` |
+| `tools/mass_fraction_utils/formula_editor.py` | `reset_formula` |
+| `tools/render_settings.py` | `cluster_gpu_enabled`, `set_cluster_gpu_enabled` |
+| `tools/theme.py` | `perf_tip_qss`, `sidebar_logo_qss`, `theme_toggle_button_qss` |
+| `tools/tutorial.py` | `_hr` |
+| `tools/unit.py` | `show_units_dialog` |
+| `ui/attention.py` | `is_on` |
+| `utils/interference_detection.py` | `nominal_spectrum` |
+| `utils/isobaric_correction.py` | `_abundance_at`, `_isotope_dict_at`, `equation_text_for`, `is_customized`, `monitor_candidates`, `override_key`, `term_to_dict` |
+| `widget/batch_parameters.py` | `update_selected_elements` |
+| `widget/custom_plot_widget.py` | `clear_plot`, `get_exclusion_mask` |
+| `widget/interference_database.py` | `build_smart_preferred_isotopes`, `get_best_isotope`, `get_isotope_interference_summary`, `get_particle_relevant_interferences`, `has_any_interference`, `score_isotope` |
+| `widget/periodic_table_widget.py` | `add_save_load_buttons`, `clear_all_highlights`, `clear_selections_in_range_only`, `load_selected_isotopes`, `update_element_states` |
+
+**Used only by the tests**: keep what helps a test, remove the others with
+their test.
+
+| File | Names |
+|---|---|
+| `core/model/particles.py` | `rows_with` |
+| `loading/SIA_manager.py` | `get_per_mass_sigma` |
+| `loading/csv/exclusions.py` | `copy_to_all`, `is_row_excluded`, `undo_label` |
+| `loading/csv/preview_model.py` | `to_data_row` |
+| `processing/peak_detection.py` | `_assignments_to_regions`, `poisson_pdf`, `standard_quantile` |
+| `results/ai/acquisition.py` | `StaticAcquisition` |
+| `results/ai/analysis.py` | `_values` |
+| `results/ai/exploration.py` | `premature_finding_lines` |
+| `results/figure_builder/core/references.py` | `set_user` |
+| `results/figure_builder/ui/dialog.py` | `export_bytes` |
+| `results/insights/engine.py` | `analyse`, `build_context`, `context_for_stream`, `particle_mask_for` |
+| `results/insights/panel.py` | `_free_position`, `current_filter`, `current_focus`, `current_node` |
+| `results/insights/replicates.py` | `describe_grouping` |
+| `tools/particle_classifier_relabel.py` | `count_matches_per_definition` |
+| `ui/lazy_page.py` | `is_built` |
+| `ui/main_window.py` | `detect_particles` |
+| `utils/interference_detection.py` | `residual` |
+| `utils/isobaric_correction.py` | `apply_to_signal`, `correction_factor` |
+| `utils/native_menu.py` | `uninstall_native_menus` |
+
+**Forgotten, not dead**: written, but never called.
+
+- `ThemeManager.sync_with_system()` (`tools/theme.py`): with the theme "System"
+  the app does not follow the computer when it changes between light and dark; it
+  does after a restart. To connect at the start, in `Run.py`.
+- `ProjectManager._check_version_compatibility()`
+  (`save_export/project_manager.py`): there is no warning for a project of a
+  newer version. To decide: connect it or remove it.
 
 ### Where today's files are expected to go
 
