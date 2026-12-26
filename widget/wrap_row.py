@@ -1,6 +1,6 @@
 """Rows of widgets that wrap onto more lines when the window is narrow."""
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QEvent, QSize
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 
@@ -68,9 +68,18 @@ class WrapRow(QWidget):
         heights = [max(next(it).sizeHint().height() for _ in range(n)) for n in (self._lines or [1])]
         return sum(heights) + (self._spacing // 2) * (len(heights) - 1)
 
-    def resizeEvent(self, event):
-        self._place(self._split(event.size().width()))
+    def _fit_width(self, width):
+        self._place(self._split(width))
         self.setMinimumHeight(self._height())
+
+    def event(self, event):
+        """Place the groups again after one of them got another size."""
+        if event.type() == QEvent.Type.LayoutRequest:
+            self._fit_width(self.width())
+        return super().event(event)
+
+    def resizeEvent(self, event):
+        self._fit_width(event.size().width())
         super().resizeEvent(event)
 
     def minimumSizeHint(self):

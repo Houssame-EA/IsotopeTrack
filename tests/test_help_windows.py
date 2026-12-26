@@ -58,20 +58,21 @@ def test_a_page_that_fails_shows_a_message():
 def test_detection_methods_open_without_the_other_pages(show, monkeypatch):
     """Only the simulator is made at first; the other pages follow on a click."""
     built = []
-    for name in ("_tab_simulator", "_tab_integration", "_tab_iterative", "_tab_watershed", "_tab_lut"):
+    for name in ("_tab_simulator", "_tab_integration", "_tab_iterative", "_tab_watershed",
+                 "_tab_coincidence", "_tab_lut"):
         real = getattr(help_dialogs.DetectionMethodsDialog, name)
         monkeypatch.setattr(help_dialogs.DetectionMethodsDialog, name,
                             lambda self, n=name, f=real: built.append(n) or f(self))
     window = show(help_dialogs.DetectionMethodsDialog)
     assert built == ["_tab_simulator"]
     width = window.width()
-    for index in (3, 1, 4, 2, 0, 3):
+    for index in (3, 1, 4, 2, 0, 3, 5):
         window.show_page(index)
         QApplication.processEvents()
         assert window._help_stack.currentIndex() == index
         assert window.width() == width
     assert sorted(built) == sorted({"_tab_simulator", "_tab_integration", "_tab_iterative",
-                                    "_tab_watershed", "_tab_lut"})
+                                    "_tab_watershed", "_tab_coincidence", "_tab_lut"})
 
 
 def test_equations_are_drawn_page_by_page(show, monkeypatch):
@@ -123,7 +124,7 @@ def test_detection_methods_fit_a_laptop_screen(show):
     """No page makes the window larger, and none needs a scroll bar."""
     window = show(help_dialogs.DetectionMethodsDialog)
     window.resize(1200, 720)
-    for index in range(5):
+    for index in range(len(window._help_nav)):
         window.show_page(index)
         _settle()
         assert (window.width(), window.height()) == (1200, 720)

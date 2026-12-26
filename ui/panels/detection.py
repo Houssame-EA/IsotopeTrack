@@ -29,7 +29,6 @@ from PySide6.QtWidgets import (
 from app import detection
 from app.window_attributes import forward_attributes
 from core.detection.settings import DEFAULT_SIGMA, OFTEN_MISSING, default_settings
-from widget.windows import release_window
 from tools.parameters_table import (
     COL_ALPHA,
     COL_METHOD,
@@ -52,8 +51,11 @@ from tools.theme import (
 from ui.attention import set_attention
 from ui.busy_lock import busy
 from ui.dialogs import saturation as saturation_ui
+from ui.panels.coincidence import CoincidenceChoice
 from ui.widgets.no_wheel import NoWheelSpinBox
 from widget.batch_parameters import BatchElementParametersDialog
+from widget.modern_controls import arrows_qss
+from widget.windows import release_window
 from widget.wrap_row import EqualButtonRow, WrapRow
 
 _itk_log = logging.getLogger("IsotopeTrack.ui.panels.detection")
@@ -104,7 +106,8 @@ class DetectionPanel(QGroupBox):
         layout.setSpacing(10)
         layout.setContentsMargins(10, 15, 10, 10)
         layout.addWidget(WrapRow([self._build_search(), self._build_sigma(),
-                                  self._build_single_ion(window)], spacing=20))
+                                  self._build_single_ion(window), self._build_coincidence(window)],
+                                 spacing=20))
         layout.addWidget(self._build_table(window))
         layout.addWidget(self._build_buttons())
 
@@ -166,6 +169,10 @@ class DetectionPanel(QGroupBox):
         window.sia_manager.create_sia_buttons(layout)
         return group
 
+    def _build_coincidence(self, window):
+        self.coincidence = CoincidenceChoice(window)
+        return self.coincidence
+
     def _build_table(self, window):
         self.table = ParametersTableView()
         self.table.setMinimumHeight(180)
@@ -217,12 +224,13 @@ class DetectionPanel(QGroupBox):
     def apply_theme(self):
         """Use the colours of the current theme."""
         p = theme.palette
-        self.setStyleSheet(groupbox_qss(p))
+        self.setStyleSheet(groupbox_qss(p) + arrows_qss(p))
         self.table.setStyleSheet(parameters_table_qss(p))
         for button, icon in self._icons.items():
             main = button is self.detect_button
             button.setStyleSheet(primary_button_qss(p) if main else secondary_action_button_qss(p))
             button.setIcon(qta.icon(icon, color=p.text_inverse if main else p.text_primary))
+        self.coincidence.apply_theme()
         ParametersModel.sigma_hl_color = (
             SIGMA_HIGHLIGHT_DARK if theme.is_dark else SIGMA_HIGHLIGHT_LIGHT)
         self._color_rows()
@@ -250,6 +258,7 @@ class DetectionPanel(QGroupBox):
         self.table.show_rows(rows)
         self._color_rows()
         self._filter_rows()
+        self.coincidence.refresh()
 
         names = [row["element_key"] for row in rows]
         window.element_picker.set_elements([(name, name) for name in names])
@@ -303,7 +312,7 @@ class DetectionPanel(QGroupBox):
         window.warnings.refresh()
 
     def show_choices(self):
-        """Show the sigma, its mode and the linear-range filter of the project.
+        """Show the sigma, its mode, the coincidence method and the linear-range filter.
 
         To be called when they changed elsewhere, such as in a project that was
         opened.
@@ -314,6 +323,7 @@ class DetectionPanel(QGroupBox):
             self.sigma_spinbox.setValue(window._global_sigma)
             (self.sigma_per_isotope_radio if own else self.sigma_global_radio).setChecked(True)
         window.sia_manager.refresh_source_label()
+        self.coincidence.refresh()
         saturation_ui.sync_button(window)
 
     def use_sigma(self, sigma):

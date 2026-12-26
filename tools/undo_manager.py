@@ -9,6 +9,7 @@ The loaded raw signal and the computed particle results are deliberately not
 captured, so snapshots stay in the kilobyte range and undo is fast even with a
 multi-gigabyte dataset open. After an undo the inputs revert and the UI
 refreshes; re-run detection to recompute results from the restored parameters.
+Only the linear-range filter and the coincidence method are applied at once.
 
 Changes are detected by polling rather than by instrumenting every mutation
 site, so no other code needs to know undo exists. The history resets when the
@@ -37,6 +38,7 @@ _LINEAR_RANGE_FIELDS = (
     'saturation_limit_overrides',
     'saturation_sample_limits',
 )
+_COINCIDENCE_FIELDS = ('coincidence_method', 'overlap_threshold_percentage')
 _MAIN_WINDOW_FIELDS = (
     *_LINEAR_RANGE_FIELDS,
     'selected_isotopes',
@@ -49,7 +51,7 @@ _MAIN_WINDOW_FIELDS = (
     'selected_transport_rate_methods',
     'transport_rate_methods',
     'sample_dilutions',
-    'overlap_threshold_percentage',
+    *_COINCIDENCE_FIELDS,
     '_global_sigma',
     '_sigma_mode',
     'detection_states',
@@ -172,6 +174,7 @@ class UndoManager(QObject):
         self._restoring = True
         try:
             linear_range = [getattr(self.mw, f) for f in _LINEAR_RANGE_FIELDS]
+            together = [getattr(self.mw, f) for f in _COINCIDENCE_FIELDS]
             chosen = self.mw.selected_isotopes
             for f in _MAIN_WINDOW_FIELDS:
                 setattr(self.mw, f, state.get(f))
@@ -180,6 +183,8 @@ class UndoManager(QObject):
                 setattr(self.mw.mass_fraction_service, f, state.get(f))
             if linear_range != [getattr(self.mw, f) for f in _LINEAR_RANGE_FIELDS]:
                 saturation_ui.apply_again(self.mw)
+            elif together != [getattr(self.mw, f) for f in _COINCIDENCE_FIELDS]:
+                saturation_ui.refresh_all(self.mw)
             self._refresh_ui()
             self.mw.unsaved_changes = True
         finally:

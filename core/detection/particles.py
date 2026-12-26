@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from itertools import chain
 
+import numpy as np
+
 from core.model.columns import unwrapped
 from core.model.particles import ParticleTable
 
@@ -53,3 +55,43 @@ def particles_from_peaks(starts, ends, labels, counts, min_overlap_percentage=75
         begins, finishes, [len(mine) for mine in held], list(position),
         [position[label] for mine in held for label in mine],
         list(chain.from_iterable(mine.values() for mine in held)))
+
+
+def particles_from_groups(groups, starts, ends, isotope, counts, names):
+    """Make the particles of peaks that are already put together.
+
+    Args:
+        groups (np.ndarray): For each peak the number of its particle, see
+            :func:`core.detection.coincidence.group`.
+        starts (np.ndarray): Start of each peak, in s.
+        ends (np.ndarray): End of each peak, in s.
+        isotope (np.ndarray): Position of its isotope in *names*.
+        counts (np.ndarray): Its counts. Two peaks of one isotope in the same
+            particle are added up.
+        names (Sequence[str]): Names of the isotopes.
+
+    Returns:
+        ParticleTable: The particles in the order of their start.
+    """
+    if not len(groups):
+        return particles_from_peaks([], [], [], [])
+    many = int(groups.max()) + 1
+    begins, finishes = np.full(many, np.inf), np.full(many, -np.inf)
+    np.minimum.at(begins, groups, starts)
+    np.maximum.at(finishes, groups, ends)
+    order = np.argsort(begins, kind="stable")
+    place = np.empty(many, dtype=np.int64)
+    place[order] = np.arange(many)
+    entries = place[groups] * len(names) + isotope
+    held, first, entry = np.unique(entries, return_index=True, return_inverse=True)
+    total = np.bincount(entry, weights=counts)
+    particle, mine = held // len(names), held % len(names)
+    within = np.lexsort((starts[first], particle))
+    particle, mine, total = particle[within], mine[within], total[within]
+    labels, position = np.unique(mine, return_index=True)
+    labels = labels[np.argsort(position)]
+    column = np.empty(len(names), dtype=np.int64)
+    column[labels] = np.arange(len(labels))
+    return ParticleTable.from_counts(
+        begins[order], finishes[order], np.bincount(particle, minlength=many),
+        [names[i] for i in labels], column[mine], total)

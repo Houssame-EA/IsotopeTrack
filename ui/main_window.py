@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import coincidence
 from app.calibration import (
     install_window_attributes as install_calibration_attributes,
 )
@@ -156,7 +157,9 @@ class MainWindow(QMainWindow):
         self.all_masses = None
         self._global_sigma = DEFAULT_SIGMA
         self._sigma_mode = "global"
-        self.overlap_threshold_percentage = 75.0
+        self.coincidence_method = coincidence.OVERLAP
+        self.coincidence_rules = {}
+        self.overlap_threshold_percentage = coincidence.DEFAULT_PERCENTAGE
         self.transport_rate_methods = calibration_registry.default_transport_labels()
         self.calibration = Calibration()
         self.periodic_table_info = PeriodicTableInfo()

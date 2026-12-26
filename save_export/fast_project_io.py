@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QCoreApplication
+from app import coincidence
 from app.samples import take_waiting_files
 from calibration_methods import calibration_registry
 from core.io import isotopes as isotope_names
@@ -69,6 +70,8 @@ def build_metadata(mw: MainWindow):
         'current_sample': mw.current_sample,
         'sample_to_folder_map': {k: str(v) for k, v in mw.sample_to_folder_map.items()},
         'overlap_threshold_percentage': mw.overlap_threshold_percentage,
+        'coincidence_method': mw.coincidence_method,
+        'coincidence_rules': mw.coincidence_rules,
         '_global_sigma': mw._global_sigma,
         '_sigma_mode': getattr(mw, '_sigma_mode', 'global'),
         '_exclusion_regions_by_sample': getattr(mw, '_exclusion_regions_by_sample', {}),
@@ -660,7 +663,7 @@ def _restore_metadata(mw: MainWindow, metadata):
         'sample_analysis_dates', 'element_thresholds', 'element_limits',
         'calibration_results', 'average_transport_rate',
         'selected_transport_rate_methods', 'current_sample',
-        'overlap_threshold_percentage', '_global_sigma', '_sigma_mode',
+        '_global_sigma', '_sigma_mode',
         '_exclusion_regions_by_sample',
         'sample_run_info', 'sample_method_info', 'sample_tuning_info',
         'sample_dilutions',
@@ -677,6 +680,7 @@ def _restore_metadata(mw: MainWindow, metadata):
     for attr in simple_attrs:
         if attr in metadata:
             setattr(mw, attr, metadata[attr])
+    coincidence.from_project(mw, metadata)
     particles_as_tables(mw)
 
     mw._ionic_saved_state = metadata.get('ionic_session')

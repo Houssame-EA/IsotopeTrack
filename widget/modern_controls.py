@@ -46,6 +46,24 @@ def chevron_icon(color: str, up: bool) -> str:
     return path.replace(os.sep, "/")
 
 
+def arrows_qss(palette) -> str:
+    """Style sheet that draws the arrows of lists and number boxes, which Qt leaves empty.
+
+    Args:
+        palette (tools.theme.Palette): Colours of the theme.
+
+    Returns:
+        str: To add to the style sheet of the widget around them.
+    """
+    up = chevron_icon(palette.text_secondary, True)
+    down = chevron_icon(palette.text_secondary, False)
+    return f"""
+        QComboBox::down-arrow {{ image: url({down}); width: 10px; height: 10px; }}
+        QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ border: none; }}
+        QDoubleSpinBox::up-arrow {{ image: url({up}); width: 9px; height: 9px; }}
+        QDoubleSpinBox::down-arrow {{ image: url({down}); width: 9px; height: 9px; }}
+    """
+
 
 class ToggleSwitch(QAbstractButton):
     """A small animated on/off switch, drawn with the theme colours."""

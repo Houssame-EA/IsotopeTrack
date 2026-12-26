@@ -31,6 +31,8 @@ class Window:
         self.peak_detector = pd.PeakDetection()
         self.saturation_filter = types.SimpleNamespace(enabled=False, forget_events=lambda: None)
         self.overlap_threshold_percentage = 75.0
+        self.coincidence_method = "overlap"
+        self.coincidence_rules = {}
         self._global_sigma = 0.55
         for i in range(samples):
             name, points = f"S{i}", 3000 + 500 * (i % 4)

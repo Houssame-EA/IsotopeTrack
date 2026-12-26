@@ -5,11 +5,12 @@ import numpy as np
 import pytest
 from plotted import drawn, legend
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QWidget
 
 from app import detection
 from tools.parameters_table import COL_ALPHA, COL_INCLUDE, COL_METHOD, COL_MIN_CONT, COL_SIGMA
 from ui.panels import detection as panel_module
+from widget.wrap_row import WrapRow
 
 pytestmark = pytest.mark.usefixtures("no_errors")
 
@@ -350,3 +351,20 @@ def test_the_user_is_told_when_a_detection_fails(window, monkeypatch):
     window.detect_particles()
     assert window.status_label.text().startswith("1 of 1 elements could not be detected")
     assert waiting(window) == {first: ["56Fe"]}
+
+
+
+def test_the_row_of_choices_wraps_when_one_of_them_grows(window):
+    """The peak centre method has a text where the overlap has a narrow box."""
+    groups = [QLabel("Sigma"), QLabel("Coincidence")]
+    page = QWidget()
+    row = WrapRow(groups, spacing=20, parent=page)
+    row.resize(sum(group.sizeHint().width() for group in groups) + 30, 40)
+    page.show()
+    QApplication.processEvents()
+    assert row._lines == [2]
+    groups[1].setText("a much longer text than there is room for in this row")
+    QApplication.processEvents()
+    assert row._lines == [1, 1]
+    page.close()
+    page.deleteLater()

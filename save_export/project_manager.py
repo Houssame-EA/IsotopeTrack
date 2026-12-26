@@ -17,7 +17,7 @@ from PySide6.QtCore import QPointF, QThread, Signal
 from save_export.fast_project_io import (
     particles_as_tables, save_project_v2, load_project_auto, take_signals
 )
-from app import detection, sample_info
+from app import coincidence, detection, sample_info
 from app.samples import take_waiting_files
 from core.io import isotopes as isotope_names
 from core.model import ParticleTable, isotopes_by_name
@@ -706,7 +706,7 @@ Terminal=false
 
         self.main_window.sample_dilutions = project_data.get('sample_dilutions', {})
         
-        self.main_window.overlap_threshold_percentage = project_data.get('overlap_threshold_percentage', 75.0)
+        coincidence.from_project(self.main_window, project_data)
         self.main_window._global_sigma = project_data.get('_global_sigma', 0.55)
         self.main_window._sigma_mode = project_data.get('_sigma_mode', 'global')
         self.main_window._exclusion_regions_by_sample = project_data.get('_exclusion_regions_by_sample', {})

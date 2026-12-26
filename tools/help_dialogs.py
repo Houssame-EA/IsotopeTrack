@@ -1945,14 +1945,17 @@ class HelpManager:
         self.user_guide_dialog.show()
         self.user_guide_dialog.raise_()
 
-    def show_detection_methods(self):
+    def show_detection_methods(self, page=None):
         """Show the Detection Methods dialog, creating it on first call.
 
         Args:
-            None
+            page (str | None): Title of the page to open; None leaves the one
+                that was open.
         """
         if not self.detection_dialog:
             self.detection_dialog = DetectionMethodsDialog(self.parent)
+        if page is not None:
+            self.detection_dialog.open_page(page)
         self.detection_dialog.show()
         self.detection_dialog.raise_()
 
@@ -2978,13 +2981,14 @@ DETECTION_PAGE_WIDTH = 908
 class DetectionMethodsDialog(QDialog):
 
     def __init__(self, parent=None):
-        """Initialise the Detection Methods dialog with all five sub-tabs.
+        """Initialise the Detection Methods dialog; each page is built when it is first shown.
 
         Args:
             parent (QWidget | None): Optional parent widget.
         """
         super().__init__(parent)
         self.setWindowTitle("Detection Methods - IsotopeTrack")
+        self._pages_to_redraw = []
 
         screen = QApplication.primaryScreen()
         if screen:
@@ -3008,6 +3012,9 @@ class DetectionMethodsDialog(QDialog):
             ("Watershed Splitting", "fa6s.code-branch",
              "Separate the signals of two particles that arrive in the same ion cloud.",
              self._tab_watershed),
+            ("Coincidence", "fa6s.object-group",
+             "Which peaks of different isotopes belong to one particle.",
+             self._tab_coincidence),
             ("Lookup Table", "fa6s.table-cells",
              "Compound Poisson-lognormal detection thresholds for each λ and σ.",
              self._tab_lut),
@@ -3034,6 +3041,8 @@ class DetectionMethodsDialog(QDialog):
         vis = getattr(self, "_watershed_vis", None)
         if vis is not None:
             vis._update()
+        for page in self._pages_to_redraw:
+            page.redraw()
         for grid in self.findChildren(_LUTHeatmapWidget):
             grid.follow_theme()
 
@@ -3092,6 +3101,31 @@ class DetectionMethodsDialog(QDialog):
         self._watershed_vis = WatershedSplittingVisualizer()
         self._watershed_vis.setMinimumHeight(0)
         return self._watershed_vis
+
+    def open_page(self, title):
+        """Go to a page.
+
+        Args:
+            title (str): Its name in the sidebar.
+        """
+        titles = [button.text() for button in self._help_nav]
+        if title in titles:
+            self.show_page(titles.index(title))
+
+    def _tab_coincidence(self):
+        """Build the Coincidence page, with real events for both methods.
+
+        Returns:
+            QWidget: Page content.
+        """
+        from tools.help_coincidence import CoincidenceVisualizer
+        return self._page_to_redraw(CoincidenceVisualizer())
+
+    def _page_to_redraw(self, page):
+        """Keep a page, so that it is drawn again in the colours of another theme."""
+        self._pages_to_redraw.append(page)
+        page.setMinimumHeight(0)
+        return page
 
     def _tab_lut(self):
         """CPLN lookup table — Heatmap and λ Profile sub-tabs."""

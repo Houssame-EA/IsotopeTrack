@@ -62,6 +62,7 @@ _FINGERPRINT_FIELDS = (
     'selected_transport_rate_methods',
     'sample_dilutions',
     'overlap_threshold_percentage',
+    'coincidence_method',
     '_global_sigma',
     '_sigma_mode',
     'detection_states',

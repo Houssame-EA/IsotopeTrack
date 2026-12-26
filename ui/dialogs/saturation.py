@@ -111,8 +111,7 @@ def refresh_all(window):
     Args:
         window: The main window.
     """
-    for sample in window.sample_detected_peaks:
-        detection.build_particles(window, sample)
+    detection.build_all(window, window.sample_detected_peaks)
     window.results_canvas.mark()
     window.show_open_sample()
 
