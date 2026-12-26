@@ -30,7 +30,7 @@ def test_redrawing_a_plot_layout_does_not_keep_old_plots(app):
     """Each redraw frees the plots it replaced, with their menus."""
     import pyqtgraph as pg
     import shiboken6
-    from results.shared_plot_utils import clear_plot_layout
+    from widget.windows import clear_plot_layout
     glw = pg.GraphicsLayoutWidget()
     replaced = []
     for _ in range(5):
@@ -48,7 +48,7 @@ def test_redrawing_a_plot_layout_does_not_keep_old_plots(app):
 def test_clearing_a_plot_layout_keeps_items_outside_it(app):
     """A crosshair added straight to the view is left alone."""
     import pyqtgraph as pg
-    from results.shared_plot_utils import clear_plot_layout
+    from widget.windows import clear_plot_layout
     glw = pg.GraphicsLayoutWidget()
     glw.addPlot()
     line = pg.InfiniteLine()
@@ -168,23 +168,18 @@ def test_insights_menus_keep_one_action_group(app):
 
 def test_isotope_figure_natural_ratio_builds_no_periodic_table(app):
     """The natural ratio is read from the element data, not from a hidden periodic table."""
-    from types import SimpleNamespace
     from PySide6.QtWidgets import QApplication
-    from results import results_isotope
+    from results.figure_builder.core.isotopes import natural_ratio
     from results.results_periodic import CompactPeriodicTableWidget
 
     def tables():
         return [w for w in QApplication.allWidgets() if isinstance(w, CompactPeriodicTableWidget)]
 
     before = len(tables())
-    dialog = next(cls for cls in vars(results_isotope).values()
-                  if isinstance(cls, type) and "_auto_calc_natural" in vars(cls))
-    holder = SimpleNamespace(node=SimpleNamespace(config={"element1": "56Fe", "element2": "54Fe"}))
-    for _ in range(3):
-        dialog._auto_calc_natural(holder)
+    found = [natural_ratio("56Fe", "54Fe") for _ in range(3)]
     flush(app)
     assert len(tables()) == before
-    assert holder.node.config["natural_ratio"] == pytest.approx(91.754 / 5.845, rel=0.01)
+    assert found == pytest.approx([91.754 / 5.845] * 3, rel=0.01)
 
 
 def test_figure_render_releases_matplotlib_font_memory(app, monkeypatch):

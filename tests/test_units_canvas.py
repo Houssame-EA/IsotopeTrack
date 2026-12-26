@@ -67,7 +67,7 @@ def test_data_type_list_shows_units_but_keeps_saved_names(qapp):
 
 def test_figure_nodes_receive_the_chosen_units(qapp):
     """A box plot node stores the particles in the chosen mass unit."""
-    from results.results_box_plot import BoxPlotNode
+    from results.figures.box_plot.node import BoxPlotNode
     unit_mod.units.set(ExportUnits(mass_unit="ng"))
     node = BoxPlotNode()
     node.process_data({"type": "sample_data", "particle_data": [particle(2e6)]})

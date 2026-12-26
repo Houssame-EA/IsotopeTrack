@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from core.model import Calibration
-from results import hist_auto as H
+from results.figures.histogram import limits as H
 
 
 class _Table:
@@ -112,17 +112,16 @@ def test_no_window_gives_no_limits():
 
 def test_auto_range_log_covers_every_particle_and_limits():
     vals = np.concatenate([np.full(995, 100.0), np.full(5, 1e6)])
-    low, high, n_out = H.auto_x_range(vals, [10.0], log_x=True)
+    low, high = H.x_range(vals, [10.0], log=True)
     assert low == pytest.approx(8.0)
     assert high == pytest.approx(1.25e6)
-    assert n_out == 0
 
 
 def test_auto_range_linear_starts_at_zero():
-    low, high, _ = H.auto_x_range([10.0, 20.0, 30.0], [50.0], log_x=False)
+    low, high = H.x_range(np.array([10.0, 20.0, 30.0]), [50.0], log=False)
     assert low == 0.0
     assert high == pytest.approx(52.5)
 
 
 def test_auto_range_empty_is_none():
-    assert H.auto_x_range([], [5.0]) is None
+    assert H.x_range(np.empty(0), [5.0], log=True) is None

@@ -140,3 +140,23 @@ def pytest_unconfigure(config):
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(_SESSION_EXIT_STATUS[0])
+
+
+@pytest.fixture(autouse=True)
+def _close_figure_windows():
+    """Close the figure windows that a test leaves open, as the canvas does.
+
+    Python would free the plots of a forgotten window in any order, which Qt
+    does not survive.
+    """
+    yield
+    window_module = sys.modules.get("results.figures.base.window")
+    if window_module is None:
+        return
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+    from results.canvas.figure_windows import close_for_good
+    for widget in QApplication.topLevelWidgets():
+        if isinstance(widget, window_module.FigureWindow):
+            close_for_good(widget)
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

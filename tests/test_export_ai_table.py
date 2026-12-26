@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication
 from core.model import ParticleTable
 from results.ai.data import Dataset
 from results.detected import detected
-from results.results_matrix import CorrelationMatrixNode
+from results.figures.matrix.node import CorrelationMatrixNode
 from save_export.element_values import ElementValues
 from save_export.export_utils import (
     export_sample_file_with_mass_fractions, export_summary_file_with_mass_fractions,
@@ -139,7 +139,7 @@ def test_matrix_with_a_group_named_like_an_isotope(store):
         node = CorrelationMatrixNode()
         node.config = dict(node.config, classifier_role="series", min_particles=5)
         node.process_data(classifier(store, group=name)[1])
-        found.append(node.extract_matrix_data()["A"])
+        found.append(node.extract_plot_data()["A"])
     plain, same = found
     assert "56Fe (group)" in same["elements"]
     assert [e.replace("56Fe (group)", "G") for e in same["elements"]] == plain["elements"]

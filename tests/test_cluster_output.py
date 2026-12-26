@@ -152,7 +152,7 @@ def test_split_samples_follow_the_input_order():
 
 def test_per_ml_is_right_for_every_split_sample():
     from results.figure_builder.core.expressions import ParticleTable
-    from results.shared_plot_utils import per_ml_factor
+    from results.figures.base.per_ml import per_ml_factor
     source = data()
     source["concentration_meta"] = {"A": {"volume_ml": 1.0, "dilution_factor": 4.0},
                                     "B": {"volume_ml": 2.0, "dilution_factor": 1.0}}
@@ -233,12 +233,12 @@ def test_deleting_the_node_frees_its_clustering_and_window(qapp):
     node.saved_cluster_state = state()
     node._insights_pool = (("key",), {"Cluster 1 · A": []})
     window = QDialog()
-    node._active_dialog = window
+    node._figure_dialog = window
     EnhancedCanvasScene._release_node_data(node)
     assert node.input_data is None
     assert node.saved_cluster_state is None
     assert node._insights_pool is None
-    assert node._active_dialog is None and not window.isVisible()
+    assert node._figure_dialog is None and not window.isVisible()
     assert node.get_output_data() is None
 
 

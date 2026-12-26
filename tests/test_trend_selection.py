@@ -71,23 +71,25 @@ def test_legend_text_gives_ratio_or_slope():
 
 
 def _legend(dlg):
-    """Legend texts of every panel in a correlation window."""
+    """What is written about the loops in a correlation window."""
     import pyqtgraph as pg
-    plots = [pi for pi in dlg.plot_widget.ci.items if isinstance(pi, pg.PlotItem)]
-    return [label.text for pi in plots if pi.legend is not None for _s, label in pi.legend.items]
+    boxes = [item for plot in dlg.pw.plots() for item in plot.getViewBox().childItems()
+             if isinstance(item, pg.TextItem)]
+    lines = [line.strip("\u25a0 ") for box in boxes for line in box.textItem.toPlainText().split("\n")]
+    return [line for line in lines if line.startswith("selection")]
 
 
 def _draw_loop(dlg, loop):
     """Drag the mouse around *loop* (plot coordinates) on the window's only panel."""
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtTest import QTest
-    pi = dlg._primary_plot_item
+    pi = dlg.pw.plots()[0]
     vb = pi.getViewBox()
-    port = dlg.plot_widget.viewport()
+    port = dlg.pw.viewport()
 
     def at(x, y):
         """Widget position of a plot coordinate."""
-        return dlg.plot_widget.mapFromScene(vb.mapViewToScene(QPointF(x, y)))
+        return dlg.pw.mapFromScene(vb.mapViewToScene(QPointF(x, y)))
 
     path = []
     for (x0, y0), (x1, y1) in zip(loop, loop[1:] + loop[:1]):
@@ -101,20 +103,21 @@ def _draw_loop(dlg, loop):
 def test_correlation_window_fits_selected_points(app):
     """Two loops drawn on the plot give two lines with their own ratios; both can be removed."""
     from PySide6.QtWidgets import QApplication
-    from results.results_correlation import CorrelationPlotDisplayDialog, CorrelationPlotNode
+    from results.figures.correlation.window import CorrelationWindow
+    from results.figures.correlation.node import CorrelationPlotNode
     node = CorrelationPlotNode()
     node.input_data = {"type": "sample_data", "sample_name": "S", "particle_data": _clouds(),
                        "selected_isotopes": [{"label": "56Fe"}, {"label": "55Mn"}]}
     node.config.update({"x_element": "56Fe", "y_element": "55Mn", "log_x": True, "log_y": True,
-                        "auto_x": False, "x_min": -1, "x_max": 3.5,
-                        "auto_y": False, "y_min": -2, "y_max": 4})
-    dlg = CorrelationPlotDisplayDialog(node)
+                        "auto_x": False, "x_min": 0.1, "x_max": 3000,
+                        "auto_y": False, "y_min": 0.01, "y_max": 10000})
+    dlg = CorrelationWindow(node)
     dlg.resize(1000, 700)
     dlg.show()
     QApplication.processEvents()
     assert _legend(dlg) == []
 
-    dlg.start_point_selection()
+    dlg.draw_loops()
     _draw_loop(dlg, UPPER_LOOP)
     QApplication.processEvents()
     names = _legend(dlg)
@@ -129,8 +132,8 @@ def test_correlation_window_fits_selected_points(app):
     assert float(names[1].split("ratio ")[1].split(" ")[0]) == pytest.approx(0.2, rel=0.05)
     assert len(node.config["trend_selections"]) == 2
 
-    dlg.stop_point_selection()
-    assert not dlg._selecting and not dlg._select_hint.isVisible()
+    dlg.loops.stop()
+    assert not dlg.loop_bar.isVisible()
 
     node.config["y_element"] = "56Fe"
     dlg._refresh()
@@ -139,9 +142,9 @@ def test_correlation_window_fits_selected_points(app):
     dlg._refresh()
     assert len(_legend(dlg)) == 2
 
-    dlg.remove_last_selection()
+    dlg.remove_loops(last=True)
     assert [n.split(":")[0] for n in _legend(dlg)] == ["selection 1"]
-    dlg.remove_all_selections()
+    dlg.remove_loops()
     assert _legend(dlg) == [] and node.config["trend_selections"] == []
     dlg.close()
 
@@ -149,12 +152,13 @@ def test_correlation_window_fits_selected_points(app):
 def test_drag_pans_again_after_selection_ends(app):
     """Outside selection mode the mouse is left to the plot, so nothing is stored."""
     from PySide6.QtWidgets import QApplication
-    from results.results_correlation import CorrelationPlotDisplayDialog, CorrelationPlotNode
+    from results.figures.correlation.window import CorrelationWindow
+    from results.figures.correlation.node import CorrelationPlotNode
     node = CorrelationPlotNode()
     node.input_data = {"type": "sample_data", "sample_name": "S", "particle_data": _clouds(),
                        "selected_isotopes": [{"label": "56Fe"}, {"label": "55Mn"}]}
     node.config.update({"x_element": "56Fe", "y_element": "55Mn", "log_x": True, "log_y": True})
-    dlg = CorrelationPlotDisplayDialog(node)
+    dlg = CorrelationWindow(node)
     dlg.resize(1000, 700)
     dlg.show()
     QApplication.processEvents()

@@ -11,7 +11,7 @@ Explore runs the same loop for several turns, keeping a plan and a ledger
 of findings outside the chat history so nothing is lost when old messages
 are trimmed, and writes its summary from that ledger.
 """
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 import logging
 import os
 import subprocess

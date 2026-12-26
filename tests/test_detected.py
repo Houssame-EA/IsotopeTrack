@@ -7,10 +7,12 @@ import pytest
 
 from core.model import ParticleTable
 from results.detected import detected
-from results.results_bar_charts import ElementBarChartPlotNode, HistogramPlotNode
-from results.results_box_plot import BoxPlotNode
-from results.results_heatmap import HeatmapPlotNode
-from results.results_pie_charts import ElementCompositionPlotNode, PieChartPlotNode
+from results.figures.bar_chart.node import ElementBarChartPlotNode
+from results.figures.histogram.node import HistogramPlotNode
+from results.figures.box_plot.node import BoxPlotNode
+from results.figures.heatmap.node import HeatmapPlotNode
+from results.figures.composition.node import ElementCompositionPlotNode
+from results.figures.pie_chart.node import PieChartPlotNode
 
 LABELS = ["56Fe", "57Fe", "63Cu", "60Ni", "48Ti"]
 GROUPS = {"56Fe": "Iron", "57Fe": "Iron"}

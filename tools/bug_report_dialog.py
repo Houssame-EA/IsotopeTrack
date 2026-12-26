@@ -8,7 +8,7 @@ sent. Both use the app palette and follow theme changes while open.
 What is sent and how it is cleaned is defined in ``tools/crash_reporting.py``.
 """
 
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 import logging
 
 from PySide6.QtCore import Qt, QThread, Signal

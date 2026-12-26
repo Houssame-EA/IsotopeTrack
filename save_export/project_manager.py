@@ -861,11 +861,8 @@ Terminal=false
                 node_data[attr] = value
 
         if getattr(node, '_figures', None):
-            try:
-                from results.shared_plot_utils import serialize_node_figures
-                node_data['figures'] = serialize_node_figures(node)
-            except Exception:
-                _itk_log.exception("Handled exception in _serialize_node_config")
+            from results.canvas.figure_windows import saved_figures
+            node_data['figures'] = saved_figures(node)
 
         self._serialize_batch_output(node, node_data)
 
@@ -953,16 +950,7 @@ Terminal=false
             return
         
         try:
-            from widget.canvas_widgets import (BatchSampleSelectorNode,
-                CanvasResultsDialog, SampleSelectorNode, MultipleSampleSelectorNode,
-                HistogramPlotNode, ElementBarChartPlotNode, CorrelationPlotNode,
-                PieChartPlotNode, ElementCompositionPlotNode, HeatmapPlotNode,
-                IsotopicRatioPlotNode, TrianglePlotNode, ClusteringPlotNode, AIAssistantNode, MolarRatioPlotNode, BoxPlotNode,
-                CorrelationMatrixNode, ConcentrationComparisonNode, NetworkDiagramNode,
-                FigureBuilderNode,
-                ParticleFilterNode,TempPassThroughNode, ParticleClassifierNode,
-                StickyNoteItem,
-            )
+            from widget.canvas_widgets import _NODE_FACTORIES, CanvasResultsDialog, StickyNoteItem
         except ImportError as e:
             QMessageBox.warning(
                 self.main_window,
@@ -990,38 +978,15 @@ Terminal=false
         
         node_map = {}
         
-        node_type_map = {
-            "batch_sample_selector": BatchSampleSelectorNode,
-            "sample_selector": SampleSelectorNode,
-            "multiple_sample_selector": MultipleSampleSelectorNode,
-            "particle_filter": ParticleFilterNode,
-            "temp_pass_through": TempPassThroughNode,
-            "particle_classifier": ParticleClassifierNode,
-            "histogram_plot": HistogramPlotNode,
-            "element_bar_chart_plot": ElementBarChartPlotNode,
-            "correlation_plot": CorrelationPlotNode,
-            "pie_chart_plot": PieChartPlotNode,
-            "element_composition_plot": ElementCompositionPlotNode,
-            "heatmap_plot": HeatmapPlotNode,
-            "molar_ratio_plot": MolarRatioPlotNode,
-            "box_plot": BoxPlotNode,
-            "isotopic_ratio_plot": IsotopicRatioPlotNode,
-            "triangle_plot": TrianglePlotNode,
-            "clustering_plot": ClusteringPlotNode,
-            "ai_assistant": AIAssistantNode,
-            "correlation_matrix": CorrelationMatrixNode,
-            "concentration_comparison": ConcentrationComparisonNode,    
-            "network_diagram": NetworkDiagramNode,
-            "figure_builder": FigureBuilderNode,
-        }
-        
         for node_data in canvas_state.get('workflow_nodes', []):
             node_type = node_data.get('node_type')
             node_id = node_data.get('id')
             
-            if node_type in node_type_map:
-                workflow_node = node_type_map[node_type](self.main_window)
-                
+            if node_type not in _NODE_FACTORIES:
+                _itk_log.warning("A node of the project is of an unknown kind: %s", node_type)
+            else:
+                workflow_node = _NODE_FACTORIES[node_type](self.main_window)
+
                 self._deserialize_node_config(workflow_node, node_data)
                 
                 position = node_data.get('position', {'x': 0, 'y': 0})

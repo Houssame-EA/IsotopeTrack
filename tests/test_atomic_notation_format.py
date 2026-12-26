@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 import sys
 import unittest
 
@@ -6,11 +6,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from results.shared_plot_utils import (
-    format_element_label,
-    format_combination_label,
-    format_label_text_tokens,
-)
+from results.figures.base.names import format_combination_label, format_element_label
 
 
 class TestAtomicNotationLabelFormatting(unittest.TestCase):
@@ -45,16 +41,6 @@ class TestAtomicNotationLabelFormatting(unittest.TestCase):
         self.assertEqual(
             format_combination_label(raw, "Atomic Notation"),
             "<sup>197</sup>Au, <sup>56</sup>Fe",
-        )
-
-    def test_axis_text_token_formatting(self):
-        self.assertEqual(
-            format_label_text_tokens("197Au (Counts)", "Atomic Notation"),
-            "<sup>197</sup>Au (Counts)",
-        )
-        self.assertEqual(
-            format_label_text_tokens("log\u2081\u2080(197Au) (Counts)", "Atomic Notation"),
-            "log\u2081\u2080(<sup>197</sup>Au) (Counts)",
         )
 
 

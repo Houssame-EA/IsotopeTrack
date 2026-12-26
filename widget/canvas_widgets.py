@@ -13,8 +13,7 @@ from PySide6.QtCore import (
     QPauseAnimation, QEasingCurve, QVariantAnimation,
 )
 from PySide6.QtGui import (
-    QPainter, QPen, QBrush, QColor, QDrag, QPixmap, QPainterPath, QCursor,
-    QLinearGradient, QFont, QPainterPathStroker, QFontMetrics,
+    QPainter, QPen, QBrush, QColor, QDrag, QPixmap, QPainterPath, QLinearGradient, QFont, QPainterPathStroker, QFontMetrics,
     QShortcut, QKeySequence, QIcon, QTransform, QCursor, QWheelEvent
 )
 import math
@@ -26,39 +25,16 @@ from pathlib import Path
 
 from core.model import Isotope, ParticleTable
 from utils.garbage import no_garbage_collection
-from results.results_pie_charts import (
-    PieChartDisplayDialog, PieChartPlotNode,
-    ElementCompositionDisplayDialog, ElementCompositionPlotNode,
-)
 from results.insights.panel import (      
     integrate_insights_panel,
     make_insights_toggle_button,
 )
 
-from results.results_heatmap import HeatmapDisplayDialog, HeatmapPlotNode
-from results.results_bar_charts import (
-    ElementBarChartDisplayDialog, ElementBarChartPlotNode,
-    HistogramPlotNode, HistogramDisplayDialog,
-)
-from results.results_correlation import CorrelationPlotDisplayDialog, CorrelationPlotNode
-from results.results_isotope import IsotopicRatioDisplayDialog, IsotopicRatioPlotNode
-from results.cluster.dialog import ClusteringDisplayDialog, ClusteringPlotNode
-from results.results_triangle import TriangleDisplayDialog, TrianglePlotNode
 from results.ai.node import AIAssistantNode
-from results.results_box_plot import BoxPlotDisplayDialog, BoxPlotNode
-from results.results_molar_ratio import MolarRatioDisplayDialog, MolarRatioPlotNode
-from results.results_single_multiple import (
-    SingleMultipleElementDisplayDialog, SingleMultipleElementPlotNode,
-)
-from results.results_matrix import (
-    CorrelationMatrixDisplayDialog, CorrelationMatrixNode,
-)
-from results.results_concentration import (
-    ConcentrationDisplayDialog, ConcentrationComparisonNode,
-)
-from results.results_network import (
-    NetworkDisplayDialog, NetworkDiagramNode)
-from results.figure_builder import FigureBuilderDialog, FigureBuilderNode
+from results.canvas.figure_windows import (
+    add_figure, free_figures, restore_figures, show_only_window, take_first_picture)
+from results.canvas.node import WorkflowNode
+from results.figures.catalog import FIGURES
 from results.results_periodic import IsotopeChipSelector
 from tools.particle_filter import (
     ParticleFilterNode, build_particle_filter_node_item)
@@ -77,7 +53,7 @@ from results.particle_reader import (
     join_particles, keep_isotopes, particle_values, split_by_sample, split_particles,
     take_particles, with_values,
 )
-from results.shared_plot_utils import release_window
+from widget.windows import is_alive, release_window
 from utils.dilution import combined_meta, detect_dilution_for_sample, normalize_factor
 from widget.dilution_fields import SampleDilution, ShowsDilutions
 from widget.row_highlight import RowHighlight, SampleName, checkbox_style, style_sample_scroll
@@ -294,46 +270,6 @@ class WorkflowLink(QObject):
         if hasattr(self.source_node, 'get_output_data'):
             return self.source_node.get_output_data()
         return None
-
-
-class WorkflowNode(QObject):
-    position_changed = Signal(QPointF)
-    configuration_changed = Signal()
-
-    def __init__(self, title, node_type):
-        super().__init__()
-        self.title = title
-        self.node_type = node_type
-        self.position = QPointF(0, 0)
-        self._has_input = False
-        self._has_output = False
-        self.input_channels = []
-        self.output_channels = []
-        # Legacy per-node opt-out for the "applying this may change
-        # downstream plots" reminder. The live opt-out is application-wide
-        # (tools/render_settings.py); this is still honoured if set, and
-        # kept so older callers and saved state stay valid.
-        self.suppress_stale_warning = False
-        # Declares whether more than one link may target this node's input
-        # at once. Most node types read a single overwritable input_data
-        # slot (a second incoming link would just silently lose), so this
-        # defaults False; only node types that actually walk the scene
-        # graph for every incoming link (e.g. ParticleFilterNode, which
-        # sets this True) should opt in. Read via getattr(node,
-        # 'supports_multi_input', False) — see Manage Connections /
-        # scene.add_link.
-        self.supports_multi_input = False
-
-    def set_position(self, pos):
-        if self.position != pos:
-            self.position = pos
-            self.position_changed.emit(pos)
-
-    def configure(self, parent_window):
-        """
-        Args:
-            parent_window (Any): The parent window.
-        """
 
 
 def _warn_before_apply_changes(parent, node):
@@ -4465,334 +4401,283 @@ class BatchSampleSelectorNodeItem(NodeItem, _StatusNodeMixin):
             return False
         return any(id(w) not in self._known_windows for w in _collect_main_windows())
 
-def _make_viz_icon_node(grad_colors, icon_name, label, dialog_class, multi_figure=False):
-    """Factory: creates a circular icon node for each visualization type."""
+class FigureNodeItem(NodeItem):
+    """The icon of a figure, with a preview of its windows while the mouse is on it."""
 
-    class VizIconNodeItem(NodeItem):
-        def __init__(self, wf, pw=None):
-            super().__init__(wf)
-            self.parent_window = pw
-            wf.configuration_changed.connect(self.update)
-            self.setAcceptHoverEvents(True)
-            self._accent = grad_colors[0]
-            self._preview_timer = QTimer()
-            self._preview_timer.setSingleShot(True)
-            self._preview_timer.timeout.connect(self._show_preview)
-            self._watch_timer = QTimer()
-            self._watch_timer.setInterval(120)
-            self._watch_timer.timeout.connect(self._watch_cursor)
-            self._preview_pos = None
+    def __init__(self, wf, pw=None):
+        super().__init__(wf)
+        self.figure = FIGURES[wf.node_type]
+        self.parent_window = pw
+        wf.configuration_changed.connect(self._node_changed)
+        self.setAcceptHoverEvents(True)
+        self._accent = self.figure.colors[0]
+        self._preview_timer = QTimer()
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.timeout.connect(self._show_preview)
+        self._watch_timer = QTimer()
+        self._watch_timer.setInterval(120)
+        self._watch_timer.timeout.connect(self._watch_cursor)
+        self._preview_pos = None
+        self._prime_attempted = False
+        self._preview_popup = FigurePreviewPopup()
+        self._preview_popup.hide()
+        if self.figure.several:
+            self._fan = FigureFanPopup()
+            self._fan.hide()
+            self._fan.select_figure.connect(self._focus_figure)
+            self._fan.close_figure.connect(self._close_figure)
+            self._restore_saved_figures(wf)
+        else:
+            self._fan = None
+
+    def _node_changed(self):
+        """Draw the icon again, and take a new picture of the figure the next time when none is open."""
+        self.update()
+        if not self._figure_views() and not is_alive(getattr(self.workflow_node, '_figure_dialog', None)):
+            self.workflow_node._figure_thumbnail = None
             self._prime_attempted = False
-            self._preview_popup = FigurePreviewPopup()
-            self._preview_popup.hide()
-            if multi_figure:
-                self._fan = FigureFanPopup()
-                self._fan.hide()
-                self._fan.select_figure.connect(self._focus_figure)
-                self._fan.close_figure.connect(self._close_figure)
-                self._restore_saved_figures(wf)
-            else:
-                self._fan = None
 
-        def _restore_saved_figures(self, wf):
-            """Rebuild figures saved with the project (no windows opened yet)."""
-            stashed = getattr(wf, '_restored_figure_configs', None)
-            if not stashed:
-                return
-            wf._restored_figure_configs = None
-            try:
-                from results.shared_plot_utils import rebuild_node_figures
-                rebuild_node_figures(wf, dialog_class, self.parent_window, stashed)
-                self.update()
-            except Exception:
-                _itk_log.exception("Handled exception in _restore_saved_figures")
+    def _restore_saved_figures(self, wf):
+        """Rebuild figures saved with the project (no windows opened yet)."""
+        stashed = getattr(wf, '_restored_figure_configs', None)
+        if not stashed:
+            return
+        wf._restored_figure_configs = None
+        try:
+            restore_figures(wf, self.figure.window, self.parent_window, stashed)
+            self.update()
+        except Exception:
+            _itk_log.exception("Handled exception in _restore_saved_figures")
 
-        def paint(self, painter, option, widget=None):
-            if multi_figure:
-                n = len(getattr(self.workflow_node, '_figures', []) or [])
-                badge = str(n) if n else ""
-                bc = QColor(grad_colors[0]) if n else None
-                self.paint_icon_node(painter, grad_colors, icon_name, label, badge, bc)
-            else:
-                self.paint_icon_node(painter, grad_colors, icon_name, label)
+    def paint(self, painter, option, widget=None):
+        if self.figure.several:
+            n = len(getattr(self.workflow_node, '_figures', []) or [])
+            badge = str(n) if n else ""
+            bc = QColor(self.figure.colors[0]) if n else None
+            self.paint_icon_node(painter, self.figure.colors, self.figure.icon, self.figure.short_name, badge, bc)
+        else:
+            self.paint_icon_node(painter, self.figure.colors, self.figure.icon, self.figure.short_name)
 
-        def configure_node(self):
-            """Open the node's figure on double-click.
+    def configure_node(self):
+        """Open the node's figure on double-click.
 
-            For multi-figure nodes each call opens a new independent figure;
-            closing one only hides it, so it stays selectable from the hover
-            fan. Single-figure nodes reuse one persistent dialog.
-            """
-            ual = _ual()
-            if ual:
-                ual.log_action('DIALOG_OPEN', f'Opened viz node: {label}',
-                            {'node_type': self.workflow_node.node_type,
-                                'dialog': dialog_class.__name__})
-            if multi_figure:
-                from results.shared_plot_utils import open_node_figures
-                self._active_dialog = open_node_figures(
-                    self.workflow_node, dialog_class, self.parent_window,
-                    always_new=True)
-                self.update()
-            else:
-                from results.shared_plot_utils import show_persistent_figure
-                self._active_dialog = show_persistent_figure(
-                    self.workflow_node,
-                    lambda: dialog_class(self.workflow_node, self.parent_window))
+        For multi-figure nodes each call opens a new independent figure;
+        closing one only hides it, so it stays selectable from the hover
+        fan. Single-figure nodes reuse one persistent dialog.
+        """
+        ual = _ual()
+        if ual:
+            ual.log_action('DIALOG_OPEN', f'Opened viz node: {self.figure.short_name}',
+                        {'node_type': self.workflow_node.node_type,
+                            'dialog': self.figure.window.__name__})
+        if self.figure.several:
+            add_figure(self.workflow_node, self.figure.window, self.parent_window)
+            self.update()
+        else:
+            show_only_window(self.workflow_node, self._make_window)
 
-        def _figure_views(self):
-            """Return all of this node's figure views (live or restored)."""
-            return list(getattr(self.workflow_node, '_figures', []) or [])
+    def _make_window(self):
+        """Make a window with the settings of the node itself."""
+        return self.figure.window(self.workflow_node, self.parent_window)
 
-        def _current_zoom(self):
-            try:
-                vs = self.scene().views()
-                if vs:
-                    return vs[0].transform().m11()
-            except Exception:
-                pass
-            return 1.0
+    def _figure_views(self):
+        """Return all of this node's figure views (live or restored)."""
+        return list(getattr(self.workflow_node, '_figures', []) or [])
 
-        def _screen_geo(self, pt):
-            """Available geometry of the screen under ``pt``.
+    def _current_zoom(self):
+        try:
+            vs = self.scene().views()
+            if vs:
+                return vs[0].transform().m11()
+        except Exception:
+            pass
+        return 1.0
 
-            Resolves the monitor the cursor/node is actually on so popups land
-            on the correct display in a multi-monitor setup, falling back to the
-            primary screen.
-            """
+    def _screen_geo(self, pt):
+        """Available geometry of the screen under ``pt``.
+
+        Resolves the monitor the cursor/node is actually on so popups land
+        on the correct display in a multi-monitor setup, falling back to the
+        primary screen.
+        """
+        scr = None
+        try:
+            if pt is not None:
+                scr = QApplication.screenAt(pt)
+        except Exception:
             scr = None
-            try:
-                if pt is not None:
-                    scr = QApplication.screenAt(pt)
-            except Exception:
-                scr = None
-            if scr is None:
-                scr = QApplication.primaryScreen()
-            return scr.availableGeometry()
+        if scr is None:
+            scr = QApplication.primaryScreen()
+        return scr.availableGeometry()
 
-        def _show_preview(self):
-            """Show the hover preview for this node.
+    def _show_preview(self):
+        """Show the hover preview for this node.
 
-            Multi-figure nodes with open figures fan them out; otherwise a
-            single thumbnail is shown. This single path also serves a multi
-            node before any figure exists, so a freshly-connected node previews
-            automatically, priming the thumbnail off-screen when missing.
-            """
-            try:
-                if not self.isUnderMouse() or self._preview_pos is None:
-                    return
-                if multi_figure and self._figure_views():
-                    self._show_fan()
-                    return
-                pm = getattr(self.workflow_node, '_figure_thumbnail', None)
-                if pm is None or pm.isNull():
-                    if self._prime_thumbnail():
-                        self._preview_timer.start(600)
-                    return
-                tw = self._preview_popup
-                tw.set_pixmap(pm, self._accent)
-                pos = self._preview_pos
-                x = pos.x() + 18
-                y = pos.y() - tw.height() - 10
-                screen = self._screen_geo(pos)
-                if x + tw.width() > screen.right():
-                    x = pos.x() - tw.width() - 18
-                if y < screen.top():
-                    y = pos.y() + 22
-                tw.move(int(x), int(y))
-                tw.show()
-                tw.raise_()
-                self._start_watch()
-            except Exception:
-                _itk_log.exception("Handled exception in _show_preview")
-
-        def _show_fan(self):
-            """Position and show the hover fan above the node, on-screen-clamped."""
-            views = self._figure_views()
-            if not views:
+        Multi-figure nodes with open figures fan them out; otherwise a
+        single thumbnail is shown. This single path also serves a multi
+        node before any figure exists, so a freshly-connected node previews
+        automatically, priming the thumbnail off-screen when missing.
+        """
+        try:
+            if not self.isUnderMouse() or self._preview_pos is None:
                 return
-            fan = self._fan
-            fan.set_views(views, self._accent, self._current_zoom())
-            if not fan.has_cards():
+            if self.figure.several and self._figure_views():
+                self._show_fan()
                 return
+            pm = getattr(self.workflow_node, '_figure_thumbnail', None)
+            if pm is None or pm.isNull():
+                if self._prime_thumbnail():
+                    self._preview_timer.start(600)
+                return
+            tw = self._preview_popup
+            tw.set_pixmap(pm, self._accent)
             pos = self._preview_pos
-            x = pos.x() - fan.width() // 2
-            y = pos.y() - fan.height() - 12
+            x = pos.x() + 18
+            y = pos.y() - tw.height() - 10
             screen = self._screen_geo(pos)
-            x = max(screen.left() + 8, min(x, screen.right() - fan.width() - 8))
-            if y < screen.top() + 8:
-                y = pos.y() + 24
-            fan.move(int(x), int(y))
-            fan.show()
-            fan.raise_()
+            if x + tw.width() > screen.right():
+                x = pos.x() - tw.width() - 18
+            if y < screen.top():
+                y = pos.y() + 22
+            tw.move(int(x), int(y))
+            tw.show()
+            tw.raise_()
             self._start_watch()
+        except Exception:
+            _itk_log.exception("Handled exception in _show_preview")
 
-        def _focus_figure(self, view):
-            """Bring the figure picked from the fan to the front."""
-            try:
-                from results.shared_plot_utils import focus_node_figure
-                focus_node_figure(view)
-                if self._fan is not None:
-                    self._fan.raise_()
-            except Exception:
-                _itk_log.exception("Handled exception in _focus_figure")
+    def _show_fan(self):
+        """Position and show the hover fan above the node, on-screen-clamped."""
+        views = self._figure_views()
+        if not views:
+            return
+        fan = self._fan
+        fan.set_views(views, self._accent, self._current_zoom())
+        if not fan.has_cards():
+            return
+        pos = self._preview_pos
+        x = pos.x() - fan.width() // 2
+        y = pos.y() - fan.height() - 12
+        screen = self._screen_geo(pos)
+        x = max(screen.left() + 8, min(x, screen.right() - fan.width() - 8))
+        if y < screen.top() + 8:
+            y = pos.y() + 24
+        fan.move(int(x), int(y))
+        fan.show()
+        fan.raise_()
+        self._start_watch()
 
-        def _close_figure(self, view):
-            """Kill the figure picked from the fan, then refresh or hide the fan."""
-            try:
-                from results.shared_plot_utils import close_node_figure
-                close_node_figure(view)
-                self.update()
-                views = self._figure_views()
-                if views:
-                    self._fan.set_views(views, self._accent, self._current_zoom())
-                else:
-                    self._do_hide()
-            except Exception:
-                _itk_log.exception("Handled exception in _close_figure")
+    def _focus_figure(self, view):
+        """Bring the figure picked from the fan to the front."""
+        try:
+            view.open()
+            if self._fan is not None:
+                self._fan.raise_()
+        except Exception:
+            _itk_log.exception("Handled exception in _focus_figure")
 
-        def _prime_thumbnail(self):
-            """Build the figure off-screen once (if it has data) so a preview
-            exists before the user opens it. Returns True if a build started."""
-            if self._prime_attempted:
-                return False
-            wf = self.workflow_node
-            if getattr(wf, 'input_data', None) is None:
-                return False
-            self._prime_attempted = True
-            try:
-                from results.shared_plot_utils import prime_figure_thumbnail
-                prime_figure_thumbnail(
-                    wf, lambda: dialog_class(wf, self.parent_window))
-                return True
-            except Exception:
-                _itk_log.exception("Handled exception in _prime_thumbnail")
-                return False
+    def _close_figure(self, view):
+        """Kill the figure picked from the fan, then refresh or hide the fan."""
+        try:
+            view.close()
+            self.update()
+            views = self._figure_views()
+            if views:
+                self._fan.set_views(views, self._accent, self._current_zoom())
+            else:
+                self._do_hide()
+        except Exception:
+            _itk_log.exception("Handled exception in _close_figure")
 
-        def _node_screen_rect(self):
-            """This node's bounding box in global screen coordinates."""
-            try:
-                vs = self.scene().views()
-                if not vs:
-                    return None
-                view = vs[0]
-                r = view.mapFromScene(self.sceneBoundingRect()).boundingRect()
-                tl = view.viewport().mapToGlobal(r.topLeft())
-                return QRect(tl.x(), tl.y(), r.width(), r.height())
-            except Exception:
+    def _prime_thumbnail(self):
+        """Build the figure off-screen once (if it has data) so a preview
+        exists before the user opens it. Returns True if a build started."""
+        if self._prime_attempted:
+            return False
+        wf = self.workflow_node
+        if getattr(wf, 'input_data', None) is None:
+            return False
+        self._prime_attempted = True
+        try:
+            take_first_picture(wf, self._make_window)
+            return True
+        except Exception:
+            _itk_log.exception("Handled exception in _prime_thumbnail")
+            return False
+
+    def _node_screen_rect(self):
+        """This node's bounding box in global screen coordinates."""
+        try:
+            vs = self.scene().views()
+            if not vs:
                 return None
+            view = vs[0]
+            r = view.mapFromScene(self.sceneBoundingRect()).boundingRect()
+            tl = view.viewport().mapToGlobal(r.topLeft())
+            return QRect(tl.x(), tl.y(), r.width(), r.height())
+        except Exception:
+            return None
 
-        def _start_watch(self):
-            if not self._watch_timer.isActive():
-                self._watch_timer.start()
+    def _start_watch(self):
+        if not self._watch_timer.isActive():
+            self._watch_timer.start()
 
-        def _watch_cursor(self):
-            """Hide the popup once the cursor leaves the node and popup areas.
+    def _watch_cursor(self):
+        """Hide the popup once the cursor leaves the node and popup areas.
 
-            Keeps the preview/fan open while the cursor is within a small margin
-            of either the node or any visible popup, so the user can move onto
-            the popup without it vanishing.
-            """
-            try:
-                cur = QCursor.pos()
-                m = 28
-                over = False
-                nr = self._node_screen_rect()
-                if nr is not None and nr.adjusted(-m, -m, m, m).contains(cur):
-                    over = True
-                for popup in (self._fan, self._preview_popup):
-                    if popup is not None and popup.isVisible():
-                        if popup.geometry().adjusted(-m, -m, m, m).contains(cur):
-                            over = True
-                if not over:
-                    self._do_hide()
-            except Exception:
-                _itk_log.exception("Handled exception in _watch_cursor")
+        Keeps the preview/fan open while the cursor is within a small margin
+        of either the node or any visible popup, so the user can move onto
+        the popup without it vanishing.
+        """
+        try:
+            cur = QCursor.pos()
+            m = 28
+            over = False
+            nr = self._node_screen_rect()
+            if nr is not None and nr.adjusted(-m, -m, m, m).contains(cur):
+                over = True
+            for popup in (self._fan, self._preview_popup):
+                if popup is not None and popup.isVisible():
+                    if popup.geometry().adjusted(-m, -m, m, m).contains(cur):
+                        over = True
+            if not over:
+                self._do_hide()
+        except Exception:
+            _itk_log.exception("Handled exception in _watch_cursor")
 
-        def _do_hide(self):
-            try:
-                self._watch_timer.stop()
-                if self._fan is not None:
-                    self._fan.hide()
-                if self._preview_popup is not None:
-                    self._preview_popup.hide()
-            except Exception:
-                _itk_log.exception("Handled exception in _do_hide")
+    def _do_hide(self):
+        try:
+            self._watch_timer.stop()
+            if self._fan is not None:
+                self._fan.hide()
+            if self._preview_popup is not None:
+                self._preview_popup.hide()
+        except Exception:
+            _itk_log.exception("Handled exception in _do_hide")
 
-        def _popup_visible(self):
-            return ((self._fan is not None and self._fan.isVisible())
-                    or (self._preview_popup is not None
-                        and self._preview_popup.isVisible()))
+    def _popup_visible(self):
+        return ((self._fan is not None and self._fan.isVisible())
+                or (self._preview_popup is not None
+                    and self._preview_popup.isVisible()))
 
-        def hoverEnterEvent(self, event):
-            super().hoverEnterEvent(event)
-            self._preview_pos = event.screenPos()
+    def hoverEnterEvent(self, event):
+        super().hoverEnterEvent(event)
+        self._preview_pos = event.screenPos()
+        self._preview_timer.start(350)
+
+    def hoverMoveEvent(self, event):
+        super().hoverMoveEvent(event)
+        self._preview_pos = event.screenPos()
+        if not self._popup_visible():
             self._preview_timer.start(350)
 
-        def hoverMoveEvent(self, event):
-            super().hoverMoveEvent(event)
-            self._preview_pos = event.screenPos()
-            if not self._popup_visible():
-                self._preview_timer.start(350)
-
-        def hoverLeaveEvent(self, event):
-            """Stop the open timer; the cursor-watch timer handles hiding."""
-            self._preview_timer.stop()
-            super().hoverLeaveEvent(event)
-
-    VizIconNodeItem.__name__ = f"{label.replace(' ', '').replace('/', '')}IconNodeItem"
-    return VizIconNodeItem
-
-HistogramPlotNodeItem = _make_viz_icon_node(
-    ("#F97316", "#C2410C"), "fa6s.chart-column", "Histogram",
-    HistogramDisplayDialog, multi_figure=True)
-
-ElementBarChartPlotNodeItem = _make_viz_icon_node(
-    ("#EF4444", "#B91C1C"), "fa6s.chart-bar", "Bar Chart",
-    ElementBarChartDisplayDialog, multi_figure=True)
-
-BoxPlotNodeItem = _make_viz_icon_node(
-    ("#8B5CF6", "#6D28D9"), "fa6s.chart-simple", "Box Plot",
-    BoxPlotDisplayDialog, multi_figure=True)
-
-CorrelationPlotNodeItem = _make_viz_icon_node(
-    ("#EC4899", "#BE185D"), "fa6s.chart-line", "Correlation",
-    CorrelationPlotDisplayDialog, multi_figure=True)
-
-PieChartPlotNodeItem = _make_viz_icon_node(
-    ("#14B8A6", "#0F766E"), "fa6s.chart-pie", "Pie Chart",
-    PieChartDisplayDialog, multi_figure=True)
-
-ElementCompositionPlotNodeItem = _make_viz_icon_node(
-    ("#06B6D4", "#0E7490"), "fa6s.circle-half-stroke", "Composition",
-    ElementCompositionDisplayDialog, multi_figure=True)
-
-HeatmapPlotNodeItem = _make_viz_icon_node(
-    ("#F59E0B", "#B45309"), "fa6s.fire", "Heatmap",
-    HeatmapDisplayDialog, multi_figure=True)
-
-MolarRatioPlotNodeItem = _make_viz_icon_node(
-    ("#6366F1", "#4338CA"), "fa6s.divide", "Molar Ratio",
-    MolarRatioDisplayDialog, multi_figure=True)
-
-IsotopicRatioPlotNodeItem = _make_viz_icon_node(
-    ("#A855F7", "#7E22CE"), "fa6s.atom", "Isotope Ratio",
-    IsotopicRatioDisplayDialog, multi_figure=True)
-
-TrianglePlotNodeItem = _make_viz_icon_node(
-    ("#22C55E", "#15803D"), "fa6s.play", "Ternary",
-    TriangleDisplayDialog, multi_figure=True)
-
-SingleMultipleElementPlotNodeItem = _make_viz_icon_node(
-    ("#3B82F6", "#1D4ED8"), "fa6s.layer-group", "Single/Multi",
-    SingleMultipleElementDisplayDialog, multi_figure=True)
-
-_ClusteringIconItem = _make_viz_icon_node(
-    ("#0EA5E9", "#0369A1"), "fa6s.circle-nodes", "Clustering",
-    ClusteringDisplayDialog, multi_figure=True)
+    def hoverLeaveEvent(self, event):
+        """Stop the open timer; the cursor-watch timer handles hiding."""
+        self._preview_timer.stop()
+        super().hoverLeaveEvent(event)
 
 
-class ClusteringPlotNodeItem(_ClusteringIconItem):
+class ClusteringPlotNodeItem(FigureNodeItem):
     """The Clustering icon, which also sends its clusters to the nodes it feeds.
 
     Its output (see :mod:`results.cluster.output`) changes when a clustering
@@ -4845,22 +4730,6 @@ class ClusteringPlotNodeItem(_ClusteringIconItem):
                     lk.sink_node.process_data(result)
             except Exception:
                 _itk_log.exception("Handled exception in ClusteringPlotNodeItem._push_downstream")
-
-CorrelationMatrixNodeItem = _make_viz_icon_node(
-    ("#F43F5E", "#BE123C"), "fa6s.table-cells", "Corr. Matrix",
-    CorrelationMatrixDisplayDialog, multi_figure=True)
-
-ConcentrationComparisonNodeItem = _make_viz_icon_node(
-    ("#8B5CF6", "#6D28D9"), "fa6s.arrows-left-right", "Concentration",
-    ConcentrationDisplayDialog, multi_figure=True)
-
-NetworkDiagramNodeItem = _make_viz_icon_node(
-    ("#14B8A6", "#0F766E"), "fa6s.diagram-project", "Network",
-    NetworkDisplayDialog, multi_figure=True)
-
-FigureBuilderNodeItem = _make_viz_icon_node(
-    ("#2A78D6", "#4A3AA7"), "fa6s.pen-ruler", "Figure Builder",
-    FigureBuilderDialog, multi_figure=False)
 
 
 class AIAssistantNodeItem(NodeItem):
@@ -5083,22 +4952,7 @@ def _palette_groups():
             ("Particle Classifier", "particle_classifier",   'fa6s.tags',            DS.INDIGO),
         ]),
         ("VISUALIZATION", [
-            ("Histogram",         "histogram_plot",                'fa6s.chart-column',       DS.ORANGE),
-            ("Element Bar Chart", "element_bar_chart_plot",        'fa6s.chart-bar',          DS.ERROR),
-            ("Box Plot",          "box_plot",                      'fa6s.chart-simple',       DS.PURPLE),
-            ("Correlation",       "correlation_plot",              'fa6s.chart-line',         DS.PINK),
-            ("Pie Chart",         "pie_chart_plot",                'fa6s.chart-pie',          DS.TEAL),
-            ("Composition",       "element_composition_plot",      'fa6s.circle-half-stroke', DS.CYAN),
-            ("Heatmap",           "heatmap_plot",                  'fa6s.fire',               DS.WARNING),
-            ("Molar Ratio",       "molar_ratio_plot",              'fa6s.divide',             DS.INDIGO),
-            ("Isotopic Ratio",    "isotopic_ratio_plot",           'fa6s.atom',               DS.PURPLE),
-            ("Ternary Plot",      "triangle_plot",                 'fa6s.play',               DS.SUCCESS),
-            ("Single / Multiple", "single_multiple_element_plot",  'fa6s.layer-group',        DS.ACCENT),
-            ("Clustering",        "clustering_plot",               'fa6s.circle-nodes',       DS.CYAN),
-            ("Corr. Matrix",      "correlation_matrix",            'fa6s.table-cells',        DS.PINK),
-            ("Concentration",     "concentration_comparison",      'fa6s.arrows-left-right',  DS.PURPLE),
-            ("Network",           "network_diagram",               'fa6s.diagram-project',    DS.TEAL),
-            ("Figure Builder",    "figure_builder",                'fa6s.pen-ruler',          DS.INDIGO),
+            (figure.name, kind, figure.icon, figure.colors[0]) for kind, figure in FIGURES.items()
         ]),
         ("AI & ANALYTICS", [
             ("AI Data Assistant", "ai_assistant", 'fa6s.wand-magic-sparkles', DS.PINK),
@@ -5462,7 +5316,7 @@ class EnhancedCanvasScene(QGraphicsScene):
         with it everything the node holds: its own copy of every particle
         that reached it, which is most of what a node costs in memory, and
         the figure window it keeps hidden for quick reopening (see
-        :func:`results.shared_plot_utils.release_node_figures`). The node's
+        :func:`results.canvas.figure_windows.free_figures`). The node's
         settings are all that undo needs; the data is sent to it again when
         it is restored (see :meth:`undo`). Only what arrived through a link,
         the windows built from it and what was computed from it are dropped,
@@ -5480,24 +5334,12 @@ class EnhancedCanvasScene(QGraphicsScene):
             for name in ('batch_particle_data', 'saved_cluster_state', '_insights_pool'))
         if getattr(node, 'input_data', None) is not None:
             node.input_data = None
-        try:
-            from results.shared_plot_utils import release_node_figures
-            release_node_figures(node)
-        except Exception:
-            _itk_log.exception("Handled exception releasing a deleted node's figures")
+        free_figures(node)
         for name in ('batch_samples', 'batch_particle_data', 'batch_sample_data',
                      'batch_available_isotopes', 'batch_concentration_meta',
                      'batch_mean_signal'):
             if getattr(node, name, None) is not None:
                 setattr(node, name, None)
-        dialog = getattr(node, '_active_dialog', None)
-        if dialog is not None:
-            try:
-                from results.shared_plot_utils import _tear_down
-                _tear_down(dialog)
-            except Exception:
-                _itk_log.exception("Handled exception closing a deleted node's window")
-            node._active_dialog = None
         if getattr(node, 'saved_cluster_state', None) is not None:
             node.saved_cluster_state = None
         if getattr(node, '_insights_pool', None) is not None:
@@ -6689,24 +6531,10 @@ _NODE_FACTORIES = {
     "particle_filter":              ParticleFilterNode,
     "temp_pass_through":            TempPassThroughNode,
     "particle_classifier":          ParticleClassifierNode,
-    "histogram_plot":               HistogramPlotNode,
-    "element_bar_chart_plot":       ElementBarChartPlotNode,
-    "correlation_plot":             CorrelationPlotNode,
-    "box_plot":                     BoxPlotNode,
-    "molar_ratio_plot":             MolarRatioPlotNode,
-    "pie_chart_plot":               PieChartPlotNode,
-    "element_composition_plot":     ElementCompositionPlotNode,
-    "heatmap_plot":                 HeatmapPlotNode,
-    "isotopic_ratio_plot":          IsotopicRatioPlotNode,
-    "triangle_plot":                TrianglePlotNode,
-    "single_multiple_element_plot": SingleMultipleElementPlotNode,
-    "clustering_plot":              ClusteringPlotNode,
     "ai_assistant":                 AIAssistantNode,
-    "correlation_matrix":           CorrelationMatrixNode,
-    "concentration_comparison":     ConcentrationComparisonNode,
-    "network_diagram":              NetworkDiagramNode,
-    "figure_builder":               FigureBuilderNode,
+    **{kind: figure.node for kind, figure in FIGURES.items()},
 }
+
 
 _NODE_ITEM_MAP = {
     "sample_selector":              SampleSelectorNodeItem,
@@ -6714,39 +6542,10 @@ _NODE_ITEM_MAP = {
     "batch_sample_selector":        BatchSampleSelectorNodeItem,
     "particle_filter":              ParticleFilterNodeItem,
     "particle_classifier":          ParticleClassifierNodeItem,
-    "histogram_plot":               HistogramPlotNodeItem,
-    "element_bar_chart_plot":       ElementBarChartPlotNodeItem,
-    "correlation_plot":             CorrelationPlotNodeItem,
-    "box_plot":                     BoxPlotNodeItem,
-    "molar_ratio_plot":             MolarRatioPlotNodeItem,
-    "pie_chart_plot":               PieChartPlotNodeItem,
-    "element_composition_plot":     ElementCompositionPlotNodeItem,
-    "heatmap_plot":                 HeatmapPlotNodeItem,
-    "isotopic_ratio_plot":          IsotopicRatioPlotNodeItem,
-    "triangle_plot":                TrianglePlotNodeItem,
-    "single_multiple_element_plot": SingleMultipleElementPlotNodeItem,
-    "clustering_plot":              ClusteringPlotNodeItem,
     "ai_assistant":                 AIAssistantNodeItem,
-    "correlation_matrix":           CorrelationMatrixNodeItem,
-    "concentration_comparison":     ConcentrationComparisonNodeItem,
-    "network_diagram":              NetworkDiagramNodeItem,
-    "figure_builder":               FigureBuilderNodeItem,
+    **{kind: FigureNodeItem for kind in FIGURES},
+    "clustering_plot":              ClusteringPlotNodeItem,
 }
-
-#: Every Visualization-category node type (mirrors the palette's
-#: "VISUALIZATION" group in NodePalette._setup — category membership has
-#: no runtime field on the node classes themselves, so this list is the
-#: source of truth for "is this a viz node" checks, e.g. classifier
-#: downstream-connectivity validation).
-_VIZ_NODE_TYPES = frozenset({
-    "histogram_plot", "element_bar_chart_plot", "box_plot",
-    "correlation_plot", "pie_chart_plot", "element_composition_plot",
-    "heatmap_plot", "molar_ratio_plot", "isotopic_ratio_plot",
-    "triangle_plot", "single_multiple_element_plot", "clustering_plot",
-    "correlation_matrix", "concentration_comparison", "network_diagram",
-    "figure_builder",
-})
-
 
 def validate_classifier_link(src_node, snk_node):
     """Check a proposed link against Particle Classifier connectivity rules.
@@ -6781,7 +6580,7 @@ def validate_classifier_link(src_node, snk_node):
                 "Particle Filter, Single Sample, or Multiple Sample node.")
     if getattr(src_node, 'node_type', None) == "particle_classifier":
         snk_type = getattr(snk_node, 'node_type', None)
-        if not is_allowed_downstream(snk_type, _VIZ_NODE_TYPES):
+        if not is_allowed_downstream(snk_type, FIGURES):
             if snk_type in WIP_EXCLUDED_DOWNSTREAM_TYPES:
                 title = getattr(snk_node, 'title', None) or "This chart type"
                 return (

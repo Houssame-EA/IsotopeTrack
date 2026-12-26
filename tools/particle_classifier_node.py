@@ -32,7 +32,7 @@ from PySide6.QtCore import QObject, QPointF, QSettings, QTimer, Signal
 from PySide6.QtWidgets import QCheckBox, QDialog, QMessageBox
 
 from results.particle_reader import join_particles, labels_in_order
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.particle_classifier_node")
 

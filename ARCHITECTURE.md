@@ -18,7 +18,7 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 | `processing/` | Peak detection and the registry of detection methods. |
 | `calibration_methods/` | Transport efficiency (number, mass, input) and sensitivity (ionic) calibration windows and maths. |
 | `save_export/` | Project save/load (`.itproj`), autosave, CSV/Excel export, calibration storage. |
-| `results/` | The results canvas figures, clustering (`cluster/`), Insights (`insights/`), Figure Builder (`figure_builder/`), AI assistant (`ai/`). |
+| `results/` | The figures of the results canvas (`figures/`, all on `figures/base/`), its nodes and figure windows (`canvas/`), clustering (`cluster/`), Insights (`insights/`), Figure Builder (`figure_builder/`), AI assistant (`ai/`). |
 | `widget/` | Reusable widgets, and the canvas itself (`canvas_widgets.py`). |
 | `tools/` | A mix: theme, logging, help and tutorial, particle classifier, mass-fraction calculator, update checker, dialogs. |
 | `utils/` | Small helpers: units, dilution, interferences, isobaric correction, number formatting. |
@@ -116,7 +116,9 @@ Sample
 | Use the signal of an isotope | `window.data_by_sample[sample]["56Fe"]`; an isotope that is not in it was not measured. `isotope_at(mass, signals)` (`core/model`) gives the isotope that is measured at a mass, such as one that interferes. An isobaric correction replaces the signal; `measured_signals()` in `app/isobaric.py` gives the one from before |
 | Keep one more thing about each isotope in a project | a dictionary by name. A project file has the names of version 1.15, `"Fe-55.9349"`, and the mass for a signal: `core/io/isotopes.py` changes them when a project is saved or opened, and is the only place that knows them. Add an entry to its `BY_ISOTOPE` or `BY_SAMPLE` only when an older version must read it |
 | Read a mass, an abundance or a density | `element_data()` in `core/model/elements.py`, the periodic table of the app |
-| Add a figure to the canvas | `results/`, as a subclass of the shared figure base |
+| Add a figure to the canvas | a package in `results/figures/`, with one line in `FIGURES` (`results/figures/catalog.py`): the palette, the icon, the menu and the projects follow from it. In the package, `node.py` has the node (`FigureNode`), `data.py` its settings and its numbers, without Qt, `settings.py` the settings window (`SettingsWindow`) and `window.py` the drawing (`PlotWindow` for pyqtgraph, `MatplotlibWindow` for Matplotlib) |
+| Change something in all figures | `results/figures/base/`. One file for each topic: `axes`, `bars`, `bins`, `histograms`, `scatters`, `legends`, `marks` (lines, bands, text boxes), `cuts` (a part left out of the y axis), `color_bars`, `tables`, `pies`, `palette`, `names` (how an isotope is written), `fonts`, `typed_texts` (titles and axis names that the user typed), `boxes` and `settings` (settings windows), `export` |
+| Change how figure windows open, close, show their small picture or are saved | `results/canvas/figure_windows.py`. A setting of a figure keeps its name, as projects are read by older versions too |
 | Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly |
 | Add a command to a menu, or a button to the sidebar | `MENUS` (`ui/menu_bar.py`); `CALIBRATION` or `SAMPLES` (`ui/sidebar.py`). Each entry has a name, an icon and what is called with the window |
 | Tell the user something | `window.set_status(text)` and `window.set_progress(percent)` for the status bar, `window.notify(text)` for a message that goes away by itself |
@@ -143,6 +145,13 @@ Sample
   Never connect a signal to a method of a plain `QWidget`, such as
   `box.setFixedWidth`: after that no plain widget in the app gets its background
   from a style sheet any more. Connect it to a method of your own class.
+- **pyqtgraph traps**: nothing that is kept on a plot may hold the plot (a
+  closure, an attribute): Python then frees it at a random moment, which can
+  crash. Use `weakref`, and close a figure window with `close_for_good()`.
+  Never change a layout from inside `geometryChanged` or `resizeEvent`; do it
+  with a single-shot `QTimer`. A plain `QGraphicsPathItem` counts the width of
+  its pen as data: give it `dataBounds()`. pyqtgraph reads `"#aarrggbb"` as
+  `"#rrggbbaa"`: pass `QColor.getRgb()`.
 - **Errors**: always log them (`_itk_log.exception(...)`), never hide them.
   New code catches the specific exception when you know it; the existing
   `except Exception` blocks are narrowed gradually, as their files are touched.
@@ -158,7 +167,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 | 2 | Split `MainWindow`, simplest parts first: saturation filter, isobaric correction, project save/load, calibration; then loading; then detection and results | ✅ Done: `mainwindow.py` is gone. The window is `ui/main_window.py`, with the menus, the sidebar, the status bar, the results canvas and the session in files of their own next to it; the panels are in `ui/panels/`, the steps behind the buttons in `app/`, the reading of samples in `loading/sample_reader.py` and of projects in `save_export/project_reader.py` |
 | 3 | `ParticleTable` (sparse columns) with a compatibility layer; mass / moles / diameter computed; canvas uses read-only views | ✅ Done: detection, projects, exports and the canvas all use `ParticleTable`; a list of dictionaries is turned into a table once, on entry |
 | 4 | One isotope key everywhere | ✅ Done: signals, parameters, detected peaks, thresholds, limits, detection states, exclusion regions, linear range limits, calibration, particles and exports use `"56Fe"` |
-| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Started: the Transport Rate windows of the number and the mass method have one base, `ParticleMethod` (`calibration_methods/te_window.py`), and read their runs with the readers of the main window. The Sensitivity window reads, fills in, draws and fits with the same code; it was one file of 4,500 lines |
+| 5 | Shared base for figures; merge duplicated code (e.g. `TE_mass` / `TE_number`) | Figures done: the 14 figures of the canvas are packages in `results/figures/` on one base, `results/shared_plot_utils.py` is split by topic. Merged so far: the Transport Rate windows of the number and the mass method have one base, `ParticleMethod` (`calibration_methods/te_window.py`), and read their runs with the readers of the main window. The Sensitivity window reads, fills in, draws and fits with the same code; it was one file of 4,500 lines. Still large: `widget/canvas_widgets.py`, `results/cluster/dialog.py` and `tools.py`, `tools/help_dialogs.py`, `widget/custom_plot_widget.py` |
 | 6 | Remove the old dictionaries and the compatibility layer | — |
 
 ### Where today's files are expected to go
@@ -176,7 +185,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 | `tools/theme.py`, `logging_utils.py`, `window_glass.py`, … | `ui/` (shell and look) or `app/` (logging) |
 | `tools/particle_classifier_*` | `results/classifier/` |
 | `tools/help_dialogs.py`, `tutorial.py`, `guide_content.py`, `welcome.py` | `ui/help/` |
-| `results/` | stays; figures move onto the shared base in step 5 |
+| `results/` | stays |
 
 ## 6. Planned features
 
@@ -186,8 +195,8 @@ Agreed, to be built after the steps of section 5.
 |---|---|---|
 | Settings check | Compares the instrument settings of the samples with those of the calibration runs, and of the samples with each other, and warns when they differ: attenuation, detector voltage, cell gases, nebulizer gas, torch position, spray chamber temperature. A calibration measured at another attenuation gives wrong masses and sizes. | The settings of the samples are already read (`loading/instrument_tuning.py`, and `run_attenuation` in `loading/vitesse_loading.py`); the calibration windows have to read them for their runs too. The comparison goes to `core/calibration/`, the warning to the calibration windows. |
 | Run length check | Warns when a run has clearly fewer points than its method asked for, because it was stopped early. | `run.info`: `AcquisitionCount` ÷ accumulations is what was planned, `TotalAcquisitions` what was recorded. A few points less is normal. |
-| Names of the isotopes | The user controls the name of the isotopes that are analysed, by one rule for the whole app: settings, plots, results, canvas, figures and exports show the same name. Still open, to be chosen when it is built: (1) one way of writing for all isotopes, such as ⁵⁶Fe, 56Fe, Fe-56 or Fe; (2) an own name for one isotope, such as "TiO₂" for 48Ti; (3) an own signal from an equation, such as "Ag total" = 107Ag + 109Ag. | `"56Fe"` stays the only name in the data and in projects, the name of the user is only shown. One function next to `Isotope.superscript` (`core/model/isotope.py`) gives it, and everything that shows an isotope asks it. Today `superscript`, `format_element_label()` (`results/shared_plot_utils.py`) and `pretty()` (Figure Builder) each write it in their own way. The chosen names are saved in the project. For (3) the equation makes a new signal in the sample, which is detected and calibrated as an isotope of its own. |
-| Signal drift message | A message pops up when a signal drifts, with the isotope, the sample and how much it changed, so that the user can decide what to do before trusting the results. Still open: drift during a run, from one sample to the next, or both; and which signal shows it, such as the background, the particles or an internal standard. | The signals of all samples are in memory after the import (`window.data_by_sample`). One function in `core/` says how much a signal drifts. Two places look for drift already and are to use it too: the checks of the Sensitivity window (`repeat_standard_drift()` in `calibration_methods/sensitivity_checks.py`) and Insights (`analyse_time()` in `results/insights/discovery.py`). |
+| Names of the isotopes | The user controls the name of the isotopes that are analysed, by one rule for the whole app: settings, plots, results, canvas, figures and exports show the same name. Still open, to be chosen when it is built: (1) one way of writing for all isotopes, such as ⁵⁶Fe, 56Fe, Fe-56 or Fe; (2) an own name for one isotope, such as "TiO₂" for 48Ti; (3) an own signal from an equation, such as "Ag total" = 107Ag + 109Ag. | `"56Fe"` stays the only name in the data and in projects, the name of the user is only shown. One function next to `Isotope.superscript` (`core/model/isotope.py`) gives it, and everything that shows an isotope asks it. Today `superscript`, `format_element_label()` (`results/figures/base/names.py`) and `pretty()` (Figure Builder) each write it in their own way. The chosen names are saved in the project. For (3) the equation makes a new signal in the sample, which is detected and calibrated as an isotope of its own. |
+| Signal drift message | A message pops up when a signal drifts, with the isotope, the sample and how much it changed, so that the user can decide what to do before trusting the results. Still open: drift during a run, from one sample to the next, or both; and which signal shows it, such as the background, the particles or an internal standard. | The signals of all samples are in memory after the import (`window.data_by_sample`). One function in `core/` says how much a signal drifts. Two places look for drift already and are to use it too: the checks of the Sensitivity window (`repeat_standard_drift()` in `core/calibration/sensitivity_checks.py`) and Insights (`analyse_time()` in `results/insights/discovery.py`). |
 
 Still unread in a Nu run folder: the laser pulses (`.pulse`, with the image name
 and line number in `run.info`) and the two trigger times of each autoblanking

@@ -21,7 +21,7 @@ from core.calibration.sensitivity_checks import (
     HISTORY_LIMIT_PCT,
     LINEARITY_LIMIT_PCT,
 )
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from tools.theme import theme
 
 TITLES = ("Isotope", "Method", "Slope ± 95% CI (cps/ppb)", "vs abundance", "Top standard",

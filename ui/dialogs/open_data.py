@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from loading.vitesse_loading import expand_nu_run_folders
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from tools.logging_utils import logging_manager
 from tools.theme import dialog_qss, theme
 

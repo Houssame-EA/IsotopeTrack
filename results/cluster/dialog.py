@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox, QMessageBox, QProgressBar, QStackedWidget,
     QSlider, QSizePolicy, QToolButton,
 )
-from PySide6.QtCore import Qt, Signal, QObject, QThread, QTimer
+from PySide6.QtCore import Qt, Signal, QThread, QTimer
 from PySide6.QtGui import QCursor, QColor
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
@@ -76,20 +76,19 @@ from scipy.cluster.hierarchy import (
     fcluster as scipy_fcluster,
 )
 
-from results.shared_plot_utils import copy_figure_to_clipboard
-from results.shared_plot_utils import (
-    DEFAULT_SAMPLE_COLORS, get_font_config,
-    make_font_properties, FontSettingsGroup,
-    download_matplotlib_figure, format_element_label,
-    Renderer,
-    per_ml_active,
-    per_ml_factor, conc_meta_available,
-    format_per_ml, release_window)
+from results.canvas.node import WorkflowNode, deep_copy_config
+from results.figures.base.export import copy_figure_to_clipboard, export_figure
+from results.figures.base.boxes import FontBox
+from results.figures.base.fonts import font_of, font_properties
+from results.figures.base.names import Renderer, format_element_label
+from results.figures.base.palette import COLORS
+from results.figures.base.per_ml import conc_meta_available, format_per_ml, per_ml_active, per_ml_factor
+from widget.windows import release_window
 from results.particle_reader import isotope_values, particle_values, take_particles
 from results.utils_sort import (
     sort_elements_by_mass,
 )
-from results.results_heatmap import draw_combinations_heatmap
+from results.figures.heatmap.drawing import Panel, draw_heatmap
 from results.compositional import (
     _apply_clr, _apply_ilr, _apply_robust_zscore,
 )
@@ -2053,7 +2052,7 @@ def _font_scale(cfg, role='label'):
     """Return a (FontProperties, color) pair scaled for a given text role.
 
     All figure text derives its family, style, weight and color from the user's
-    font settings via :func:`make_font_properties`.  This helper additionally
+    font settings via :func:`font_properties`.  This helper additionally
     applies a consistent *relative* size offset per role so the visual
     hierarchy (title > label > tick/legend > cell) scales proportionally with
     the chosen base size.  For example, at base size 12 the legend renders at
@@ -2080,13 +2079,12 @@ def _font_scale(cfg, role='label'):
                'legend': -3, 'annot': -2, 'cell': -5}
     floors = {'title': 8, 'label': 7, 'tick': 6,
               'legend': 6, 'annot': 6, 'cell': 5}
-    fp = make_font_properties(cfg).copy()
-    fc = get_font_config(cfg)
+    fp = font_properties(cfg).copy()
     family = fp.get_family()
     family = list(family) if isinstance(family, (list, tuple)) else [family]
     if 'DejaVu Sans' not in family:
         fp.set_family(family + ['DejaVu Sans'])
-    base = fp.get_size_in_points() or fc['size']
+    base = fp.get_size_in_points()
     fp.set_size(max(base + offsets.get(role, 0), floors.get(role, 6)))
     if role == 'title':
         fp.set_weight('bold')
@@ -2108,10 +2106,9 @@ def _text_color(cfg):
     Returns:
         str: Hex colour string for figure text.
     """
-    fc = get_font_config(cfg)
-    user_col = (fc.get('color') or '').strip().lower()
-    if user_col not in ('', '#000000', '#000', 'black'):
-        return fc['color']
+    chosen = (font_of(cfg).color or '').strip()
+    if chosen.lower() not in ('', '#000000', '#000', 'black'):
+        return chosen
     return _plot_theme(cfg)['text']
 
 
@@ -2418,7 +2415,7 @@ def _build_sample_data_from_characterisation(char_for_algo, elements,
 
     Each cluster becomes one row in the heatmap. The row's ``total_values``
     carries the per-element mean wrapped in a single-element list so that
-    ``draw_combinations_heatmap``'s internal ``np.mean(vals)`` collapses
+    ``draw_heatmap``'s internal mean of the values collapses
     back to the original mean.
 
     Args:
@@ -2616,7 +2613,7 @@ def _draw_sample_share_strip(ax, char_for_algo, sample_names, cfg,
                               group_by_dominant=group_by_dominant)
 
 
-    sample_colors = {sn: DEFAULT_SAMPLE_COLORS[i % len(DEFAULT_SAMPLE_COLORS)]
+    sample_colors = {sn: COLORS[i % len(COLORS)]
                      for i, sn in enumerate(sample_names)}
 
     y_pos = []
@@ -4850,11 +4847,10 @@ class ClusteringDisplayDialog(QDialog):
         cfg_action.triggered.connect(self._open_settings)
 
         fig_map = {'eval': self.eval_fig, 'overview': self.overview_fig}
-        names   = {'eval': 'evaluation.png', 'overview': 'overview.png'}
+        names   = {'eval': 'evaluation', 'overview': 'overview'}
         dl = menu.addAction("Export Figure…")
         dl.triggered.connect(
-            lambda: download_matplotlib_figure(fig_map.get(tab, self.eval_fig),
-                                               self, names.get(tab, 'figure.png')))
+            lambda: export_figure(fig_map.get(tab, self.eval_fig), self, names.get(tab, 'figure')))
 
         canvas_map = {'eval': self.eval_canvas,
                       'overview': self.overview_canvas}
@@ -4913,8 +4909,7 @@ class ClusteringDisplayDialog(QDialog):
             "QPushButton { background:#2563EB; color:white; padding:5px 12px; "
             "border-radius:4px; font-size:11px; }")
         dl_btn.clicked.connect(
-            lambda: download_matplotlib_figure(new_fig, dlg,
-                                               f'{tab}_figure.png'))
+            lambda: export_figure(new_fig, dlg, f'{tab}_figure'))
         btn_hl.addStretch()
         btn_hl.addWidget(dl_btn)
         vl.addLayout(btn_hl)
@@ -5033,7 +5028,7 @@ class ClusteringDisplayDialog(QDialog):
 
         outer.addWidget(disp_grp)
 
-        font_grp = FontSettingsGroup(cfg)
+        font_grp = FontBox(cfg)
         outer.addWidget(font_grp.build())
 
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -5281,11 +5276,7 @@ class ClusteringDisplayDialog(QDialog):
                               cfg.get('data_type_display', 'Counts'))
             hm_cfg['label_mode'] = label_mode
             hm_cfg['y_axis_unit'] = cfg.get('y_axis_unit', 'count')
-            draw_combinations_heatmap(
-                ax_left, target_fig, sample_data, hm_cfg,
-                title=f'Cluster overview — {algo}',
-                is_multi=False,
-            )
+            draw_heatmap(target_fig, ax_left, Panel(f'Cluster overview — {algo}', sample_data), hm_cfg)
             self._restyle_heatmap_axes(ax_left, target_fig, cfg)
         else:
             _draw_composition_strips(ax_left, char, elements, cfg,
@@ -5311,7 +5302,7 @@ class ClusteringDisplayDialog(QDialog):
     def _restyle_heatmap_axes(self, ax, fig, cfg):
         """Re-apply font and theme to an externally-drawn heatmap axes.
 
-        ``draw_combinations_heatmap`` lives in another module and uses its own
+        ``draw_heatmap`` lives in another module and uses its own
         default fonts/colours, so after it draws we override the title, axis
         labels, tick labels and any in-cell/annotation text on the axes (and
         attached colorbars) to match the current font settings and theme.  This
@@ -7860,7 +7851,7 @@ class ClusteringDisplayDialog(QDialog):
             "QPushButton { background:#2563EB; color:white; padding:5px 12px; "
             "border-radius:4px; font-size:11px; }")
         dl_btn.clicked.connect(
-            lambda: download_matplotlib_figure(fig, dlg, 'stability.png'))
+            lambda: export_figure(fig, dlg, 'stability'))
         btn_hl.addStretch()
         btn_hl.addWidget(dl_btn)
         vl.addLayout(btn_hl)
@@ -8055,11 +8046,9 @@ class ClusteringDisplayDialog(QDialog):
         release_window(dlg)
 
 
-class ClusteringPlotNode(QObject):
-    """Clustering analysis node with matplotlib figures."""
+class ClusteringPlotNode(WorkflowNode):
+    """The particles sorted into clusters, which other nodes can use as samples."""
 
-    position_changed = Signal(object)
-    configuration_changed = Signal()
     output_changed = Signal()
     """Emitted when the clusters sent to connected nodes change."""
 
@@ -8137,24 +8126,11 @@ class ClusteringPlotNode(QObject):
     }
 
     def __init__(self, parent_window=None):
-        super().__init__()
-        self.title = "Clustering Analysis"
-        self.node_type = "clustering_plot"
+        super().__init__("Clustering Analysis", "clustering_plot", has_input=True, has_output=True)
         self.parent_window = parent_window
         self.position = None
-        self._has_input = True
-        self._has_output = True
-        self.input_channels = ["input"]
-        self.output_channels = ["output"]
-        from results.shared_plot_utils import deep_copy_config
         self.config = deep_copy_config(self.DEFAULT_CONFIG)
         self.input_data = None
-        self.plot_widget = None
-
-    def set_position(self, pos):
-        if self.position != pos:
-            self.position = pos
-            self.position_changed.emit(pos)
 
     def upgrade_restored_config(self):
         """Keep a project saved before Auto map size and Linear start as it was.
@@ -8175,12 +8151,8 @@ class ClusteringPlotNode(QObject):
             for key, value in SOM_LEGACY.items():
                 som['params'].setdefault(key, [value])
 
-    def configure(self, parent_window):
-        self._active_dialog = ClusteringDisplayDialog(self, parent_window)
-        self._active_dialog.show()
-        return True
-
     def process_data(self, input_data):
+        """Take the particles that reach the node, in the chosen units."""
         if not input_data:
             return
         input_data = units.convert_input(input_data)

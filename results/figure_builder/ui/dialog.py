@@ -19,7 +19,7 @@ import time
 import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QTextBrowser, QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 
+from results.canvas.node import WorkflowNode
 from results.figure_builder.core import engine as E
 from results.figure_builder.core import styles as S
 from results.figure_builder.ui.dataview import DataExplorer
@@ -43,7 +44,7 @@ from results.figure_builder.ui.widgets import ColorButton, RowTable
 
 from utils.unit import units
 from widget.unit_combo import UnitComboBox
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 import logging
 
 _log = logging.getLogger('IsotopeTrack.results.figure_builder')
@@ -52,7 +53,7 @@ SETTINGS = ('IsotopeTrack', 'IsotopeTrack')
 DESIGNS_KEY = 'figure_builder/designs'
 
 
-class FigureBuilderNode(QObject):
+class FigureBuilderNode(WorkflowNode):
     """Canvas node that draws a user-designed, multi-panel figure.
 
     The whole design lives in ``config`` (see :mod:`results.figure_builder.engine`),
@@ -60,32 +61,12 @@ class FigureBuilderNode(QObject):
     Classifier streams are kept as they are: classes are a grouping option.
     """
 
-    position_changed = Signal(object)
-    configuration_changed = Signal()
-
     def __init__(self, parent_window=None):
-        super().__init__()
-        self.title = 'Figure Builder'
-        self.node_type = 'figure_builder'
+        super().__init__('Figure Builder', 'figure_builder', has_input=True)
         self.parent_window = parent_window
         self.position = None
-        self._has_input = True
-        self._has_output = False
-        self.input_channels = ['input']
-        self.output_channels = []
         self.config = E.default_spec()
         self.input_data = None
-
-    def set_position(self, pos):
-        """Move the node and notify the canvas."""
-        if self.position != pos:
-            self.position = pos
-            self.position_changed.emit(pos)
-
-    def configure(self, parent_window):
-        """Open this node's window, reusing one persistent window."""
-        from results.shared_plot_utils import show_persistent_figure
-        return show_persistent_figure(self, lambda: FigureBuilderDialog(self, parent_window))
 
     def process_data(self, input_data):
         """Receive the upstream stream and fill empty axes with the first isotopes."""
@@ -1854,12 +1835,12 @@ class FigureBuilderDialog(QDialog):
             self._push_history()
 
     def _export(self):
-        from results.shared_plot_utils import download_matplotlib_figure
+        from results.figures.base.export import export_figure
         fig = Figure()
         FigureCanvasAgg(fig)
         E.render(fig, self.spec, self.table)
         csv = self.table.dataframe() if len(self.table) else None
-        download_matplotlib_figure(fig, self, 'figure', csv_data=csv)
+        export_figure(fig, self, 'figure', table=csv)
 
     def _copy(self):
         dpi = float(self.spec['figure'].get('dpi') or 300)

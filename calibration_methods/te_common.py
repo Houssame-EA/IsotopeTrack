@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from tools.logging_utils import logging_manager
 from tools.theme import app_qss, theme
 

@@ -38,7 +38,7 @@ from results.particle_reader import (
 )
 from tools.theme import theme as _app_theme
 from results.results_periodic import IsotopeChipSelector
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from utils.dilution import combined_meta
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.particle_filter")

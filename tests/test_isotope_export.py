@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from results import results_isotope as ri
+from results.figures.isotope_ratio.node import IsotopicRatioPlotNode
+from results.figures.isotope_ratio.window import IsotopeRatioWindow
 
 
 @pytest.fixture(scope="module")
@@ -32,7 +33,7 @@ def particles(n, sample, seed):
 
 def dialog(app, parts, names, data_type):
     """An Isotopic Ratio window on *parts*, plotting Mg/Si against Si."""
-    node = ri.IsotopicRatioPlotNode()
+    node = IsotopicRatioPlotNode()
     node.config.update({"element1": "24Mg", "element2": "28Si", "x_axis_element": "28Si",
                         "data_type_display": data_type, "log_x": True, "log_y": True})
     if len(names) > 1:
@@ -42,7 +43,7 @@ def dialog(app, parts, names, data_type):
     else:
         node.input_data = {"type": "sample_data", "sample_name": names[0], "particle_data": parts,
                            "selected_isotopes": [{"label": k} for k in ("24Mg", "28Si", "27Al")]}
-    return ri.IsotopicRatioDisplayDialog(node)
+    return IsotopeRatioWindow(node)
 
 
 @pytest.mark.parametrize("names", [["S1"], ["S1", "S2"]])
@@ -50,7 +51,7 @@ def test_each_row_is_one_particle(app, names):
     """The ratio, X and isotope columns of a row all come from the same particle."""
     parts = [p for k, n in enumerate(names) for p in particles(300, n, k)]
     dlg = dialog(app, parts, names, "Counts")
-    df = dlg._build_csv_data()
+    df = dlg._export_table()
     assert df is not None and len(df) > 0
     assert len(df) < len(parts)
     ratio = df["24Mg/28Si (corrected)"].to_numpy()
@@ -65,7 +66,7 @@ def test_mass_rows_keep_count_ratios(app):
     """In mass the ratio is still from counts, and the mass columns are that particle's."""
     parts = particles(300, "S1", 3)
     dlg = dialog(app, parts, ["S1"], "Element Mass (fg)")
-    df = dlg._build_csv_data()
+    df = dlg._export_table()
     assert df is not None and len(df) > 0
     mass_cols = [c for c in df.columns if c.endswith("(Element Mass (fg))")]
     assert "27Al (Element Mass (fg))" in mass_cols

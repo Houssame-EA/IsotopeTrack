@@ -127,9 +127,16 @@ def test_deleting_a_batch_selector_empties_the_insights_caches(canvas):
     assert engine._split_batch(batch) is not split
 
 
+def show(node, owner):
+    """Show the one window of a node, as the canvas does for a node with only one."""
+    from results.canvas.figure_windows import show_only_window
+    from results.figures.catalog import FIGURES
+    return show_only_window(node, lambda: FIGURES[node.node_type].window(node, owner))
+
+
 def open_and_close(app, node, owner):
     """Open a node's figure window, let it draw, and close it as the user would."""
-    dlg = node.configure(owner)
+    dlg = show(node, owner)
     for _ in range(20):
         app.processEvents()
     dlg.close()
@@ -165,7 +172,8 @@ def test_deleted_nodes_do_not_pile_up_figure_windows(canvas, kind):
         nodes.append(plot)
     gc.collect()
     assert all(n._figure_dialog is None for n in nodes)
-    windows = [o for o in gc.get_objects() if type(o).__name__.endswith("DisplayDialog")]
+    from results.figures.base.window import FigureWindow
+    windows = [o for o in gc.get_objects() if isinstance(o, FigureWindow)]
     assert not any(shiboken6.isValid(w) for w in windows)
     assert len(windows) <= 1
 
@@ -178,7 +186,7 @@ def test_closing_a_figure_window_keeps_it_for_reopening(canvas):
     dlg = open_and_close(app, plot, owner)
     flush(app)
     assert plot._figure_dialog is dlg
-    assert plot.configure(owner) is dlg
+    assert show(plot, owner) is dlg
 
 
 def test_undone_node_builds_a_new_figure_window(canvas):
@@ -191,7 +199,7 @@ def test_undone_node_builds_a_new_figure_window(canvas):
     flush(app)
     sc.undo()
     app.processEvents()
-    new = plot.configure(owner)
+    new = show(plot, owner)
     app.processEvents()
     assert new is not None and new is not old and new.isVisible()
     new.close()
@@ -215,28 +223,18 @@ def test_plot_menus_without_a_parent_are_freed_with_the_window(canvas):
     assert len(option_menus()) == before
 
 
-def test_thumbnail_refresh_is_disconnected_from_a_destroyed_window(canvas):
+def test_no_picture_is_taken_of_a_destroyed_window(canvas):
     """The node's signal no longer reaches a window that is gone."""
     app, sc, multi, owner, factories = canvas
     plot = plot_on(sc, multi, factories, owner)
     app.processEvents()
-    dlg = open_and_close(app, plot, owner)
-    node, _slot = dlg._thumb_refresh_slot
-    assert node is plot
-    import results.shared_plot_utils as spu
+    open_and_close(app, plot, owner)
     sc.delete_node(sc.node_items[plot])
     flush(app)
-    assert dlg._thumb_refresh_slot is None
-    calls = []
-    original = spu.capture_figure_thumbnail
-    spu.capture_figure_thumbnail = lambda *a, **k: calls.append(a)
-    try:
-        plot.configuration_changed.emit()
-        flush(app)
-    finally:
-        spu.capture_figure_thumbnail = original
-    assert calls == []
-
+    plot._figure_thumbnail = None
+    plot.configuration_changed.emit()
+    flush(app)
+    assert plot._figure_thumbnail is None
 
 
 def open_canvas_figure(app, sc, node):
@@ -250,7 +248,6 @@ def open_canvas_figure(app, sc, node):
 def test_deleting_a_figure_from_the_hover_fan_frees_its_window(canvas):
     """A figure removed from the fan is destroyed and no longer redraws or refreshes."""
     import shiboken6
-    from results.shared_plot_utils import close_node_figure
     app, sc, multi, owner, factories = canvas
     plot = plot_on(sc, multi, factories, owner)
     app.processEvents()
@@ -259,8 +256,7 @@ def test_deleting_a_figure_from_the_hover_fan_frees_its_window(canvas):
     dlg.close()
     app.processEvents()
     assert shiboken6.isValid(dlg) and not dlg.isVisible()
-    assert dlg._thumb_refresh_slot is not None
-    close_node_figure(view)
+    view.close()
     flush(app)
     assert not shiboken6.isValid(dlg)
     assert view not in plot._figures and view.dialog is None

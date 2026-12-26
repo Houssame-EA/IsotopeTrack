@@ -100,7 +100,7 @@ class TestAddLinkEnforcement:
     def test_disallowed_upstream_link_is_blocked(self, cw):
         from tools.particle_classifier_node import ParticleClassifierNode
         scene = cw.EnhancedCanvasScene(parent_window=None)
-        hist, clf = cw.HistogramPlotNode(), ParticleClassifierNode()
+        hist, clf = cw.FIGURES["histogram_plot"].node(), ParticleClassifierNode()
         scene.add_node(hist, cw.QPointF(0, 0))
         scene.add_node(clf, cw.QPointF(200, 0))
         assert scene.add_link(hist, "output", clf, "input") is None
@@ -120,7 +120,7 @@ class TestAddLinkEnforcement:
     def test_allowed_viz_downstream_link_is_created(self, cw):
         from tools.particle_classifier_node import ParticleClassifierNode
         scene = cw.EnhancedCanvasScene(parent_window=None)
-        clf, hist = ParticleClassifierNode(), cw.HistogramPlotNode()
+        clf, hist = ParticleClassifierNode(), cw.FIGURES["histogram_plot"].node()
         scene.add_node(clf, cw.QPointF(0, 0))
         scene.add_node(hist, cw.QPointF(200, 0))
         assert scene.add_link(clf, "output", hist, "input") is not None
@@ -155,40 +155,34 @@ def cw_capture(qapp, monkeypatch):
     return cw_mod, msgs
 
 
-_FORMERLY_WIP_NODE_CTORS = [
-    ("clustering_plot", "ClusteringPlotNode"),
-    ("single_multiple_element_plot", "SingleMultipleElementPlotNode"),
-    ("correlation_matrix", "CorrelationMatrixNode"),
-    ("network_diagram", "NetworkDiagramNode"),
-    ("molar_ratio_plot", "MolarRatioPlotNode"),
-    ("isotopic_ratio_plot", "IsotopicRatioPlotNode"),
-    ("triangle_plot", "TrianglePlotNode"),
+_FORMERLY_WIP_NODES = [
+    "clustering_plot", "single_multiple_element_plot", "correlation_matrix", "network_diagram",
+    "molar_ratio_plot", "isotopic_ratio_plot", "triangle_plot",
 ]
 
 
 class TestFormerlyWipDownstream:
-    @pytest.mark.parametrize("node_type,ctor_name", _FORMERLY_WIP_NODE_CTORS)
-    def test_direct_link_now_allowed(
-            self, cw_capture, node_type, ctor_name):
+    @pytest.mark.parametrize("node_type", _FORMERLY_WIP_NODES)
+    def test_direct_link_now_allowed(self, cw_capture, node_type):
         from tools.particle_classifier_node import ParticleClassifierNode
         cw_mod, msgs = cw_capture
         scene = cw_mod.EnhancedCanvasScene(parent_window=None)
         clf = ParticleClassifierNode()
-        viz = getattr(cw_mod, ctor_name)()
+        viz = cw_mod.FIGURES[node_type].node()
         scene.add_node(clf, cw_mod.QPointF(0, 0))
         scene.add_node(viz, cw_mod.QPointF(200, 0))
         result = scene.add_link(clf, "output", viz, "input")
         assert result is not None
         assert not msgs
 
-    @pytest.mark.parametrize("node_type,ctor_name", _FORMERLY_WIP_NODE_CTORS)
-    def test_allowed_through_temp_node(self, cw_capture, node_type, ctor_name):
+    @pytest.mark.parametrize("node_type", _FORMERLY_WIP_NODES)
+    def test_allowed_through_temp_node(self, cw_capture, node_type):
         from tools.particle_classifier_node import ParticleClassifierNode
         cw_mod, msgs = cw_capture
         scene = cw_mod.EnhancedCanvasScene(parent_window=None)
         clf = ParticleClassifierNode()
         temp = cw_mod.TempPassThroughNode()
-        viz = getattr(cw_mod, ctor_name)()
+        viz = cw_mod.FIGURES[node_type].node()
         scene.add_node(clf, cw_mod.QPointF(0, 0))
         scene.add_node(temp, cw_mod.QPointF(200, 0))
         scene.add_node(viz, cw_mod.QPointF(400, 0))
@@ -211,7 +205,7 @@ class TestFormerlyWipDownstream:
     def test_non_wip_viz_still_allowed(self, cw):
         from tools.particle_classifier_node import ParticleClassifierNode
         scene = cw.EnhancedCanvasScene(parent_window=None)
-        clf, corr = ParticleClassifierNode(), cw.CorrelationPlotNode()
+        clf, corr = ParticleClassifierNode(), cw.FIGURES["correlation_plot"].node()
         scene.add_node(clf, cw.QPointF(0, 0))
         scene.add_node(corr, cw.QPointF(200, 0))
         assert scene.add_link(clf, "output", corr, "input") is not None
@@ -556,7 +550,7 @@ class TestClassifierPropagatesDownstream:
         the sink legitimately starts out holding ``n_initial`` samples."""
         from tools.particle_classifier_node import (
             ParticleClassifierNode, new_definition_id)
-        from results.results_matrix import CorrelationMatrixNode
+        from results.figures.matrix.node import CorrelationMatrixNode
         scene = cw.EnhancedCanvasScene(parent_window=None)
         clf = ParticleClassifierNode()
         clf.definitions = [
@@ -632,7 +626,7 @@ class TestClassifierPropagatesDownstream:
         node item is added without downstream wiring, this fails rather than
         waiting for someone to notice a stale plot."""
         import re, io
-        wired, sinks = [], {'VizIconNodeItem', 'AIAssistantNodeItem'}
+        wired, sinks = [], {'FigureNodeItem', 'AIAssistantNodeItem'}
         for path in ('widget/canvas_widgets.py', 'tools/particle_filter.py',
                      'tools/particle_classifier_node.py'):
             lines = open(path, encoding='utf-8').read().split('\n')

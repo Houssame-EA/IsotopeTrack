@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 from app import detection
 from app.window_attributes import forward_attributes
 from core.detection.settings import DEFAULT_SIGMA, OFTEN_MISSING, default_settings
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from tools.parameters_table import (
     COL_ALPHA,
     COL_METHOD,

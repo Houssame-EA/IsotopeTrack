@@ -7,11 +7,11 @@ import pytest
 
 from core.model import RAW_KEY, ParticleTable
 from results import particle_reader as reader
-from results.results_correlation import CorrelationPlotNode
-from results.results_isotope import IsotopicRatioPlotNode
-from results.results_matrix import CorrelationMatrixNode
-from results.results_network import NetworkDiagramNode
-from results.shared_plot_utils import build_element_matrix
+from results.figures.correlation.node import CorrelationPlotNode
+from results.figures.isotope_ratio.node import IsotopicRatioPlotNode
+from results.figures.matrix.node import CorrelationMatrixNode
+from results.figures.network.node import NetworkDiagramNode
+from results.figures.base.values import table_of_values
 from tests import one_by_one
 
 LABELS = ["56Fe", "57Fe", "63Cu", "60Ni", "48Ti", "208Pb"]
@@ -86,7 +86,7 @@ def test_missing_field_and_no_particles():
         assert reader.isotope_labels(source, "element_mass_fg") == set()
     for source in ([], ParticleTable.from_dicts([])):
         assert reader.isotope_labels(source) == set()
-        assert build_element_matrix(source, "elements") is None
+        assert table_of_values(source, "elements") is None
 
 
 def test_real_isotopes_behind_a_classifier():
@@ -104,8 +104,8 @@ def test_real_isotopes_behind_a_classifier():
 @pytest.mark.parametrize("make, extract", [
     (CorrelationPlotNode, "extract_plot_data"),
     (IsotopicRatioPlotNode, "extract_plot_data"),
-    (NetworkDiagramNode, "extract_network_data"),
-    (CorrelationMatrixNode, "extract_matrix_data"),
+    (NetworkDiagramNode, "extract_plot_data"),
+    (CorrelationMatrixNode, "extract_plot_data"),
 ])
 def test_figures_accept_a_table_or_a_list(make, extract, kind):
     """Each figure gets data to show from either."""
@@ -113,9 +113,9 @@ def test_figures_accept_a_table_or_a_list(make, extract, kind):
                                     if np.isfinite(v)}} for p in _particles(3, 300)]
     for source in (particles, ParticleTable.from_dicts(particles)):
         node = make()
-        node.input_data = {"type": kind, "sample_name": "A", "sample_names": ["A", "B", "C"],
+        node.process_data({"type": kind, "sample_name": "A", "sample_names": ["A", "B", "C"],
                            "particle_data": source,
-                           "selected_isotopes": [{"label": e} for e in LABELS]}
+                           "selected_isotopes": [{"label": e} for e in LABELS]})
         assert getattr(node, extract)()
 
 

@@ -59,7 +59,7 @@ from core.io.isotopes import (
     standard_ranges_from_project,
 )
 from core.model import isotopes_of
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from save_export.ionic_session import load_session_from_csv, save_session_to_csv
 from tools.logging_utils import logging_manager
 from tools.theme import theme

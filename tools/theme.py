@@ -444,6 +444,11 @@ def main_window_qss(p: Palette) -> str:
         QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
             border: 1px solid {p.accent};
         }}
+        QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {{
+            background-color: {p.bg_tertiary};
+            color: {p.text_muted};
+            border: 1px solid {p.border_subtle};
+        }}
         QSpinBox::up-button, QDoubleSpinBox::up-button {{
             subcontrol-origin: border;
             subcontrol-position: top right;
@@ -503,6 +508,22 @@ def main_window_qss(p: Palette) -> str:
             color: {p.text_primary};
             background-color: transparent;
             spacing: 6px;
+        }}
+        QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled {{
+            color: {p.text_muted};
+        }}
+        QLabel#figureInfo {{
+            color: {p.text_secondary};
+            font-size: 11px;
+            padding: 2px 6px;
+        }}
+        QLabel#note {{
+            color: {p.text_secondary};
+            font-size: 11px;
+        }}
+        QLabel#warningNote {{
+            color: {"#B45309" if p.name == "light" else p.warning};
+            font-size: 11px;
         }}
         QRadioButton::indicator {{
             width: 14px;

@@ -89,17 +89,17 @@ def test_analysis_times_are_read_in_every_form():
 
 
 def test_node_corrects_each_replicate_with_its_own_factor():
-    from results import results_isotope as ri
+    from results.figures.isotope_ratio.correction import factors_for, settings_for
     s = setup(skip=["PLAIN"])
     s["resolved"] = mb.resolve(s, SAMPLES, MEANS, TIMES)
     sources = np.array(["SPIKED", "SPIKED", "PLAIN", "LATE"])
-    f = ri.IsotopicRatioDisplayDialog._setup_factors(s, sources, "208Pb", "206Pb")
+    cfg = {"mass_bias": s, "element1": "208Pb", "element2": "206Pb"}
+    f = factors_for(cfg, None, sources, None, None)
     k_spike = mb.factor(s, "208Pb", "206Pb", 2.32)
     assert f[0] == pytest.approx(k_spike) and f[2] == 1.0
     assert f[3] == pytest.approx(mb.factor(s, "208Pb", "206Pb", 2.34))
-    cfg = {"mass_bias": s}
-    assert ri.get_sample_correction_config(cfg, "SPIKED")["ref_measured_ratio"] == pytest.approx(2.32)
-    assert ri.get_sample_correction_config(cfg, "PLAIN")["correction_method"] == "None"
+    assert settings_for(cfg, "SPIKED")["ref_measured_ratio"] == pytest.approx(2.32)
+    assert settings_for(cfg, "PLAIN")["correction_method"] == "None"
 
 
 def test_settings_tab_shows_every_sample(qapp):

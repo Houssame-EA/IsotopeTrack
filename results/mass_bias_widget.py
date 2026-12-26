@@ -10,16 +10,37 @@ from __future__ import annotations
 
 import math
 
+import pandas as pd
+import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QHeaderView,
-    QLabel, QListWidget, QListWidgetItem, QPushButton, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget)
-
-import pyqtgraph as pg
+    QAbstractItemView,
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from results import mass_bias as mb
+from results.figures.base.axes import show_grid
+from results.figures.base.export import copy_figure_to_clipboard, export_plots
+from results.figures.base.fonts import font_of
+from results.figures.base.plot_canvas import EnhancedGraphicsLayoutWidget
+from results.figures.base.typed_texts import show_axis_labels
 from results.utils_sort import sort_isotopes_by_mass
+from widget.plot_text import write_axis_name
+
+TEXT_SIZE = 10
+"""Size of the texts of the plot until the user chooses another, in points."""
 
 METHODS = {"none": "None", "exponential": "Exponential law (Russell et al., 1978)"}
 """Corrections offered."""
@@ -126,28 +147,21 @@ class FactorAxis(pg.AxisItem):
         return out
 
 
-def _figure_base():
-    """The app's editable figure widget, or a plain one when it cannot be loaded."""
-    try:
-        from results.results_bar_charts import EnhancedGraphicsLayoutWidget
-        return EnhancedGraphicsLayoutWidget
-    except ImportError:
-        return pg.GraphicsLayoutWidget
-
-
-class ReferencePlot(_figure_base()):
+class ReferencePlot(EnhancedGraphicsLayoutWidget):
     """Every sample's measured reference ratio, with the certified and the mean value.
 
-    It is the app's figure widget: double-click the title, an axis, the
-    background or the points to edit them, as in the other figures. Those
-    edits are kept in :attr:`config`, saved with the setup, and not in the
-    node's own figure.
+    It is the app's figure widget: double-click an axis or the background to
+    edit them, as in the other figures. Those edits are kept in :attr:`config`,
+    saved with the setup, and not in the node's own figure.
 
     The left axis is the measured ratio, the right axis the factor K it gives
     for the node's ratio. Samples are in run order when their analysis times
     are known. The view is zoomed on the samples, so the certified line shows
     only when it is close to them; its value is always in the key.
     """
+
+    configuration_changed = Signal()
+    """The user changed :attr:`config`, and the plot has to be drawn again."""
 
     def __init__(self, config=None, parent=None):
         self.key_text = ""
@@ -182,12 +196,7 @@ class ReferencePlot(_figure_base()):
         self._setup, self._ratio = setup, ratio
         item = self.item
         item.clear()
-        self.setBackground(palette.bg_secondary)
-        ink = pg.mkPen(palette.text_secondary)
-        for side in ("left", "bottom", "right"):
-            axis = item.getAxis(side)
-            axis.setPen(ink)
-            axis.setTextPen(pg.mkPen(palette.text_primary))
+        self.setBackground(self.config.get("bg_color") or palette.bg_secondary)
         order = sorted(range(len(samples)),
                        key=lambda i: (mb.seconds(times.get(samples[i])) is None,
                                       mb.seconds(times.get(samples[i])) or 0, i))
@@ -227,11 +236,17 @@ class ReferencePlot(_figure_base()):
         item.getAxis("bottom").setTicks([labels[::step]])
         num, den = self._ratio
         ref = f"{setup.get('ref_num', '')}/{setup.get('ref_den', '')}"
-        item.setLabel("left", f"measured {ref}", color=palette.text_primary)
-        item.setLabel("right", f"K for {num}/{den}" if num and den else "K",
-                      color=palette.text_primary)
-        item.setLabel("bottom", "sample, in run order" if times else "sample",
-                      color=palette.text_primary)
+        style = font_of({"font_family": self.font().family(), "font_size": TEXT_SIZE,
+                         "font_color": palette.text_primary, **self.config})
+        show_axis_labels(item, self.config, "combined:reference",
+                         "sample, in run order" if times else "sample", f"measured {ref}", style=style)
+        write_axis_name(item, "right", f"K for {num}/{den}" if num and den else "K", style)
+        for side in ("left", "bottom", "right"):
+            axis = item.getAxis(side)
+            axis.setPen(pg.mkPen(palette.text_secondary))
+            axis.setTextPen(style.color)
+            axis.setStyle(tickFont=style.font())
+        show_grid(item, self.config)
         values = [float(e["measured"]) for e in (setup.get("resolved") or {}).values()
                   if (e or {}).get("measured") is not None]
         if values:
@@ -239,11 +254,6 @@ class ReferencePlot(_figure_base()):
             pad = max((hi - lo) * 0.15, abs(hi) * 0.002)
             item.setXRange(-0.5, len(order) - 0.5, padding=0)
             item.setYRange(lo - pad, hi + pad, padding=0)
-        if self.config.get("font_family") or self.config.get("font_size"):
-            from results.shared_plot_utils import apply_font_to_pyqtgraph
-            apply_font_to_pyqtgraph(item, self.config)
-        if hasattr(self, "reapply_inline_overrides"):
-            self.reapply_inline_overrides()
 
     def table(self, setup: dict, samples) -> list[dict]:
         """The plotted values as rows, for the CSV export."""
@@ -299,7 +309,7 @@ class MassBiasSetupWidget(QWidget):
         from tools.theme import theme
         self.setStyleSheet(indicator_qss(theme.palette))
         if not self._building and hasattr(self, "plot"):
-            self._draw(self.setup(), self.method.currentData() == "exponential")
+            self._draw_again()
 
     def _build(self, isotopes):
         """Lay out the reference fields above the sample table."""
@@ -380,6 +390,7 @@ class MassBiasSetupWidget(QWidget):
         outer.addWidget(self.table)
 
         self.plot = ReferencePlot(self._setup.get("plot"))
+        self.plot.configuration_changed.connect(self._draw_again)
         outer.addWidget(self.plot, 1)
         bottom = QHBoxLayout()
         self.key = QLabel()
@@ -414,18 +425,15 @@ class MassBiasSetupWidget(QWidget):
 
     def _export_figure(self):
         """Export the figure, or its values as CSV, with the app's export dialog."""
-        from results.shared_plot_utils import download_pyqtgraph_figure
-        setup = self.setup()
-        download_pyqtgraph_figure(self.plot, self, "mass_bias_reference",
-                                  csv_data=self.plot.table(setup, self._samples))
+        export_plots(self.plot, self, "mass_bias_reference",
+                     pd.DataFrame(self.plot.table(self.setup(), self._samples)))
 
     def _copy_figure(self):
         """Copy the figure to the clipboard."""
-        from results.shared_plot_utils import copy_figure_to_clipboard
         copy_figure_to_clipboard(self.plot)
 
-    def _on_tick_redraw(self):
-        """Redraw the mean line once a sample is ticked in or out."""
+    def _draw_again(self):
+        """Draw the plot once a sample is ticked in or out, or its look has changed."""
         self._draw(self.setup(), self.method.currentData() == "exponential")
 
     def _on_tick(self, item):
@@ -437,7 +445,7 @@ class MassBiasSetupWidget(QWidget):
             self._skip.discard(name)
         else:
             self._skip.add(name)
-        self._on_tick_redraw()
+        self._draw_again()
         self.changed.emit()
 
     def setup(self) -> dict:

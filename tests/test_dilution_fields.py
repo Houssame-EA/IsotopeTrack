@@ -5,7 +5,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMainWindow, QMenu, QProgressBar, QPushButton
 
-from results.shared_plot_utils import per_ml_factor
+from results.figures.base.per_ml import per_ml_factor
 from tests.test_canvas_memory import particles
 from tools import dilution_utils
 from utils import native_menu
@@ -491,21 +491,15 @@ def test_the_export_window_shares_the_dilutions(monkeypatch, window):
 
 def test_single_multiple_uses_each_samples_volume_and_dilution(window):
     """Its particles/mL is the sample's own, not that of the sample shown in the main window."""
-    from results.results_single_multiple import (
-        SingleMultipleElementDisplayDialog, SingleMultipleElementPlotNode)
+    from results.figures.single_multiple import data
     window.sample_dilutions.update({"Soil_100X_1": 100.0, "Soil_50X_2": 50.0})
     window.average_transport_rate, window.time_array = 5.0, [0.0, 1000.0]
     source = cw.MultipleSampleSelectorNode(window)
     source.selected_samples = SAMPLES[:2]
-    node = SingleMultipleElementPlotNode()
-    node.process_data(source.get_output_data())
-    node.config["use_particles_per_ml"] = True
-    dialog = SingleMultipleElementDisplayDialog(node, window)
-    data = node.extract_analysis_data()
-    per_ml = dialog._per_ml(data)
-    assert per_ml(SAMPLES[0]) == pytest.approx(100 / 0.02)
-    assert per_ml(SAMPLES[1]) == pytest.approx(50 / 0.02)
-    assert 780 * per_ml() == pytest.approx(780 / (0.02 / 100 + 0.02 / 50))
-    node.input_data["concentration_meta"] = {}
-    assert dialog._per_ml(data) is None
-    dialog.deleteLater()
+    particles, config = source.get_output_data(), {"use_particles_per_ml": True}
+    per_ml = data.per_ml_factors(particles, config, SAMPLES[:2])
+    assert per_ml[SAMPLES[0]] == pytest.approx(100 / 0.02)
+    assert per_ml[SAMPLES[1]] == pytest.approx(50 / 0.02)
+    assert 780 * per_ml[None] == pytest.approx(780 / (0.02 / 100 + 0.02 / 50))
+    particles["concentration_meta"] = {}
+    assert set(data.per_ml_factors(particles, config, SAMPLES[:2]).values()) == {1}

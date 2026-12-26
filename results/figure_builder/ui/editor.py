@@ -83,7 +83,7 @@ from results.figure_builder.core.expressions import (
     DATA_TYPES, QUANTITY_PREFIXES, split_list, validate)
 from results.figure_builder.ui.widgets import (
     ColorButton, ExpressionEdit, GroupsTable, RowTable, mono_font)
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 
 PLOTS = {'scatter', 'line', 'histogram', 'box', 'violin', 'bar', 'density', 'hexbin', 'contour', 'strip',
          'ecdf', 'timeline', 'lollipop', 'spectrum', 'estimate'}

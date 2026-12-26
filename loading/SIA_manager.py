@@ -26,7 +26,7 @@ from core.detection.settings import DEFAULT_SIGMA, change
 from core.model import Isotope, element_data, isotopes_of
 from tools.theme import theme, dialog_qss
 from ui.busy_lock import busy_until_done
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.loading.SIA_manager")
 
@@ -660,7 +660,7 @@ class SingleIonDistributionManager(QObject):
 
     def _register_dialog(self, dialog):
         """Track a dialog so it gets restyled on theme change, and free it once closed."""
-        from results.shared_plot_utils import delete_on_close
+        from widget.windows import delete_on_close
         delete_on_close(dialog)
         self._live_dialogs.append(dialog)
         dialog.destroyed.connect(

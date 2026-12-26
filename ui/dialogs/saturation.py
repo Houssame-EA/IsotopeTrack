@@ -33,7 +33,7 @@ from app.saturation import (
 )
 from core.detection.saturation import LIMIT_COEFF, LIMIT_MASS_EXP, REF_ACCUMULATIONS
 from core.model import Isotope
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from tools.theme import theme
 
 SOURCE_TEXT = {

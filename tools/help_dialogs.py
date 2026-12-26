@@ -13,7 +13,7 @@ import numpy as np
 import pyqtgraph as pg
 from pathlib import Path
 from scipy import stats as sp_stats
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from tools.help_plot import HelpPlot
 
 from tools.theme import theme

@@ -1,7 +1,7 @@
 """The AI Assistant canvas node."""
 from PySide6.QtCore import QObject, QPointF, Signal
 
-from results.shared_plot_utils import deep_copy_config
+from results.canvas.node import deep_copy_config
 
 
 class AIAssistantNode(QObject):

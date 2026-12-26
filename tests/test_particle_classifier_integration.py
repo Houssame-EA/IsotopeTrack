@@ -242,12 +242,11 @@ class TestMultiInput:
 class TestClassifierColorReachesPieChart:
     """BUG 4 fix: Element Distribution pie charts must adopt a classifier's
     chosen bucket colors, same as the histogram/bar-chart nodes already do
-    -- driven through the real PieChartDisplayDialog, not a mock, so this
-    exercises the exact _refresh() code path a live pie chart uses."""
+    -- worked out from what a real canvas gives the node."""
 
     def test_pie_chart_seeds_classifier_bucket_color(self, cw):
-        from results.results_pie_charts import (
-            PieChartPlotNode, PieChartDisplayDialog)
+        from results.figures.pie_chart.data import slice_colors
+        from results.figures.pie_chart.node import PieChartPlotNode
 
         scene = cw.EnhancedCanvasScene(parent_window=None)
         src = _StubSource(_multi(['S1'], [['60Ni'], ['60Ni', '107Ag']]))
@@ -265,8 +264,8 @@ class TestClassifierColorReachesPieChart:
         assert (pie.input_data.get('label_colors') or {}).get('Nickel') \
             == '#10B981'
 
-        dlg = PieChartDisplayDialog(pie, parent_window=None)
-        assert pie.config['element_colors'].get('Nickel') == '#10B981'
+        colors = slice_colors({'S1': {'Nickel': None}}, pie.input_data, pie.config)
+        assert colors == {'Nickel': '#10B981'}
 
 
 class TestContradictionShowsRealBadge:

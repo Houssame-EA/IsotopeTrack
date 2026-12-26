@@ -143,7 +143,7 @@ class ColorButton(QPushButton):
 
     def _pick(self):
         try:
-            from results.shared_plot_utils import pick_color_hex
+            from widget.color_picker import pick_color_hex
             picked = pick_color_hex(self._color or '#2a78d6', self, 'Choose colour')
         except Exception:
             from PySide6.QtWidgets import QColorDialog

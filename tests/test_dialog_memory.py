@@ -44,7 +44,7 @@ def option_menus(app):
 
 def test_release_window_frees_a_plot_dialog_and_its_menus(app):
     """A modal plot dialog released after exec() is destroyed with its plot menus."""
-    from results.shared_plot_utils import release_window
+    from widget.windows import release_window
     owner = QMainWindow()
     before = len(option_menus(app))
     dlg = plot_dialog(owner)
@@ -58,7 +58,7 @@ def test_release_window_frees_a_plot_dialog_and_its_menus(app):
 
 def test_release_window_ignores_a_dialog_already_gone(app):
     """Releasing twice, or after Qt freed it, does nothing."""
-    from results.shared_plot_utils import release_window
+    from widget.windows import release_window
     owner = QMainWindow()
     dlg = QDialog(owner)
     release_window(dlg)
@@ -69,7 +69,7 @@ def test_release_window_ignores_a_dialog_already_gone(app):
 
 def test_dialog_still_usable_until_the_handler_returns(app):
     """Values can be read from a released dialog for the rest of the handler."""
-    from results.shared_plot_utils import release_window
+    from widget.windows import release_window
     owner = QMainWindow()
     dlg = QDialog(owner)
     dlg.setWindowTitle("kept")
@@ -80,7 +80,7 @@ def test_dialog_still_usable_until_the_handler_returns(app):
 
 def test_delete_on_close_frees_a_window_when_closed(app):
     """A non-modal window is destroyed, plot menus included, once the user closes it."""
-    from results.shared_plot_utils import delete_on_close
+    from widget.windows import delete_on_close
     owner = QMainWindow()
     before = len(option_menus(app))
     dlg = plot_dialog(owner)

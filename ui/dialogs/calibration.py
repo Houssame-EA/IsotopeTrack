@@ -16,7 +16,7 @@ from calibration_methods import calibration_registry
 from calibration_methods.ionic_CAL import IonicCalibrationWindow
 from calibration_methods.TE import TransportRateCalibrationWindow
 from core.calibration.sensitivity import SENSITIVITY
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from save_export.calibration_store import ionic_fingerprint, read_ionic_data
 from ui.busy_lock import busy_while
 from widget.calibration_info import CalibrationInfoDialog

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QDialogButtonBox, QGraphicsOpacityEffect, QLabel,
     QMessageBox, QVBoxLayout,
 )
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from tools.theme import dialog_qss, theme
 import logging
 

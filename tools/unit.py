@@ -4,7 +4,7 @@ The unit definitions, ``ExportUnits`` value object, formatters, persistence
 and the app-wide ``units`` object live in ``utils/unit.py``. This module only
 builds the dialog.
 """
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 import logging
 
 from utils.unit import (

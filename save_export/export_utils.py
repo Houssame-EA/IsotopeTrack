@@ -24,7 +24,7 @@ from utils.app_version import __version__ as APP_VERSION
 from utils.numeric_format import as_scalar as _as_scalar, fmt as _fmt
 import utils.signal_stats
 from processing import detection_registry
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from tools.dilution_utils import dilutions_changed
 from widget.dilution_fields import DilutionList
 import logging

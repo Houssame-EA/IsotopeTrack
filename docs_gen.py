@@ -59,16 +59,25 @@ SECTIONS = [
     ("Canvas & Shared", "canvas_shared",
      "Workflow canvas and shared plotting infrastructure.",
      [ROOT / "widget/canvas_widgets.py", ROOT / "widget/custom_plot_widget.py",
-      ROOT / "results/shared_plot_utils.py", ROOT / "results/shared_annotation.py",
+      ROOT / "widget/plot_text.py", ROOT / "widget/windows.py",
+      *_glob("results/canvas/*.py", exclude=("__init__.py",)),
       ROOT / "results/utils_sort.py",
       # The classifier's shared reader API -- every viz node reads classifier
       # data through this and nothing else, so it belongs beside the other
       # cross-node shared modules. It matches no results_*.py glob, so it had
       # no reference page at all until it was listed here explicitly.
       ROOT / "results/classifier_view.py"]),
+    ("Figures", "figures",
+     "The figures of the results canvas: one package for each, and the list of all.",
+     _glob("results/figures/*.py", exclude=("__init__.py",))
+     + [p for p in _glob("results/figures/*/*.py", exclude=("__init__.py",))
+        if p.parent.name != "base"]),
+    ("Figure Base", "figure_base",
+     "What all figures share: windows, settings, axes, legends, colors, export.",
+     _glob("results/figures/base/*.py", exclude=("__init__.py",))),
     ("Results", "results",
-     "All plot/analysis result modules (bar charts, isotope ratios, …).",
-     [p for p in _glob("results/results_*.py")]),
+     "What the results canvas uses beside its figures.",
+     _glob("results/results_*.py")),
     ("Insights", "insights",
      "The discovery engine behind the Insights panel: replicate grouping and "
      "the detectors that search particle data for findings.",
@@ -85,7 +94,8 @@ SECTIONS = [
     ("Widgets & UI", "widgets_ui",
      "Reusable dialogs, tables, and UI widgets.",
      [p for p in _glob("widget/*.py")
-      if p.name not in ("canvas_widgets.py", "custom_plot_widget.py", "colors.py")]
+      if p.name not in ("canvas_widgets.py", "custom_plot_widget.py", "colors.py",
+                        "plot_text.py", "windows.py")]
      + [ROOT / "tools/help_dialogs.py", ROOT / "tools/tutorial.py",
         ROOT / "tools/element_picker.py", ROOT / "tools/parameters_table.py",
         ROOT / "tools/info_file.py",
@@ -171,12 +181,19 @@ def parse_module(path):
     return mod_doc, constants, classes, functions
 
 
-def slug(name):
-    return name[:-3].replace("_", "-").lower()
+def shown_name(path):
+    """How a module is called in the docs: a figure has its package in front."""
+    inside_figure = path.parent.parent.name == "figures" and path.parent.name != "base"
+    return f"{path.parent.name}/{path.name}" if inside_figure else path.name
+
+
+def slug(path):
+    """Name of the page of a module, without its ending."""
+    return shown_name(path)[:-3].replace("_", "-").replace("/", "-").lower()
 
 
 def render_page(path, mod_doc, constants, classes, functions):
-    L = [f"# `{path.name}`", ""]
+    L = [f"# `{shown_name(path)}`", ""]
     if mod_doc:
         L += [mod_doc, ""]
     L += ["---", ""]
@@ -225,7 +242,7 @@ def main():
         outdir = DOCS / subdir
         outdir.mkdir(parents=True, exist_ok=True)
         # remove stale generated pages (keep index.md until regenerated)
-        valid = {f"{slug(f.name)}.md" for f in files} | {"index.md"}
+        valid = {f"{slug(f)}.md" for f in files} | {"index.md"}
         for old in outdir.glob("*.md"):
             if old.name not in valid:
                 old.unlink()
@@ -237,16 +254,16 @@ def main():
         for f in files:
             mod_doc, consts, classes, funcs = parse_module(f)
             page = render_page(f, mod_doc, consts, classes, funcs)
-            (outdir / f"{slug(f.name)}.md").write_text(page, encoding="utf-8")
+            (outdir / f"{slug(f)}.md").write_text(page, encoding="utf-8")
             n_m = sum(len(c[3]) for c in classes)
-            idx.append(f"### [`{f.name}`]({slug(f.name)}.md)")
+            idx.append(f"### [`{shown_name(f)}`]({slug(f)}.md)")
             idx.append(first_line(mod_doc) or "")
             idx.append("")
             idx.append(f"**{len(classes)}** classes &nbsp;·&nbsp; "
                        f"**{len(funcs)}** functions &nbsp;·&nbsp; "
                        f"**{n_m}** methods")
             idx.append("")
-            nav_lines.append(f'    - "{f.name}": {subdir}/{slug(f.name)}.md')
+            nav_lines.append(f'    - "{shown_name(f)}": {subdir}/{slug(f)}.md')
         (outdir / "index.md").write_text("\n".join(idx).rstrip() + "\n",
                                          encoding="utf-8")
         print(f"{title}: {len(files)} pages")

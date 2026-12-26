@@ -31,7 +31,7 @@ from loading.csv.file_list import THUMB_ROWS, FileListPanel
 from loading.csv.profiles import (
     ImportProfile, clear_profiles, load_profiles, save_profile,
 )
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.loading.csv.dialog")
 

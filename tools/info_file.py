@@ -9,7 +9,7 @@ import numpy as np
 
 from loading.vitesse_loading import run_attenuation
 from tools.theme import theme
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.info_file")
 

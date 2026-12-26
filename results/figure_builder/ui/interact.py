@@ -30,7 +30,7 @@ from utils.unit import units
 from results.figure_builder.core.expressions import DATA_TYPES, plain
 from results.figure_builder.core.recipes import RECIPES
 from results.figure_builder.ui.widgets import ColorButton
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 
 XYISH = {'scatter', 'line', 'density', 'histogram', 'box', 'violin', 'bar', 'hexbin', 'contour',
          'strip'}

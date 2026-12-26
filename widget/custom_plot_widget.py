@@ -1,3 +1,5 @@
+from dataclasses import asdict, replace
+
 import pyqtgraph as pg
 from PySide6.QtGui import QColor, QPen, QFont, QAction, QFontDatabase
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QPushButton, 
@@ -11,12 +13,8 @@ import numpy as np
 
 from tools.theme import theme as _app_theme
 
-from results.shared_plot_utils import (
-    apply_axis_label_style,
-    apply_plot_item_text_styling,
-    apply_plot_title_style,
-)
-from results.shared_plot_utils import release_window
+from widget.plot_text import TextStyle, style_plot, write_axis_name, write_title
+from widget.windows import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.widget.custom_plot_widget")
 
@@ -626,30 +624,34 @@ class AxisLabelEditorDialog(QDialog):
         self.units_edit = QLineEdit(ax.labelUnits or "")
         form.addRow("Units:", self.units_edit)
 
+        now = TextStyle.of_axis(ax, size=20, bold=True)
         self.font_combo = QComboBox()
         self.font_combo.addItems(get_system_font_families())
-        self.font_combo.setCurrentText("Times New Roman")
+        if self.font_combo.findText(now.family) < 0:
+            self.font_combo.insertItem(0, now.family)
+        self.font_combo.setCurrentText(now.family)
         self.font_combo.setMaxVisibleItems(20)
         form.addRow("Font family:", self.font_combo)
 
         self.size_spin = QSpinBox()
         self.size_spin.setRange(6, 72)
-        self.size_spin.setValue(20)
+        self.size_spin.setValue(round(now.size))
         form.addRow("Font size:", self.size_spin)
 
         style_layout = QHBoxLayout()
         self.bold_check = QCheckBox("Bold")
-        self.bold_check.setChecked(True)
+        self.bold_check.setChecked(now.bold)
         self.italic_check = QCheckBox("Italic")
+        self.italic_check.setChecked(now.italic)
         style_layout.addWidget(self.bold_check)
         style_layout.addWidget(self.italic_check)
         style_layout.addStretch()
         form.addRow("Style:", style_layout)
 
-        self.label_color = QColor("#000000")
+        self.label_color = QColor(now.color)
         self.color_button = QPushButton()
         self.color_button.setFixedHeight(30)
-        self.color_button.setStyleSheet(_color_swatch_qss("#000000"))
+        self.color_button.setStyleSheet(_color_swatch_qss(now.color))
         self.color_button.clicked.connect(self._pick_color)
         form.addRow("Color:", self.color_button)
 
@@ -684,23 +686,15 @@ class AxisLabelEditorDialog(QDialog):
             separately from formatting without changing default behavior for
             plots that do not opt in.
         """
-        family = self.font_combo.currentText()
+        style = TextStyle(self.font_combo.currentText(), self.size_spin.value(), self.bold_check.isChecked(),
+                          self.italic_check.isChecked(), self.label_color.name())
         text = self.label_edit.text().strip()
         units = self.units_edit.text().strip() or None
 
         plot_item = self.plot_widget.getPlotItem()
-        apply_axis_label_style(
-            plot_item, self.axis_name, text, units=units, family=family,
-            size=self.size_spin.value(), bold=self.bold_check.isChecked(),
-            italic=self.italic_check.isChecked(),
-            color=self.label_color.name())
-
-        size = self.size_spin.value()
-        tick_font = QFont(family, size)
-        tick_font.setBold(self.bold_check.isChecked())
-        tick_font.setItalic(self.italic_check.isChecked())
+        write_axis_name(plot_item, self.axis_name, text, style, units)
         ax = plot_item.getAxis(self.axis_name)
-        ax.setStyle(tickFont=tick_font, tickTextOffset=10, tickLength=10)
+        ax.setStyle(tickFont=style.font(), tickTextOffset=10, tickLength=10)
         ax.setTextPen(self.label_color)
         ax.setPen(QPen(self.label_color, 1))
 
@@ -716,11 +710,7 @@ class AxisLabelEditorDialog(QDialog):
         self.plot_widget.custom_axis_labels[self.axis_name] = {
             'text': text,
             'units': units,
-            'family': family,
-            'size': size,
-            'bold': self.bold_check.isChecked(),
-            'italic': self.italic_check.isChecked(),
-            'color': self.label_color.name(),
+            **asdict(style),
         }
         self.accept()
 
@@ -824,15 +814,11 @@ class TitleEditorDialog(QDialog):
             self.accept()
             return
 
-        family = self.font_combo.currentText()
-        pi = self.plot_widget.getPlotItem()
         if callable(self.title_apply_callback):
             self.title_apply_callback(text)
-        apply_plot_title_style(
-            pi, text, family=family, size=self.size_spin.value(),
-            bold=self.bold_check.isChecked(),
-            italic=self.italic_check.isChecked(),
-            color=self.title_color.name())
+        write_title(self.plot_widget.getPlotItem(), text, TextStyle(
+            self.font_combo.currentText(), self.size_spin.value(), self.bold_check.isChecked(),
+            self.italic_check.isChecked(), self.title_color.name()))
         self.accept()
 
 
@@ -1549,9 +1535,8 @@ class PlotSettingsDialog(QDialog):
         try:
             pi = self.plot_widget.getPlotItem()
             self.plot_widget.setBackground(self.bg_color)
-            ff = self.global_font_family.currentText()
-            ib = self.global_bold.isChecked()
-            ii = self.global_italic.isChecked()
+            style = TextStyle(self.global_font_family.currentText(), self.axis_font_size.value(),
+                              self.global_bold.isChecked(), self.global_italic.isChecked(), self.font_color.name())
             if self.show_x_grid.isChecked() or self.show_y_grid.isChecked():
                 pi.showGrid(x=self.show_x_grid.isChecked(), y=self.show_y_grid.isChecked(),
                            alpha=self.grid_alpha.value()/255.0)
@@ -1566,29 +1551,10 @@ class PlotSettingsDialog(QDialog):
                     if pi.titleLabel and getattr(pi.titleLabel, 'text', '')
                     else ''
                 )
-            axis_labels = {}
-            custom_axis_labels = getattr(
-                self.plot_widget, 'custom_axis_labels', {}) or {}
-            for axis_name in ('bottom', 'left'):
-                axis = pi.getAxis(axis_name)
-                info = custom_axis_labels.get(axis_name, {})
-                axis_labels[axis_name] = {
-                    'text': info.get('text', getattr(axis, 'labelText', '') or ''),
-                    'units': info.get('units', getattr(axis, 'labelUnits', None) or None),
-                }
-
-            apply_plot_item_text_styling(
-                pi,
-                family=ff,
-                title_size=self.title_font_size.value(),
-                axis_size=self.axis_font_size.value(),
-                legend_size=self.legend_font_size.value(),
-                bold=ib,
-                italic=ii,
-                color=self.font_color.name(),
-                title_text=title_text,
-                axis_labels=axis_labels,
-            )
+            typed = getattr(self.plot_widget, 'custom_axis_labels', {}) or {}
+            style_plot(pi, style, replace(style, size=self.title_font_size.value()),
+                       replace(style, size=self.legend_font_size.value()), title_text,
+                       {side: (label.get('text', ''), label.get('units')) for side, label in typed.items()})
 
             pi.getViewBox().updateAutoRange()
             self.plot_widget.repaint()
