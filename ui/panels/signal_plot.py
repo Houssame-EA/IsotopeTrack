@@ -19,10 +19,13 @@ from ui.widgets.signal_curves import (
     add_line,
     add_points,
     draw_detection,
+    fill_points,
     flash,
     label_plot,
     show_level,
 )
+from utils.contrast import visible_on
+from utils.unit import units
 from widget.colors import element_colors
 from widget.custom_plot_widget import EnhancedPlotWidget
 
@@ -210,9 +213,10 @@ class SignalPlot(EnhancedPlotWidget):
                 continue
             dark, light, _ = element_colors[number % len(element_colors)]
             signal = trace.signal[part]
-            line = self.plot(trace.time[part], signal, pen=pg.mkPen(dark, width=1),
-                             name=f"{isotope.superscript} ({value:.0f} counts)", antialias=False)
+            name = f"{isotope.superscript} ({units.text(value, 'counts', '.0f')} counts)"
+            line = self.plot(trace.time[part], signal, pen=_pen_on(self.ground, dark), name=name, antialias=False)
             line.part = f"Particle {isotope.superscript}"
+            line.by_ground = lambda ground, dark=dark: {"pen": _pen_on(ground, dark)}
             signal = signal[np.isfinite(signal)]
             if len(signal):
                 low, high = min(low, float(signal.min())), max(high, float(signal.max()))
@@ -286,13 +290,14 @@ class SignalPlot(EnhancedPlotWidget):
 
     def _draw_peaks(self, trace, peaks, dark, light):
         """Draw the points of an isotope's peaks in a particle, and say what each peak is."""
-        brush = QColor(light)
-        brush.setAlpha(180)
+        color = QColor(light)
+        color.setAlpha(210)
         summed = integrated_points(trace.signal, peaks, trace.background, trace.threshold)
         if len(summed):
-            self.addItem(pg.ScatterPlotItem(
-                x=trace.time[summed], y=trace.signal[summed], symbol="o", size=5,
-                brush=pg.mkBrush(brush), pen=pg.mkPen(None)))
+            points = pg.ScatterPlotItem(
+                x=trace.time[summed], y=trace.signal[summed], symbol="o", size=5, pen=pg.mkPen(None))
+            fill_points(self, points, color)
+            self.addItem(points)
         if peaks:
             tops = highest_points(trace.signal, peaks)
             self.addItem(pg.ScatterPlotItem(
@@ -304,7 +309,7 @@ class SignalPlot(EnhancedPlotWidget):
 
     def _draw_threshold(self, trace, part, view, color):
         """Draw the detection threshold of an isotope next to a particle."""
-        pen = pg.mkPen(color, width=1, style=Qt.PenStyle.DotLine)
+        pen = pg.mkPen(visible_on(color, self.ground), width=1, style=Qt.PenStyle.DotLine)
         if np.ndim(trace.threshold):
             self.plot(trace.time[part], trace.threshold[part], pen=pen, antialias=False)
         elif trace.threshold > 0:
@@ -356,6 +361,11 @@ def _range_of(values):
     return float(np.nanmin(values, initial=np.inf)), float(np.nanmax(values, initial=-np.inf))
 
 
+def _pen_on(ground, color):
+    """The line of an isotope, in a colour that can be seen on the background."""
+    return pg.mkPen(visible_on(color, ground), width=1)
+
+
 def _closest(time, moment):
     """Index of the point closest to a moment, both in seconds."""
     return int(np.argmin(np.abs(time - moment)))
@@ -382,7 +392,7 @@ def _about(trace, peak, top):
     height = trace.signal[top]
     ratio = peak.get("SNR", height / peak.get("threshold", 1))
     return (f"Element: {trace.isotope.superscript}\n"
-            f"Peak Height: {height:.0f} counts\n"
+            f"Peak Height: {units.text(height, 'counts', '.0f')} counts\n"
             f"SNR: {ratio:.2f}\n"
-            f"Background: {background:.1f} counts\n"
-            f"Threshold: {threshold:.1f} counts")
+            f"Background: {units.text(background, 'counts', '.1f')} counts\n"
+            f"Threshold: {units.text(threshold, 'counts', '.1f')} counts")

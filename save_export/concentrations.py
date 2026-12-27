@@ -33,7 +33,9 @@ def written(value, form, saved="ppb", per=False):
         str: The number, or what the files have for a value that is missing.
     """
     unit, value = units.unit("concentration"), as_scalar(value)
+    usual = form if unit == "ppb" or form.endswith("e") else ".6g"
+    form = usual if per else units.form("concentration", usual)
     if unit == "ppb" or not isinstance(value, (int, float)):
         return fmt(value, form)
     factor = CONCENTRATION_UNITS[unit] / CONCENTRATION_UNITS[saved]
-    return fmt(value / factor if per else value * factor, form if form.endswith("e") else ".6g")
+    return fmt(value / factor if per else value * factor, form)

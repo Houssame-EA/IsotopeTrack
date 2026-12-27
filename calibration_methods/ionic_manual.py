@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui import icons
 from ui.widgets.amounts import AmountBox, show_amounts, shown, unit_title
 from calibration_methods.te_common import action_button, fixed_item, save_csv
 from core.calibration.sensitivity_fits import SMALLEST_SLOPE
@@ -81,7 +82,7 @@ class ManualTab(QWidget):
         layout.addWidget(table)
         row = QHBoxLayout()
         row.addStretch()
-        row.addWidget(action_button("Export Sensitivity Settings", self.export_slopes))
+        row.addWidget(action_button("Export Sensitivity Settings", self.export_slopes, icon=icons.EXPORT))
         layout.addLayout(row)
 
     def first_slope(self):

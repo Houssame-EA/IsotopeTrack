@@ -27,6 +27,7 @@ from results.figures.histogram.limits import (
     unit_of,
 )
 from results.utils_sort import sort_isotopes_by_mass
+from utils.notation import kind_of_name
 from utils.unit import units
 
 
@@ -210,7 +211,7 @@ class LimitBox:
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         for row, isotope in enumerate(self._isotopes):
             limit, mine = self._found.get(isotope), self._typed.get(isotope)
-            texts = (isotope, f"{limit:.3g} {unit}".strip() if limit else "—",
+            texts = (isotope, f"{units.text(limit, kind_of_name(self._kind), '.3g')} {unit}".strip() if limit else "—",
                      "" if mine is None else f"{units.setting_for(mine, self._kind):g}")
             for column, text in enumerate(texts):
                 item = QTableWidgetItem(text)

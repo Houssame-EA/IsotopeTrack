@@ -225,11 +225,14 @@ def _shape_text(ax, kind, label, color, bounds, limits):
     t._fb_cell = True
 
 
-def draw_summary_box(ax, panel, items):
-    """Put a small statistics box inside the plot when the panel asks for one."""
+def draw_summary_box(ax, panel, items, kind=None):
+    """Put a small statistics box inside the plot when the panel asks for one.
+
+    ``kind`` says what the values are, see :func:`kind_of_values`.
+    """
     if not panel.get('summary_box') or not items:
         return
-    text = summary_text(items)
+    text = summary_text(items, kind)
     if not text:
         return
     loc = panel.get('summary_loc') or 'upper right'

@@ -11,7 +11,7 @@ import logging
 
 import numpy as np
 import qtawesome as qta
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
@@ -31,16 +31,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from calibration_methods.drift_plot import VIEW, draw_drift, repeated_runs
 from calibration_methods.ionic_checks import show_checks
 from calibration_methods.ionic_manual import ManualTab
 from calibration_methods.ionic_results import ResultsTab, separator
 from calibration_methods.ionic_runs import add_standards
 from calibration_methods.ionic_table import LEFT_OUT, ConcentrationTable
 from calibration_methods.ionic_warnings import SensitivityWarnings
-from ui.widgets.amounts import UnitChoice, UnitFollower
+from ui import icons
+from ui.widgets.amounts import UnitFollower
 from calibration_methods.te_common import (
     action_button,
     base_stylesheet,
+    color_icons,
     confirm_remove_samples,
     make_remove_button,
     mark_project_unsaved,
@@ -187,25 +190,21 @@ class IonicCalibrationWindow(QMainWindow):
         for group in (
                 (self.return_button,), (title,),
                 (self._tool(self._action("Load Folders", "Load calibration data folders", self.load_folders,
-                                         "Ctrl+O"), "fa6s.folder-open"),
+                                         "Ctrl+O"), icons.IMPORT),
                  self._tool(self._action("Elements", "Choose elements and isotopes from the periodic table",
-                                         self.show_periodic_table, "Ctrl+E"), "fa6s.table-cells")),
+                                         self.show_periodic_table, "Ctrl+E"), icons.ELEMENTS)),
                 (self._tool(self._action("Open", "Open a saved session", self.load_session, "Ctrl+L"),
-                            "fa6s.file-import"),
-                 self._tool(self.save_action, "fa6s.floppy-disk")),
-                (self._tool(self.checks_action, "fa6s.stethoscope"),
+                            icons.OPEN),
+                 self._tool(self.save_action, icons.SAVE)),
+                (self._tool(self.checks_action, icons.CHECK),
                  self._tool(self.drift_action, "fa6s.wave-square"))):
             for widget in group:
                 bar.addWidget(widget)
             bar.addWidget(separator())
-        self.unit_combo = UnitChoice()
-        bar.addSpacing(6)
-        bar.addWidget(QLabel("Unit"))
-        bar.addWidget(self.unit_combo)
         bar.addStretch()
         self.calculate_button = action_button(
             " Calculate", self.calculate_action.trigger, main=True, tip=self.calculate_action.toolTip())
-        self._icons.append((self.calculate_button, "fa6s.calculator", True))
+        self._icons.append((self.calculate_button, icons.CALCULATE, True))
         bar.addWidget(self.calculate_button)
         return card
 
@@ -226,6 +225,7 @@ class IonicCalibrationWindow(QMainWindow):
         button.setDefaultAction(action)
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         button.setAutoRaise(True)
+        button.setIconSize(QSize(20, 16))
         self._icons.append((action, icon, False))
         return button
 
@@ -268,7 +268,9 @@ class IonicCalibrationWindow(QMainWindow):
 
     def _build_signal(self, layout):
         self.normalize_check = QComboBox()
-        self.normalize_check.addItems(["Raw Counts", CPS])
+        self.normalize_check.addItems(["Raw Counts", CPS, VIEW])
+        self.normalize_check.setToolTip(
+            f"{VIEW}: the standard that was measured several times, before and after the drift correction")
         self.normalize_check.currentIndexChanged.connect(lambda _index: self._draw_signal())
         row = QHBoxLayout()
         row.addWidget(self.normalize_check)
@@ -288,6 +290,7 @@ class IonicCalibrationWindow(QMainWindow):
             owner.setIcon(qta.icon(name, color=p.text_inverse if on_accent else p.text_secondary))
         self.return_button.setStyleSheet(return_button_style(p))
         self.return_button.setIcon(qta.icon("fa6s.house", color=return_button_icon_color(p)))
+        color_icons(self)
         style_remove_button(self.remove_samples_btn, p)
         self.results_tab.apply_theme()
 
@@ -318,14 +321,18 @@ class IonicCalibrationWindow(QMainWindow):
         self.manual_tab.refresh()
         if to_save:
             self._mark_changed()
+        if self.fits.results:
+            self._check()
         self._share_results()
         self.warnings.refresh()
 
     def _share_results(self):
-        """Give the fits to the main window, which uses them from then on."""
+        """Give the fits to the main window, which uses them from then on, and show their drift again."""
         if self.fits.results:
             self.calibration_completed.emit(SENSITIVITY, {
                 "results": self.fits.results, "method_preferences": self.fits.chosen})
+        if self.normalize_check.currentText() == VIEW:
+            self._draw_signal()
 
     def use_fits(self, results, chosen):
         """Work with the fits that the main window uses.
@@ -469,6 +476,9 @@ class IonicCalibrationWindow(QMainWindow):
             isotope (str): Name of the isotope.
         """
         self.tab_widget.setCurrentIndex(0)
+        if self.normalize_check.currentText() == VIEW:
+            with QSignalBlocker(self.normalize_check):
+                self.normalize_check.setCurrentIndex(0)
         self.show_signal(path, isotope)
 
     def show_fit(self, isotope):
@@ -516,6 +526,13 @@ class IonicCalibrationWindow(QMainWindow):
         plot, (standard, isotope, signal) = self.count_vs_time_widget, self._signal()
         in_cps = self.normalize_check.currentText() == CPS
         plot.clear()
+        plot.getPlotItem().getAxis("bottom").setTicks(None)
+        in_a_row = self.normalize_check.currentText() == VIEW
+        plot.legend.setColumnCount(4 if in_a_row else 1)
+        plot.legend.setOffset((-30, 2 if in_a_row else 30))
+        if in_a_row:
+            self._draw_drift(isotope)
+            return
         plot.setLabel("bottom", "Time [s]")
         plot.setLabel("left", "Count Rate [cps]" if in_cps else "Counts")
         with QSignalBlocker(plot):
@@ -530,8 +547,43 @@ class IonicCalibrationWindow(QMainWindow):
         plot.wear_look()
         plot.enableAutoRange()
 
+    def _draw_drift(self, isotope):
+        """Draw the runs of the standard that was measured several times, with the drift and its correction.
+
+        Args:
+            isotope (Isotope | None): The isotope.
+        """
+        plot = self.count_vs_time_widget
+        with QSignalBlocker(plot):
+            plot.set_exclusion_regions([])
+        plot.setLabel("bottom", "Runs in the order of the table")
+        plot.setLabel("left", "Count Rate [cps]")
+        if isotope is None or not self.fits.results:
+            plot.setTitle("Click Calculate to see the drift between the standards")
+            return
+        concentration, runs = repeated_runs(self.fits, self.standards, isotope)
+        if runs:
+            draw_drift(plot, isotope, concentration, runs, self.fits.corrects_drift)
+        else:
+            plot.setTitle(f"{isotope.superscript}: no standard was measured more than once")
+        plot.wear_look()
+
+    def show_drift(self, isotope):
+        """Go to the tab with the signals, and show the drift of an isotope with its correction.
+
+        Args:
+            isotope (str): Its name.
+        """
+        self.tab_widget.setCurrentIndex(0)
+        self._shown = (self._shown or (next(iter(self.standards), None), None))[0], isotope
+        with QSignalBlocker(self.normalize_check):
+            self.normalize_check.setCurrentText(VIEW)
+        self._draw_signal()
+
     def _keep_regions(self):
         """Keep the time ranges that the user left out on the plot, for the next calculation."""
+        if self.normalize_check.currentText() == VIEW:
+            return
         standard, isotope, signal = self._signal()
         if signal is not None:
             standard.regions = after_editing(
@@ -628,6 +680,9 @@ class IonicCalibrationWindow(QMainWindow):
         self.fits.corrects_drift = on
         if self.fits.results:
             self.calculate_calibration()
+            shown = self.results_tab.isotope or next(iter(self.fits.results), None)
+            if on and shown:
+                self.show_drift(shown)
 
     def _check(self, record=False):
         """Look for problems of the calibration, and count them on the Checks button.
@@ -644,7 +699,7 @@ class IonicCalibrationWindow(QMainWindow):
             self.history.record({row["isotope"]: row["slope"] for row in rows if row["method"] != "manual"})
         warnings = sum(row["warnings"] for row in rows)
         self.checks_action.setText(f"Checks ({warnings})" if warnings else "Checks")
-        if warnings:
+        if warnings and record:
             self.statusBar().showMessage(
                 f"Calibration complete — {warnings} check warning(s); open Checks for details", 8000)
         return rows

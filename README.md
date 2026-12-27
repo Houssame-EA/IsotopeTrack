@@ -56,7 +56,7 @@ Use the periodic table interface to select the isotopes of interest. Selected is
 A blue button at the top right says when a signal drifts, when particles are too high for the detector, or when the autoblanker closed a mass. Each message has a suggestion that you can apply and take back. Nothing is changed by itself.
 
 ### 4 · Ionic Calibration (Sensitivity)
-Configure ionic calibration to convert raw counts to mass. Use `-1` to exclude samples from specific calibration sets. IsotopeTrack evaluates three calibration models and automatically selects the best R². Manual override is available.
+Configure ionic calibration to convert raw counts to mass. Use `-1` to exclude samples from specific calibration sets. When a standard was measured several times, **Drift and correction** shows its signals next to each other, with the drift and the signal after the correction. IsotopeTrack evaluates three calibration models and automatically selects the best R². Manual override is available.
 
 ### 5 · Transport Rate Calibration
 Calibrate aerosol transport efficiency using one of three methods: liquid weight, particle number, or particle mass. Average multiple measurements or select the most reliable single value.
@@ -96,7 +96,9 @@ The main window is organised around five areas:
 
 A click on the title of the last three hides them, and the plot gets the room.
 
-When something may be wrong with the open sample, a **blue button** and a message appear at the top right — signal drift, saturation, or times that the autoblanker closed — with a suggestion that you can apply and take back:
+The units, the decimals and the notation (decimal or scientific) of the whole app are chosen in one place: **Tools → Settings… → Units & Format**. The tables, the figures, Insights, the calibration windows and the exported files follow.
+
+When something may be wrong with the open sample, a **blue button** and a message appear at the top right — signal drift, saturation, or times that the autoblanker closed — with a suggestion that you can apply and take back. A click anywhere else hides the message, the button stays:
 
 <img src="images/warning_card.png" width="600">
 
@@ -130,7 +132,7 @@ Every user action, warning and error of the session is recorded in the **Applica
 
 <br>
 
-**Left-click** an element to select its most abundant low-interference isotope; **right-click** to choose specific isotopes. Elements in white were not measured in the open sample. Radioactive elements without an isotope in nature, such as Tc and Pm, cannot be selected. Common standard solutions are in the preset list, and a selection can be saved in a file.
+**Left-click** an element to select its most abundant low-interference isotope; **right-click** to choose specific isotopes. Elements in white were not measured in the open sample. Radioactive elements, such as Tc and Pm, cannot be selected. Common standard solutions are in the preset list, and a selection can be saved in a file.
 
 <img src="images/periodic_table.png" width="750">
 

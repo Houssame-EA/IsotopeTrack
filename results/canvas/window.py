@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QProgressBar,
     QPushButton,
     QSplitter,
     QVBoxLayout,
@@ -72,6 +73,9 @@ class CanvasResultsDialog(QDialog):
             remaining (int): Nodes still calculating.
             total (int): Nodes being updated.
         """
+        self.progress.setVisible(bool(remaining))
+        self.progress.setRange(0, max(total, 1))
+        self.progress.setValue(total - remaining)
         if total == 0:
             self.status_label.setText("No node uses the changed samples")
         elif remaining:
@@ -411,6 +415,12 @@ class CanvasResultsDialog(QDialog):
     
         self.status_label = QLabel("Ready")
         sbl.addWidget(self.status_label)
+        self.progress = QProgressBar()
+        self.progress.setFixedSize(160, 8)
+        self.progress.setTextVisible(False)
+        self.progress.hide()
+        sbl.addSpacing(10)
+        sbl.addWidget(self.progress)
         sbl.addStretch()
     
         self.sel_label = QLabel("")

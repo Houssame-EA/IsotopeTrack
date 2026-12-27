@@ -13,8 +13,10 @@ import weakref
 import pyqtgraph as pg
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QApplication
 
 from tools.theme import theme
+from utils.notation import kind_of_name
 from widget.plot_text import SIDES, TextStyle
 
 _itk_log = logging.getLogger("IsotopeTrack.widget.plot_look")
@@ -48,6 +50,16 @@ SAME_LINE = {"Raw Signal {isotope}": "Mass {isotope}"}
 
 _kept = {}
 _plots = {}
+
+
+def redraw_axes():
+    """Write the numbers at the axes of every open plot again, after the notation changed."""
+    for plot in QApplication.allWidgets():
+        if isinstance(plot, pg.PlotWidget):
+            for side in SIDES:
+                axis = plot.getPlotItem().getAxis(side)
+                axis.picture = None
+                axis.update()
 
 
 def make_trace_pen(color, width, style=Qt.PenStyle.SolidLine):
@@ -220,10 +232,19 @@ class Dressed:
         except RuntimeError:
             self._theme_disconnect()
 
+    @property
+    def ground(self):
+        """str: The colour behind the lines, of the theme or chosen by the user."""
+        return self.look["background"] or theme.palette.plot_bg
+
     def wear_look(self):
         """Look as the user wants, with what is drawn now."""
         look, plot = self.look, self.getPlotItem()
-        self.setBackground(look["background"] or theme.palette.plot_bg)
+        self.setBackground(self.ground)
+        for item in plot.items:
+            by_ground = getattr(item, "by_ground", None)
+            if by_ground is not None:
+                self.set_usual(item, **by_ground(self.ground))
         for side in SIDES:
             self._write_axis(side)
         self._write_title()
@@ -254,6 +275,7 @@ class Dressed:
     def _write_axis(self, side):
         """Write the name and the numbers of an axis."""
         axis, (text, units) = self.getPlotItem().getAxis(side), self.axis_name(side)
+        axis.amount = kind_of_name(" ".join(filter(None, self._axis_names.get(side, ()))))
         style, numbers = self.text_style(), self.text_style(share=self.tick_share)
         axis.setLabel(text, units=units, **style.for_axis())
         axis.setStyle(tickFont=numbers.font(), tickTextOffset=self.ticks_away, tickLength=self.ticks_away)

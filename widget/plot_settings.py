@@ -127,18 +127,14 @@ class PlotSettingsDialog(PageWindow):
         self.title.setVisible(bool(self._plot.title_kind))
         self.title.textEdited.connect(self._title_changed)
         self.axes = {}
-        rows = [("Title", (self.title,))] if self._plot.title_kind else []
+        rows = [("Title", self.title)] if self._plot.title_kind else []
         for side, text in (("left", "Vertical axis"), ("bottom", "Horizontal axis")):
-            name, unit = _line("No name"), _line("Unit")
-            unit.setFixedWidth(90)
-            for field in (name, unit):
-                field.textEdited.connect(lambda _text, side=side: self._axis_changed(side))
-            self.axes[side] = name, unit
-            rows.append((text, (name, unit)))
-        for row, (text, fields) in enumerate(rows):
+            name = self.axes[side] = _line("No name")
+            name.textEdited.connect(lambda text, side=side: self._axis_changed(side, text.strip()))
+            rows.append((text, name))
+        for row, (text, field) in enumerate(rows):
             grid.addWidget(QLabel(text), row, 0)
-            for column, field in enumerate(fields, 1):
-                grid.addWidget(field, row, column, 1, 3 - len(fields))
+            grid.addWidget(field, row, 1)
         if self._plot.title_kind:
             inside.addWidget(label("The name of the sample or of the isotope in a text changes with the plot.",
                                    "cardNote", wrap=True))
@@ -216,10 +212,8 @@ class PlotSettingsDialog(PageWindow):
         self._filling = True
         look, p = self._plot.look, theme.palette
         self.title.setText(self._plot._written(look["title"].get(self._plot.title_kind, "")))
-        for side, (name, unit) in self.axes.items():
-            text, units = self._plot.axis_name(side)
-            name.setText(text)
-            unit.setText(units or "")
+        for side, name in self.axes.items():
+            name.setText(self._plot.axis_name(side)[0])
         self.family.setCurrentText(look["family"])
         self.bold.setChecked(look["bold"])
         self.italic.setChecked(look["italic"])
@@ -249,7 +243,7 @@ class PlotSettingsDialog(PageWindow):
             part (str | None): See :func:`open_plot_settings`.
         """
         fields = {"title": self.title, "legend": self.sizes["legend_size"], "background": self.background,
-                  "left": self.axes["left"][0], "bottom": self.axes["bottom"][0]}
+                  **self.axes}
         field = self.parts[part].first if part in self.parts else fields.get(part)
         if field is not None:
             field.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -286,12 +280,10 @@ class PlotSettingsDialog(PageWindow):
     def _title_changed(self, text):
         self.change_part("title", self._plot.title_kind, self._plot.pattern_of(text.strip()) or None)
 
-    def _axis_changed(self, side):
-        """Give an axis another name; its own one again when both fields are empty."""
-        usual = self._plot._axis_names.get(side, ("", None))
-        text, unit = (field.text().strip() for field in self.axes[side])
-        same = (text, unit) in ((usual[0], usual[1] or ""), ("", ""))
-        self.change_part("axes", usual[0], None if same else {"text": text, "units": unit})
+    def _axis_changed(self, side, text):
+        """Give an axis another name, or its own one again when the field is empty. Its unit stays."""
+        usual, unit = self._plot._axis_names.get(side, ("", None))
+        self.change_part("axes", usual, None if text in (usual, "") else {"text": text, "units": unit or ""})
 
     def _reset(self):
         """Take back every change."""

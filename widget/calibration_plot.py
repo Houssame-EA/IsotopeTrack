@@ -7,6 +7,7 @@ from PySide6.QtCore import QTimer, Signal
 from PySide6.QtGui import QColor, QFont
 
 from tools.theme import theme
+from utils.notation import is_scientific, raised
 from widget.custom_plot_widget import StyledPlotWidget
 
 _itk_log = logging.getLogger("IsotopeTrack.widget.calibration_plot")
@@ -249,12 +250,16 @@ class CalibrationPlotWidget(StyledPlotWidget):
         intercept = float(stats.get('intercept', 0.0))
         r2 = float(stats.get('r_squared', 0.0))
 
+        def written(value):
+            """A coefficient; it has a power of ten when the user wants that."""
+            return raised(value) if is_scientific() and value else f"{value:.4g}"
+
         if abs(intercept) < 1e-9:
-            eq = f"y = {slope:.4g} \u00B7 x"
+            eq = f"y = {written(slope)} \u00B7 x"
         elif intercept >= 0:
-            eq = f"y = {slope:.4g} \u00B7 x + {intercept:.4g}"
+            eq = f"y = {written(slope)} \u00B7 x + {written(intercept)}"
         else:
-            eq = f"y = {slope:.4g} \u00B7 x \u2212 {abs(intercept):.4g}"
+            eq = f"y = {written(slope)} \u00B7 x \u2212 {written(abs(intercept))}"
 
         suffix = f"  [{self._last_unit_label}]" if self._last_unit_label else ""
         lines = [f"{eq}{suffix}",

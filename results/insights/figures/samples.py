@@ -8,6 +8,7 @@ import numpy as np
 
 from results.insights import evidence as ev
 from results.insights.figures.context import (
+    KINDS,
     FigureContext,
     amount_label,
     amount_of,
@@ -31,6 +32,7 @@ from results.insights.figures.panels import (
     strip_caption,
     strip_panel,
 )
+from utils.unit import units
 
 
 def comparison_story(s, ctx):
@@ -39,6 +41,7 @@ def comparison_story(s, ctx):
     tests = significance_settings(ctx.groups)
     unit = unit_of(ctx)
     name = quantity_name(unit)
+    kind = KINDS.get(unit, "counts")
     value = amount_of(ctx, el)
     measured = ""
     if ctx.table is not None:
@@ -47,8 +50,8 @@ def comparison_story(s, ctx):
             groups.sort(key=lambda g: -np.median(g[1]))
             (hi_name, hi_v), (lo_name, lo_v) = groups[0], groups[-1]
             f, lo, hi = ev.fold_ci(hi_v, lo_v)
-            measured = (f" Measured: median {np.median(hi_v):.3g} in {hi_name} against "
-                        f"{np.median(lo_v):.3g} in {lo_name}, {f:.2f}× (95% CI "
+            measured = (f" Measured: median {units.text(np.median(hi_v), kind, '.3g')} in {hi_name} against "
+                        f"{units.text(np.median(lo_v), kind, '.3g')} in {lo_name}, {f:.2f}× (95% CI "
                         f"{ev.fmt(lo)}–{ev.fmt(hi)}).")
             ctx.checks.add(bool(np.isfinite(lo) and lo > 1), f"{hi_name} against {lo_name}: "
                            + ("the fold difference stays above 1 across its 95% interval"
@@ -69,7 +72,7 @@ def comparison_story(s, ctx):
                     if hi_name in d and lo_name in d:
                         f2 = float(np.median(d[hi_name]) / np.median(d[lo_name]))
                         ctx.checks.add(f2 > 1.05, f"above the common detection limit "
-                                                  f"({limit:.3g}) the difference is {f2:.2f}×")
+                                                  f"({units.text(limit, kind, '.3g')}) the difference is {f2:.2f}×")
     story = [
         (figure_panel("box", f"{el} {name} by sample", value=value, group_by="sample",
                       log_y=True, y_label=amount_label(ctx, el), **limit_line(ctx, unit, el), **tests),
@@ -102,13 +105,14 @@ def replicates_story(s, ctx):
         ]
     unit = unit_of(ctx)
     name = quantity_name(unit)
+    kind = KINDS.get(unit, "counts")
     measured = ""
     if ctx.table is not None:
         groups = [(smp, v) for smp, v in ev.by_sample(ctx.table, amount_of(ctx, el)) if v.size >= 5]
         if len(groups) >= 2:
             meds = [np.median(v) for _s, v in groups]
             spread = max(meds) / min(meds) - 1 if min(meds) > 0 else math.nan
-            measured = (" Measured medians: " + "; ".join(f"{smp} {np.median(v):.3g}"
+            measured = (" Measured medians: " + "; ".join(f"{smp} {units.text(np.median(v), kind, '.3g')}"
                                                            for smp, v in groups)
                         + f", {spread:.0%} apart.")
             ctx.checks.add(bool(spread <= 0.15), f"replicate medians agree within {spread:.0%}"

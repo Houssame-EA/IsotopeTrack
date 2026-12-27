@@ -18,6 +18,7 @@ import weakref
 from PySide6.QtGui import QFontMetricsF
 
 from results.figures.base.fonts import font_of
+from utils.notation import kind_of_name
 from utils.unit import units as app_units
 from widget.plot_text import write_axis_name, write_title
 
@@ -110,6 +111,7 @@ def show_axis_labels(plot, config, key, bottom="", left="", units=None, style=No
         for axis in AXES}
     for axis in AXES:
         plot.getAxis(axis).typed = axis in typed
+        plot.getAxis(axis).amount = kind_of_name(usual[axis]["text"])
         write_axis_name(plot, axis, labels[axis]["text"], style or font_of(config), labels[axis]["units"])
 
 

@@ -1,5 +1,7 @@
 """The window of the Concentration figure."""
 
+import re
+
 import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.ticker import FuncFormatter
@@ -9,11 +11,14 @@ from results.figures.base.fonts import text_style
 from results.figures.base.matplotlib_window import MatplotlibWindow
 from results.figures.base.names import (
     Renderer,
+    chosen_number,
     count_of,
     format_element_label,
     get_display_name,
 )
+from results.figures.base.power_ticks import write_powers
 from results.figures.concentration.settings import ConcentrationSettings
+from utils.notation import kind_of_name
 from utils.unit import units
 
 TOGGLES = (
@@ -27,7 +32,7 @@ LANES = 0.84
 """Part of a row that the samples share; the rest separates the rows."""
 
 VALUE_COLUMN = 6
-"""Width of the column with the averages of a sample, in letters."""
+"""Least width of the column with the averages of a sample, in letters."""
 
 
 class ConcentrationWindow(MatplotlibWindow):
@@ -56,8 +61,12 @@ class ConcentrationWindow(MatplotlibWindow):
         if self._value("log_scale"):
             axes.set_xscale("log")
         text = self._text(config, len(elements))
+        kind = kind_of_name(shown["unit"])
+        self._letters = max([VALUE_COLUMN] + [1 + len(re.sub(r"[${}^]", "", amount_text(average, kind).replace(
+            r"\times", "×"))) for group in groups.values() for average in group["agg"].values()
+                                             if average > 0])
         for row, element in enumerate(reversed(elements)):
-            self._draw_row(axes, row, element, groups, text)
+            self._draw_row(axes, row, element, groups, text, kind)
         self._draw_axes(axes, shown, text)
         self._draw_names(axes, groups, text)
         self._show_info(count_of(len(elements), "isotope"), count_of(len(groups), "sample"), shown["subtitle"])
@@ -76,8 +85,17 @@ class ConcentrationWindow(MatplotlibWindow):
         text, room = text_style(config), 0.8 * self.figure.get_figheight() * 72 / (rows + 1)
         return {**text, "fontsize": max(5, min(text["fontsize"], room))}
 
-    def _draw_row(self, axes, row, element, groups, text):
-        """Draw the particles of every sample that hold an isotope, and their average."""
+    def _draw_row(self, axes, row, element, groups, text, kind):
+        """Draw the particles of every sample that hold an isotope, and their average.
+
+        Args:
+            axes (matplotlib.axes.Axes): The plot.
+            row (int): The place of the isotope, from the bottom.
+            element (str): The isotope.
+            groups (dict): Sample → its values and averages.
+            text (dict): The style of the texts.
+            kind (str | None): What the amounts are, for their decimals.
+        """
         if row % 2:
             axes.axhspan(row - 0.5, row + 0.5, color="#808080", alpha=0.08, linewidth=0, zorder=0)
         lane = LANES / len(groups)
@@ -96,14 +114,13 @@ class ConcentrationWindow(MatplotlibWindow):
                 axes.scatter([average], [height], s=self._value("circle_size"), facecolors="white",
                              edgecolors=group["mean_color"], linewidths=2.0, zorder=4)
             if self._value("show_values"):
-                axes.annotate(amount_text(average), xy=(1.0, row), xycoords=("axes fraction", "data"),
+                axes.annotate(amount_text(average, kind), xy=(1.0, row), xycoords=("axes fraction", "data"),
                               xytext=(self._column(place, text), 0), textcoords="offset points",
                               va="center", ha="right", zorder=5, **text)
 
-    @staticmethod
-    def _column(place, text):
+    def _column(self, place, text):
         """Where the averages of a sample end, in points to the right of the plot."""
-        return (place + 1) * VALUE_COLUMN * 0.6 * text["fontsize"] + 6
+        return (place + 1) * self._letters * 0.6 * text["fontsize"] + 6
 
     def _draw_axes(self, axes, shown, text):
         """Name the isotopes and the quantity."""
@@ -118,6 +135,8 @@ class ConcentrationWindow(MatplotlibWindow):
         axes.tick_params(axis="y", length=0)
         if self._value("log_scale"):
             axes.xaxis.set_major_formatter(FuncFormatter(log_tick))
+        else:
+            write_powers(axes.xaxis)
         for number in axes.get_xticklabels():
             number.set(fontweight=text["fontweight"], fontstyle=text["fontstyle"])
         axes.grid(axis="x", color="#808080", alpha=0.3, linewidth=0.8, zorder=1)
@@ -144,8 +163,12 @@ class ConcentrationWindow(MatplotlibWindow):
                               color=group["color"], fontsize=text["fontsize"], fontfamily="DejaVu Sans")
 
 
-def amount_text(amount):
-    """An average as it is written next to the plot, with three or four digits."""
-    if amount >= 1000 or amount < 0.01:
-        return f"{amount:.2e}"
-    return f"{amount:.2f}" if amount >= 1 else f"{amount:.3f}"
+def amount_text(amount, kind=None):
+    """An average as it is written next to the plot, with three or four digits.
+
+    Args:
+        amount (float): The average.
+        kind (str | None): What it is, see :func:`results.figures.base.names.chosen_number`.
+    """
+    usual = f"{amount:.2e}" if amount >= 1000 or amount < 0.01 else f"{amount:.2f}" if amount >= 1 else f"{amount:.3f}"
+    return chosen_number(amount, kind, usual)

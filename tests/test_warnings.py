@@ -5,7 +5,8 @@ import time as clock
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from app import detection
@@ -183,6 +184,36 @@ def test_closing_only_hides_the_card(window):
     button(window).click()
     window.sample_table.open(first)
     assert card(window).isVisible() and card(window).page.text() == "1 of 2"
+
+
+def click_on(window, widget, place=None):
+    """Click on a widget through the window, as the system does."""
+    place = widget.mapTo(window, place or widget.rect().center())
+    QTest.mouseClick(window.windowHandle(), Qt.MouseButton.LeftButton, pos=place)
+    QApplication.processEvents()
+
+
+def test_a_click_anywhere_else_hides_the_card_until_there_is_something_new(window):
+    first, second = window.data_by_sample
+    shown = card(window)
+    click_on(window, shown, QPoint(20, 60))
+    assert shown.isVisible(), "a click on the card is for the card"
+    click_on(window, window.summary_panel)
+    assert shown.isHidden() and button(window).isVisible() and button(window).text() == "Signal drift  2"
+    look(window)
+    window.open_isotope_named("197Au")
+    assert shown.isHidden(), "nothing is new"
+    window.sample_table.open(second)
+    assert shown.isVisible() and "at 25 s" in shown.fact.text(), "another sample"
+    click_on(window, window.plot_widget)
+    window.sample_table.open(first)
+    assert shown.isVisible()
+    click_on(window, button(window))
+    assert shown.isHidden(), "its button still opens and hides it"
+    click_on(window, button(window))
+    assert shown.isVisible()
+    click_on(window, window.summary_panel)
+    assert shown.isHidden() and not window.warnings.board._elsewhere._handle, "it does not listen any more"
 
 
 def test_apply_window_and_remove_it_again(window):

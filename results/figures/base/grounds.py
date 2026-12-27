@@ -3,23 +3,12 @@ from contextlib import contextmanager
 
 from PySide6.QtGui import QColor
 
+from utils.contrast import contrast
+
 READABLE = 3.0
 """Least contrast between a text and its background; black on white has 21."""
 
 DARK, LIGHT = "#000000", "#FFFFFF"
-
-
-def _light(color):
-    """How bright a colour looks, from 0 to 1."""
-    red, green, blue = (part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4
-                        for part in QColor(color).getRgbF()[:3])
-    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
-
-def contrast(one, other):
-    """The contrast between two colours, from 1 to 21."""
-    low, high = sorted((_light(one), _light(other)))
-    return (high + 0.05) / (low + 0.05)
 
 
 def ground_of(config):

@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from results.figures.base.names import chosen_number
+
 
 @dataclass
 class RenderReport:
@@ -32,8 +34,11 @@ def handles(report, panel: dict) -> dict:
     return report.artists.setdefault(panel['id'], {})
 
 
-def summary_text(items) -> str:
-    """Multi-line n / mean ± SD / median summary of named value arrays."""
+def summary_text(items, kind=None) -> str:
+    """Multi-line n / mean ± SD / median summary of named value arrays.
+
+    ``kind`` says what the values are, see :func:`kind_of_values`.
+    """
     lines = []
     for label, v in items:
         v = np.asarray(v, dtype=float)
@@ -41,6 +46,7 @@ def summary_text(items) -> str:
         if v.size == 0:
             continue
         sd = np.std(v, ddof=1) if v.size > 1 else 0.0
-        lines.append(f'{label}: n = {v.size:,}, mean = {np.mean(v):.3g} ± {sd:.2g}, '
-                     f'median = {np.median(v):.3g}')
+        mean, spread, median = (chosen_number(value, kind, f'{value:.{digits}g}') for value, digits in (
+            (np.mean(v), 3), (sd, 2), (np.median(v), 3)))
+        lines.append(f'{label}: n = {v.size:,}, mean = {mean} ± {spread}, median = {median}')
     return '\n'.join(lines)

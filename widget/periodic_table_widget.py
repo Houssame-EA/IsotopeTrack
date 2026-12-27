@@ -1877,7 +1877,7 @@ class PeriodicTableWidget(QDialog):
             
             element = self._elements_by_symbol[symbol]
             if not is_available and not is_natural(symbol):
-                tooltip = f"{element['name']}\nRadioactive: no isotope of it is left in nature, so it cannot be chosen."
+                tooltip = f"{element['name']}\nRadioactive"
             elif not is_available:
                 tooltip = f"{element['name']} (No matching isotopes)"
             elif not in_sample:

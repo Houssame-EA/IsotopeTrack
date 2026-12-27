@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from utils.unit import units
+from utils.unit import kind_of, units
 
 DATA_KEY_LABELS: dict[str, str] = {
     "elements": "Counts",
@@ -34,6 +34,16 @@ def shown_unit(data_key: str) -> str:
     ``units.convert_for(value, data_key)`` before writing them next to this.
     """
     return units.relabel(_DATA_KEY_UNITS.get(data_key, ""))
+
+
+def shown_text(value: float, data_key: str) -> str:
+    """A value of *data_key* with its unit, such as ``"1.23 fg"``.
+
+    Args:
+        value: The value, already in the unit that the user chose.
+        data_key: What was measured, one of :data:`DATA_KEY_LABELS`.
+    """
+    return f"{units.text(value, kind_of(data_key) or 'counts', '.3g')} {shown_unit(data_key)}"
 
 
 DATA_KEY_NOUNS: dict[str, str] = {

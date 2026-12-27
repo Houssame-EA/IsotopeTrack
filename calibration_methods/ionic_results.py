@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMessageBox,
-    QPushButton,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -25,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from calibration_methods.result_tiles import number_text
+from ui import icons
 from ui.widgets.amounts import (
     AmountBox,
     UnitFollower,
@@ -92,6 +92,10 @@ def _colors():
                                   else ("#ffe6cc", "#e8f5e8", "#e6f3ff", "#f8f9fa"))
     return {"manual": QColor(manual), "best": QColor(best), "chosen": QColor(chosen), "base": QColor(base),
             "text": QColor(p.text_primary)}
+
+
+SHOWN_KINDS = ("slope", None, "concentration", "concentration", "concentration")
+"""What the numbers of :func:`_shown_fit` are."""
 
 
 def _shown_fit(fit):
@@ -228,9 +232,7 @@ class ResultsTab(QWidget):
         row.addWidget(QLabel("Filter Results:"))
         row.addWidget(self.filter_combo)
         row.addStretch()
-        export = QPushButton("Export Results")
-        export.clicked.connect(self.export_results)
-        row.addWidget(export)
+        row.addWidget(action_button("Export Results", self.export_results, icon=icons.EXPORT))
         layout.addLayout(row)
         table = self.results_table = QTableWidget(0, len(TITLES))
         show_amounts(table, TITLES, {})
@@ -394,7 +396,7 @@ class ResultsTab(QWidget):
         found = self._fits.results[isotope]
         fit, density = found[FITS[method]], found.get("density", "N/A")
         slope, intercept, bec, lod, loq = (
-            _Number(number_text(value, digits), value) for value in _shown_fit(fit))
+            _Number(number_text(value, digits, kind), value) for value, kind in zip(_shown_fit(fit), SHOWN_KINDS))
         r2 = fit.get("r_squared", 0)
         items = [QTableWidgetItem(isotope), QTableWidgetItem(method), slope, intercept, bec,
                  _Number(r_squared_text(r2, max(4, digits - 1)), r2),

@@ -75,14 +75,14 @@ class SummaryPanel(FoldableBox):
             return NOT_DETECTED.format(isotope.name)
 
         cells = [("Element", isotope.name), ("Total Particles", found.particles),
-                 ("Particles/mL", f"{found.per_ml:.5f}")]
+                 ("Particles/mL", units.text(found.per_ml, "counts", ".5f"))]
         parts = ("Total", "Mean", "Median")
-        cells += [(f"{part} Counts", f"{value:.5f}") for part, value in zip(parts, found.counts)]
-        cells += [(f"{part} Mass ({units.unit('mass')})", f"{units.convert(value, 'mass'):.5f}")
+        cells += [(f"{part} Counts", units.text(value, "counts", ".5f")) for part, value in zip(parts, found.counts)]
+        cells += [(f"{part} Mass ({units.unit('mass')})", units.text(units.convert(value, "mass"), "mass", ".5f"))
                   for part, value in zip(parts, found.mass)]
-        cells += [("Mean Signal (counts)", f"{found.mean_signal:.5f}"),
-                  ("Background (counts)", f"{found.background:.5f}"),
-                  ("Threshold (counts)", f"{found.threshold:.5f}"),
+        cells += [("Mean Signal (counts)", units.text(found.mean_signal, "counts", ".5f")),
+                  ("Background (counts)", units.text(found.background, "counts", ".5f")),
+                  ("Threshold (counts)", units.text(found.threshold, "counts", ".5f")),
                   ("Detection Method", found.method),
                   ("% of All Elements", f"{found.share:.5f}%")]
         head = "".join(f"<th>{title}</th>" for title, _ in cells)

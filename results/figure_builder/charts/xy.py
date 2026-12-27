@@ -23,7 +23,12 @@ from results.figure_builder.core.colors import (
     marker_sizes,
     panel_palette,
 )
-from results.figure_builder.core.expressions import ExpressionError, evaluate, pretty
+from results.figure_builder.core.expressions import (
+    ExpressionError,
+    evaluate,
+    kind_of_values,
+    pretty,
+)
 from results.figure_builder.core.groups import resolve_groups
 from results.figure_builder.core.legends import add_legend, label_n
 from results.figure_builder.core.marks import draw_marks
@@ -35,6 +40,8 @@ from results.figure_builder.core.values import (
     nonzero_mask,
     trim_bounds,
 )
+from results.figures.base.names import chosen_number
+from utils.unit import units
 
 MISSING_COLOR = '#bdbdbd'
 """Grey for particles the colour expression has no value for, such as an element not detected."""
@@ -142,7 +149,7 @@ def draw_scatter(fig, ax, panel, table, report, style):
     draw_group_shapes(ax, panel, drawn, log_x, log_y, table,
                       handles(report, panel).get('band_index'), report)
     draw_trends(ax, panel, drawn, log_x, log_y)
-    draw_median_lines(ax, panel, drawn, report)
+    draw_median_lines(ax, panel, drawn, report, kind_of_values(panel['y'], table))
     poisson_band(ax, panel, drawn, report, table)
     natural_line(ax, panel, table, report)
     isotope_references(ax, panel, table, report)
@@ -189,12 +196,13 @@ def draw_scatter(fig, ax, panel, table, report, style):
     add_zoom_inset(ax, panel, report)
 
 
-def draw_median_lines(ax, panel, data, report):
+def draw_median_lines(ax, panel, data, report, kind=None):
     """A horizontal line at each group's median Y, with the value written at its right end.
 
     Two populations that sit at different heights, such as a ratio with and
     without a third element, read at a glance from their medians; a single
-    mean over all particles would sit between them and describe neither.
+    mean over all particles would sit between them and describe neither. ``kind``
+    says what the values are, see :func:`kind_of_values`.
     """
     if not panel.get('median_lines'):
         return
@@ -209,11 +217,11 @@ def draw_median_lines(ax, panel, data, report):
         med = float(np.median(v))
         dark = _darker(g.color)
         ax.axhline(med, color=dark, lw=1.8, zorder=5.5)
-        t = ax.text(0.99, med, f'median {med:.3g}', transform=trans, ha='right', va='bottom',
+        t = ax.text(0.99, med, f'median {chosen_number(med, kind, f"{med:.3g}")}', transform=trans, ha='right', va='bottom',
                     color=dark, fontsize='small', fontweight='bold', zorder=8,
                     bbox={'boxstyle': 'round,pad=0.15', 'fc': 'white', 'ec': 'none', 'alpha': 0.75})
         t._fb_cell = True
-        report.stats.append(f'{g.label}: median Y = {med:.4g} (n = {v.size})')
+        report.stats.append(f'{g.label}: median Y = {units.text(med, kind, ".4g")} (n = {v.size})')
 
 
 def draw_series(ax, panel, table, style, log_x, log_y):

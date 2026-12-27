@@ -22,6 +22,7 @@ from calibration_methods import calibration_registry
 from ui.widgets.amounts import UnitFollower
 from calibration_methods.te_common import (
     base_stylesheet,
+    color_icons,
     return_button_icon_color,
     return_button_style,
 )
@@ -97,6 +98,8 @@ class TransportRateCalibrationWindow(QDialog):
             self.return_btn.setStyleSheet(return_button_style(p))
             self.return_btn.setIcon(
                 qta.icon("fa6s.house", color=return_button_icon_color(p)))
+        for part in (self, *self._method_widgets.values()):
+            color_icons(part)
 
     # ── UI construction ──────────────────────────────────────────────────
 

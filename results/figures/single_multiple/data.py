@@ -11,7 +11,7 @@ from results.figures.base.particles import by_sample, is_multi
 from results.figures.base.per_ml import conc_meta_available, per_ml_factor
 from results.utils_sort import sort_elements_by_mass
 from utils.dilution import combined_meta
-from utils.unit import units
+from utils.unit import kind_of, units
 
 PIES, HEATMAPS = "Pie Charts", "Heatmaps"
 CHARTS = (PIES, HEATMAPS)
@@ -217,7 +217,7 @@ def unit_of(basis, per_ml):
 
 def number_text(value, basis):
     """An amount without its unit: a whole number of particles, or three digits that count."""
-    return f"{value:.0f}" if basis == NUMBER else f"{value:.3g}"
+    return f"{value:.0f}" if basis == NUMBER else units.text(value, kind_of(basis), ".3g")
 
 
 # ── The heatmaps ───────────────────────────────────────────────────────

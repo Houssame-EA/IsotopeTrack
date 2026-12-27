@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
 )
 
+from utils.unit import units as app_units
 from widget.page_window import ColorField, PageWindow, button
 from widget.plot_settings import get_system_font_families
 from widget.plot_text import TextStyle, write_axis_name, write_title
@@ -74,7 +75,7 @@ class _Editor(PageWindow):
 
 
 class AxisLabelEditorDialog(_Editor):
-    """Changes the name of an axis and its unit, and how the texts of the axis look."""
+    """Changes the name of an axis, and how the texts of the axis look. The unit is that of the Settings."""
 
     def __init__(self, plot_widget, axis_name, parent=None):
         """Show what the axis has now.
@@ -88,25 +89,24 @@ class AxisLabelEditorDialog(_Editor):
         super().__init__("Vertical Axis" if axis_name == "left" else "Horizontal Axis", plot_widget, parent)
         self.axis_name = axis_name
         axis = plot_widget.getPlotItem().getAxis(axis_name)
-        self.label_edit, self.units_edit = QLineEdit(axis.labelText or ""), QLineEdit(axis.labelUnits or "")
+        self.label_edit = QLineEdit(axis.labelText or "")
         self.form.addRow("Name", self.label_edit)
-        self.form.addRow("Unit", self.units_edit)
         self._add_style(TextStyle.of_axis(axis, size=20, bold=True))
 
     def apply(self):
         """Write the name in the style, and give the figure what the user typed."""
         style, plot = self._style(), self.plot_widget.getPlotItem()
-        text, units = self.label_edit.text().strip(), self.units_edit.text().strip() or None
-        write_axis_name(plot, self.axis_name, text, style, units)
         axis = plot.getAxis(self.axis_name)
+        text, unit = self.label_edit.text().strip(), app_units.base_label(axis.labelUnits) or None
+        write_axis_name(plot, self.axis_name, text, style, unit)
         axis.setStyle(tickFont=style.font(), tickTextOffset=10, tickLength=10)
         axis.setTextPen(QColor(style.color))
         axis.setPen(pg.mkPen(style.color, width=1))
         keep = (getattr(plot, "_axis_label_editor_options", None) or {}).get(self.axis_name, {}).get(
             "axis_apply_callback")
         if keep is not None:
-            keep(text, units)
-        self.plot_widget.custom_axis_labels[self.axis_name] = {"text": text, "units": units, **asdict(style)}
+            keep(text, unit)
+        self.plot_widget.custom_axis_labels[self.axis_name] = {"text": text, "units": unit, **asdict(style)}
         self.accept()
 
 

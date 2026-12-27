@@ -1,4 +1,4 @@
-"""Tests for tools/unit.py (ExportUnits value object).
+"""Tests for utils/unit.py (ExportUnits value object).
 
 ExportUnits converts the app's internal units (fg / fmol / nm) into whatever
 the user picked for export, and formats the numbers. A wrong conversion factor

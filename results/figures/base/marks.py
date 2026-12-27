@@ -13,6 +13,8 @@ from PySide6.QtGui import QColor
 
 from results.figures.base.fonts import font_of
 from results.figures.base.grounds import behind_text
+from results.figures.base.names import Renderer, chosen_number
+from utils.notation import kind_of_name
 from utils.unit import units
 
 LINE_STYLES = {"solid": Qt.PenStyle.SolidLine, "dash": Qt.PenStyle.DashLine, "dot": Qt.PenStyle.DotLine}
@@ -129,7 +131,7 @@ def on_axis(value, log):
     return float(np.log10(max(float(value), 1e-12))) if log else float(value)
 
 
-def add_statistics(plot, values, config, log=False, edges=None):
+def add_statistics(plot, values, config, log=False, edges=None, kind=None):
     """Draw the lines at the median, the mean and the mode that the user wants to see.
 
     Args:
@@ -139,20 +141,27 @@ def add_statistics(plot, values, config, log=False, edges=None):
         log (bool): Whether the x axis is logarithmic.
         edges (numpy.ndarray | None): The bins of the histogram as they stand on
             the axis. The mode is the middle of the fullest bin.
+        kind (str | None): The kind of data, one of ``quantities.ABSOLUTE``; None
+            for ratios.
     """
     if not len(values):
         return
+
+    def write(value):
+        """A value as it stands beside its line."""
+        return chosen_number(value, kind and kind_of_name(kind), f"{value:.3g}", Renderer.HTML)
+
     if config.get("show_median_line", False):
         middle = float(np.median(values))
-        add_line(plot, on_axis(middle, log), f"median: {middle:.3g}", config, pen_of(config, "median_line"), 0.92)
+        add_line(plot, on_axis(middle, log), f"median: {write(middle)}", config, pen_of(config, "median_line"), 0.92)
     if config.get("show_mean_line", False):
         mean = float(np.mean(values))
-        add_line(plot, on_axis(mean, log), f"mean: {mean:.3g}", config, pen_of(config, "mean_line"), 0.80)
+        add_line(plot, on_axis(mean, log), f"mean: {write(mean)}", config, pen_of(config, "mean_line"), 0.80)
     if config.get("show_mode_marker", False) and edges is not None and len(values) > 3:
         counts, edges = np.histogram(np.log10(values) if log else values, bins=edges)
         fullest = int(np.argmax(counts))
         place = float((edges[fullest] + edges[fullest + 1]) / 2)
-        add_line(plot, place, f"mode: {10 ** place if log else place:.3g}", config, pen_of(config, "mode_line"), 0.68)
+        add_line(plot, place, f"mode: {write(10 ** place if log else place)}", config, pen_of(config, "mode_line"), 0.68)
 
 
 def band_ends(values, kind):

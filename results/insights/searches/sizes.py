@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 from scipy import stats as _stats
 
-from results.insights.quantities import DATA_KEY_LABELS, DATA_KEY_NOUNS, shown_unit
+from results.insights.quantities import DATA_KEY_LABELS, DATA_KEY_NOUNS, shown_text
 from results.insights.searches.common import figure_spec, say
 from results.insights.statistics import benjamini_hochberg, fmt_q
 from results.insights.suggestion import Suggestion
@@ -58,7 +58,6 @@ def analyse_detection_limit(ctx, progress=None) -> list:
 
     found.sort(reverse=True)
     noun = DATA_KEY_NOUNS.get(data_key, "value")
-    unit = shown_unit(data_key)
     label = DATA_KEY_LABELS.get(data_key, "Counts")
     out = []
     for bottom, el, low_value, n in found[:ctx.cap(2)]:
@@ -67,14 +66,14 @@ def analyse_detection_limit(ctx, progress=None) -> list:
             title=f"{el} {noun} cut off at the detection limit",
             reasoning=(
                 f"The {el} {noun} distribution peaks right at its lowest values "
-                f"(about {low_value:.3g} {unit}): {bottom:.0%} of {n:,} particles sit in the "
+                f"(about {shown_text(low_value, data_key)}): {bottom:.0%} of {n:,} particles sit in the "
                 "bottom 5 % of the range. The real population likely continues below the "
                 "detection limit, so its mean and median here are biased upward."
             ),
             category="quality",
             confidence=min(0.5 + bottom, 0.85),
             explain_key="quality",
-            details=[("Measured as", noun), ("Lowest value", f"{low_value:.3g} {unit}"),
+            details=[("Measured as", noun), ("Lowest value", f"{shown_text(low_value, data_key)}"),
                      ("Particles in the bottom 5 % of the range", f"{bottom:.0%}"),
                      ("Particles", f"{n:,}")],
             node_type="histogram_plot",

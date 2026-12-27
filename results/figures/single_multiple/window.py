@@ -20,6 +20,7 @@ from results.figures.base.tables import CellTable, TableWindow
 from results.figures.single_multiple import data
 from results.figures.single_multiple.settings import SingleMultipleSettings
 from tools.theme import theme
+from utils.unit import kind_of
 from widget.results_table_view import ResultsTableView
 
 TOGGLES = (("show_percentages", "Show Percentages"), ("explode_slices", "Explode Slices"),
@@ -200,7 +201,9 @@ class SingleMultipleWindow(PieWindow, TableWindow):
 
 def _number(value, basis, per_ml):
     """An amount as it stands in the figure."""
-    return f"{value:,.0f}" if basis == data.NUMBER and not per_ml else short_number(value)
+    if basis == data.NUMBER and not per_ml:
+        return f"{value:,.0f}"
+    return short_number(value, "counts" if basis == data.NUMBER else kind_of(basis))
 
 
 def _summary_brush(row):

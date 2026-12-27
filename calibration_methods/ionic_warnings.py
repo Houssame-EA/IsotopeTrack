@@ -16,24 +16,9 @@ from calibration_methods.run_warnings import (
 from ui.widgets.amounts import amount
 from core.calibration.sensitivity import FITS
 from core.calibration.sensitivity_checks import repeat_standard_drift
-from core.calibration.sensitivity_fits import MANUAL
 from core.model import Isotope, isotopes_of
 from ui.warnings.card import Message, percent
 from ui.warnings.sketch import levels_sketch
-
-
-def _used(fits, isotope):
-    """Which standards of an isotope are used.
-
-    Args:
-        fits (core.calibration.sensitivity_fits.SensitivityFits): The fits.
-        isotope (str): Name of the isotope.
-
-    Returns:
-        list[int]: Their numbers.
-    """
-    left_out = fits.left_out.get(isotope, ())
-    return [number for number, path in enumerate(fits.results[isotope]["folders"]) if path not in left_out]
 
 
 class StandardDrift(CalibrationDrift):
@@ -85,7 +70,7 @@ class StandardDrift(CalibrationDrift):
         window = self._window()
         fits, drifts = window.fits, {}
         for isotope, found in fits.results.items():
-            used = _used(fits, isotope)
+            used = fits.used(isotope)
             x, y = (np.asarray(values, dtype=float)[used] for values in (found["x"], found.get("y_raw", found["y"])))
             drift = repeat_standard_drift(x, y)
             if drift and drift["flag"]:
@@ -106,7 +91,7 @@ class StandardDrift(CalibrationDrift):
             advice="✓ Every standard is corrected for it, from the repeats." if fits.corrects_drift else
             "Suggestion: correct every standard for it, from the repeats.",
             action="Remove correction" if fits.corrects_drift else "Correct drift",
-            action_tip="The same as “Drift correction” in the toolbar.", show=lambda: window.show_fit(lead),
+            action_tip="The same as “Drift correction” in the toolbar.", show=lambda: window.show_drift(lead),
             act=lambda _: window.drift_action.toggle())]
 
 
@@ -117,8 +102,8 @@ class StandardsNotLinear(NotLinearKind):
         """Iterable[Points]: The line of each isotope, but not a slope typed by hand."""
         fits = self._window().fits
         for isotope, found in fits.results.items():
-            used = _used(fits, isotope)
-            if fits.chosen.get(isotope) == MANUAL or len(used) < 4:
+            used = fits.on_a_line(isotope)
+            if not used:
                 continue
             yield Points(isotope, *zip(*((
                 found["folders"][number], amount(found["x"][number], "concentration"), found["x"][number], found["y"][number])

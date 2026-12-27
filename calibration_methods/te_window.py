@@ -61,12 +61,15 @@ from core.model import Isotope, element_data, isotopes_of
 from processing import detection_registry
 from processing.peak_detection import PeakDetection
 from tools.theme import theme
+from ui import icons
 from ui.busy_lock import busy_while
 from ui.dialogs.open_data import show_not_read
+from ui.widgets.amounts import UnitFollower
 from ui.widgets.closed_bands import show_closed
 from ui.widgets.collapsible import CollapsibleSection
 from ui.widgets.no_wheel import NoWheelComboBox
 from ui.widgets.signal_curves import add_legend, add_line, draw_detection, label_plot
+from utils.unit import units
 from widget.custom_plot_widget import EnhancedPlotWidget
 from widget.periodic_table_widget import PeriodicTableWidget
 from widget.results_table_view import ResultsTableView
@@ -183,6 +186,7 @@ class ParticleMethod(QMainWindow):
         self._build_detection(layout)
         self._build_plot()
         self._build_results()
+        UnitFollower(self, self._show_particles)
         self._page.addStretch()
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -229,7 +233,7 @@ class ParticleMethod(QMainWindow):
         self.remove_samples_btn = make_remove_button(self.remove_selected_samples, tip)
         self.folder_status_label = QLabel()
         show_status(self.folder_status_label, "No folders selected", False)
-        return action_button(text, self.select_folders, width=210), self.remove_samples_btn, self.folder_status_label
+        return action_button(text, self.select_folders, width=230, icon=icons.IMPORT), self.remove_samples_btn, self.folder_status_label
 
     def _use_sample_view(self, view, lowest, highest):
         """Take a widget as the list of the samples.
@@ -248,7 +252,8 @@ class ParticleMethod(QMainWindow):
         view.setMaximumHeight(highest)
 
     def _build_element(self, layout):
-        self.element_button = action_button("Open Periodic Table", self.show_periodic_table, width=200)
+        self.element_button = action_button("Open Periodic Table", self.show_periodic_table, width=210,
+                                            icon=icons.ELEMENTS)
         self.element_button.setEnabled(False)
         self.element_selection_label = QLabel()
         show_status(self.element_selection_label, "Selected Element: None", False)
@@ -279,7 +284,8 @@ class ParticleMethod(QMainWindow):
         layout.addLayout(row)
         layout.addWidget(self.detection_params_table)
         self.detect_button = action_button(
-            "Detect Particles for All Samples", self.detect_particles_all_samples, main=True, height=36)
+            "Detect Particles for All Samples", self.detect_particles_all_samples, main=True, height=36,
+            icon=icons.DETECT)
         self.detect_button.setEnabled(False)
         layout.addLayout(row_of(self.detect_button))
 
@@ -326,7 +332,7 @@ class ParticleMethod(QMainWindow):
         self.results_table.selectionModel().selectionChanged.connect(lambda *_: self._show_particle())
         self.results_table.setMinimumHeight(height)
         layout.addWidget(self.results_table)
-        layout.addWidget(action_button(export, self.export_results_to_csv),
+        layout.addWidget(action_button(export, self.export_results_to_csv, icon=icons.EXPORT),
                          alignment=Qt.AlignmentFlag.AlignRight)
         return panel
 
@@ -601,6 +607,10 @@ class ParticleMethod(QMainWindow):
         """list[str]: The titles of the table with the particles."""
         return ["Sample Name", "Peak Start (s)", "Peak End (s)", *self.MEASURED]
 
+    def _formats(self):
+        """list[str | None]: How the numbers of each column of that table are written."""
+        return [None, ".4f", ".4f", *(units.form("counts", ".0f") for _ in self.MEASURED)]
+
     def _rows(self, runs):
         """The rows of the table with the particles; behind each row is its particle.
 
@@ -619,8 +629,7 @@ class ParticleMethod(QMainWindow):
         run = self._shown()
         detected = [other for other in self.samples.values() if other.found]
         rows = self._rows([run] if run else [])
-        formats = [None, ".4f", ".4f", *(".0f" for _ in self.MEASURED)]
-        self.results_table.set_table(self._titles(), rows, formats)
+        self.results_table.set_table(self._titles(), rows, self._formats())
         if self.results_table.horizontalHeader().sortIndicatorSection() < 0:
             self.results_table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         if not detected:
@@ -655,7 +664,7 @@ class ParticleMethod(QMainWindow):
         """Export the particles of all samples to a CSV file."""
         table = ResultsTableView()
         table.set_table(self._titles(), self._rows(self.samples.values()),
-                        [None, ".4f", ".4f", *(".0f" for _ in self.MEASURED)])
+                        self._formats())
         table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         export_table_to_csv(table, self)
         table.deleteLater()

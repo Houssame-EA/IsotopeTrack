@@ -14,6 +14,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
 
 from app import coincidence
+from app.amounts import update_amounts
 from core.detection.exclusions import peaks_outside, regions_of, without_regions
 from core.detection.settings import (
     alpha_is_automatic,
@@ -337,7 +338,7 @@ def _keep(window, sample, isotopes, searches, found):
 
 
 def build_particles(window, sample):
-    """Put the peaks of a sample together into particles, after its peaks changed.
+    """Put the peaks of a sample together into particles with their amounts, after its peaks changed.
 
     Args:
         window (MainWindow): Window holding the project.
@@ -347,6 +348,7 @@ def build_particles(window, sample):
     if time is None:
         return
     window.sample_particle_data[sample] = coincidence.particles(window, sample)
+    update_amounts(window, sample)
 
 
 def build_all(window, samples, progress=lambda done: None):

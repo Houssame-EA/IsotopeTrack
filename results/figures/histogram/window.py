@@ -14,7 +14,7 @@ from results.figures.base.grounds import ink_on
 from results.figures.base.histograms import add_bars, add_curve
 from results.figures.base.layouts import ONE_ROW, OVERLAID, layout_of
 from results.figures.base.legends import LINE, Entry
-from results.figures.base.names import Renderer, isotope_name
+from results.figures.base.names import Renderer, chosen_number, isotope_name
 from results.figures.base.palette import isotope_colors
 from results.figures.base.particles import by_sample
 from results.figures.base.per_ml import per_ml_active, per_ml_factor
@@ -32,6 +32,7 @@ from results.figures.histogram import limits
 from results.figures.histogram.data import GEOMETRIC_WIDTH, groups_of
 from results.figures.histogram.node import HistogramPlotNode
 from results.figures.histogram.settings import HistogramSettings
+from utils.notation import kind_of_name
 from utils.unit import units
 from widget.windows import delete_on_close
 
@@ -268,7 +269,7 @@ class HistogramWindow(PlotWindow):
         real = 10.0 ** everything if log else everything
         marks.add_band(plot, real, config, log)
         marks.add_statistics(plot, real, {**config, "show_median_line": self._value("show_median_line")}, log,
-                             np.histogram_bin_edges(everything, 50))
+                             np.histogram_bin_edges(everything, 50), self._value("data_type_display"))
 
     def _draw_limits(self, plot, found, series, log):
         """Draw a line at the detection limit of each isotope, from the lowest.
@@ -294,7 +295,8 @@ class HistogramWindow(PlotWindow):
             name = isotope_name(isotope, config, Renderer.HTML)
             ink = ink_on(self.node.config, ALL_SAMPLES) if together else one.color
             pen = pg.mkPen(ink, width=2, style=Qt.PenStyle.DashLine)
-            text = f"DL {name} · {limit:.3g} {unit}" if with_text else ""
+            number = chosen_number(limit, kind_of_name(self._value("data_type_display")), f"{limit:.3g}", Renderer.HTML)
+            text = f"DL {name} · {number} {unit}" if with_text else ""
             line = marks.add_line(plot, marks.on_axis(limit, log), text, config, pen, 0.76 - step * len(drawn))
             line.setZValue(50 - len(drawn))
             drawn.append(limit)
@@ -324,8 +326,13 @@ class HistogramWindow(PlotWindow):
         digits = next((digits for word, digits in DIGITS.items() if word in kind), 1)
         unit = "" if kind == "Counts" else f" {limits.unit_of(kind)}"
         names = {**self.node.config.get("element_name_mappings", {}), **self._value("sample_name_mappings")}
-        return [f"{names.get(one.key, one.key)}: n={len(one.values)}, μ={np.mean(one.values):.{digits}f}{unit}, "
-                f"med={np.median(one.values):.{digits}f}{unit}" for one in series if len(one.values)]
+
+        def write(value):
+            """A value as it stands in the box."""
+            return chosen_number(value, kind_of_name(kind), f"{value:.{digits}f}", Renderer.HTML)
+
+        return [f"{names.get(one.key, one.key)}: n={len(one.values)}, μ={write(np.mean(one.values))}{unit}, "
+                f"med={write(np.median(one.values))}{unit}" for one in series if len(one.values)]
 
     # ── The export ─────────────────────────────────────────────────────
 

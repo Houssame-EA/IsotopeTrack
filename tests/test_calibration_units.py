@@ -60,9 +60,7 @@ def test_the_sensitivity_window(window, runs, tmp_path, monkeypatch):  # noqa: F
     window.results_tab.list_results()
     row = next(row for row in range(results.rowCount()) if results.item(row, 1).text() == "Simple linear")
     slope = results.item(row, 2).value
-    window.unit_combo.setCurrentText("ng/L")
-    window.unit_combo.textActivated.emit("ng/L")
-    assert units.unit("concentration") == "ng/L"
+    units.set(ExportUnits(concentration_unit="ng/L"))
     assert titles(window.table)[1] == "56Fe [ng/L]" and shown(window.table, 3, 1) == "10000"
     assert shown(window.table, 3, 0) == "Std 10 ppb"
     assert titles(results)[2] == "Slope (cps per ng/L)" and titles(results)[7:] == ["LOD (ng/L)", "LOQ (ng/L)"]

@@ -5,13 +5,12 @@ changes only what the user reads and types.
 """
 from __future__ import annotations
 
-from dataclasses import replace
 
 from PySide6.QtCore import QObject, QRegularExpression, Qt
 from PySide6.QtGui import QRegularExpressionValidator, QValidator
-from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QLineEdit, QStyledItemDelegate
+from PySide6.QtWidgets import QDoubleSpinBox, QLineEdit, QStyledItemDelegate
 
-from utils.unit import CONCENTRATION_UNITS, units
+from utils.unit import units
 
 STANDARDS_NG = "ng/L"
 """Unit of the particle standards, as on their bottle. It stays while the Settings have ppb."""
@@ -28,7 +27,7 @@ def factor_of(kind):
     Args:
         kind (str): ``"concentration"``, ``"mass"`` or ``"diameter"``, saved in
             ppb, fg and nm; ``"standard"`` for a concentration in ng/L,
-            ``"volume"`` for nm³, ``"slope"`` for something per ppb and ``"mass
+            ``"counts"`` for what has no unit, ``"volume"`` for nm³, ``"slope"`` for something per ppb and ``"mass
             slope"`` for something per fg.
 
     Returns:
@@ -95,6 +94,15 @@ def shown_text(text, kind):
     return _changed(text, factor_of(kind), "{:.10g}".format)
 
 
+def result_text(text, kind):
+    """The text of a cell that the user cannot edit: as :func:`shown_text`, with the decimals of the Settings."""
+    text = shown_text(text, kind)
+    try:
+        return units.text(float(text), kind, "") if units.form(kind, "") else text
+    except ValueError:
+        return text
+
+
 def typed_text(text, kind):
     """The text of a cell that was typed in the chosen unit, as it is saved."""
     return _changed(text, 1 / factor_of(kind), lambda value: str(float(f"{value:.10g}")))
@@ -150,7 +158,8 @@ class AmountDelegate(QStyledItemDelegate):
         super().initStyleOption(option, index)
         kind = self._kind_of_column(index.column())
         if kind and option.text:
-            option.text = shown_text(option.text, kind)
+            editable = kind != "counts" and index.flags() & Qt.ItemFlag.ItemIsEditable
+            option.text = shown_text(option.text, kind) if editable else result_text(option.text, kind)
 
     def createEditor(self, parent, _option, _index):
         """Take only numbers, with a point or a comma."""
@@ -235,20 +244,3 @@ class AmountBox(QDoubleSpinBox):
             return super().validate(text, position)
         inside = self.minimum() <= self._number(text) / factor_of(self._kind) <= self.maximum()
         return (QValidator.State.Acceptable if inside else QValidator.State.Intermediate), text, position
-
-
-class UnitChoice(QComboBox):
-    """The unit of the concentrations, the same as in the Settings."""
-
-    def __init__(self, parent=None):
-        """Make the list."""
-        super().__init__(parent)
-        self.addItems(CONCENTRATION_UNITS)
-        self.setToolTip("Unit of the concentrations, the same as in Settings → Units")
-        UnitFollower(self, self._show)
-        self._show()
-        self.textActivated.connect(
-            lambda unit: units.set(replace(units.current, concentration_unit=unit)))
-
-    def _show(self):
-        self.setCurrentText(units.unit("concentration"))

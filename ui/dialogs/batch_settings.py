@@ -20,6 +20,8 @@ from ui.widgets.choice_list import ChoiceList, choice_qss
 from widget.page_window import PageWindow, button, label, page_qss
 
 YES, NO = "Yes", "No"
+WINDOW = "window"
+"""The moving window for the background as one number, which the settings keep as two."""
 
 
 def _pick(texts):
@@ -37,6 +39,33 @@ def _number(low, high, step, decimals=0):
     return box
 
 
+class WindowSize(QSpinBox):
+    """Size of the moving window for the background. Its lowest value is the whole run."""
+
+    USUAL, LEAST = 5000, 10
+
+    def __init__(self):
+        """Make the field, with the whole run."""
+        super().__init__()
+        self.setRange(0, 100_000)
+        self.setSingleStep(100)
+        self.setSpecialValueText("Whole run")
+        self.setSuffix(" points")
+        self.editingFinished.connect(lambda: self.setValue(self.value()))
+
+    def stepBy(self, steps):
+        """Go from the whole run to the usual size, and back below the smallest one."""
+        if self.value() == 0 and steps > 0:
+            self.setValue(self.USUAL)
+        else:
+            super().stepBy(steps)
+
+    def value(self):
+        """int: Points in the window, 0 for the whole run."""
+        points = super().value()
+        return max(points, self.LEAST) if points else 0
+
+
 ROWS = (
     ("include", "Include in the analysis", lambda: _pick([YES, NO]), "Isotopes that are not included are not detected."),
     ("method", "Detection method", lambda: _pick(METHOD_OPTIONS),
@@ -50,9 +79,8 @@ ROWS = (
      "until you change it here."),
     ("iterative", "Iterative threshold", lambda: _pick([YES, NO]),
      "Calculate the background again without the particles that were found."),
-    ("use_window_size", "Own background window", lambda: _pick([NO, YES]),
-     "Calculate the background in a moving window instead of the whole run."),
-    ("window_size", "Window size (points)", lambda: _number(10, 100_000, 100), "Only used with an own window."),
+    (WINDOW, "Background window", WindowSize,
+     "Calculate the background from the whole run, or in a moving window of this many points."),
     ("integration_method", "Integration", lambda: _pick(INTEGRATION_METHODS),
      "What is subtracted from the points of a particle."),
     ("split_method", "Split overlapping particles", lambda: _pick(SPLIT_OPTIONS), ""),
@@ -70,7 +98,6 @@ ONLY_WITH = {
     "manual_threshold": ("method", lambda method: method == MANUAL),
     "alpha": ("method", lambda method: method != MANUAL),
     "iterative": ("method", lambda method: method != MANUAL),
-    "window_size": ("use_window_size", bool),
     "valley_ratio": ("split_method", lambda split: split == WATERSHED),
     "share_split_counts": ("split_method", lambda split: split != WHOLE),
 }
@@ -167,8 +194,8 @@ class BatchSettingsDialog(PageWindow):
         """Show the settings that the chosen isotopes have now, except where the user typed another one."""
         samples, isotopes = self.chosen()
         usual = {**OFTEN_MISSING, **default_settings()}
-        self._held = [{**usual, **self._settings.get(sample, {}).get(isotope, {})}
-                      for sample in samples for isotope in isotopes] or [usual]
+        self._held = [_with_window({**usual, **self._settings.get(sample, {}).get(isotope, {})})
+                      for sample in samples for isotope in isotopes] or [_with_window(usual)]
         self._typed = {name for name in self._typed if self.ticks[name].isChecked()}
         self._filling = True
         for name, field in self.fields.items():
@@ -225,7 +252,8 @@ class BatchSettingsDialog(PageWindow):
     def _say_what_happens(self):
         samples, isotopes = self.chosen()
         texts = {name: text for name, text, *_ in ROWS}
-        wanted = [texts[name] for name in self.values() if name in texts]
+        wanted = [texts[name] for name in dict.fromkeys(
+            WINDOW if name == "use_window_size" else name for name in self.values()) if name in texts]
         ready = bool(samples and isotopes and wanted)
         self.apply_button.setEnabled(ready)
         self.note.setText(
@@ -246,7 +274,17 @@ class BatchSettingsDialog(PageWindow):
             values["alpha_user_set"] = True
         new = {name: value for name, value in values.items()
                if any(settings[name] != value for settings in self._held)}
-        return {**new, "alpha": values["alpha"]} if "alpha_user_set" in new else new
+        if "alpha_user_set" in new:
+            new["alpha"] = values["alpha"]
+        if WINDOW in new:
+            points = new.pop(WINDOW)
+            new.update({"use_window_size": bool(points), **({"window_size": points} if points else {})})
+        return new
+
+
+def _with_window(settings):
+    """The settings of an isotope, with the two of the window as one number."""
+    return {**settings, WINDOW: int(settings["window_size"]) if settings["use_window_size"] else 0}
 
 
 def _some(count, word):

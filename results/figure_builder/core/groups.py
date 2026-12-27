@@ -21,6 +21,8 @@ from results.figure_builder.core.values import (
     nonzero_mask,
     trim_bounds,
 )
+from results.figures.base.names import chosen_number
+from utils.unit import units
 
 
 @dataclass
@@ -123,7 +125,6 @@ def particle_amount(table) -> tuple[np.ndarray, str]:
         return np.zeros(0), 'counts'
     mass = table.view('mass').column('total')
     if np.any(mass > 0):
-        from utils.unit import units
         return mass, units.unit('mass')
     return table.view('counts').column('total'), 'counts'
 
@@ -140,11 +141,12 @@ def size_groups(table, base) -> list[Group]:
     if int(usable.sum()) < 3:
         return [Group('__all__', 'All particles', base, SIZE_COLORS[1])]
     lo, hi = np.percentile(amount[usable], [100 / 3, 200 / 3])
+    low, high = (chosen_number(cut, 'counts' if unit == 'counts' else 'mass', f'{cut:.3g}') for cut in (lo, hi))
     return [
-        Group('small', f'Small (< {lo:.3g} {unit})', usable & (amount < lo), SIZE_COLORS[0]),
-        Group('medium', f'Medium ({lo:.3g}–{hi:.3g} {unit})',
+        Group('small', f'Small (< {low} {unit})', usable & (amount < lo), SIZE_COLORS[0]),
+        Group('medium', f'Medium ({low}–{high} {unit})',
               usable & (amount >= lo) & (amount < hi), SIZE_COLORS[1]),
-        Group('large', f'Large (≥ {hi:.3g} {unit})', usable & (amount >= hi), SIZE_COLORS[2]),
+        Group('large', f'Large (≥ {high} {unit})', usable & (amount >= hi), SIZE_COLORS[2]),
     ]
 
 

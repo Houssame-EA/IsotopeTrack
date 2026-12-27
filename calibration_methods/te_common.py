@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from widget.windows import release_window
 from tools.logging_utils import logging_manager
 from tools.theme import app_qss, theme
+from ui import icons
 
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.te_common")
 
@@ -255,7 +256,11 @@ def row_of(*parts):
     return row
 
 
-def action_button(text, slot, main=False, height=0, width=0, tip=""):
+ICON = "icon_name"
+"""Property of a button with the name of its icon."""
+
+
+def action_button(text, slot, main=False, height=0, width=0, tip="", icon=""):
     """A button of a calibration window.
 
     Args:
@@ -265,11 +270,14 @@ def action_button(text, slot, main=False, height=0, width=0, tip=""):
         height (int): Lowest height in pixels, 0 for that of the style.
         width (int): Largest width in pixels, 0 for no limit.
         tip (str): Its tooltip.
+        icon (str): Name of its icon, the same as in the main window for the
+            same thing; :func:`color_icons` draws it.
 
     Returns:
         QPushButton: The button.
     """
-    button = QPushButton(text)
+    button = QPushButton(f" {text}" if icon else text)
+    button.setProperty(ICON, icon)
     button.clicked.connect(slot)
     button.setToolTip(tip)
     if main:
@@ -279,6 +287,21 @@ def action_button(text, slot, main=False, height=0, width=0, tip=""):
     if width:
         button.setMaximumWidth(width)
     return button
+
+
+def color_icons(window):
+    """Draw the icons of the buttons of a window in the colours of the theme.
+
+    Args:
+        window (QWidget): The window with buttons from :func:`action_button`.
+    """
+    import qtawesome as qta
+
+    p = theme.palette
+    for button in window.findChildren(QPushButton):
+        if icon := button.property(ICON):
+            button.setIcon(qta.icon(icon, color=p.text_inverse if button.objectName() == "fbPrimary" else
+                                    p.text_secondary, color_disabled=p.text_muted))
 
 
 def fixed_item(text, data=None):
@@ -443,9 +466,12 @@ def export_table_to_csv(table, parent_widget, dialog_title="Export Detection Res
 
 REMOVE_SAMPLES_TEXT = " Remove Selected Samples"
 
+REMOVE_ICON = icons.REMOVE
+"""The icon of "Remove Sample" in the main window."""
+
 
 def style_remove_button(button, p=None):
-    """Give a Remove button the theme's danger colours and a trash icon.
+    """Give a Remove button the theme's danger colours and the icon of the main window.
 
     Args:
         button (QPushButton): Button to style.
@@ -459,7 +485,7 @@ def style_remove_button(button, p=None):
         f"border: 1px solid {p.danger_border}; border-radius: 6px; "
         f"padding: 4px 10px; font-weight: 600; }}"
     )
-    button.setIcon(qta.icon('fa6s.trash-can', color=p.danger))
+    button.setIcon(qta.icon(REMOVE_ICON, color=p.danger))
 
 
 def make_remove_button(slot, tooltip):
@@ -490,10 +516,10 @@ def remove_menu_label(count):
 
 
 def remove_menu_icon():
-    """Return the danger-coloured trash icon used in context menus."""
+    """Return the danger-coloured icon used in context menus, as in the main window."""
     import qtawesome as qta
 
-    return qta.icon('fa6s.trash-can', color=theme.palette.danger)
+    return qta.icon(REMOVE_ICON, color=theme.palette.danger)
 
 
 def confirm_remove_samples(parent, names, consequence):

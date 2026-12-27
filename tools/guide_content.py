@@ -104,9 +104,10 @@ SECTION_MAIN_WINDOW = dict(
                     <p>Opens the <b>Workflow Builder</b>, the results canvas,
                     where you connect samples to figures (histograms,
                     correlations, clustering…).</p>
-                    <p>The button is <b>highlighted</b> when something changed
-                    since you last opened the results. Click it to update
-                    them.</p>
+                    <p>An open canvas follows by itself: after <b>Detect
+                    Peaks</b> and after every other change, the figures show
+                    the new particles. With many particles a bar shows how far
+                    it is.</p>
                     """),
                 dict(
                     id="export_button",
@@ -401,8 +402,8 @@ SECTION_MAIN_WINDOW = dict(
                     what is suggested, and takes it back when you click it
                     again.</p>
                     <p><b>‹ ›</b> go through the messages of this sample,
-                    <b>✕</b> only hides the card. Nothing changes until you
-                    click.</p>
+                    <b>✕</b> or a click anywhere else in the app only hides
+                    the card. Nothing changes until you click.</p>
                     <p>Help → Detection Methods has a page about <b>Signal
                     Drift</b> and one about <b>Saturation</b>.</p>
                     """),
@@ -1068,8 +1069,9 @@ SECTION_MENUS = dict(
             title="Settings — Units & Format",
             image="settings_units.png",
             intro="""
-            <p>Tools → <b>Settings…</b> → <b>Units &amp; Format</b>: one
-            choice of units for the whole app.</p>
+            <p>Tools → <b>Settings…</b> → <b>Units &amp; Format</b>: the
+            units, the decimals and the notation of the whole app. This is the
+            only place where they are changed.</p>
             """,
             hotspots=[
                 dict(
@@ -1089,7 +1091,8 @@ SECTION_MENUS = dict(
                     <p><b>Mass</b> (ag to g), <b>Moles</b> (amol to mol),
                     <b>Diameter</b> (nm or µm) and <b>Mass concentration</b>
                     (ppt, ppb, ppm, ng/L, µg/L or mg/L), each with its number
-                    of decimals.</p>
+                    of decimals. <b>Automatic</b> means as many digits as each
+                    table and figure needs.</p>
                     <p>Results, figures, Insights, clusters, the AI assistant,
                     the calibration windows, the Particle Filter and exported
                     files all use them. The data itself stays in fg, fmol, nm
@@ -1098,14 +1101,19 @@ SECTION_MENUS = dict(
                 dict(
                     id="card1",
                     title="Number format",
-                    rect=(0.287, 0.667, 0.663, 0.102),
+                    rect=(0.287, 0.667, 0.663, 0.216),
                     body="""
-                    <p>Decimal or scientific notation.</p>
+                    <p>Decimal or scientific <b>Notation</b>, and the
+                    decimals of the <b>Counts</b>. They are used in the tables,
+                    the axes and the texts of the figures, Insights, the
+                    calibration windows and the exported files.</p>
+                    <p>Numbers of particles, times, ratios and percentages stay
+                    as they are.</p>
                     """),
                 dict(
                     id="card2",
                     title="Preview",
-                    rect=(0.287, 0.838, 0.663, 0.163),
+                    rect=(0.287, 0.952, 0.663, 0.048),
                     body="""
                     <p>Example values in the units and the format that you
                     chose. <b>Reset to defaults</b> below goes back to fg,
@@ -1285,9 +1293,8 @@ SECTION_ELEMENTS_SIGNALS = dict(
                     that the selected isotopes have. Elements in white were
                     not measured in the open sample: they cannot be clicked.
                     Each button shows the atomic number and mass.</p>
-                    <p>Tc, Pm, Po and other radioactive elements without an
-                    isotope in nature are always white and cannot be selected:
-                    a signal at their mass belongs to another element.</p>
+                    <p>Radioactive elements, such as Tc and Pm, cannot be
+                    selected.</p>
                     """),
                 dict(
                     id="legend",
@@ -1585,8 +1592,7 @@ SECTION_ELEMENTS_SIGNALS = dict(
                     title="Title and axes",
                     rect=(0.026, 0.108, 0.936, 0.226),
                     body="""
-                    <p>The title, the names of the axes and their units. When
-                    a text has the name of the sample or of the isotope, it
+                    <p>The title and the names of the axes. When a text has the name of the sample or of the isotope, it
                     changes with the plot.</p>
                     """),
                 dict(
@@ -2147,7 +2153,7 @@ SECTION_DETECTION = dict(
                 dict(
                     id="legend",
                     title="Legend",
-                    rect=(0.650, 0.068, 0.331, 0.780),
+                    rect=(0.662, 0.068, 0.318, 0.728),
                     body="""
                     <p>Adds <b>Above linear range</b> (red) and <b>Removed
                     with another isotope</b> (grey circle).</p>
@@ -2213,7 +2219,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="toolbar",
                     title="Load Folders · Elements · Open · Save",
-                    rect=(0.191, 0.011, 0.260, 0.037),
+                    rect=(0.202, 0.011, 0.276, 0.037),
                     body="""
                     <p><b>Load Folders</b> reads the runs of the standards;
                     <b>Elements</b> opens the periodic table to add isotopes.
@@ -2223,30 +2229,25 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="checks",
                     title="Checks",
-                    rect=(0.452, 0.011, 0.077, 0.037),
+                    rect=(0.484, 0.011, 0.080, 0.037),
                     body="""
-                    <p>Reviews every fit: the uncertainty of the slope, the
-                    highest standard, the abundance of the isotopes, standards
-                    that were measured twice, the blank, and the slope of the
-                    last day. The number is how many flags there are.</p>
+                    <p>Reviews every fit: the uncertainty of the slope,
+                    whether the standards are on a line (the same as the
+                    message <b>Not linear</b>), the abundance of the isotopes,
+                    standards that were measured twice, the blank, and the
+                    slope of the last day. The number is how many flags there
+                    are.</p>
                     """),
                 dict(
                     id="drift",
                     title="Drift correction",
-                    rect=(0.527, 0.011, 0.093, 0.037),
+                    rect=(0.561, 0.011, 0.095, 0.037),
                     body="""
                     <p>Corrects the standards for a sensitivity that changes,
                     with a standard that was measured more than once. The
+                    signals of that standard are then shown next to each other,
+                    with the drift and the signal after the correction. The
                     samples are not changed.</p>
-                    """),
-                dict(
-                    id="unit",
-                    title="Unit",
-                    rect=(0.624, 0.011, 0.059, 0.037),
-                    body="""
-                    <p>The unit of the concentrations, the slopes and the
-                    limits. It is the same as in Settings → Units &amp;
-                    Format. The project always keeps ppb.</p>
                     """),
                 dict(
                     id="warnings",
@@ -2308,9 +2309,14 @@ SECTION_CALIBRATION = dict(
                     rect=(0.011, 0.590, 0.979, 0.373),
                     body="""
                     <p>The signal of the standard and the isotope that you
-                    click, to see whether it is stable. The list switches what
-                    is shown. Right-click to leave out a time range; the next
-                    calculation is without it.</p>
+                    click, to see whether it is stable. Right-click to leave
+                    out a time range; the next calculation is without it.</p>
+                    <p>The list above it switches what is shown: counts, counts
+                    per second, or <b>Drift and correction</b>. That one shows
+                    the runs of the standard that was measured several times
+                    next to each other: the signal and its mean (blue), the
+                    drift (orange) and the signal after the correction
+                    (green).</p>
                     """),
             ],
         ),
@@ -2342,7 +2348,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="table",
                     title="Element Sensitivity Settings",
-                    rect=(0.022, 0.276, 0.956, 0.637),
+                    rect=(0.022, 0.276, 0.956, 0.636),
                     body="""
                     <p>Tick <b>Override</b> to use your own slope for an
                     isotope. It starts from the Simple linear fit and can be
@@ -2352,7 +2358,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="export",
                     title="Export Sensitivity Settings",
-                    rect=(0.855, 0.913, 0.123, 0.035),
+                    rect=(0.839, 0.912, 0.139, 0.036),
                     body="""
                     <p>Saves the table in a file.</p>
                     """),
@@ -2377,7 +2383,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="method",
                     title="Method",
-                    rect=(0.182, 0.133, 0.133, 0.037),
+                    rect=(0.187, 0.133, 0.133, 0.037),
                     body="""
                     <p>The fit of this isotope: <b>Force through zero</b>,
                     <b>Simple linear</b> (with an intercept), <b>Weighted</b>
@@ -2388,7 +2394,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="controls",
                     title="Apply to all",
-                    rect=(0.321, 0.133, 0.191, 0.037),
+                    rect=(0.332, 0.133, 0.191, 0.037),
                     body="""
                     <p>Gives every isotope the same fit. <b>Auto (Best R²)</b>
                     takes the best one for each.</p>
@@ -2396,7 +2402,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="points",
                     title="Include all",
-                    rect=(0.518, 0.133, 0.187, 0.037),
+                    rect=(0.534, 0.133, 0.187, 0.037),
                     body="""
                     <p>Uses every point again.</p>
                     """),
@@ -2421,7 +2427,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="export",
                     title="Export Results",
-                    rect=(0.901, 0.676, 0.077, 0.035),
+                    rect=(0.885, 0.676, 0.093, 0.036),
                     body="""
                     <p>Saves the table in a file.</p>
                     """),
@@ -2448,7 +2454,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="method_select",
                     title="Method",
-                    rect=(0.270, 0.016, 0.126, 0.055),
+                    rect=(0.276, 0.016, 0.126, 0.055),
                     body="""
                     <p><b>Liquid weight</b>, <b>Mass based</b> or <b>Number
                     based</b>. Each has its own page in this guide. What you
@@ -2457,7 +2463,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="flow_rate",
                     title="Sample flow rate",
-                    rect=(0.483, 0.016, 0.137, 0.055),
+                    rect=(0.489, 0.016, 0.137, 0.055),
                     body="""
                     <p>Type how much sample the pump takes up, if you know it.
                     The app then shows the transport efficiency: transport
@@ -2503,7 +2509,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="method_select",
                     title="Method",
-                    rect=(0.252, 0.004, 0.117, 0.012),
+                    rect=(0.257, 0.004, 0.117, 0.012),
                     body="""
                     <p>Change the method here. What you did in the others
                     stays.</p>
@@ -2549,7 +2555,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="detect",
                     title="Detect Particles for All Samples",
-                    rect=(0.028, 0.171, 0.145, 0.015),
+                    rect=(0.028, 0.171, 0.160, 0.015),
                     body="""
                     <p>Finds the particles in every sample. Their mean counts
                     are the points of the particle line.</p>
@@ -2589,7 +2595,8 @@ SECTION_CALIBRATION = dict(
                     rect=(0.020, 0.516, 0.960, 0.221),
                     body="""
                     <p>Load the dissolved standards of the same element, type
-                    their concentrations or use <b>Auto-Fill</b>, and click
+                    their concentrations in the unit of the Settings or use
+                    <b>Auto-Fill</b>, and click
                     <b>Calculate Calibration</b>. Click a point to leave it
                     out. An orange ring marks a point that is not on the line
                     of the others.</p>
@@ -2628,7 +2635,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="method_select",
                     title="Method",
-                    rect=(0.252, 0.006, 0.117, 0.022),
+                    rect=(0.257, 0.006, 0.117, 0.022),
                     body="""
                     <p>Change the method here. What you did in the others
                     stays.</p>
@@ -2661,7 +2668,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="detect",
                     title="Detect Particles for All Samples",
-                    rect=(0.028, 0.255, 0.145, 0.027),
+                    rect=(0.028, 0.255, 0.160, 0.027),
                     body="""
                     <p>Counts the particles in every run. The transport rate
                     follows from this number, and from how many there should
@@ -2678,7 +2685,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="detection_results",
                     title="Detection Results",
-                    rect=(0.028, 0.685, 0.427, 0.252),
+                    rect=(0.028, 0.685, 0.427, 0.251),
                     body="""
                     <p>Every particle that was found. Click a row to zoom in
                     on it.</p>
@@ -3821,7 +3828,7 @@ SECTION_RESULTS = dict(
                 dict(
                     id="single_cb",
                     title="Single Element",
-                    rect=(0.070, 0.027, 0.124, 0.153),
+                    rect=(0.082, 0.027, 0.124, 0.153),
                     body="""
                     <p>Every detected peak of the selected element: start and
                     end time (s), total counts, peak height and
@@ -3832,7 +3839,7 @@ SECTION_RESULTS = dict(
                 dict(
                     id="multi_cb",
                     title="Multi-Element Particles",
-                    rect=(0.193, 0.027, 0.162, 0.153),
+                    rect=(0.205, 0.027, 0.162, 0.153),
                     body="""
                     <p>Particles containing several elements: particle number,
                     start and end time, and the counts of each included
@@ -3906,11 +3913,12 @@ SECTION_EXPORT = dict(
                 """),
             dict(
                 id="advanced",
-                title="Units…",
-                rect=(0.020, 0.925, 0.182, 0.055),
+                title="Units",
+                rect=(0.020, 0.925, 0.221, 0.055),
                 body="""
-                <p>The units and the number format of the whole app: what you
-                change here is used in the files and everywhere else.</p>
+                <p>The units of the files. Change them, the decimals and the
+                notation in Tools → <b>Settings…</b> → <b>Units &amp;
+                Format</b>.</p>
                 """),
             dict(
                 id="export_btn",

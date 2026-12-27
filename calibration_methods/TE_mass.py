@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from scipy import stats
 
 from calibration_methods.result_tiles import ResultTiles, number_text
+from ui import icons
 from ui.widgets.amounts import (
     UnitFollower,
     show_amounts,
@@ -172,7 +173,7 @@ class MassMethodWidget(ParticleMethod):
                                     "Type -1 as the diameter to leave a file out of the calibration."))
         self.file_info_table = QTableWidget(0, 4)
         show_amounts(self.file_info_table, (
-            "File Name", "Diameter (nm)", "Density (g/cm³)", "Avg Total Count"), {1: "diameter"})
+            "File Name", "Diameter (nm)", "Density (g/cm³)", "Avg Total Count"), {1: "diameter", 3: "counts"})
         self.file_info_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.file_info_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.file_info_table.setAlternatingRowColors(True)
@@ -197,9 +198,11 @@ class MassMethodWidget(ParticleMethod):
         splitter.setChildrenCollapsible(False)
         for title, plot, button in (
                 ("Particle Mass Analysis", self.regression_plot, action_button(
-                    "Calculate Mass and Regression", self.calculate_mass_and_regression, main=True, height=36)),
+                    "Calculate Mass and Regression", self.calculate_mass_and_regression, main=True, height=36,
+                    icon=icons.CALCULATE)),
                 ("Particle Size Distribution", self.diameter_distribution_plot, action_button(
-                    "Calculate Transport Rate", self.calculate_transport_rate, main=True, height=36))):
+                    "Calculate Transport Rate", self.calculate_transport_rate, main=True, height=36,
+                    icon=icons.CALCULATE))):
             panel = QWidget()
             column = QVBoxLayout(panel)
             column.setContentsMargins(4, 0, 4, 0)
@@ -423,13 +426,13 @@ class MassMethodWidget(ParticleMethod):
                                          pen=pg.mkPen(p.plot_fg, width=1.5)))
         plot.addItem(pg.ScatterPlotItem(x=x, y=y, size=11, brush=pg.mkBrush(p.accent),
                                         pen=pg.mkPen(p.plot_fg, width=1), name="Mean ± SD"))
-        lines = [unit_title(f"Slope: {slope:.3e} counts/fg")]
+        lines = [unit_title(f"Slope: {number_text(slope, kind='slope')} counts/fg")]
         if r2 is not None:
             lines.append(f"R²: {r2:.4f}")
         for point in points:
-            spread = f" ± {point['sd']:.1f}" if point["n"] > 1 else ""
+            spread = f" ± {units.text(point['sd'], 'counts', '.1f')}" if point["n"] > 1 else ""
             lines.append(unit_title(f"{shown(point['diameter'], 'diameter'):g} nm (n={point['n']}): "
-                               f"{point['mean']:.1f}{spread}"))
+                               f"{units.text(point['mean'], 'counts', '.1f')}{spread}"))
         _add_box(plot, lines, 11, right * 0.02, top * 1.08)
         plot.setXRange(-right * 0.05, right * 1.08, padding=0)
         plot.setYRange(-top * 0.05, top * 1.12, padding=0)
@@ -479,8 +482,8 @@ class MassMethodWidget(ParticleMethod):
         self.tiles.show_results([
             ("Transport rate", number_text(self._rate), "µL/s"),
             *([("Efficiency", f"{efficiency:.1f}", "%")] if efficiency is not None else ()),
-            ("Slope of the particles", number_text(shown(particles, "mass slope")), unit_title("counts/fg")),
-            ("Slope of the standards", number_text(shown(standards, "slope")), unit_title("counts/s per ppb")),
+            ("Slope of the particles", number_text(shown(particles, "mass slope"), kind="slope"), unit_title("counts/fg")),
+            ("Slope of the standards", number_text(shown(standards, "slope"), kind="slope"), unit_title("counts/s per ppb")),
             ("R² of the standards", f"{r2:.4f}", "")])
 
     def _rate_row(self):
@@ -530,7 +533,13 @@ class MassMethodWidget(ParticleMethod):
         highest, lines, means = 0, [], {}
         sizes = [(label, shown(nominal, "diameter"), shown(diameters, "diameter"))
                  for label, nominal, diameters in self._sizes]
-        unit, digits = units.unit("diameter"), 1 if units.unit("diameter") == "nm" else 4
+        unit = units.unit("diameter")
+        usual = ".1f" if unit == "nm" else ".4f"
+
+        def written(diameter):
+            """A diameter with the decimals of the Settings."""
+            return units.text(diameter, "diameter", usual)
+
         for number, (label, nominal, diameters) in enumerate(sizes):
             counts, edges = np.histogram(diameters, bins=30)
             middles = (edges[:-1] + edges[1:]) / 2
@@ -541,11 +550,11 @@ class MassMethodWidget(ParticleMethod):
             mean = float(np.mean(diameters))
             red, green, blue, _ = COLORS[number % len(COLORS)]
             lines.append(f"<span style='color: rgb({red},{green},{blue})'>■</span> <b>{label}</b>: "
-                         f"{mean:.{digits}f} {unit} (median {np.median(diameters):.{digits}f}, n={len(diameters)})")
+                         f"{written(mean)} {unit} (median {written(np.median(diameters))}, n={len(diameters)})")
             if nominal > 0:
                 means.setdefault(nominal, []).append(mean)
-        same = [f"<b>{nominal:g} {unit}</b> ({len(found)} files): {np.mean(found):.{digits}f}"
-                f" ± {np.std(found, ddof=1):.{digits}f} {unit}"
+        same = [f"<b>{nominal:g} {unit}</b> ({len(found)} files): {written(np.mean(found))}"
+                f" ± {written(np.std(found, ddof=1))} {unit}"
                 for nominal, found in sorted(means.items()) if len(found) > 1]
         smallest = min(diameters.min() for *_, diameters in sizes)
         largest = max(diameters.max() for *_, diameters in sizes)

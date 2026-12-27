@@ -55,7 +55,7 @@ class _Column:
         form (str): How its numbers are written, such as ``".3g"``.
         tip (str): What it is.
         kind (str | None): What an amount in the units that the user chose is,
-            see :func:`ui.widgets.amounts.factor_of`.
+            see :func:`ui.widgets.amounts.factor_of`, or ``"counts"``.
     """
 
     title: str
@@ -73,7 +73,7 @@ class _Column:
         if isinstance(value, str):
             return value
         whole = abs(value) >= 1000 and (self.form == ".4g" or self.form == ".3g" and abs(value) < 1e7)
-        return f"{value:,.0f}" if whole else format(value, self.form)
+        return units.text(value, self.kind, ",.0f" if whole else self.form)
 
     def number(self, value):
         """A value in the units that the user chose, None when there is none."""
@@ -94,8 +94,8 @@ COLUMNS = (
     _Column("LOD (ppb)", "lod", 74, tip="Limit of detection of the calibration", kind="concentration"),
     _Column("LOQ (ppb)", "loq", 74, tip="Limit of quantification of the calibration", kind="concentration"),
     _Column("Density (g/cm³)", "density", 100, ".4g", "From the Mass Fractions window"),
-    _Column("Threshold (counts)", "LOD_counts", 120, ".2f", "Detection threshold in the open sample"),
-    _Column("LOD_MDL (counts)", "LOD_MDL", 116, ".2f", "Smallest particle that can be detected in the open sample"),
+    _Column("Threshold (counts)", "LOD_counts", 120, ".2f", "Detection threshold in the open sample", "counts"),
+    _Column("LOD_MDL (counts)", "LOD_MDL", 116, ".2f", "Smallest particle that can be detected in the open sample", "counts"),
     _Column("MDL (fg)", "MDL", 70, tip="Smallest mass that can be detected", kind="mass"),
     _Column("MQL (fg)", "MQL", 70, tip="Smallest mass that can be quantified", kind="mass"),
     _Column("SDL (nm)", "SDL", 70, ".4g", "Smallest diameter that can be detected", "diameter"),

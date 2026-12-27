@@ -204,7 +204,8 @@ def test_the_background_of_a_saved_figure(app, monkeypatch, tmp_path, kind):
 
 def test_boxes_behind_texts_have_the_colour_of_the_figure():
     """They were always white, so that the white texts of a dark figure could not be read in them."""
-    from results.figures.base.grounds import behind_text, contrast, ink_on
+    from results.figures.base.grounds import behind_text, ink_on
+    from utils.contrast import contrast
     dark, light = {"bg_color": "#101010"}, {}
     assert behind_text(dark, 190).getRgb() == (16, 16, 16, 190) and behind_text(light, 235).getRgb() == (255, 255, 255, 235)
     assert ink_on(light, "#1F2937").name() == "#1f2937"

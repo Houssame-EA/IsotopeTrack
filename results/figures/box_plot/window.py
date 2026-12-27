@@ -7,7 +7,7 @@ import numpy as np
 
 from results.figures.base import axes, marks
 from results.figures.base.legends import Entry
-from results.figures.base.names import Renderer, isotope_name
+from results.figures.base.names import Renderer, chosen_number, isotope_name
 from results.figures.base.order import SORTINGS, in_order
 from results.figures.base.palette import isotope_colors
 from results.figures.base.plot_window import LEAST_NAME, SAMPLES, PlotWindow
@@ -30,6 +30,7 @@ from results.figures.box_plot.data import (
 )
 from results.figures.box_plot.settings import BoxPlotSettings
 from results.figures.box_plot.shapes import BAR, SHAPES, Values, draw_shapes
+from utils.notation import kind_of_name
 
 TOGGLES = (
     ("show_mean", "Show Mean"),
@@ -228,8 +229,9 @@ class BoxPlotWindow(PlotWindow):
         digits = next((digits for word, digits in DIGITS.items() if word in kind), 1)
         lines = []
         for name, values in groups:
-            low, median, high = np.percentile(values, [25, 50, 75])
-            lines.append(f"{name}: {len(values)} particles, mean {np.mean(values):.{digits}f} ± "
-                         f"{np.std(values):.{digits}f}, median {median:.{digits}f} "
-                         f"(Q1 {low:.{digits}f}, Q3 {high:.{digits}f})")
+            mean, spread, low, median, high = (
+                chosen_number(value, kind_of_name(kind), f"{value:.{digits}f}", Renderer.HTML)
+                for value in (np.mean(values), np.std(values), *np.percentile(values, [25, 50, 75])))
+            lines.append(f"{name}: {len(values)} particles, mean {mean} ± {spread}, median {median} "
+                         f"(Q1 {low}, Q3 {high})")
         return lines

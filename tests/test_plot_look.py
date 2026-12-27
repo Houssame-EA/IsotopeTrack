@@ -9,6 +9,8 @@ from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QApplication, QWidget
 
 from tools.theme import theme
+from utils.pyqtgraph_patches import apply_pyqtgraph_patches
+from utils.unit import ExportUnits, units
 from widget import plot_look, plot_settings
 from widget.plot_settings import PlotSettingsDialog
 from widget.plot_tools import part_at
@@ -137,13 +139,14 @@ def test_the_name_of_a_line(window, plot, settings):
 
 
 def test_the_name_of_an_axis(window, plot, settings):
-    typed(settings.axes["left"][0], "Signal")
-    typed(settings.axes["left"][1], "counts")
+    typed(settings.axes["left"], "Signal")
     show_other(window)
     axis = plot.getPlotItem().getAxis("left")
-    assert (axis.labelText, axis.labelUnits) == ("Signal", "counts")
-    typed(settings.axes["left"][1], "")
-    typed(settings.axes["left"][0], "")
+    assert axis.labelText == "Signal"
+    apply_pyqtgraph_patches()
+    units.set(ExportUnits(number_format="scientific"))
+    assert axis.tickStrings([100, 200], 1.0, 100) == ["1×10²", "2×10²"]
+    typed(settings.axes["left"], "")
     assert axis.labelText == "Counts" and plot.changes == {}
 
 

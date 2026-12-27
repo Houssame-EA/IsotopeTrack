@@ -17,6 +17,7 @@ from results.figures.base.names import (
 )
 from results.figures.network import data
 from results.figures.network.settings import NetworkSettings
+from utils.notation import kind_of_name
 from utils.unit import units
 
 TOGGLES = (("show_labels", "Labels Beside Nodes"), ("show_edge_count", "Show Edge Count"),
@@ -165,7 +166,7 @@ class NetworkWindow(MatplotlibWindow):
         """An amount in the legend of the node sizes: a number, or with several samples a multiple."""
         if len(self._shown) > 1:
             return f"× {times:.2g}"
-        return short_number(smallest * times)
+        return short_number(smallest * times, kind_of_name(self._value("data_type_display")))
 
 
 def _side(way, positive, negative):

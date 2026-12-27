@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject
 
 from tools.theme import theme
 from ui.warnings.card import WarningButton, WarningCard
+from ui.widgets.click_away import ClickAway
 
 
 def tick(messages):
@@ -61,8 +62,9 @@ class WarningBoard(QObject):
     """The warnings of one window.
 
     The button of a kind stays as long as there is something to say. The card
-    comes by itself when something is left to do. Closing it only hides it, and
-    it stays hidden until the user clicks a button.
+    comes by itself when something is left to do. A click anywhere else in the
+    window hides it, until there is something new, such as in another sample.
+    Closing it hides it until the user clicks a button. Nothing is removed.
 
     Attributes:
         card (WarningCard): The card.
@@ -84,9 +86,11 @@ class WarningBoard(QObject):
         self._toasts = weakref.ref(toasts)
         self._closed = self._opened = False
         self._place, self._key = None, None
-        self._messages = {}
+        self._messages, self._seen = {}, frozenset()
         self.shown = None
         self.card = WarningCard(window, behind)
+        self._elsewhere = ClickAway(self.card, lambda: (self.card, *self.buttons.values()))
+        self._elsewhere.clicked.connect(self.put_away)
         self.buttons = {}
         for kind in kinds:
             button = self.buttons[kind] = WarningButton()
@@ -106,20 +110,21 @@ class WarningBoard(QObject):
         """Start again, such as when the project is closed."""
         self._closed = self._opened = False
         self._place = self._key = self.shown = None
+        self._seen = frozenset()
         self.refresh()
 
     def refresh(self):
         """Ask every kind what is wrong now, and show it."""
         place = tuple(kind.place() for kind in self.buttons)
         if place != self._place:
-            self._place, self._key, self._opened = place, None, False
+            self._place, self._key, self._opened, self._seen = place, None, False, frozenset()
         self._messages = {kind: found for kind in self.buttons if (found := kind.messages())}
         self._choose()
 
     def _choose(self):
         """Decide which kind the card shows, and update the buttons."""
-        to_do = [kind for kind, found in self._messages.items()
-                 if any(not one.solved and not one.calm for one in found)]
+        left = self._left_to_do()
+        to_do = [kind for kind in self._messages if any(one[0] is kind for one in left - self._seen)]
         if self._closed:
             self.shown = None
         elif not (self._opened and self.shown in self._messages) and self.shown not in to_do:
@@ -131,6 +136,7 @@ class WarningBoard(QObject):
                 button.say(kind.button_text(found), "\n".join(dict.fromkeys(
                     f"{one.isotope}  {one.value}" for one in found)), kind is self.shown)
         toasts = self._toasts()
+        self._elsewhere.listen(self.shown is not None)
         if self.shown is None:
             toasts.unpin(self.card)
             return
@@ -139,6 +145,11 @@ class WarningBoard(QObject):
             toasts.pin(self.card)
         else:
             toasts.arrange()
+
+    def _left_to_do(self):
+        """set[tuple[Kind, str]]: Every message that something can be done about, by its kind and key."""
+        return {(kind, one.key) for kind, found in self._messages.items()
+                for one in found if not one.solved and not one.calm}
 
     def message(self):
         """The one in the card.
@@ -178,8 +189,13 @@ class WarningBoard(QObject):
             self.shown, self._key = kind, None
             self._choose()
 
+    def put_away(self):
+        """Hide the card because the user goes on with something else, until there is something new."""
+        self._seen, self._opened, self.shown = self._seen | self._left_to_do(), False, None
+        self._choose()
+
     def close(self):
-        """Hide the card. Its buttons stay."""
+        """Hide the card until the user asks for it. Its buttons stay."""
         self._closed, self._opened = True, False
         self._choose()
 

@@ -8,11 +8,13 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDoubleValidator
 
 from calibration_methods.te_common import (
+    action_button,
     create_scrollable_container,
     weight_method_transport_rate,
     base_stylesheet, preview_styles, row_of,
 )
 from tools.theme import theme
+from ui import icons
 from calibration_methods import calibration_registry
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.TE_input")
@@ -155,10 +157,8 @@ class InputMethodCalibration(QMainWindow):
         self._preview_key = "default"
         group_layout.addWidget(self.result_preview)
 
-        self.calc_btn = QPushButton("Calculate Transport Rate")
-        self.calc_btn.setObjectName("fbPrimary")
-        self.calc_btn.setMinimumHeight(36)
-        self.calc_btn.clicked.connect(self._calculate)
+        self.calc_btn = action_button("Calculate Transport Rate", self._calculate, main=True, height=36,
+                                      icon=icons.CALCULATE)
         group_layout.addLayout(row_of(self.calc_btn))
 
         direct_row = QHBoxLayout()

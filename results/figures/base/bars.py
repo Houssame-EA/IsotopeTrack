@@ -11,6 +11,8 @@ from results.figures.base.axes import Html, draw_text, power_of_ten
 from results.figures.base.fonts import font_of
 from results.figures.base.grounds import ink_on
 from results.figures.base.palette import give_color
+from utils import notation
+from utils.unit import units
 
 STRENGTH = 0.85
 """How strong the colour of the bars is, from 0 to 1."""
@@ -68,7 +70,8 @@ def data_ends(plot):
 
 def number_text(number, per_ml):
     """A number above a bar: a count, or particles per mL with a power of ten."""
-    return Html(power_of_ten(number, digits=2)) if per_ml else f"{number:.0f}"
+    decimals = units.current.scientific_decimals("counts") if notation.is_scientific() else 2
+    return Html(power_of_ten(number, decimals)) if per_ml else f"{number:.0f}"
 
 
 class BarNumbers(pg.GraphicsObject):

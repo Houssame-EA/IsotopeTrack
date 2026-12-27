@@ -43,9 +43,13 @@ def update_amounts(window, sample_name):
     Args:
         window (MainWindow): Window holding the project.
         sample_name (str): Sample to update.
+
+    Returns:
+        bool: Whether a value changed.
     """
     particles = window.sample_particle_data[sample_name]
     updated = with_amounts(particles, isotope_factors(window, sample_name))
     if updated.same_as(particles):
-        return
+        return False
     window.sample_particle_data[sample_name] = updated
+    return True

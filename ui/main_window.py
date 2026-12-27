@@ -85,6 +85,7 @@ from ui.status_bar import install_window_attributes as install_status_attributes
 from ui.warnings.main_window import MainWarnings
 from utils import dilution
 from utils.unit import units
+from widget.plot_look import redraw_axes
 
 
 @install_legacy_attributes
@@ -546,8 +547,11 @@ class MainWindow(QMainWindow):
         self.unsaved_changes = True
 
     def _units_changed(self, *_):
-        """Show the summary in the units that were chosen."""
+        """Show the numbers in the units and with the decimals that were chosen."""
         self.summary_panel.refresh()
+        self.results_panel.show_peaks()
+        self.results_panel.show_particles()
+        redraw_axes()
 
     mass_to_diameter = staticmethod(sphere_diameter)
     get_sample_dilution = dilution.get_sample_dilution

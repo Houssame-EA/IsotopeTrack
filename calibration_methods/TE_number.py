@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from calibration_methods.result_tiles import ResultTiles, number_text
+from ui import icons
 from ui.widgets.amounts import show_amounts
 from calibration_methods.te_common import (
     action_button,
@@ -125,12 +126,13 @@ class NumberMethodWidget(ParticleMethod):
         self._show_whole_titles(self.calibration_data_table)
         layout.addWidget(self.calibration_data_table)
         layout.addLayout(row_of(
-            action_button("Calculate Transport Rates", self.calculate_transport_rates, main=True, height=36),
+            action_button("Calculate Transport Rates", self.calculate_transport_rates, main=True, height=36,
+                          icon=icons.CALCULATE),
             action_button("Auto-fill from Detection", self.fill_calibration_table, height=36)))
         self.calibration_results_table = QTableWidget(0, 6)
         show_amounts(self.calibration_results_table, (
             "Sample Name", "Transport Rate (µL/s)", "Particles/mL", "Particle Mass (fg)",
-            "Particle Volume (nm³)", "Status"), {3: "mass", 4: "volume"})
+            "Particle Volume (nm³)", "Status"), {2: "counts", 3: "mass", 4: "volume"})
         self._show_whole_titles(self.calibration_results_table)
         layout.addWidget(self.calibration_results_table)
         self.tiles = ResultTiles()

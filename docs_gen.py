@@ -49,7 +49,7 @@ SECTIONS = [
      _glob("loading/*.py")),
     ("Project & I/O", "project_io",
      "Project save/load, session management, and export utilities.",
-     _glob("save_export/*.py") + [ROOT / "tools/unit.py"]),
+     _glob("save_export/*.py") + [ROOT / "utils/unit.py"]),
     ("Peak Detection", "peak_detection",
      "Particle detection algorithms and single-ion-area management.",
      _glob("processing/*.py")),

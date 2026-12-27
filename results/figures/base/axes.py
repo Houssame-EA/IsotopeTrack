@@ -11,6 +11,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QFontMetricsF, QTextDocument
 
 from results.figures.base.fonts import font_of
+from utils import notation
 
 SIDES = ("bottom", "left", "top", "right")
 
@@ -39,6 +40,8 @@ class FigureAxis(pg.AxisItem):
     Attributes:
         powers (bool): Whether large numbers are written as powers of ten.
         typed (bool): Whether the user typed the name of the axis.
+        amount (str | None): The kind of amount that the axis shows, which
+            follows the notation of the Settings; None for other numbers.
         needed (float): The room for its numbers and its name, in pixels.
     """
 
@@ -46,6 +49,7 @@ class FigureAxis(pg.AxisItem):
         self.needed = self._least = 0.0
         super().__init__(side)
         self.powers = self.typed = False
+        self.amount = None
         self._left_out = {}
         self.enableAutoSIPrefix(False)
 
@@ -120,6 +124,9 @@ class FigureAxis(pg.AxisItem):
         """The numbers of the axis."""
         if self.powers and not self.logMode:
             return [Html(power_of_ten(value * scale)) for value in values]
+        if notation.is_scientific() and self.amount and not self.logMode:
+            return [Html(text) for text in notation.tick_texts(
+                [value * scale for value in values], spacing * scale, power_of_ten)]
         return super().tickStrings(values, scale, spacing)
 
     def keep_room(self, room):

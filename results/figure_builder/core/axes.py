@@ -6,6 +6,7 @@ import numpy as np
 
 from results.figure_builder.core.expressions import pretty
 from results.figure_builder.core.values import float_or_none, numbers
+from results.figures.base.power_ticks import write_powers
 
 
 def style_axes(ax, panel, table, style, x_default='', y_default='', swap=False):
@@ -140,6 +141,8 @@ def apply_axis_controls(ax, panel):
         if fmt is not None:
             axis.set_major_formatter(fmt)
             axis.set_minor_formatter(ticker.NullFormatter())
+        elif axis.get_scale() == 'linear' and not panel.get(f'sci_{key[0]}'):
+            write_powers(axis)
     if panel.get('invert_x') and not ax.xaxis_inverted():
         ax.invert_xaxis()
     if panel.get('invert_y') and not ax.yaxis_inverted():

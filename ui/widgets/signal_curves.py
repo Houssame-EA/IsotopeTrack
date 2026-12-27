@@ -9,17 +9,20 @@ from __future__ import annotations
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor
 
 from core.detection.points import highest_points, integrated_points, peaks_in
+from utils.contrast import visible_on
 from widget.plot_look import make_trace_pen
 
 SIGNAL = (30, 144, 255)
 BACKGROUND = (128, 128, 128)
 THRESHOLD = (220, 20, 60)
-INTEGRATED = (255, 165, 0, 200)
-HIGHEST = (46, 204, 113, 240)
+INTEGRATED = QColor(255, 140, 0, 225)
+HIGHEST = QColor(46, 204, 113, 240)
+"""Colours of the points; darker on a light background, see :func:`utils.contrast.visible_on`."""
 
-FLASH, FLASH_MS = (255, 215, 0, 80), 1500
+FLASH, FLASH_MS = (255, 170, 0, 90), 1500
 """Colour of a part that lights up, and for how long."""
 
 PROBLEM, PROBLEM_MS = (33, 150, 243, 70), 4000
@@ -85,7 +88,8 @@ def add_points(plot, x, y, name, role, brush, size, pen=None, **options):
         y (np.ndarray): Their counts.
         name (str): Their name in the legend.
         role (str): What they are, for the plot's dialogs.
-        brush: Any brush of pyqtgraph.
+        brush: Their colour, None for no filling. It is made darker or lighter when it cannot be seen
+            on the background of the plot.
         size (int): Size in pixels.
         pen (QPen | None): Outline of the points.
         **options: Passed on to ``pyqtgraph.ScatterPlotItem``.
@@ -95,11 +99,26 @@ def add_points(plot, x, y, name, role, brush, size, pen=None, **options):
     """
     if not len(x):
         return None
-    points = pg.ScatterPlotItem(x=x, y=y, symbol="o", size=size, brush=pg.mkBrush(brush),
-                                pen=pg.mkPen(pen), name=name, **options)
+    points = pg.ScatterPlotItem(x=x, y=y, symbol="o", size=size, pen=pg.mkPen(pen), name=name, **options)
+    fill_points(plot, points, brush)
     points._role = role
     plot.addItem(points)
     return points
+
+
+def fill_points(plot, points, color):
+    """Give points a colour that can be seen on the background of the plot, also after another theme.
+
+    Args:
+        plot (EnhancedPlotWidget): Their plot.
+        points (pg.ScatterPlotItem): The points.
+        color: Any colour of pyqtgraph, None for no filling.
+    """
+    def brush_on(ground):
+        return {"brush": pg.mkBrush(None if color is None else visible_on(pg.mkColor(color), ground))}
+
+    points.by_ground = brush_on
+    points.setBrush(brush_on(plot.ground)["brush"])
 
 
 def add_legend(plot):

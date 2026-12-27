@@ -1,7 +1,10 @@
 """The choice of how peaks become particles: in the window, in projects, with Undo, and its help page."""
 from __future__ import annotations
 
+import time
+
 import pytest
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from app import coincidence, detection
@@ -40,6 +43,22 @@ def test_a_new_project_uses_70_percent_overlap(new_window):
 def test_an_older_project_keeps_its_percentage(window):
     assert (window.coincidence_method, window.overlap_threshold_percentage) == ("overlap", 75)
     assert window.detection_panel.coincidence.percentage.value() == 75
+
+
+def test_a_typed_percentage_is_used_without_leaving_the_field(window):
+    """It was only used after a click somewhere else, such as on a sample."""
+    window.show()
+    window.results_panel.particles_tab.click()
+    choice, table = window.detection_panel.coincidence, window.results_panel.particles_table
+    choice.percentage.setFocus()
+    choice.percentage.selectAll()
+    QTest.keyClicks(choice.percentage.lineEdit(), "100")
+    assert window.overlap_threshold_percentage == 75, "it waits until the number is complete"
+    until = time.monotonic() + 5
+    while window.overlap_threshold_percentage != 100 and time.monotonic() < until:
+        QApplication.processEvents()
+    assert window.overlap_threshold_percentage == 100
+    assert table.rowCount() == len(window.multi_element_particles) > 0
 
 
 def test_the_peak_centre_method(window):

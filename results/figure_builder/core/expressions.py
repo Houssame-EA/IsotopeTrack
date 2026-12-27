@@ -730,6 +730,15 @@ def _shown_unit(unit: str) -> str:
     return units.relabel(unit)
 
 
+def kind_of_values(expr: str, table: ParticleTable) -> str | None:
+    """What an expression gives, for the decimals and the notation of the Settings.
+
+    See :func:`utils.notation.kind_of_name`; ratios and shares give None.
+    """
+    from utils.notation import kind_of_name
+    return kind_of_name(pretty(expr, table))
+
+
 def pretty(expr: str, table: ParticleTable, style: str = 'isotope', with_unit: bool = True) -> str:
     """Turn an expression into a readable axis or legend title.
 

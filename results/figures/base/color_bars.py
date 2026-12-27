@@ -8,6 +8,7 @@ from matplotlib.colors import ListedColormap, LogNorm, Normalize
 from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
 from results.figures.base.fonts import text_style
+from results.figures.base.power_ticks import write_powers
 from utils.unit import units
 
 PALE = 0.87
@@ -78,6 +79,8 @@ def add_color_bar(figure, colors, label, config, axes=None, place=None):
             bar.ax.yaxis.set_major_locator(LogLocator(subs=(1.0, 2.0, 5.0)))
         bar.ax.yaxis.set_major_formatter(FuncFormatter(log_tick))
         bar.ax.yaxis.set_minor_formatter(NullFormatter())
+    else:
+        write_powers(bar.ax.yaxis)
     style = text_style(config)
     bar.ax.tick_params(labelsize=style["fontsize"], colors=style["color"], labelfontfamily=style["fontfamily"])
     for number in bar.ax.get_yticklabels():

@@ -12,16 +12,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from utils.unit import units
+
 LEAST_PLAIN, MOST_PLAIN = 1e-3, 1e6
 """Numbers between these are written without a power of ten."""
 
 
-def number_text(value, digits=4):
+def number_text(value, digits=4, kind=None):
     """A number that can be read at once, such as ``"19,320"``, ``"0.2322"`` or ``"1.234e-05"``.
 
     Args:
         value (float | None): The number.
         digits (int): Digits that count, at least; whole numbers keep all of theirs.
+        kind (str | None): What it is, when it follows the decimals and the
+            notation of the Settings, see :meth:`utils.unit.ExportUnits.form`.
 
     Returns:
         str: The number, ``"—"`` when there is none.
@@ -31,8 +35,8 @@ def number_text(value, digits=4):
     if value == 0:
         return "0"
     if not LEAST_PLAIN <= abs(value) < MOST_PLAIN:
-        return f"{value:.{digits - 1}e}"
-    return f"{value:,.{max(digits - 1 - math.floor(math.log10(abs(value))), 0)}f}"
+        return units.text(value, kind, f".{digits - 1}e")
+    return units.text(value, kind, f",.{max(digits - 1 - math.floor(math.log10(abs(value))), 0)}f")
 
 
 class ResultTiles(QWidget):

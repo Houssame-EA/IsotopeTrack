@@ -6,6 +6,7 @@ from results.figures.base.names import Renderer, short_number
 from results.figures.base.palette import OTHERS
 from results.figures.base.per_ml import format_per_ml
 from results.figures.base.pies import Slice
+from utils.notation import kind_of_name
 from utils.unit import units
 
 REST = "Others"
@@ -128,4 +129,4 @@ def amount_text(amount, kind):
         kind (str): The kind of data, one of ``quantities.AMOUNTS``.
     """
     unit = units.unit("mass") if "Mass" in kind else units.unit("moles") if "Moles" in kind else "counts"
-    return f"{short_number(amount)} {unit}"
+    return f"{short_number(amount, kind_of_name(kind))} {unit}"

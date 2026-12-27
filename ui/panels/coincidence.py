@@ -17,7 +17,7 @@ from tools.theme import theme
 from ui.busy_lock import busy
 from ui.widgets.no_wheel import NoWheelComboBox, NoWheelSpinBox
 
-WAIT_MS = 500
+WAIT_MS = 700
 """How long the percentage has to stay the same before it is used."""
 
 METHOD_TIP = (
@@ -68,7 +68,6 @@ class CoincidenceChoice(QWidget):
         self.percentage.setSingleStep(5)
         self.percentage.setSuffix(" %")
         self.percentage.setFixedWidth(80)
-        self.percentage.setKeyboardTracking(False)
         self.percentage.setToolTip(PERCENTAGE_TIP)
         self._wait = QTimer(self)
         self._wait.setSingleShot(True)
@@ -146,6 +145,7 @@ class CoincidenceChoice(QWidget):
             if samples:
                 window.show_open_sample()
                 window.results_canvas.mark()
+                window.results_canvas.update()
             window.set_progress(visible=False)
         self.refresh()
         label = coincidence.LABELS[method]

@@ -46,6 +46,7 @@ from tools.theme import (
     theme,
     tier_colors,
 )
+from ui import icons
 from ui.attention import set_attention
 from ui.busy_lock import busy
 from ui.dialogs.batch_settings import BatchSettingsDialog
@@ -217,7 +218,7 @@ class DetectionPanel(FoldableBox):
         self._icons = {
             self.batch_edit_button: "fa6s.list-check",
             self.show_all_signals_button: "fa6s.chart-column",
-            self.detect_button: "fa6s.bolt",
+            self.detect_button: icons.DETECT,
             self.saturation_filter_button: "fa6s.filter",
         }
         return EqualButtonRow(list(self._icons))
@@ -484,6 +485,10 @@ class DetectionPanel(FoldableBox):
             window.set_status(f"Processed {done} of {total} elements")
             QApplication.processEvents()
 
+        def show_percent(percent):
+            window.set_progress(percent)
+            QApplication.processEvents()
+
         text = f"Processing {total} changed elements across {len(jobs)} samples"
         with busy(window, "Detecting particles", text=text):
             window.set_progress(0, visible=True)
@@ -494,6 +499,9 @@ class DetectionPanel(FoldableBox):
             self.refresh()
             window.show_open_sample()
             window.results_canvas.mark(changed)
+            window.set_status("Updating the results")
+            QApplication.processEvents()
+            window.results_canvas.update(show_percent)
             window.set_progress(visible=False)
         failed = _count(detection.waiting(window))
         if failed:

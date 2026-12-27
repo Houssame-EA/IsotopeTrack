@@ -8,6 +8,8 @@ import math
 
 from results.figures.base.fonts import font_of, formula_command
 from results.figures.base.names import Renderer
+from utils import notation
+from utils.unit import units
 
 
 def conc_meta_available(input_data):
@@ -54,13 +56,11 @@ def format_per_ml(value, renderer=Renderer.HTML, config=None):
     """
     if not value or not math.isfinite(value):
         return "0"
-    power = math.floor(math.log10(abs(value)))
-    digits = value / 10 ** power
-    if abs(digits) >= 9.995:
-        digits, power = digits / 10, power + 1
+    decimals = units.current.scientific_decimals("counts") if notation.is_scientific() else 2
+    digits, power = notation.parts(value, decimals)
     if renderer == Renderer.MATHTEXT:
-        return rf"${formula_command(config)}{{{digits:.2f}\times10^{{{power}}}}}$"
-    text = f"{digits:.2f}×10<sup>{power}</sup>"
+        return rf"${formula_command(config)}{{{digits}\times10^{{{power}}}}}$"
+    text = f"{digits}×10<sup>{power}</sup>"
     if not config:
         return text
     font = font_of(config)

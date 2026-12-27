@@ -29,13 +29,14 @@ from tools.theme import (
     theme,
 )
 from ui.widgets.foldable import FoldTitle, fit_when_folded
+from utils.unit import units
 from widget.results_table_view import ResultsTableView
 
 PEAK_HEADERS = ["Peak Start (s)", "Peak End (s)", "Total Counts", "Peak Height (counts)",
                 "Height/Threshold"]
-PEAK_FORMATS = [".4f", ".4f", ".0f", ".0f", ".2f"]
+PEAK_FORMATS = [(None, ".4f"), (None, ".4f"), ("counts", ".0f"), ("counts", ".0f"), (None, ".2f")]
 PARTICLE_HEADERS = ["Particle #", "Start Time (s)", "End Time (s)"]
-PARTICLE_FORMATS = ["d", ".6f", ".6f"]
+PARTICLE_FORMATS = [(None, "d"), (None, ".6f"), (None, ".6f")]
 
 
 class ResultsPanel(QWidget):
@@ -162,11 +163,13 @@ class ResultsPanel(QWidget):
             table (ResultsTableView): The table.
             headers (list[str]): Its column titles.
             rows (list[list]): Its rows.
-            formats (list[str]): Format of each column.
+            formats (list[tuple[str | None, str]]): Kind of number and usual
+                format of each column, see :meth:`utils.unit.ExportUnits.form`.
         """
-        if table.rowCount() and self._filled_with.get(table) == (headers, rows):
+        formats = [units.form(*form) for form in formats]
+        if table.rowCount() and self._filled_with.get(table) == (headers, rows, formats):
             return
-        self._filled_with[table] = headers, rows
+        self._filled_with[table] = headers, rows, formats
         table.clearSelection()
         table.set_table(headers, rows, formats)
         table.resizeColumnsToContents()
@@ -198,7 +201,7 @@ class ResultsPanel(QWidget):
                                   particles.matrix("elements", names)])
         rows = [[number, *row] for number, row in enumerate(values.tolist(), 1)]
         self._fill(self.particles_table, PARTICLE_HEADERS + names, rows,
-                   PARTICLE_FORMATS + [".0f"] * len(names))
+                   PARTICLE_FORMATS + [("counts", ".0f")] * len(names))
 
     def _open_peaks(self):
         """The peaks of the open isotope in the open sample, None when not detected yet."""

@@ -5,10 +5,12 @@ they are shown, and are kept nowhere.
 """
 from __future__ import annotations
 
+import weakref
 from dataclasses import dataclass
 
 import numpy as np
 
+from core.detection.exclusions import regions_of
 from processing import detection_registry
 from utils.signal_stats import mean_signal, mean_std_signal
 
@@ -98,26 +100,46 @@ def mean_counts(window, sample):
             for isotope in sorted(window.isotopes) if isotope.name in channels]
 
 
-def mean_signals(window):
+def mean_signals(window, known=None, progress=lambda done: None):
     """The mean signal of every selected isotope in every sample.
 
     Exclusion regions and blanked points are left out, as in :func:`summary_of`.
 
     Args:
         window (MainWindow): Window holding the project.
+        known (dict | None): What an earlier call worked out. A signal that is
+            still the same is not read again; the new ones are added.
+        progress (callable): Called with the number of samples that are done.
 
     Returns:
         dict[str, dict[str, float]]: Mean counts by sample and isotope, without
         those that cannot be worked out.
     """
-    means = {}
-    for sample, channels in window.data_by_sample.items():
+    known = {} if known is None else known
+    before, means = dict(known), {}
+    known.clear()
+    for done, (sample, channels) in enumerate(window.data_by_sample.items()):
+        progress(done)
         means[sample] = {}
+        time = window.time_array_by_sample.get(sample)
         for isotope in window.isotopes:
-            if isotope.name not in channels:
+            signal = channels.get(isotope.name)
+            if signal is None:
                 continue
-            mean = mean_signal(window, sample, isotope.name, channels[isotope.name],
-                               default=float("nan"))
-            if np.isfinite(mean):
-                means[sample][isotope.name] = mean
+            left_out = repr(list(regions_of(window._exclusion_regions_by_sample.get(sample), isotope.name)))
+            entry = before.get((sample, isotope.name))
+            if entry is None or entry[0]() is not signal or entry[1] != (id(time), left_out):
+                entry = _weak(signal), (id(time), left_out), mean_signal(
+                    window, sample, isotope.name, signal, default=float("nan"))
+            known[sample, isotope.name] = entry
+            if np.isfinite(entry[2]):
+                means[sample][isotope.name] = entry[2]
     return means
+
+
+def _weak(signal):
+    """How to find a signal again as long as it is in memory."""
+    try:
+        return weakref.ref(signal)
+    except TypeError:
+        return lambda: None

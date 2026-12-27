@@ -15,8 +15,10 @@ import numpy as np
 from results import classifier_view
 from results.detected import detected
 from results.figures.base.defaults import EXPORT, FONT
+from results.figures.base.names import chosen_number
 from results.particle_reader import as_dicts
 from results.utils_sort import sort_elements_by_mass
+from utils.notation import kind_of_name
 
 SUBPLOTS, SIDE_BY_SIDE, COMBINED = "Individual Subplots", "Side by Side Subplots", "Combined Heatmap"
 DISPLAY_MODES = (SUBPLOTS, SIDE_BY_SIDE, COMBINED)
@@ -294,7 +296,8 @@ def cells(rows, keys, isotopes, config):
         of a row do not hold, and ``(row, column)`` → text.
     """
     values, texts = np.full((len(keys), len(isotopes)), np.nan), {}
-    in_percent = config.get("data_type_display", "Counts").endswith("%")
+    shown = config.get("data_type_display", "Counts")
+    in_percent, kind = shown.endswith("%"), kind_of_name(shown)
     for place, key in enumerate(keys):
         amounts = rows[key]["total_values"]
         if in_percent:
@@ -304,7 +307,8 @@ def cells(rows, keys, isotopes, config):
             middle = center(mine, config.get("cell_stat", "Mean")) if mine.size else 0.0
             if middle > 0:
                 values[place, column] = middle
-                texts[place, column] = number_text(middle) + spread_text(mine, config.get("cell_spread", "None"))
+                texts[place, column] = number_text(middle, kind) + spread_text(
+                    mine, config.get("cell_spread", "None"), kind)
     return values, texts
 
 
@@ -358,12 +362,13 @@ def _densest(values):
     return float((edges[fullest] + edges[fullest + 1]) / 2)
 
 
-def spread_text(values, how):
+def spread_text(values, how, kind=None):
     """What a cell shows below its value about how much the values differ.
 
     Args:
         values (numpy.ndarray): The values of the particles.
         how (str): One of :data:`SPREADS`.
+        kind (str | None): What they are, see :func:`number_text`.
     """
     values = values[~np.isnan(values)]
     if not values.size or how in ("None", None, ""):
@@ -373,16 +378,21 @@ def spread_text(values, how):
         return f"\n({np.std(values) / middle * 100:.0f}%)" if middle else ""
     if how in ("SD", "SEM"):
         spread = float(np.std(values)) / (np.sqrt(values.size) if how == "SEM" else 1)
-        return f"\n± {number_text(spread)}"
+        return f"\n± {number_text(spread, kind)}"
     low, high = np.percentile(values, (25, 75)) if how.startswith("IQR") else (values.min(), values.max())
-    return f"\n({number_text(low)}–{number_text(high)})"
+    return f"\n({number_text(low, kind)}–{number_text(high, kind)})"
 
 
-def number_text(value):
-    """A value as it stands in a cell; below 0.01 two digits that count are kept, so that none reads 0.00."""
-    if 0 < value < 0.01:
-        return f"{value:.2g}"
-    return f"{value:.0f}" if value >= 1000 else f"{value:.1f}" if value >= 1 else f"{value:.2f}"
+def number_text(value, kind=None):
+    """A value as it stands in a cell; below 0.01 two digits that count are kept, so that none reads 0.00.
+
+    Args:
+        value (float): The value.
+        kind (str | None): What it is, see :func:`results.figures.base.names.chosen_number`.
+    """
+    usual = f"{value:.2g}" if 0 < value < 0.01 else (
+        f"{value:.0f}" if value >= 1000 else f"{value:.1f}" if value >= 1 else f"{value:.2f}")
+    return chosen_number(value, kind, usual)
 
 
 def strongest_isotopes(combination, amounts, most):

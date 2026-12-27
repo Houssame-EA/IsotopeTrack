@@ -15,20 +15,21 @@ from PySide6.QtWidgets import (
 
 from ui.widgets.amounts import amount, shown, unit_title
 from calibration_methods.te_common import action_button, base_stylesheet
+from calibration_methods.result_tiles import number_text
 from core.calibration.sensitivity import FITS
 from core.calibration.sensitivity_checks import (
     ABUNDANCE_LIMIT_PCT,
     DRIFT_LIMIT_PCT,
     HISTORY_LIMIT_PCT,
-    LINEARITY_LIMIT_PCT,
 )
+from core.checks.linearity import LEAST_AWAY
 from tools.theme import theme
 from widget.windows import release_window
 
-TITLES = ("Isotope", "Method", "Slope ± 95% CI (cps/ppb)", "vs abundance", "Top standard",
+TITLES = ("Isotope", "Method", "Slope ± 95% CI (cps/ppb)", "vs abundance", "Linear",
           "Repeated standards", "LOD noise from", "vs last day")
 
-HINT = (f"Flags: top standard more than {LINEARITY_LIMIT_PCT:g}% below the line of the others · "
+HINT = (f"Flags: a standard more than {100 * LEAST_AWAY:g}% off the line of the others · "
         f"isotope more than {ABUNDANCE_LIMIT_PCT:g}% off its element's abundance scaling "
         "(oxide or isobaric overlap if high) · "
         f"repeated standard changed more than {DRIFT_LIMIT_PCT:g}% during the run · "
@@ -38,7 +39,8 @@ HINT = (f"Flags: top standard more than {LINEARITY_LIMIT_PCT:g}% below the line 
 TIPS = (
     "", "", "",
     "Slope per % abundance relative to the median of this element's isotopes",
-    "Top standard vs the line of the other standards; consider excluding it if flagged",
+    "The same as the message “Not linear”: a standard that is not on the line of the others,\n"
+    "or the highest one that is on it. It needs four standards",
     "First to last measurement of a standard run more than once",
     "Include a 0-concentration standard so LOD and LOQ use the true blank noise",
     "Slope compared with the latest earlier day in the history")
@@ -46,10 +48,10 @@ TIPS = (
 
 def _cells(row):
     """The text of each check of an isotope, and whether it is a warning."""
-    slope = f"{shown(row['slope'], 'slope'):.4g}"
+    slope = number_text(shown(row["slope"], "slope"), kind="slope")
     if np.isfinite(row["ci95"]):
         relative = row["ci95"] / row["slope"] * 100 if row["slope"] else float("nan")
-        slope += f" ± {shown(row['ci95'], 'slope'):.2g} ({relative:.1f}%)"
+        slope += f" ± {number_text(shown(row['ci95'], 'slope'), 2, 'slope')} ({relative:.1f}%)"
     abundance, line, drift, blank, history = (
         row[key] for key in ("abundance", "linearity", "drift", "blank", "history"))
     return (
@@ -57,14 +59,23 @@ def _cells(row):
         (next((name for name, key in FITS.items() if key == row["method"]), row["method"]), False),
         (slope, False),
         (f"{abundance['deviation_pct']:+.1f}%", abundance["flag"]) if abundance else ("—", False),
-        (f"{line['top_deviation_pct']:+.1f}% at {amount(line['top_x'], 'concentration')}; "
-         f"slope {line['slope_change_pct']:+.1f}% with it", line["flag"]) if line else ("—", False),
+        _line_cell(line) if row["method"] != "manual" else ("—", False),
         (f"{drift['max_drift_pct']:+.1f}% at {amount(drift['at_x'], 'concentration')} ({drift['repeats']}×)"
          + (" · corrected" if drift.get("corrected") else ""), drift["flag"]) if drift else ("none repeated", False),
         ("blank (0)" if blank["is_blank"] else f"lowest standard ({amount(blank['x'], 'concentration')})",
          not blank["is_blank"]) if blank else ("—", False),
         (f"{history['change_pct']:+.1f}% vs {history['day']}", history["flag"]) if history
         else ("no earlier day", False))
+
+
+def _line_cell(line):
+    """Whether the standards of an isotope are on a line, and whether that is a warning."""
+    if line is None:
+        return "too few standards", False
+    if not line["flag"]:
+        return f"up to {amount(line['up_to'], 'concentration')}", False
+    side = "above" if line["deviation_pct"] > 0 else "below"
+    return f"{amount(line['at_x'], 'concentration')} is {abs(line['deviation_pct']):.0f}% {side} the line", True
 
 
 def show_checks(window, rows):
@@ -97,6 +108,8 @@ def show_checks(window, rows):
                 item.setBackground(QBrush(QColor(p.warning_bg)))
             table.setItem(number, column, item)
     table.resizeColumnsToContents()
+    for column in range(len(TITLES)):
+        table.setColumnWidth(column, table.columnWidth(column) + 18)
     table.horizontalHeader().setStretchLastSection(True)
     layout.addWidget(table)
     bottom = QHBoxLayout()

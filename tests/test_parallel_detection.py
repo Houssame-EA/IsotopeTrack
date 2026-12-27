@@ -34,6 +34,11 @@ class Window:
         self.coincidence_method = "overlap"
         self.coincidence_rules = {}
         self._global_sigma = 0.55
+        self.calibration = types.SimpleNamespace(counts_per_fg=lambda isotope: None)
+        self.mass_fraction_service = types.SimpleNamespace(
+            get_mass_fraction=lambda *_: 1.0, get_molecular_weight=lambda *_: 56.0, get_element_density=lambda *_: 7.9)
+        self.periodic_table_info = types.SimpleNamespace(
+            get_mass_by_element=lambda _: 56.0, get_density_by_element=lambda _: 7.9)
         for i in range(samples):
             name, points = f"S{i}", 3000 + 500 * (i % 4)
             self.data_by_sample[name] = {

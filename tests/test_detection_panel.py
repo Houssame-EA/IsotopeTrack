@@ -262,9 +262,36 @@ def test_batch_edit_ticks_what_the_isotopes_have_in_common(window, monkeypatch):
         ticked.append({name for name, tick in dialog.ticks.items() if tick.isChecked()})
 
     asked = Dialog(monkeypatch, window, ["48Ti", "56Fe"], look)
-    assert ticked[0] == {"include", "method", "min_continuous", "iterative", "use_window_size",
+    assert ticked[0] == {"include", "method", "min_continuous", "iterative", "window",
                          "integration_method", "split_method", "share_split_counts"}
     assert not asked.can_apply and "already" in asked.note
+
+
+def test_batch_edit_has_one_field_for_the_window(window, monkeypatch):
+    """There were two: one for having a window, and one for its size."""
+    first, second = window.samples.names()[:2]
+    detection.change_settings(window, first, "56Fe", {"use_window_size": True, "window_size": 800})
+    shown = []
+
+    def look(dialog):
+        field = dialog.fields["window"]
+        shown.append((field.text(), dialog.ticks["window"].isChecked()))
+        field.setValue(0)
+        shown.append((field.text(), dialog.values()))
+        field.stepBy(1)
+        shown.append((field.text(), dialog.values()))
+        field.setValue(3)
+        field.editingFinished.emit()
+        shown.append((field.text(), dialog.values()))
+
+    asked = Dialog(monkeypatch, window, ["56Fe"], look)
+    assert shown[0] == ("800 points", False) and "Background window" in asked.note
+    assert shown[1:] == [("Whole run", {"use_window_size": False}),
+                         ("5000 points", {"use_window_size": True, "window_size": 5000}),
+                         ("10 points", {"use_window_size": True, "window_size": 10})]
+    for sample in (first, second):
+        settings = window.sample_parameters[sample]["56Fe"]
+        assert settings["use_window_size"] and settings["window_size"] == 10
 
 
 def test_batch_edit_never_has_a_manual_and_an_automatic_threshold(window, monkeypatch):

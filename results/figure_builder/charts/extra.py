@@ -10,7 +10,11 @@ from results.figure_builder.core.axes import style_axes
 from results.figure_builder.core.colorbars import add_colorbar
 from results.figure_builder.core.colors import cmap_name, ink
 from results.figure_builder.core.density import density_on, density_on_plane
-from results.figure_builder.core.expressions import ExpressionError, evaluate
+from results.figure_builder.core.expressions import (
+    ExpressionError,
+    evaluate,
+    kind_of_values,
+)
 from results.figure_builder.core.groups import (
     base_mask,
     item_exprs,
@@ -192,7 +196,7 @@ def draw_strip(fig, ax, panel, table, report, style):
     draw_marks(ax, panel, [v for _g, v, _m in groups], vertical=horizontal)
     if not horizontal:
         draw_brackets(ax, pairs, positions, panel)
-    draw_summary_box(ax, panel, [(g.label, v) for g, v, _m in groups])
+    draw_summary_box(ax, panel, [(g.label, v) for g, v, _m in groups], kind_of_values(panel['value'], table))
     if colour_groups or n_el is not None:
         extra = []
         if n_el is not None:
@@ -255,7 +259,7 @@ def draw_ridgeline(fig, ax, panel, table, report, style):
         ax.spines[side].set_visible(False)
     ax.tick_params(axis='y', which='both', left=False, right=False)
     ax.tick_params(axis='x', which='both', top=False)
-    draw_summary_box(ax, panel, [(g.label, v) for g, v in groups])
+    draw_summary_box(ax, panel, [(g.label, v) for g, v in groups], kind_of_values(panel['value'], table))
 
 
 def draw_hexbin(fig, ax, panel, table, report, style):

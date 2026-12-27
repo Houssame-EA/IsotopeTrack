@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from results.insights.context import AnalysisContext
-from results.insights.quantities import DATA_KEY_LABELS, DATA_KEY_NOUNS, shown_unit
+from results.insights.quantities import DATA_KEY_LABELS, DATA_KEY_NOUNS, shown_text
 from results.insights.searches.common import say
 from results.insights.statistics import detect_bimodality
 from results.insights.suggestion import Suggestion
@@ -67,7 +67,6 @@ def _scan_bimodality(ctx: AnalysisContext, progress=None) -> list[Suggestion]:
                 findings.append((el, split))
 
         findings.sort(key=lambda f: -(f[1]["valley_depth"] * f[1]["minor_share"]))
-        unit = shown_unit(data_key)
         label = DATA_KEY_LABELS.get(data_key, "Counts")
 
         for el, split in findings:
@@ -79,17 +78,17 @@ def _scan_bimodality(ctx: AnalysisContext, progress=None) -> list[Suggestion]:
             out.append(Suggestion(
                 title=f"Two {noun} populations: {el}",
                 reasoning=(
-                    f"{el} splits at about {split['split']:.3g} {unit} into groups "
-                    f"near {low:.3g} and {high:.3g} {unit}. The smaller holds "
+                    f"{el} splits at about {shown_text(split['split'], data_key)} into groups "
+                    f"near {shown_text(low, data_key)} and {shown_text(high, data_key)}. The smaller holds "
                     f"{split['minor_share'] * 100:.0f}% of "
                     f"{split['n']:,} particles."
                 ),
                 category="distribution",
                 confidence=min(0.55 + split["valley_depth"] * 0.4, 0.94),
                 explain_key="distribution_two",
-                details=[("Measured as", noun), ("Lower group near", f"{low:.3g} {unit}"),
-                         ("Upper group near", f"{high:.3g} {unit}"),
-                         ("Split at", f"{split['split']:.3g} {unit}"),
+                details=[("Measured as", noun), ("Lower group near", f"{shown_text(low, data_key)}"),
+                         ("Upper group near", f"{shown_text(high, data_key)}"),
+                         ("Split at", f"{shown_text(split['split'], data_key)}"),
                          ("Smaller group", f"{split['minor_share']:.0%}"),
                          ("Particles", f"{split['n']:,}")],
                 node_type="histogram_plot",
