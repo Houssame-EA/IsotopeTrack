@@ -9,16 +9,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_legend,
-    base_mask,
-    handles,
-    ink,
-    label_n,
-    resolve_groups,
-    style_axes,
-)
+from results.figure_builder.core.axes import style_axes
+from results.figure_builder.core.colors import ink
 from results.figure_builder.core.expressions import ExpressionError
+from results.figure_builder.core.groups import base_mask, resolve_groups
+from results.figure_builder.core.legends import add_legend, label_n
+from results.figure_builder.core.report import handles
 
 AXIS_NAMES = {"PCA": "PC", "t-SNE": "t-SNE ", "UMAP": "UMAP "}
 """Axis name of each reduction, followed by the axis number."""

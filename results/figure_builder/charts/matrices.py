@@ -6,11 +6,24 @@ import re
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_colorbar, base_mask, bin_edges, cmap_name, finite_mask, handles, item_exprs, item_label,
-    resolve_groups, xtick_rotation)
+from results.figure_builder.core.axes import xtick_rotation
+from results.figure_builder.core.colorbars import add_colorbar
+from results.figure_builder.core.colors import cmap_name
 from results.figure_builder.core.expressions import (
-    ExpressionError, _format_label, evaluate, plain, split_symbol)
+    ExpressionError,
+    _format_label,
+    evaluate,
+    plain,
+    split_symbol,
+)
+from results.figure_builder.core.groups import (
+    base_mask,
+    item_exprs,
+    item_label,
+    resolve_groups,
+)
+from results.figure_builder.core.report import handles
+from results.figure_builder.core.values import bin_edges, finite_mask
 
 METHOD_NAMES = {'pearson': 'Pearson r', 'spearman': 'Spearman ρ', 'kendall': 'Kendall τ'}
 

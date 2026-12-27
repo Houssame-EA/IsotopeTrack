@@ -6,12 +6,22 @@ import warnings
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_colorbar, add_legend, base_mask, cmap_name, draw_marks, draw_summary_box, finite_mask,
-    handles, ink, item_exprs, item_label, label_n, nonzero_mask, resolve_groups, style_axes,
-    value_groups)
+from results.figure_builder.core.axes import style_axes
+from results.figure_builder.core.colorbars import add_colorbar
+from results.figure_builder.core.colors import cmap_name, ink
 from results.figure_builder.core.expressions import ExpressionError, evaluate
+from results.figure_builder.core.groups import (
+    base_mask,
+    item_exprs,
+    item_label,
+    resolve_groups,
+    value_groups,
+)
+from results.figure_builder.core.legends import add_legend, label_n
+from results.figure_builder.core.marks import draw_marks, draw_summary_box
+from results.figure_builder.core.report import handles
 from results.figure_builder.core.stats import draw_brackets, run_tests
+from results.figure_builder.core.values import finite_mask, nonzero_mask
 
 
 def _kde_on(values, grid):
@@ -53,7 +63,7 @@ def strip_colour_groups(panel, table, mask):
         return []
     if mode == 'combination':
         from results.figure_builder.charts.matrices import combination_keys
-        from results.figure_builder.core.common import panel_palette
+        from results.figure_builder.core.colors import panel_palette
         keys, _v = combination_keys(table, item_exprs(panel, table), mask)
         keep = mask & (keys != '') & (keys != 'none')
         uniq, counts = np.unique(keys[keep].astype(str), return_counts=True)

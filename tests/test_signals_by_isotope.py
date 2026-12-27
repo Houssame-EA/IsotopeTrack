@@ -64,13 +64,13 @@ def test_a_sample_does_not_take_the_signal_of_another_isotope(two_runs):
 
 def test_the_view_of_several_signals_leaves_out_what_was_not_measured(two_runs):
     """It drew the signal of iron under the name of gold."""
-    from tools.signal_selector_dialog import SignalSelectorDialog
-    dialog = SignalSelectorDialog(two_runs, two_runs)
-    dialog.select_all()
-    dialog.plot_signals()
+    from ui.dialogs.multi_signal import MultiSignalDialog
+    dialog = MultiSignalDialog(two_runs)
+    dialog.isotopes.choose_shown(True)
+    two_runs.plot_panel.show_together(dialog.signals())
     curves = [item.name() for item in two_runs.plot_widget.getPlotItem().items
               if isinstance(item, pg.PlotCurveItem) and item.name()]
-    assert curves == ["48Ti", "56Fe"]
+    assert curves == ["⁴⁸Ti", "⁵⁶Fe"]
     dialog.close()
 
 

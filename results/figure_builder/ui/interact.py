@@ -18,18 +18,28 @@ from dataclasses import dataclass, field
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QFontDatabase
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QDoubleSpinBox, QHeaderView, QInputDialog, QLabel, QMenu, QTableWidget,
-    QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QMenu,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
 )
 
 from results.figure_builder.core import engine as E
 from results.figure_builder.core import styles as S
 from results.figure_builder.core import textstyle as T
-from utils.unit import units
 from results.figure_builder.core.expressions import DATA_TYPES, plain
 from results.figure_builder.core.recipes import RECIPES
 from results.figure_builder.ui.widgets import ColorButton
+from utils.unit import units
 from widget.windows import release_window
 
 XYISH = {'scatter', 'line', 'density', 'histogram', 'box', 'violin', 'bar', 'hexbin', 'contour',
@@ -374,8 +384,8 @@ def edit_text(win, hit: Hit) -> bool:
 
 def rename_items(win, panel) -> bool:
     """Open the rename dialog for a panel's isotopes / expressions."""
-    from results.figure_builder.core.common import item_exprs
     from results.figure_builder.core.expressions import pretty, split_list
+    from results.figure_builder.core.groups import item_exprs
     table = win.table.view(panel.get('data_type'))
     if panel.get('kind') in ('bar', 'pie'):
         exprs = split_list(panel.get('value') or '')

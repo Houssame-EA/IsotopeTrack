@@ -1675,7 +1675,9 @@ def app_qss(p: Palette) -> str:
         border: 1px solid {p.border_subtle};
         border-radius: 8px;
     }}
-    QFrame#fbSep {{ color: {p.border}; }}
+    QFrame#fbSep {{
+        background: {p.border}; border: none; min-width: 1px; max-width: 1px; margin: 6px 5px;
+    }}
     QFrame#fbPreview {{
         background: {p.bg_tertiary};
         border: 1px solid {p.border_subtle};

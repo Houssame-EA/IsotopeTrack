@@ -18,7 +18,7 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 | `processing/` | Peak detection and the registry of detection methods. |
 | `calibration_methods/` | Transport efficiency (number, mass, input) and sensitivity (ionic) calibration windows and maths. |
 | `save_export/` | Project save/load (`.itproj`), autosave, CSV/Excel export, calibration storage. |
-| `results/` | The figures of the results canvas (`figures/`, all on `figures/base/`), the canvas itself with its nodes, links and figure windows (`canvas/`), clustering (`cluster/`: the computing in `fitter.py` and its neighbours, without a window; the window in `window/`, the sweep in `sweep/`), Insights (`insights/`), Figure Builder (`figure_builder/`), AI assistant (`ai/`). |
+| `results/` | The figures of the results canvas (`figures/`, all on `figures/base/`), the canvas itself with its nodes, links and figure windows (`canvas/`), clustering (`cluster/`: the computing in `fitter.py` and its neighbours, without a window; the window in `window/`, the sweep in `sweep/`), Insights (`insights/`: the order of a search is in its `__init__.py`; one file for each kind of search in `searches/`, the explained figures in `figures/`, what is seen in `panel/`), Figure Builder (`figure_builder/`: the data and the parts of a chart in `core/`, the kinds of chart in `charts/`, the window in `ui/window/`), AI assistant (`ai/`). |
 | `widget/` | Reusable widgets. |
 | `tools/` | A mix: theme, logging, help and tutorial, particle classifier, mass-fraction calculator, update checker, dialogs. |
 | `utils/` | Small helpers: units, dilution, interferences, isobaric correction, number formatting. |
@@ -131,6 +131,9 @@ Sample
 | Change which peaks make one particle | `core/detection/particles.py` puts peaks together that overlap, `core/detection/coincidence.py` those with close centres: it learns the usual distance of each isotope and the allowed one from the peaks of the project. `app/coincidence.py` holds the choice of the user and what was learned, `ui/panels/coincidence.py` is the setting above the parameters table |
 | Change a help page | `tools/guide_content.py` has the texts and the click areas of the User Guide (0 to 1 of the picture, in `images/`); `tools/interactive_guide.py` shows them. Pages of Detection Methods: `tools/help_dialogs.py`, `tools/help_coincidence.py` with real events in `help_coincidence_data.py`, and `tools/help_warnings.py`, which runs the checks of `core/checks/` on a simulated run. Equations: `tools/equations_reference.py` |
 | Add a warning about the data | the check in `core/checks/`, without a window; then a `Kind` (`ui/warnings/board.py`) that gives a `Message` (`ui/warnings/card.py`) for each problem: what it is, a small drawing, what helps, and a button that does it. A long search is a generator that runs in `InSteps` (`ui/warnings/steps.py`). The kinds of the main window are in `ui/warnings/main_window.py`, those of the calibrations in `calibration_methods/ionic_warnings.py` and `te_warnings.py`, with their shared part in `run_warnings.py`. Nothing is changed before the user clicks, and everything can be taken back |
+| Add a search to Insights | a file in `results/insights/searches/` with a function that gets the context (`context.py`) and returns findings (`suggestion.py`); a line in the list of `search.py`; its text in `explain.py`; its explained figure in `figures/`, with a line in `figures/designs.py`. The heading of the panel is in `panel/describe.py`. A search has no window and is tested without one |
+| Add a kind of chart to the Figure Builder | a function in `results/figure_builder/charts/`, a line in `core/spec.py` and in `core/engine.py`, its settings in `ui/fields.py` and its icon in `ui/icons.py`. Groups, axes, legends, marks and color scales are shared: `core/groups.py`, `axes.py`, `legends.py`, `marks.py`, `colorbars.py` |
+| Change the view of several signals | `ui/dialogs/multi_signal.py` asks which ones, `ui/widgets/overlay.py` gives them names and colors and draws them. The list with search, ticks and colors is `ChoiceList` (`ui/widgets/choice_list.py`), for every window in which several things are chosen |
 | Show the result of a transport rate | `ResultTiles` (`calibration_methods/result_tiles.py`), with `number_text()` for numbers that can be read |
 | Change particles or their amounts | call `window.results_canvas.mark(samples)` after it: the Results button stands out, and the canvas reads these samples again when it is opened |
 | Change what happens when a window opens or closes, or after a crash | `ui/session.py`; what is kept for a crash in `save_export/autosave.py` |
@@ -161,6 +164,9 @@ Sample
     (section 5): the new part gets a file of its own, and the old file calls it.
 - **Qt traps**: take widgets out of a layout with `remove_widgets()`
   (`utils/qt_layouts.py`), never with `itemAt()` and a delete, which can crash.
+  Also never take out a widget with `takeAt()` and put it back: Qt keeps its
+  first height for good, and a card is cut when it grows. Remember the widgets
+  yourself and use `removeWidget()` (`results/insights/panel/cards.py`).
   Never connect a signal to a method of a plain `QWidget`, such as
   `box.setFixedWidth`: after that no plain widget in the app gets its background
   from a style sheet any more. Connect it to a method of your own class.
@@ -196,19 +202,15 @@ Each step keeps the app working, is tested, and is committed on its own.
 
 ### Files still to split
 
-The files with more than 1,000 lines, without the tests (25 December 2026; there
-were 48 before V16). They are split one at a time, with the same results before
+The files with more than 1,000 lines, without the tests: 25 on 27 December 2026,
+48 before V16. They are split one at a time, with the same results before
 and after. When one is done, take it off this list.
 
 **First**
 
 | File | Lines | How to split it |
 |---|---|---|
-| `results/insights/figures.py` | 3,178 | 118 functions: one file for each kind of finding |
-| `results/insights/discovery.py` | 3,101 | 73 functions: one file for each kind of search |
-| `results/insights/engine.py` | 2,944 | the data of the analysis, the searches, the worker |
-| `results/insights/panel.py` | 2,279 | the panel, the cards, the button |
-| `widget/custom_plot_widget.py` | 3,339 | 15 classes: the signal plot, the spectrum plot, the settings window, the tools |
+| `widget/custom_plot_widget.py` | 3,364 | 15 classes: the signal plot, the spectrum plot, the settings window, the tools |
 | `tools/help_dialogs.py` | 3,730 | one file for each help window and each animation |
 
 **Then**
@@ -216,17 +218,16 @@ and after. When one is done, take it off this list.
 | File | Lines | How to split it |
 |---|---|---|
 | `loading/csv/dialog.py` | 2,868 | one class of 2,063 lines: the settings of the files, the preview table, the selection of columns and rows |
-| `tools/particle_filter.py` | 2,848 | the node, the window, the filter rules without a window |
-| `loading/SIA_manager.py` | 2,630 | one class of 2,174 lines: the data and its history, the plots, the windows |
+| `tools/particle_filter.py` | 2,850 | the node, the window, the filter rules without a window |
+| `loading/SIA_manager.py` | 2,633 | one class of 2,174 lines: the data and its history, the plots, the windows |
 | `results/ai/dialog.py` | 2,105 | one class of 2,028 lines: the chat, running the code, the exploration, the toolbar |
-| `widget/periodic_table_widget.py`, `results/results_periodic.py` | 2,005 and 1,309 | two periodic tables: see together what they can share |
-| `results/figure_builder/ui/dialog.py` | 1,858 | the node, the window, the preview |
+| `widget/periodic_table_widget.py`, `results/results_periodic.py` | 2,018 and 1,309 | two periodic tables: see together what they can share |
 | `results/cluster/live.py` | 1,847 | the data of the view, the workers, the controller |
-| `tools/theme.py` | 1,860 | the colors, and one file for each style sheet |
+| `tools/theme.py` | 1,861 | the colors, and one file for each style sheet |
 | `tools/particle_classifier_simple_dialog.py` | 1,650 | one class of 1,477 lines: a file for each part of the window |
 | `tools/logging_utils.py` | 1,573 | the logging, the log window |
-| `save_export/export_utils.py` | 1,291 | three long functions: the data, the sample file, the summary file |
-| `save_export/project_manager.py` | 1,166 | saving, loading |
+| `save_export/export_utils.py` | 1,285 | three long functions: the data, the sample file, the summary file |
+| `save_export/project_manager.py` | 1,167 | saving, loading |
 
 **After the release, with care**
 
@@ -235,11 +236,10 @@ and after. When one is done, take it off this list.
 | `processing/peak_detection.py` | 2,341 | thresholds, peak finding, compound Poisson, into `core/detection/`. All results depend on it: compare on real runs |
 
 **Can stay**: a little over the limit and about one topic, or mostly text.
-`tools/guide_content.py` (3,700, text), `tools/equations_reference.py` (1,460,
+`tools/guide_content.py` (3,725, text), `tools/equations_reference.py` (1,458,
 text), `results/ai/benchmark.py` (1,823), `results/ai/widgets.py` (1,489),
 `results/ai/analysis.py` (1,139), `results/cluster/live_qt/panel.py` (1,464) and
 `scatter.py` (1,319), `loading/csv/preview_model.py` (1,415),
-`results/figure_builder/core/common.py` (1,411) and `ui/editor.py` (1,082),
 `results/classifier_view.py` (1,089), `core/model/particles.py` (1,012). Split
 one when you work in it anyway.
 
@@ -273,10 +273,6 @@ named in the two packaging specs), `widget/theme_switch.py`; the pictures
 | `results/canvas/scene.py` | `node_boxes` |
 | `results/canvas/window.py` | `show_canvas_results` |
 | `results/classifier_view.py` | `bucket_labels`, `sort_label_dict_by_mass` |
-| `results/figure_builder/core/common.py` | `trim_values` |
-| `results/insights/engine.py` | `_group_isotopes`, `_isotope_symbol`, `_samples_of_node`, `confidence_label`, `findings_for_stream`, `grouping_label`, `has_several_groups`, `origin_label` |
-| `results/insights/figures.py` | `_by_sample` |
-| `results/insights/panel.py` | `_occupied_rects`, `_show_only`, `run_category` |
 | `results/results_periodic.py` | `clear_all_highlights`, `load_selected_isotopes`, `select_all_available_isotopes` |
 | `save_export/autosave.py` | `AutoSaveSettingsDialog` |
 | `save_export/fast_project_io.py` | `estimate_project_size` |
@@ -313,9 +309,10 @@ their test.
 | `results/ai/analysis.py` | `_values` |
 | `results/ai/exploration.py` | `premature_finding_lines` |
 | `results/figure_builder/core/references.py` | `set_user` |
-| `results/figure_builder/ui/dialog.py` | `export_bytes` |
-| `results/insights/engine.py` | `analyse`, `build_context`, `context_for_stream`, `particle_mask_for` |
-| `results/insights/panel.py` | `_free_position`, `current_filter`, `current_focus`, `current_node` |
+| `results/figure_builder/ui/window/output.py` | `export_bytes` |
+| `results/insights/context.py` | `build_context`, `context_for_stream`, `particle_mask_for` |
+| `results/insights/search.py` | `analyse` |
+| `results/insights/panel/menus.py` | `current_filter`, `current_focus`, `current_node` |
 | `results/insights/replicates.py` | `describe_grouping` |
 | `tools/particle_classifier_relabel.py` | `count_matches_per_definition` |
 | `ui/lazy_page.py` | `is_built` |
@@ -359,7 +356,7 @@ Agreed, to be built after the steps of section 5.
 | Settings check | Compares the instrument settings of the samples with those of the calibration runs, and of the samples with each other, and warns when they differ: attenuation, detector voltage, cell gases, nebulizer gas, torch position, spray chamber temperature. A calibration measured at another attenuation gives wrong masses and sizes. | The settings of the samples are already read (`loading/instrument_tuning.py`, and `run_attenuation` in `loading/vitesse_loading.py`); the calibration windows have to read them for their runs too. The comparison goes to `core/calibration/`, the warning to the calibration windows. |
 | Run length check | Warns when a run has clearly fewer points than its method asked for, because it was stopped early. | `run.info`: `AcquisitionCount` ÷ accumulations is what was planned, `TotalAcquisitions` what was recorded. A few points less is normal. |
 | Names of the isotopes | The user controls the name of the isotopes that are analysed, by one rule for the whole app: settings, plots, results, canvas, figures and exports show the same name. Still open, to be chosen when it is built: (1) one way of writing for all isotopes, such as ⁵⁶Fe, 56Fe, Fe-56 or Fe; (2) an own name for one isotope, such as "TiO₂" for 48Ti; (3) an own signal from an equation, such as "Ag total" = 107Ag + 109Ag. | `"56Fe"` stays the only name in the data and in projects, the name of the user is only shown. One function next to `Isotope.superscript` (`core/model/isotope.py`) gives it, and everything that shows an isotope asks it. Today `superscript`, `format_element_label()` (`results/figures/base/names.py`) and `pretty()` (Figure Builder) each write it in their own way. The chosen names are saved in the project. For (3) the equation makes a new signal in the sample, which is detected and calibrated as an isotope of its own. |
-| Drift from one run to the next | The message "Signal drift" looks inside each run. Repeats of a sample can also differ from each other while no single run drifts. Still open: which signal shows it, such as the background, the particles or an internal standard. | The repeats of a standard are compared already (`StandardDrift` in `calibration_methods/ionic_warnings.py`). Two functions do it and are to be one in `core/checks/`: `repeat_standard_drift()` in the calibration and `analyse_time()` in `results/insights/discovery.py`. |
+| Drift from one run to the next | The message "Signal drift" looks inside each run. Repeats of a sample can also differ from each other while no single run drifts. Still open: which signal shows it, such as the background, the particles or an internal standard. | The repeats of a standard are compared already (`StandardDrift` in `calibration_methods/ionic_warnings.py`). Two functions do it and are to be one in `core/checks/`: `repeat_standard_drift()` in the calibration and `analyse_time()` in `results/insights/searches/time.py`. |
 
 Still unread in a Nu run folder: the laser pulses (`.pulse`, with the image name
 and line number in `run.info`) and the two trigger times of each autoblanking

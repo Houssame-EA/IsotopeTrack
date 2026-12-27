@@ -47,7 +47,7 @@ from core.model import (
 )
 from loading.SIA_manager import SingleIonDistributionManager
 from processing.peak_detection import PeakDetection
-from results.insights.engine import invalidate_context_cache
+from results.insights.context import invalidate_context_cache
 from save_export.autosave import AutosaveManager
 from save_export.export_utils import export_data
 from save_export.project_manager import ProjectManager

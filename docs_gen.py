@@ -81,7 +81,8 @@ SECTIONS = [
     ("Insights", "insights",
      "The discovery engine behind the Insights panel: replicate grouping and "
      "the detectors that search particle data for findings.",
-     _glob("results/insights/*.py", exclude=("__init__.py",))),
+     _glob("results/insights/*.py", exclude=("__init__.py",))
+     + _glob("results/insights/*/*.py", exclude=("__init__.py",))),
     ("Clustering", "cluster",
      "The clustering feature in one package: the dialog, the pipeline sweep, "
      "the animated teaching view and its NumPy stepper engine.",
@@ -100,8 +101,7 @@ SECTIONS = [
                         "plot_text.py", "windows.py")]
      + [ROOT / "tools/help_dialogs.py", ROOT / "tools/tutorial.py",
         ROOT / "tools/element_picker.py", ROOT / "tools/parameters_table.py",
-        ROOT / "tools/info_file.py",
-        ROOT / "tools/signal_selector_dialog.py"]),
+        ROOT / "tools/info_file.py"]),
     ("Tools & Utilities", "tools_utilities",
      "Support utilities: logging, materials database, filters, updates.",
      [p for p in _glob("tools/**/*.py")
@@ -109,7 +109,7 @@ SECTIONS = [
                         "splash_screen.py", "theme.py", "unit.py",
                         "help_dialogs.py", "tutorial.py", "element_picker.py",
                         "parameters_table.py", "info_file.py",
-                        "signal_selector_dialog.py", "mass_fraction_service.py")]),
+                        "mass_fraction_service.py")]),
     ("Services", "services",
      "Data managers and validators at the service of the user.",
      _glob("tools/**/*service.py")),
@@ -185,8 +185,8 @@ def parse_module(path):
 
 def shown_name(path):
     """How a module is called in the docs: a figure has its package in front."""
-    inside_figure = path.parent.parent.name == "figures" and path.parent.name != "base"
-    return f"{path.parent.name}/{path.name}" if inside_figure else path.name
+    inside = path.parent.parent.name in ("figures", "insights") and path.parent.name != "base"
+    return f"{path.parent.name}/{path.name}" if inside else path.name
 
 
 def slug(path):

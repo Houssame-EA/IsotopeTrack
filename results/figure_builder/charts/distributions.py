@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_legend, bin_edges, compact, count_label, draw_marks, draw_summary_box, edges_by_width,
-    float_or_none, handles, ink, label_n, style_axes, value_groups)
+from results.figure_builder.core.axes import style_axes
+from results.figure_builder.core.colors import ink
 from results.figure_builder.core.expressions import ExpressionError, evaluate
+from results.figure_builder.core.groups import value_groups
+from results.figure_builder.core.legends import add_legend, label_n
+from results.figure_builder.core.marks import count_label, draw_marks, draw_summary_box
+from results.figure_builder.core.report import handles
 from results.figure_builder.core.stats import draw_brackets, run_tests
+from results.figure_builder.core.values import (
+    bin_edges,
+    compact,
+    edges_by_width,
+    float_or_none,
+)
 
 
 def _with_alpha(color, alpha):

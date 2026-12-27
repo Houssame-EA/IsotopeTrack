@@ -43,6 +43,8 @@ FIT = 0.97
 """Share of the width the measured words may fill, leaving room for hinting."""
 
 _BOLD = re.compile(r'\*\*(.+?)\*\*')
+_CHARGE = re.compile('[⁰¹²³⁴⁵⁶⁷⁸⁹]*[⁺⁻]')
+_LOWERED = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻', '0123456789+-')
 _ISOTOPE = re.compile(r'(?<![\w.$])(\d{1,3})([A-Z][a-z]?)(?![a-z$])')
 
 
@@ -103,8 +105,17 @@ def _space(size: float, bold: bool, family: tuple) -> float:
     return gap if gap > 0 else 0.25 * size
 
 
+def _raised(charge) -> str:
+    """The charge of an ion as mathtext; the braces keep the sign close to the number."""
+    text = charge.group(0).translate(_LOWERED)
+    return f'$^{{{text[:-1]}{{{text[-1]}}}}}$'
+
+
 def with_isotopes(text: str, known=None) -> str:
     """Write isotope labels in *text* with a superscript mass number.
+
+    The charge of an ion, such as in ``Fe²⁺``, is written the same way: the
+    font of the raised numbers has no sign for ``⁺``.
 
     Args:
         text: Plain text; text already holding mathtext is left alone.
@@ -113,6 +124,7 @@ def with_isotopes(text: str, known=None) -> str:
     """
     if '$' in text:
         return text
+    text = _CHARGE.sub(_raised, text)
     if known is None:
         return _ISOTOPE.sub(r'$^{\1}$\2', text)
     known = set(known)

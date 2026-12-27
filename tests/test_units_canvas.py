@@ -4,7 +4,6 @@ Figures receive the particles in the chosen units and name those units;
 the main window's particles, filters and classifiers stay in fg, fmol and nm.
 """
 
-import types
 
 import numpy as np
 import pytest
@@ -104,6 +103,7 @@ def test_figure_builder_names_and_limits_follow_units(qapp):
 def test_figure_builder_axis_titles_follow_units(qapp):
     """A typed title such as Particle mass (fg) is shown in the chosen unit."""
     from matplotlib.figure import Figure
+
     from results.figure_builder.core.engine import _show_units
     unit_mod.units.set(ExportUnits(mass_unit="pg"))
     fig = Figure()
@@ -117,22 +117,28 @@ def test_figure_builder_axis_titles_follow_units(qapp):
 
 def test_insights_card_values_follow_units():
     """Card text quotes values converted into the chosen unit."""
-    from results.insights import engine as rr
+    from results.insights.quantities import shown_unit
+    from utils.unit import units
     unit_mod.units.set(ExportUnits(diameter_unit="µm", mass_unit="pg"))
-    assert rr.shown_unit("element_diameter_nm") == "µm"
-    assert rr.shown_unit("element_mass_fg") == "pg"
-    assert rr.shown_unit("elements") == "counts"
-    assert rr.units.convert_for(250.0, "element_diameter_nm") == pytest.approx(0.25)
+    assert shown_unit("element_diameter_nm") == "µm"
+    assert shown_unit("element_mass_fg") == "pg"
+    assert shown_unit("elements") == "counts"
+    assert units.convert_for(250.0, "element_diameter_nm") == pytest.approx(0.25)
 
 
 def test_insights_limit_lines_follow_units():
     """Limit lines in figures made from a card use the canvas's units."""
-    from results.insights import figures as F
+    from results.insights.figures.context import (
+        FigureContext,
+        limit_line,
+        limits_sentence,
+        quantity_name,
+    )
     unit_mod.units.set(ExportUnits(mass_unit="pg"))
-    ctx = F.FigureContext(limits={("mass", "56Fe"): {"S": 850.0}})
-    assert F._limit(ctx, "mass", "56Fe")["dl_value"] == "0.85"
-    assert "0.85 pg" in F.limits_sentence(ctx)
-    assert F._qname("mass") == "mass (pg)"
+    ctx = FigureContext(limits={("mass", "56Fe"): {"S": 850.0}})
+    assert limit_line(ctx, "mass", "56Fe")["dl_value"] == "0.85"
+    assert "0.85 pg" in limits_sentence(ctx)
+    assert quantity_name("mass") == "mass (pg)"
 
 
 def test_insights_evidence_table_matches_the_canvas():

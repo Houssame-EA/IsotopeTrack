@@ -1530,37 +1530,46 @@ SECTION_ELEMENTS_SIGNALS = dict(
             image="multi_signal_display.png",
             intro="""
             <p>Opened from <b>Multi-Signal View</b> in the main window:
-            choose samples and isotopes to plot together.</p>
+            choose samples and isotopes to look at together. It starts with
+            what you chose the last time.</p>
             """,
             hotspots=[
                 dict(
                     id="samples",
-                    title="Samples panel",
-                    rect=(0.013, 0.017, 0.485, 0.903),
+                    title="Samples",
+                    rect=(0.015, 0.020, 0.481, 0.902),
                     body="""
-                    <p>Tick the samples to display (the counter shows how many
-                    are selected). <b>Select all</b> / <b>Clear</b> apply to
-                    the whole list.</p>
+                    <p>Click a sample to choose it. <b>All</b> and <b>None</b>
+                    count for the rows that are shown. With several samples
+                    each one has its own colour: the filled circles are the
+                    colours of the plot, and a click on one changes it.</p>
                     """),
                 dict(
                     id="elements",
-                    title="Elements panel",
-                    rect=(0.502, 0.017, 0.485, 0.903),
+                    title="Isotopes",
+                    rect=(0.503, 0.020, 0.481, 0.902),
                     body="""
-                    <p>Tick the isotopes to plot; each has its own trace
-                    colour, shown in its swatch — click the swatch to change
-                    it. The filter box narrows long lists. With several
-                    samples ticked, traces take the sample colours
-                    instead.</p>
+                    <p>Click the isotopes to show. With one sample each isotope
+                    has its own colour. With several samples the isotopes of a
+                    sample go from dark to light, so the circles here are
+                    empty.</p>
+                    """),
+                dict(
+                    id="search",
+                    title="Search",
+                    rect=(0.030, 0.084, 0.940, 0.053),
+                    body="""
+                    <p>Type a part of a name to find it in a long list. What
+                    is chosen stays chosen.</p>
                     """),
                 dict(
                     id="buttons",
-                    title="Plot Signals",
-                    rect=(0.749, 0.930, 0.238, 0.058),
+                    title="Show signals",
+                    rect=(0.015, 0.931, 0.970, 0.052),
                     body="""
-                    <p>Opens the combined plot with particle detection
-                    overlaid on every selected trace — ideal for comparing
-                    isotopes and spotting coincident particles.</p>
+                    <p>Draws the signals on top of each other, with the points
+                    of their peaks. The legend has one line for each sample.
+                    Open an isotope to go back to a single signal.</p>
                     """),
             ],
         ),
@@ -3022,34 +3031,44 @@ SECTION_RESULTS = dict(
                     <p>Keep only the findings about one element.</p>
                     """),
                 dict(
+                    id="ins_heading",
+                    title="Headings",
+                    rect=(0.013, 0.195, 0.958, 0.100),
+                    body="""
+                    <p>Click a heading to fold its findings or to open them
+                    again. The number says how many there are; it is orange
+                    when they question the data.</p>
+                    """),
+                dict(
                     id="ins_card",
                     title="A finding",
-                    rect=(0.018, 0.242, 0.947, 0.269),
+                    rect=(0.013, 0.297, 0.958, 0.308),
                     body="""
                     <p>Each card says what was found, explains it with its
-                    numbers, and lists the samples. The dots give its
+                    numbers, and lists the samples. The tiles are its isotopes,
+                    in the colours of the periodic table. The dots give its
                     strength: <b>Strong</b>, <b>Moderate</b> or
                     <b>Weak</b>.</p>
                     """),
                 dict(
                     id="ins_details",
-                    title="Show details",
-                    rect=(0.053, 0.392, 0.216, 0.031),
+                    title="Details",
+                    rect=(0.047, 0.550, 0.155, 0.041),
                     body="""
                     <p>The method and all statistics of this finding.</p>
                     """),
                 dict(
                     id="ins_add",
-                    title="Add plot",
-                    rect=(0.603, 0.422, 0.329, 0.038),
+                    title="+ plot",
+                    rect=(0.368, 0.550, 0.274, 0.041),
                     body="""
                     <p>Builds the plot on the canvas with a sample node
                     holding only the finding's samples and elements.</p>
                     """),
                 dict(
                     id="ins_figure",
-                    title="Add explained figure",
-                    rect=(0.566, 0.458, 0.366, 0.038),
+                    title="Explained figure",
+                    rect=(0.639, 0.550, 0.297, 0.041),
                     body="""
                     <p>Builds a complete multi-panel figure in the Figure
                     Builder that shows the evidence for the finding, with a

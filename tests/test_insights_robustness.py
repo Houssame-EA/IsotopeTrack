@@ -7,8 +7,10 @@ import random
 
 import pytest
 
-from results.insights import engine as rr
 from results.insights import robustness as rb
+from results.insights.context import build_context, invalidate_context_cache
+from results.insights.search import analyse
+from results.insights.suggestion import Suggestion
 
 
 class FakeScene:
@@ -32,15 +34,15 @@ class FakeWindow:
 @pytest.fixture(autouse=True)
 def _clear_cache():
     """Isolate each test from contexts cached by its neighbours."""
-    rr.invalidate_context_cache()
+    invalidate_context_cache()
     yield
-    rr.invalidate_context_cache()
+    invalidate_context_cache()
 
 
 def context(pool):
     """Analysis context over *pool*, grouped into replicates by sample name."""
-    rr.invalidate_context_cache()
-    return rr.build_context(FakeScene(), FakeWindow(pool))
+    invalidate_context_cache()
+    return build_context(FakeScene(), FakeWindow(pool))
 
 
 def material(seed, linked=True, ce_mu=4.0, n=600, gap=0.05):
@@ -65,9 +67,9 @@ def material(seed, linked=True, ce_mu=4.0, n=600, gap=0.05):
 
 def finding(category, elements, samples, explain_key="", details=()):
     """A bare finding for the checks to measure."""
-    return rr.Suggestion("t", "r", category, 0.8, "x", elements=tuple(elements),
-                         samples=tuple(samples), explain_key=explain_key,
-                         details=list(details))
+    return Suggestion("t", "r", category, 0.8, "x", elements=tuple(elements),
+                      samples=tuple(samples), explain_key=explain_key,
+                      details=list(details))
 
 
 def test_correlation_missing_in_one_replicate_is_flagged_and_ranked_down():
@@ -167,7 +169,7 @@ def test_engine_attaches_evidence_to_detector_findings():
     """Findings that come out of a scan carry their evidence."""
     pool = {"Inf_r1": material(1), "Inf_r2": material(2), "Inf_r3": material(3, linked=False)}
     ctx = context(pool)
-    found = rr.analyse(ctx, categories=["correlation"])
+    found = analyse(ctx, categories=["correlation"])
     pair = next(s for s in found if set(s.elements) == {"56Fe", "48Ti"})
     assert pair.evidence is not None and pair.evidence.n_ok == 2
 
@@ -175,21 +177,24 @@ def test_engine_attaches_evidence_to_detector_findings():
 def test_card_shows_the_strip_and_names_the_failing_replicate(qapp):
     """The card lists effect, evidence, replicates and coincidence, and says where it failed."""
     from PySide6.QtWidgets import QLabel
-    from results.insights import panel as ip
+
+    from results.insights.panel.card import FindingCard
+    from results.insights.panel.evidence_strip import evidence_cells
+    from results.insights.panel.widgets import Strength
     s = finding("correlation", ("56Fe", "48Ti"), ("a", "b", "c"))
     s.evidence = rb.Evidence(effect="ρ +0.61", evidence="q = 3e-9",
                              replicates=[rb.ReplicateCheck("r1", True, "ρ +0.9"),
                                          rb.ReplicateCheck("r2", False, "ρ +0.1")],
                              coincidence=(1765, 48.4))
-    cells = ip.evidence_cells(s.evidence)
+    cells = evidence_cells(s.evidence)
     assert [c[0] for c in cells] == ["Effect", "Evidence", "Reproducible", "Coincidence"]
     assert cells[2] == ("Reproducible", "1 of 2 replicates", False)
     assert cells[3] == ("Coincidence", "36× above chance", True)
-    card = ip._Card(s, on_add=lambda _s: None)
+    card = FindingCard(s, on_add=lambda _s: None)
     texts = [w.text() for w in card.findChildren(QLabel)]
     assert "Not seen in r2 (ρ +0.1)" in texts
     assert "✗ 1 of 2 replicates" in texts
-    assert any("score" in t for t in texts)
+    assert "Ranking score" in card.findChild(Strength).toolTip()
 
 
 @pytest.fixture

@@ -4,10 +4,19 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_legend, base_mask, bin_edges, finite_mask, handles, ink, item_exprs, item_label, label_n,
-    legend_kwargs, nonzero_mask, panel_palette, resolve_groups, style_axes, value_groups)
+from results.figure_builder.core.axes import style_axes
+from results.figure_builder.core.colors import ink, panel_palette
 from results.figure_builder.core.expressions import ExpressionError, evaluate, pretty
+from results.figure_builder.core.groups import (
+    base_mask,
+    item_exprs,
+    item_label,
+    resolve_groups,
+    value_groups,
+)
+from results.figure_builder.core.legends import add_legend, label_n, legend_kwargs
+from results.figure_builder.core.report import handles
+from results.figure_builder.core.values import bin_edges, finite_mask, nonzero_mask
 
 LOLLI_STATS = {
     'median': 'Median', 'mean': 'Mean', 'detect': 'Detected in (% of particles)',

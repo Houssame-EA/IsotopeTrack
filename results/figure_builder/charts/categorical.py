@@ -4,12 +4,25 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_legend, compact, count_label, draw_marks, handles, ink, item_exprs, item_label,
-    legend_kwargs, panel_palette, particle_weights, resolve_groups, style_axes, xtick_rotation)
-from results.figure_builder.core.expressions import ExpressionError, evaluate, pretty, split_list
+from results.figure_builder.core.axes import style_axes, xtick_rotation
+from results.figure_builder.core.colors import ink, panel_palette
+from results.figure_builder.core.expressions import (
+    ExpressionError,
+    evaluate,
+    pretty,
+    split_list,
+)
+from results.figure_builder.core.groups import (
+    item_exprs,
+    item_label,
+    particle_weights,
+    resolve_groups,
+)
+from results.figure_builder.core.legends import add_legend, legend_kwargs
+from results.figure_builder.core.marks import count_label, draw_marks
+from results.figure_builder.core.report import handles
 from results.figure_builder.core.stats import draw_brackets, run_tests
-
+from results.figure_builder.core.values import compact
 
 BAR_SORTS = {'none': 'As listed', 'desc': 'Largest first', 'asc': 'Smallest first',
              'alpha': 'Alphabetical'}

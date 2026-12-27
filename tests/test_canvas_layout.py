@@ -155,8 +155,8 @@ def test_arrange_button_tidies_and_ctrl_z_puts_it_back(canvas):
 
 def test_insights_branch_goes_under_the_last_one(canvas):
     """A branch added the Insights way lands in the selector column, below the existing branches."""
-    import results.insights.panel as ip
     from results.canvas.kinds import NODE_KINDS
+    from results.insights.panel.placing import place_branch
     dlg, sc, batch, branches, owner = canvas
     sc.arrange_nodes(animate=False)
     sel = NODE_KINDS['sample_selector'](owner)
@@ -165,7 +165,7 @@ def test_insights_branch_goes_under_the_last_one(canvas):
     sc.add_node(plot, QPointF(-1900, -1900))
     sc.add_link(batch, 'output', sel, 'input')
     sc.add_link(sel, 'output', plot, 'input')
-    ip._place_branch(sc, [sel, plot], batch)
+    place_branch(sc, [sel, plot], batch)
     now = _where(sc)
     column = now[branches[0][0]][0]
     assert now[sel][0] == pytest.approx(column)
@@ -214,6 +214,7 @@ def _wheel(view, dy, pixel=False, mods=None):
 def test_trackpad_swipe_moves_and_wheel_or_cmd_scroll_zooms(canvas, monkeypatch):
     """A swipe scrolls the canvas without zooming; a mouse wheel and Cmd/Ctrl + swipe zoom."""
     from PySide6.QtCore import Qt
+
     from results.canvas import scene as scene_module
     dlg, sc, batch, branches, owner = canvas
     view = dlg.canvas

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QGridLayout, QPushButton, QVBoxLayout,
 
 from tools.theme import theme, glass_rgba
 from tools import window_glass
+from widget.colors import CATEGORY_COLORS
 from core.model import Isotope, element_data
 from loading import nu_blanking
 from utils.qt_layouts import remove_widgets
@@ -1484,20 +1485,8 @@ class PeriodicTableWidget(QDialog):
         Returns:
             str: CSS stylesheet string for the button
         """
-        category_colors = {
-            'alkali': ('#FF7043', '#FF5722'),
-            'alkaline': ('#BA68C8', '#9C27B0'),
-            'transition': ('#5C6BC0', '#424B82'),
-            'post-transition': ('#66BB6A', '#4CAF50'),
-            'metalloid': ('#FFA726', '#FF9800'),
-            'other': ('#757575', '#4A4A4A'),
-            'halogen': ('#42A5F5', '#2196F3'),
-            'noble': ('#8D6E63', '#795548'),
-            'lanthanide': ('#26C6DA', '#00BCD4'),
-            'actinide': ('#79055c', '#79055c')
-        }
         
-        base_color, darker_color = category_colors.get(element['category'], ('#424242', '#333333'))
+        base_color, darker_color = CATEGORY_COLORS.get(element['category'], ('#424242', '#333333'))
         
         if highlighted:
             base_color = QColor(base_color).lighter(150).name()

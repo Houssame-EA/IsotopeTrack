@@ -188,6 +188,16 @@ class PlotPanel(QWidget):
         self._stack.setCurrentWidget(self._plots[view])
         self._refresh_view()
 
+    def show_together(self, signals):
+        """Show signals of several isotopes and samples in the view of the time.
+
+        Args:
+            signals (list[ui.widgets.overlay.Overlay]): The signals.
+        """
+        if self.view != "time":
+            self.show_view("time")
+        self.signal_plot.show_together(signals)
+
     def _element_picked(self, name):
         """Open the isotope that the user chose above the plot.
 

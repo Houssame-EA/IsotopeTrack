@@ -8,7 +8,10 @@ import pytest
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QApplication, QMainWindow
 
-from results.insights import engine as rr
+from results.insights.context import gather_scope_data
+from results.insights.scope import resolve_scope
+from results.insights.suggestion import Suggestion
+from results.insights.worker import SearchWorker
 
 
 def particles(n, seed, shift=1.0):
@@ -86,6 +89,7 @@ def test_saved_numbers_are_kept_and_clashes_resolved(canvas):
 def test_number_is_saved_with_the_project():
     """The project file keeps each node's number."""
     import inspect
+
     from save_export import project_manager as pm
     source = inspect.getsource(pm)
     assert source.count("'insights_number'") == 2
@@ -94,25 +98,25 @@ def test_number_is_saved_with_the_project():
 def test_scope_follows_one_node_with_its_groups_and_elements(canvas):
     """Node 1 is searched as it sends data on: two sum groups, two elements."""
     _app, _dlg, sc, multi, single, owner = canvas
-    scope = rr.resolve_scope(sc, owner, multi.insights_number)
+    scope = resolve_scope(sc, owner, multi.insights_number)
     assert scope.origin == "node" and scope.node_number == 1
     assert scope.sample_names == ("A_1", "A_2", "B_1", "B_2")
     assert sorted(g.name for g in scope.groups) == ["A", "B"]
     assert scope.labels == ("56Fe", "48Ti")
-    parts, _idx = rr.gather_scope_data(sc, owner, scope)
+    parts, _idx = gather_scope_data(sc, owner, scope)
     assert parts and parts.labels_with("elements") <= {"56Fe", "48Ti"}
     assert "208Pb" in owner.sample_particle_data["A_1"][0]["elements"]
-    other = rr.resolve_scope(sc, owner, single.insights_number)
+    other = resolve_scope(sc, owner, single.insights_number)
     assert other.sample_names == ("C",) and other.labels == ()
-    assert rr.resolve_scope(sc, owner, 99).origin == "canvas"
+    assert resolve_scope(sc, owner, 99).origin == "canvas"
 
 
 @pytest.fixture
 def panel(canvas):
     """The Insights panel on that canvas, searching synchronously."""
     app, _dlg, sc, multi, single, owner = canvas
-    from results.insights.panel import SmartInsightsPanel
-    p = SmartInsightsPanel(sc, owner)
+    from results.insights.panel.main import InsightsPanel
+    p = InsightsPanel(sc, owner)
     p._poll.stop()
     yield p
     p._teardown()
@@ -162,7 +166,7 @@ def test_add_connects_straight_to_the_node(canvas, panel):
     _app, _dlg, sc, multi, single, owner = canvas
     panel.set_node(1)
     before = len(sc.workflow_nodes)
-    s = rr.Suggestion("Fe by group", "r", "comparison", 0.8, "box_plot", elements=("56Fe",))
+    s = Suggestion("Fe by group", "r", "comparison", 0.8, "box_plot", elements=("56Fe",))
     panel._add_suggestion(s)
     added = sc.workflow_nodes[before:]
     assert [n.node_type for n in added] == ["box_plot"]
@@ -175,8 +179,8 @@ def test_replicate_findings_still_get_their_own_selector(canvas, panel):
     _app, _dlg, sc, multi, single, owner = canvas
     panel.set_node(1)
     before = len(sc.workflow_nodes)
-    s = rr.Suggestion("A replicates", "r", "replicate", 0.8, "box_plot", elements=("56Fe",),
-                      samples=("A_1", "A_2"))
+    s = Suggestion("A replicates", "r", "replicate", 0.8, "box_plot", elements=("56Fe",),
+                   samples=("A_1", "A_2"))
     panel._add_suggestion(s)
     kinds = [n.node_type for n in sc.workflow_nodes[before:]]
     assert "box_plot" in kinds and any(k.endswith("sample_selector") for k in kinds)
@@ -227,14 +231,14 @@ def test_a_finished_search_keeps_its_worker_until_the_thread_ends(canvas, panel,
     """
     import time
     app, _dlg, sc, multi, single, owner = canvas
-    run = rr._AnalysisWorker.run
+    run = SearchWorker.run
 
     def lingering(self):
         """Run the search, then stay alive a moment after the results are sent."""
         run(self)
         time.sleep(0.3)
 
-    monkeypatch.setattr(rr._AnalysisWorker, "run", lingering)
+    monkeypatch.setattr(SearchWorker, "run", lingering)
     held = []
     original = panel._on_done
 

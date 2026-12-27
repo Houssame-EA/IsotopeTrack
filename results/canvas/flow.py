@@ -132,7 +132,7 @@ def let_go(node):
 def forget_findings():
     """Let the Insights look through the particles again the next time."""
     try:
-        from results.insights.engine import invalidate_context_cache
+        from results.insights.context import invalidate_context_cache
         invalidate_context_cache()
     except Exception:
         _itk_log.exception("The Insights could not let go of their particles")

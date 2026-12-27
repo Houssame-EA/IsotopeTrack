@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_legend, base_mask, handles, ink, item_exprs, item_label, label_n, panel_palette,
-    resolve_groups, style_axes)
+from results.figure_builder.core.axes import style_axes
+from results.figure_builder.core.colors import ink, panel_palette
 from results.figure_builder.core.expressions import ExpressionError, evaluate, plain
+from results.figure_builder.core.groups import (
+    base_mask,
+    item_exprs,
+    item_label,
+    resolve_groups,
+)
+from results.figure_builder.core.legends import add_legend, label_n
+from results.figure_builder.core.report import handles
 
 NODE_SIZES = {'none': 'Same size', 'sum': 'Summed amount', 'mean': 'Mean amount',
               'detect': 'Particles detected'}

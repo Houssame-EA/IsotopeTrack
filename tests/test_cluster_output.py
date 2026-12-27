@@ -171,8 +171,8 @@ def test_per_ml_is_right_for_every_split_sample():
 
 def test_figure_builder_groups_by_cluster_or_by_cluster_and_sample():
     from results.figure_builder.charts.clusters import _cluster_colours
-    from results.figure_builder.core.common import resolve_groups
     from results.figure_builder.core.expressions import ParticleTable
+    from results.figure_builder.core.groups import resolve_groups
     table = ParticleTable.from_input(cluster_output(data(), state(), {}))
     by_cluster = resolve_groups({"group_by": "cluster"}, table)
     assert [g.key for g in by_cluster] == ["Cluster 1 (Al, Fe)", "Cluster 2 (Fe, Cu)",
@@ -321,7 +321,11 @@ def qapp():
 
 
 def test_insights_compares_every_cluster_in_every_sample():
-    from results.insights.engine import cluster_count, cluster_groups, cluster_pool
+    from results.insights.canvas_nodes import (
+        cluster_count,
+        cluster_groups,
+        cluster_pool,
+    )
     node = _Node(cluster_output(data(), state(), {}))
     pool = cluster_pool(node)
     assert list(pool) == node.out["sample_names"]
@@ -330,7 +334,7 @@ def test_insights_compares_every_cluster_in_every_sample():
 
 
 def test_insights_keeps_replicates_apart_inside_a_group():
-    from results.insights.engine import cluster_groups, cluster_pool
+    from results.insights.canvas_nodes import cluster_groups, cluster_pool
     node = _Node(cluster_output(data(), state(labels=(0, 0, 0, 1)), {}))
     first = node.out["sample_names"][0]
     assert first.endswith(" · A")

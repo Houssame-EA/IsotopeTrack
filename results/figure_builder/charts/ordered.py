@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_colorbar, base_mask, cmap_name, handles, ink, item_exprs, item_label, xtick_rotation)
+from results.figure_builder.core.axes import xtick_rotation
+from results.figure_builder.core.colorbars import add_colorbar
+from results.figure_builder.core.colors import cmap_name, ink
 from results.figure_builder.core.expressions import ExpressionError, evaluate, plain
+from results.figure_builder.core.groups import base_mask, item_exprs, item_label
 from results.figure_builder.core.ordering import merge_replicates, ordered_positions
+from results.figure_builder.core.report import handles
 
 PEAK_COLOR = '#f59e0b'
 """Outline of the cell where each isotope is highest."""

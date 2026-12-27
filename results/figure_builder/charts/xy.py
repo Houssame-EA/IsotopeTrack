@@ -4,15 +4,37 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_colorbar, add_legend, bin_edges, cmap_name, draw_marks, edge_kwargs, finite_mask, handles,
-    label_n, marker_sizes, nonzero_mask, panel_palette, resolve_groups, style_axes, trim_bounds)
 from results.figure_builder.charts.overlays import (
-    add_marginals, add_zoom_inset, draw_group_shapes, draw_trends, fit_band, isotope_references,
-    natural_line, poisson_band, sd_envelope)
+    add_marginals,
+    add_zoom_inset,
+    draw_group_shapes,
+    draw_trends,
+    fit_band,
+    isotope_references,
+    natural_line,
+    poisson_band,
+    sd_envelope,
+)
+from results.figure_builder.core.axes import style_axes
+from results.figure_builder.core.colorbars import add_colorbar
+from results.figure_builder.core.colors import (
+    cmap_name,
+    edge_kwargs,
+    marker_sizes,
+    panel_palette,
+)
 from results.figure_builder.core.expressions import ExpressionError, evaluate, pretty
+from results.figure_builder.core.groups import resolve_groups
+from results.figure_builder.core.legends import add_legend, label_n
+from results.figure_builder.core.marks import draw_marks
+from results.figure_builder.core.report import handles
 from results.figure_builder.core.spec import PALETTE
-
+from results.figure_builder.core.values import (
+    bin_edges,
+    finite_mask,
+    nonzero_mask,
+    trim_bounds,
+)
 
 MISSING_COLOR = '#bdbdbd'
 """Grey for particles the colour expression has no value for, such as an element not detected."""
@@ -268,8 +290,9 @@ def draw_lines(ax, trends, fx, g, panel, report, log_x, log_y, n_groups):
     percentile), so a line is not extended over data it does not describe.
     """
     from matplotlib import patheffects
-    from results.multi_trend import describe
+
     from results.figure_builder.core.expressions import plain
+    from results.multi_trend import describe
     names = (plain(str(panel.get('x_label') or panel.get('x'))),
              plain(str(panel.get('y_label') or panel.get('y'))))
     colors = _line_colors(panel, g, len(trends.lines), n_groups)

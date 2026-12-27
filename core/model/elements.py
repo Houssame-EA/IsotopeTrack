@@ -556,3 +556,15 @@ def abundance_of(symbol, name):
     """
     isotopes = _by_symbol().get(symbol, {}).get("isotopes", ())
     return next((isotope["abundance"] for isotope in isotopes if isotope["label"] == name), None)
+
+
+def category_of(symbol):
+    """The kind of an element, such as ``"transition"`` or ``"lanthanide"``.
+
+    Args:
+        symbol (str): Such as ``"Fe"``.
+
+    Returns:
+        str | None: None for what is no element.
+    """
+    return _by_symbol().get(symbol, {}).get("category")

@@ -4,11 +4,23 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_colorbar, add_legend, cmap_name, edge_kwargs, float_or_none, ink, label_n, panel_palette,
-    resolve_groups, style_axes)
-from results.figure_builder.core.expressions import ExpressionError, evaluate, plain, pretty
-
+from results.figure_builder.core.axes import style_axes
+from results.figure_builder.core.colorbars import add_colorbar
+from results.figure_builder.core.colors import (
+    cmap_name,
+    edge_kwargs,
+    ink,
+    panel_palette,
+)
+from results.figure_builder.core.expressions import (
+    ExpressionError,
+    evaluate,
+    plain,
+    pretty,
+)
+from results.figure_builder.core.groups import resolve_groups
+from results.figure_builder.core.legends import add_legend, label_n
+from results.figure_builder.core.values import float_or_none
 
 TERNARY_FILTERS = {'any': 'At least one of the three', 'all': 'All three present',
                    'exact': 'Exactly these three (nothing else)'}
@@ -125,6 +137,7 @@ def corner_prefix(panel) -> str | None:
     None also means "the default"; the particle total is then read in it.
     """
     import re
+
     from results.figure_builder.core.expressions import QUANTITY_PREFIXES
     found = set()
     for k in 'abc':
@@ -257,6 +270,7 @@ def corner_basis(panel, table) -> str | None:
     mass; counts depend on each isotope's sensitivity.
     """
     import re
+
     from results.figure_builder.core.expressions import QUANTITY_PREFIXES
     from results.figure_builder.core.references import symbol_of
     bases = set()
@@ -309,7 +323,10 @@ def _draw_references(ax, panel, table, report):
                     report.stats.append(f'Reference {label}: {exc}')
                     continue
                 if in_legend:
-                    from results.figure_builder.charts.overlays import SOURCE_COLORS, SOURCE_MARKERS
+                    from results.figure_builder.charts.overlays import (
+                        SOURCE_COLORS,
+                        SOURCE_MARKERS,
+                    )
                     drawn.append(ax.scatter([t], [l], [r], marker=SOURCE_MARKERS[k % len(SOURCE_MARKERS)],
                                             s=52, facecolor='white', linewidths=1.6, zorder=11,
                                             edgecolor=SOURCE_COLORS[k % len(SOURCE_COLORS)], label=label))
@@ -321,7 +338,7 @@ def _draw_references(ax, panel, table, report):
                     txt._fb_cell = True
                 placed.append(f'{label} ({100 * t:.0f}/{100 * l:.0f}/{100 * r:.0f} %)')
             if drawn:
-                from results.figure_builder.core.common import merge_legend
+                from results.figure_builder.core.legends import merge_legend
                 merge_legend(ax, panel, drawn)
             if placed:
                 report.stats.append(f'Reference points ({basis} basis): ' + ', '.join(placed))

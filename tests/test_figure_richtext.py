@@ -121,3 +121,15 @@ def test_combination_names_an_element_once():
     t = table()
     keys, _values = combination_keys(t, ["206Pb", "207Pb", "56Fe"], np.ones(len(t), dtype=bool))
     assert set(keys) == {"Pb + Fe"}
+
+
+def test_the_charge_of_an_ion_is_raised_with_signs_that_the_font_has():
+    """Next to a raised mass number, ``⁺`` was drawn as a box."""
+    assert richtext.with_isotopes("Fe²⁺ from 56Fe") == "Fe$^{2{+}}$ from $^{56}$Fe"
+    assert richtext.with_isotopes("CeH⁺, O²⁻", []) == "CeH$^{{+}}$, O$^{2{-}}$"
+    assert richtext.with_isotopes("cm² and 10³") == "cm² and 10³"
+
+
+def test_an_ion_is_drawn_without_a_missing_glyph(caplog):
+    drawn("Fe²⁺ may be read as 28Si next to 56Fe")
+    assert "glyph" not in caplog.text

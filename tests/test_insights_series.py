@@ -5,9 +5,11 @@ import random
 
 import pytest
 
-from results.insights import engine as rr
-from results.insights import figures as F
+from results.insights.figures.build import figure_for
+from results.insights.figures.context import context_from
+from results.insights.search import _NODE_TYPE_CARD_LIMITS, best_findings, category_keys
 from results.insights.series import analyse_series, series_order
+from results.insights.suggestion import Suggestion
 from tests.test_insights_discovery import context
 from tests.test_insights_figures import render_problems
 
@@ -73,33 +75,33 @@ def test_the_figure_is_three_panels_with_their_legend():
              for s, items in data.items() for p in items]
     from tests.test_figure_builder_ordered import ParticleTable
     table = ParticleTable(parts, "counts", ["56Fe", "107Ag"], card.facts["order"])
-    spec = F.figure_for(card, F.context_from(parts, card.elements, multi_sample=True, groups=4,
-                                             table=table))
+    spec = figure_for(card, context_from(parts, card.elements, multi_sample=True, groups=4,
+                                         table=table))
     assert [p["kind"] for p in spec["panels"]] == ["bar", "bar", "ordered_map", "text"]
     assert render_problems(spec, table) == []
 
 
 def test_the_detector_is_registered():
-    assert "series" in rr.category_keys()
+    assert "series" in category_keys()
 
 
 def _card(title, category, confidence, **extra):
-    return rr.Suggestion(title, "r", category, confidence, "figure_builder", **extra)
+    return Suggestion(title, "r", category, confidence, "figure_builder", **extra)
 
 
 def test_every_kind_of_finding_keeps_a_place():
     splits = [_card(f"split {i}", "ratio_split", 0.9, elements=(f"{i}Fe",)) for i in range(10)]
     others = [_card("series", "series", 0.5), _card("types", "types", 0.4),
               _card("types 2", "types", 0.3)]
-    kept = [s.title for s in rr._dedupe_suggestions(splits + others)]
+    kept = [s.title for s in best_findings(splits + others)]
     assert "series" in kept and "types" in kept and "types 2" not in kept
-    assert len(kept) == rr._NODE_TYPE_CARD_LIMITS["figure_builder"] + 2
+    assert len(kept) == _NODE_TYPE_CARD_LIMITS["figure_builder"] + 2
 
 
 def test_data_warnings_are_never_cut():
     bursts = [_card(f"bursts {i}", "time", 0.2) for i in range(6)]
     flag = _card("disagree", "replicate", 0.1, explain_key="replicate_flag")
     splits = [_card(f"split {i}", "ratio_split", 0.9, elements=(f"{i}Fe",)) for i in range(10)]
-    kept = rr._dedupe_suggestions(splits + bursts + [flag])
+    kept = best_findings(splits + bursts + [flag])
     assert all(s in kept for s in bursts + [flag])
-    assert sum(s.category == "ratio_split" for s in kept) == rr._NODE_TYPE_CARD_LIMITS["figure_builder"]
+    assert sum(s.category == "ratio_split" for s in kept) == _NODE_TYPE_CARD_LIMITS["figure_builder"]

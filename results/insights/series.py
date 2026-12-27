@@ -11,6 +11,8 @@ import re
 import numpy as np
 
 from results.figure_builder.core.ordering import natural_key
+from results.insights.searches.common import say
+from results.insights.suggestion import Suggestion
 
 MIN_POSITIONS = 4
 """Fewest samples or replicate groups that can be called a series."""
@@ -96,12 +98,6 @@ def series_spec(order) -> dict:
     return normalise_spec(spec)
 
 
-def _engine():
-    """Return :mod:`results.insights.engine`, imported on first use to avoid a cycle."""
-    from results.insights import engine
-    return engine
-
-
 def series_order(names) -> list[str] | None:
     """The names in series order, when exactly one number tells them apart.
 
@@ -162,12 +158,11 @@ def analyse_series(ctx, progress=None) -> list:
     Returns:
         At most one Figure Builder suggestion.
     """
-    rr = _engine()
     groups = {g.name: g for g in ctx.scope.groups}
     order = series_order(list(groups))
     if order is None or not ctx.det_mask:
         return []
-    rr._say(progress, "Following the particles along the series…")
+    say(progress, "Following the particles along the series…")
     labels = list(ctx.det_mask)
     present = np.column_stack([ctx.det_mask[e] for e in labels])
     index = {name: i for i, name in enumerate(ctx.sample_names)}
@@ -213,7 +208,7 @@ def analyse_series(ctx, progress=None) -> list:
                   else f"{min(totals)} to {max(totals)}")
     title = f"Changes along the series {first} → {last}"
     spec = series_spec(order)
-    return [rr.Suggestion(
+    return [Suggestion(
         title=title, reasoning=reasoning, category="series",
         confidence=0.85 if tested[top] else 0.6, node_type="figure_builder", config=spec,
         samples=members, sample_groups=sample_groups,

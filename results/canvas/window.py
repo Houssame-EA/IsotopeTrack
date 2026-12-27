@@ -19,7 +19,7 @@ from results.canvas.actions import log_action
 from results.canvas.palette import NodePalette, PaletteGrip
 from results.canvas.style import DS, chrome_style, keys
 from results.canvas.view import CanvasView
-from results.insights.panel import integrate_insights_panel, make_insights_toggle_button
+from results.insights.panel.toggle import add_insights_panel, insights_button
 from tools import window_glass
 from tools.theme import theme as _app_theme
 from widget.windows import release_window
@@ -383,10 +383,10 @@ class CanvasResultsDialog(QDialog):
     
         splitter.addWidget(self.canvas)
 
-        self.insights_panel = integrate_insights_panel(self, splitter)
+        self.insights_panel = add_insights_panel(self, splitter)
         splitter.setSizes([860, 0])
     
-        real_btn = make_insights_toggle_button(self, splitter)
+        real_btn = insights_button(self, splitter)
         hl.insertWidget(place_of_insights, real_btn)
         self._insights_btn = real_btn
 

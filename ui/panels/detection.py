@@ -39,7 +39,6 @@ from tools.parameters_table import (
     ParametersModel,
     ParametersTableView,
 )
-from tools.signal_selector_dialog import SignalSelectorDialog
 from tools.theme import (
     groupbox_qss,
     parameters_table_qss,
@@ -51,6 +50,7 @@ from tools.theme import (
 from ui.attention import set_attention
 from ui.busy_lock import busy
 from ui.dialogs import saturation as saturation_ui
+from ui.dialogs.multi_signal import MultiSignalDialog
 from ui.panels.coincidence import CoincidenceChoice
 from ui.widgets.no_wheel import NoWheelSpinBox
 from widget.batch_parameters import BatchElementParametersDialog
@@ -101,6 +101,7 @@ class DetectionPanel(QGroupBox):
         """
         super().__init__("Particle peak detection parameters")
         self._window = weakref.ref(window)
+        self._together = None
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
         layout.setContentsMargins(10, 15, 10, 10)
@@ -400,14 +401,16 @@ class DetectionPanel(QGroupBox):
     def show_all_signals(self):
         """Let the user choose signals of several isotopes and samples to look at together."""
         window = self._window()
-        window.user_action_logger.log_dialog_open("Signal Selector", "Multi-Signal View")
+        window.user_action_logger.log_dialog_open("Multi-Signal Display", "Multi-Signal View")
         if not window.selected_isotopes:
             QMessageBox.warning(window, "No Elements", "Please select elements first.")
         elif not window.data:
             QMessageBox.warning(window, "No Data", "Please load data first.")
         else:
-            dialog = SignalSelectorDialog(window, window)
-            dialog.exec()
+            dialog = MultiSignalDialog(window, self._together)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self._together = dialog.choice()
+                window.plot_panel.show_together(dialog.signals())
             release_window(dialog)
 
     def eventFilter(self, table, event):

@@ -20,7 +20,7 @@ def app():
 @pytest.fixture
 def preview(app):
     """A preview showing a blank 800 × 600 figure in a 400 × 300 window."""
-    from results.figure_builder.ui.dialog import PreviewLabel
+    from results.figure_builder.ui.preview import PreviewLabel
     p = PreviewLabel()
     p.resize(400, 300)
     pm = QPixmap(800, 600)

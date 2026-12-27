@@ -13,6 +13,7 @@ from core.detection.exclusions import after_editing, regions_of
 from core.detection.points import highest_points, integrated_points, peaks_in
 from tools.theme import theme
 from ui.widgets.closed_bands import look_closed, show_closed
+from ui.widgets.overlay import draw_overlays
 from ui.widgets.signal_curves import (
     PROBLEM,
     PROBLEM_MS,
@@ -236,6 +237,21 @@ class SignalPlot(EnhancedPlotWidget):
         self._edges = tuple(pg.InfiniteLine(pos=moment, angle=90) for moment in (start, end))
         for edge in self._edges:
             self.addItem(edge)
+
+    def show_together(self, signals):
+        """Show signals of several isotopes and samples on top of each other.
+
+        The open isotope is shown again as soon as one is opened.
+
+        Args:
+            signals (list[ui.widgets.overlay.Overlay]): The signals.
+        """
+        self._empty()
+        self.showGrid(x=False, y=False)
+        draw_overlays(self, self._window(), signals)
+        self.enableAutoRange()
+        self.getPlotItem().getViewBox().autoRange()
+        self.show_regions()
 
     def show_heights(self, limit=None):
         """Show the whole run from zero counts, and light up what is above a limit.

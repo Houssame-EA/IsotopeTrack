@@ -90,13 +90,13 @@ def test_insights_controls_are_logged(dialog, recorder):
 def test_card_buttons_are_logged(recorder):
     """Adding a finding's plot, figure or clustering node leaves an entry naming it."""
     QApplication.instance() or QApplication([])
-    from results.insights.engine import Suggestion
-    from results.insights.panel import _Card
+    from results.insights.panel.card import FindingCard
+    from results.insights.suggestion import Suggestion
     s = Suggestion(title="56Fe vs 55Mn", reasoning="r", category="types", confidence=0.9,
                    node_type="correlation_plot", elements=("56Fe", "55Mn"), samples=("a",),
                    explain_key="particle_type")
     got = []
-    card = _Card(s, on_add=got.append, on_figure=got.append, on_cluster=got.append)
+    card = FindingCard(s, on_add=got.append, on_figure=got.append, on_cluster=got.append)
     card._add_btn.click()
     card._figure_btn.click()
     card._cluster_btn.click()

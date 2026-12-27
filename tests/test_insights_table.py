@@ -11,7 +11,19 @@ from results import particle_reader as reader
 from results.cluster.output import cluster_output
 from results.figure_builder.core.expressions import QUANTITY_PREFIXES
 from results.figure_builder.core.expressions import ParticleTable as FigureTable
-from results.insights import engine, evidence, figures, panel
+from results.insights import evidence
+from results.insights.canvas_nodes import cluster_count, cluster_groups, cluster_pool
+from results.insights.context import (
+    build_context_from,
+    context_for_stream,
+    gather_scope_data,
+    invalidate_context_cache,
+)
+from results.insights.figures.between import only_group
+from results.insights.figures.context import context_from
+from results.insights.panel.describe import element_symbols
+from results.insights.scope import _split_batch, resolve_scope
+from results.insights.search import analyse
 
 LABELS = ["54Fe", "56Fe", "48Ti", "140Ce"]
 
@@ -35,19 +47,19 @@ def _sample(name, seed, count=250):
 @pytest.fixture
 def pools():
     """Three samples, as lists of dictionaries and as tables."""
-    engine.invalidate_context_cache()
+    invalidate_context_cache()
     lists = {name: _sample(name, seed) for seed, name in enumerate(["A_1", "A_2", "B_1"])}
     yield lists, {name: ParticleTable.from_dicts(p) for name, p in lists.items()}
-    engine.invalidate_context_cache()
+    invalidate_context_cache()
 
 
 def _context(pool, nodes=(), **changes):
     import dataclasses
-    engine.invalidate_context_cache()
+    invalidate_context_cache()
     scene = SimpleNamespace(workflow_nodes=list(nodes), selectedItems=list)
     window = SimpleNamespace(sample_particle_data=pool)
-    scope = dataclasses.replace(engine.resolve_scope(scene, window), **changes)
-    return engine.build_context_from(scope, *engine.gather_scope_data(scene, window, scope))
+    scope = dataclasses.replace(resolve_scope(scene, window), **changes)
+    return build_context_from(scope, *gather_scope_data(scene, window, scope))
 
 
 @pytest.mark.parametrize("labels", [(), ("48Ti", "54Fe")])
@@ -64,7 +76,7 @@ def test_findings_start_from_what_the_particles_hold(pools, labels):
     for e, column in context.matrix.items():
         assert column.tolist() == [v.get(e, 0) for v in held]
     assert context.available_data_keys() == ["elements", "element_mass_fg"]
-    assert engine.analyse(context, dedupe=False)
+    assert analyse(context, dedupe=False)
 
 
 def test_figure_numbers(pools):
@@ -73,13 +85,13 @@ def test_figure_numbers(pools):
     table = evidence.table_from([("A", ("A_1", "A_2")), ("B_1", ("B_1",))], tables)
     assert table.column("sample").tolist() == ["A"] * 500 + ["B_1"] * 250
     held = [p for name in ("A_1", "A_2") for p in lists[name]]
-    only = figures.only_group(table, "A")
+    only = only_group(table, "A")
     assert only.column("total").tolist() == pytest.approx(
         [sum(p["elements"].values()) for p in held])
     assert table.column("replicate").tolist()[:500] == [p["source_sample"] for p in held]
     particles = reader.join_particles(tables.values())
-    assert set(panel.element_symbols(particles)) == {"Fe", "Ti", "Ce"}
-    assert figures.context_from(particles, ["56Fe", "48Ti"], table=table).present
+    assert set(element_symbols(particles)) == {"Fe", "Ti", "Ce"}
+    assert context_from(particles, ["56Fe", "48Ti"], table=table).present
 
 
 def test_figure_builder_columns(pools):
@@ -109,13 +121,13 @@ def test_clusters_and_batches(pools):
         state["particle_samples"] = reader.particle_values(particles, "source_sample")
         node = SimpleNamespace(config={}, saved_cluster_state=state, input_data=data)
         node.get_output_data = lambda d=data, s=state: cluster_output(d, s, {})
-        split = engine._split_batch(particles)
-        assert engine._split_batch(particles) is split
+        split = _split_batch(particles)
+        assert _split_batch(particles) is split
         assert {k: len(v) for k, v in split.items()} == dict.fromkeys(pool, 250)
-        assert engine.cluster_count(node) == 2
-        assert sum(map(len, engine.cluster_pool(node).values())) == 750
-        assert engine.cluster_groups(node)
-        assert engine.context_for_stream(data).sample_idx.tolist() == \
+        assert cluster_count(node) == 2
+        assert sum(map(len, cluster_pool(node).values())) == 750
+        assert cluster_groups(node)
+        assert context_for_stream(data).sample_idx.tolist() == \
             np.repeat(range(3), 250).tolist()
 
 

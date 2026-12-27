@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.figure_builder.core.common import bin_edges, float_or_none, handles, ink, numbers
+from results.figure_builder.core.colors import ink
 from results.figure_builder.core.expressions import pretty
+from results.figure_builder.core.report import handles
+from results.figure_builder.core.values import bin_edges, float_or_none, numbers
 
 ELLIPSES = {
     'none': 'None', '1sd': '68% (1 SD) ellipse', '2sd': '95% ellipse', '3sd': '99% ellipse',
@@ -477,7 +479,11 @@ def counting_band_fits(panel, table=None) -> bool:
     (a mass-bias factor is allowed). X can be anything: the band is built
     from each particle's own denominator counts.
     """
-    from results.figure_builder.core.isotopes import is_count_ratio, ratio_parts, split_factor
+    from results.figure_builder.core.isotopes import (
+        is_count_ratio,
+        ratio_parts,
+        split_factor,
+    )
     y = split_factor(panel.get('y') or '')[0]
     return ratio_parts(y, table) is not None and is_count_ratio(y, table)
 
@@ -512,9 +518,13 @@ def poisson_band(ax, panel, data, report, table=None):
                             'another, read in counts')
         return
     from results.figure_builder.core.isotopes import (
-        counting_envelope, particle_sigma, ratio_parts, split_factor)
+        counting_envelope,
+        particle_sigma,
+        ratio_parts,
+        split_factor,
+    )
     from results.figure_builder.core.massbias import group_factor
-    from results.figure_builder.core.common import handles
+    from results.figure_builder.core.report import handles
     y_range = ax.get_ylim()
     den_label = ratio_parts(split_factor(panel.get('y') or '')[0], table)[1]
     den = table.column(f'counts:{den_label}')
@@ -565,7 +575,11 @@ def natural_line(ax, panel, table, report):
     """Horizontal line at the natural abundance ratio when Y is a ratio of two isotopes."""
     if not panel.get('natural_line'):
         return
-    from results.figure_builder.core.isotopes import natural_ratio, ratio_parts, split_factor
+    from results.figure_builder.core.isotopes import (
+        natural_ratio,
+        ratio_parts,
+        split_factor,
+    )
     parts = ratio_parts(split_factor(panel.get('y') or '')[0], table)
     if parts is None:
         report.stats.append('Natural ratio: write Y as one isotope divided by another, e.g. 107Ag/109Ag')
@@ -631,5 +645,5 @@ def isotope_references(ax, panel, table, report):
         ax.plot([p[0] for p in placed], [p[1] for p in placed], color='#111827', lw=1.0,
                 ls=(0, (1, 2)), zorder=5)
     if drawn:
-        from results.figure_builder.core.common import merge_legend
+        from results.figure_builder.core.legends import merge_legend
         merge_legend(ax, panel, drawn)

@@ -320,13 +320,13 @@ def replicate_test(meds: dict[str, list[float]], log: bool = True) -> tuple[floa
 
 def amount(table) -> tuple[np.ndarray, str]:
     """Each particle's total amount, in fg when calibrated, otherwise in counts."""
-    from results.figure_builder.core.common import particle_amount
+    from results.figure_builder.core.groups import particle_amount
     return particle_amount(table)
 
 
 def size_classes(table, rule: str = "") -> list[tuple[str, np.ndarray]]:
     """Small, medium and large particles (thirds of total amount) among those passing *rule*."""
-    from results.figure_builder.core.common import size_groups
+    from results.figure_builder.core.groups import size_groups
     return [(g.label.split(" (")[0].lower(), g.mask) for g in size_groups(table, mask(table, rule))
             if g.key != "__all__"]
 

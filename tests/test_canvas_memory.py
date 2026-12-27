@@ -106,26 +106,26 @@ def test_selector_fed_by_a_batch_drops_the_batch_when_deleted(canvas):
 def test_deleting_a_plot_keeps_the_insights_caches(canvas):
     """A plot feeds nothing Insights reads, so its findings are not searched again."""
     app, sc, multi, owner, factories = canvas
-    from results.insights import engine
+    from results.insights.scope import _split_batch
     plot = plot_on(sc, multi, factories, owner)
     app.processEvents()
     batch = particles(50, "A", 3)
-    split = engine._split_batch(batch)
+    split = _split_batch(batch)
     sc.delete_node(sc.node_items[plot])
     app.processEvents()
-    assert engine._split_batch(batch) is split
+    assert _split_batch(batch) is split
 
 
 def test_deleting_a_batch_selector_empties_the_insights_caches(canvas):
     """A selector holding batch particles changes what Insights searches."""
     app, sc, multi, owner, factories = canvas
-    from results.insights import engine
     from results.canvas.flow import let_go
+    from results.insights.scope import _split_batch
     batch = particles(50, "A", 4)
-    split = engine._split_batch(batch)
+    split = _split_batch(batch)
     multi.batch_particle_data = batch
     let_go(multi)
-    assert engine._split_batch(batch) is not split
+    assert _split_batch(batch) is not split
 
 
 def show(node, owner):
@@ -159,6 +159,7 @@ def flush(app):
 def test_deleted_nodes_do_not_pile_up_figure_windows(canvas, kind):
     """Open, close and delete a plot again and again: its windows are destroyed, not kept."""
     import gc
+
     import shiboken6
     app, sc, multi, owner, factories = canvas
     nodes = []

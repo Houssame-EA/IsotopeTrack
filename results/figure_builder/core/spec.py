@@ -21,7 +21,6 @@ import uuid
 
 from results.figure_builder.core.styles import PALETTES, TEMPLATES
 
-
 PALETTE = PALETTES['IsotopeTrack']
 """The default categorical palette."""
 

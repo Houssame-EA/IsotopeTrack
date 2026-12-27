@@ -124,7 +124,7 @@ def test_bar_replicate_dots_show_each_replicate_and_their_median():
 
 @pytest.mark.parametrize('angle, ha', [(45, 'right'), (0, 'center'), (90, 'center'), (-30, 'left')])
 def test_map_x_labels_follow_the_chosen_angle(angle, ha):
-    from results.figure_builder.ui.editor import FIELDS
+    from results.figure_builder.ui.fields import FIELDS
     assert any(f[2] == 'xtick_rotation' and 'ordered_map' in f[5] for f in FIELDS)
     table = make_table()
     spec = normalise_spec({'panels': [recipe_panel('ordered_map', table, rect=[0, 0, 1, 1],

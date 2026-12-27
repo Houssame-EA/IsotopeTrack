@@ -2,7 +2,7 @@
 
 :func:`render` draws a spec (see :mod:`results.figure_builder.core.spec`)
 onto a :class:`matplotlib.figure.Figure` and returns a
-:class:`~results.figure_builder.core.common.RenderReport` with statistics,
+:class:`~results.figure_builder.core.report.RenderReport` with statistics,
 per-panel errors and the artists drawn, so a broken expression in one panel
 never blanks the rest of the figure and the window can map clicks back to
 panels and labels.
@@ -16,26 +16,53 @@ import logging
 
 from results.figure_builder.charts import DRAWERS
 from results.figure_builder.core import massbias
+from results.figure_builder.core.axes import raise_isotopes, tidy_log_ticks
+from results.figure_builder.core.colorbars import CBAR_LOCATIONS, place_colorbar
+from results.figure_builder.core.fit import fit_decorations
+from results.figure_builder.core.groups import Group, candidate_groups, resolve_groups
 from results.figure_builder.core.isotopes import counts_for_isotope_ratios
-from results.figure_builder.core.common import (
-    CBAR_LOCATIONS, Group, RenderReport, annotate, candidate_groups, draw_shapes, fit_decorations,
-    fit_outside_legend, merge_legend, place_colorbar, raise_isotopes, resolve_groups,
-    tidy_log_ticks)
+from results.figure_builder.core.legends import fit_outside_legend, merge_legend
+from results.figure_builder.core.marks import annotate, draw_shapes
+from results.figure_builder.core.report import RenderReport
 
 SHAPE_KINDS = {'scatter', 'line', 'density', 'hexbin', 'contour', 'histogram', 'box', 'violin',
                'strip', 'bar', 'combinations', 'composition', 'ridgeline', 'code', 'ecdf',
                'lollipop', 'timeline', 'pca', 'estimate'}
 """Panel kinds that can carry grey areas and reference lines."""
+from results.figure_builder.core import textstyle
 from results.figure_builder.core.expressions import ExpressionError, ParticleTable
 from results.figure_builder.core.spec import (
-    CODE_EXAMPLE, FIGURE_DEFAULTS, GROUP_MODES, OTHER_COLOR, PALETTE, PANEL_DEFAULTS,
-    PANEL_KINDS, apply_template, default_spec, make_panel, new_panel_id, normalise_spec,
-    panel_letter, strip_spec)
+    CODE_EXAMPLE,
+    FIGURE_DEFAULTS,
+    GROUP_MODES,
+    OTHER_COLOR,
+    PALETTE,
+    PANEL_DEFAULTS,
+    PANEL_KINDS,
+    apply_template,
+    default_spec,
+    make_panel,
+    new_panel_id,
+    normalise_spec,
+    panel_letter,
+    strip_spec,
+)
 from results.figure_builder.core.stats import (
-    CORRECTIONS, PAIRWISE_TESTS, STAT_TESTS, correct, p_text, run_tests)
+    CORRECTIONS,
+    PAIRWISE_TESTS,
+    STAT_TESTS,
+    correct,
+    p_text,
+    run_tests,
+)
 from results.figure_builder.core.styles import (
-    PALETTES, STYLE_PRESETS, TEMPLATES, apply_style_preset, font_stack, palette_colors)
-from results.figure_builder.core import textstyle
+    PALETTES,
+    STYLE_PRESETS,
+    TEMPLATES,
+    apply_style_preset,
+    font_stack,
+    palette_colors,
+)
 
 __all__ = [
     'CBAR_LOCATIONS',
