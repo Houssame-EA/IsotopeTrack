@@ -8,11 +8,13 @@ saturation is judged on counts whatever is plotted.
 import numpy as np
 import pyqtgraph as pg
 import pytest
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
 import utils.unit as unit_mod
 from utils.unit import ExportUnits
 from core.model import ParticleTable
+from results.figures.base.fonts import font_of
 from results.figures.base.scatters import ColorBar
 from results.figures.base.values import not_saturated
 from results.figures.correlation import trends
@@ -55,7 +57,11 @@ def test_saturation_is_judged_on_counts_not_on_mass():
 
 
 def test_box_and_colour_bar_are_pinned_to_the_plot(qapp):
-    """Big masses in ag are all drawn, with the box and colour bar in the plot's corners."""
+    """Big masses in ag are all drawn, with the box and colour bar in the plot's corners.
+
+    A Mac in dark mode writes text in white when no colour is set, which was
+    not seen on the white plot.
+    """
     unit_mod.units.set(ExportUnits(mass_unit="ag"))
     rng = np.random.default_rng(1)
     parts = [{"source_sample": "S", "elements": {"24Mg": 50.0, "28Si": 40.0, "27Al": 30.0},
@@ -65,10 +71,15 @@ def test_box_and_colour_bar_are_pinned_to_the_plot(qapp):
     node.config.update({"x_element": "24Mg", "y_element": "28Si", "color_element": "27Al",
                         "data_type_display": "Element Mass (fg)", "log_x": True, "log_y": True})
     node.process_data({"type": "sample_data", "particle_data": parts})
+    usual, white = qapp.palette(), QPalette()
+    white.setColor(QPalette.ColorRole.Text, QColor("white"))
+    qapp.setPalette(white)
     dlg = CorrelationWindow(node)
+    qapp.setPalette(usual)
     plot = dlg.pw.plots()[0]
     boxes = [item for item in plot.getViewBox().childItems() if isinstance(item, pg.TextItem)]
     assert boxes and "n = 60" in boxes[0].toHtml()
+    assert boxes[0].textItem.defaultTextColor() == QColor(font_of(node.config).color)
     assert any(isinstance(item, ColorBar) for item in dlg.pw.ci.items)
     assert "(ag)" in plot.getAxis("bottom").labelText
     assert not plot.getAxis("bottom").autoSIPrefix

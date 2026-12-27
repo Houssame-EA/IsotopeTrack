@@ -220,7 +220,8 @@ def add_text_box(plot, lines, config):
         config (dict): The settings of the figure, for the font.
     """
     box = pg.TextItem(html="<br>".join(lines), anchor=(0, 0), border=pg.mkPen("#CBD5E1"),
-                      fill=pg.mkBrush(255, 255, 255, 225), color=font_of(config).color)
+                      fill=pg.mkBrush(255, 255, 255, 225))
+    box.setColor(font_of(config).color)
     font = font_of(config).font()
     font.setPointSizeF(max(7.0, 0.75 * font.pointSizeF()))
     box.setFont(font)

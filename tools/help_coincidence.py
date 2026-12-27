@@ -45,9 +45,11 @@ STEPS = (
     "Two particles that only come close can overlap too.",
     "<b>Peak centre (Dev new)</b> takes the moment when half of the counts of each peak have "
     "arrived. All elements of one particle arrive together, so their centres are close.",
-    "It looks at the distances between all peaks of your samples. Real particles make a narrow "
-    "peak, chance makes a flat line. The narrow peak gives the <b>allowed distance</b>.",
-    "Without a narrow peak, nothing is put together.",
+    "How close is <b>learned</b>, you set nothing: the app looks at all peaks of your samples and "
+    "measures how far apart the centres are when two elements really come together. That is the "
+    "<b>allowed distance</b>, such as ± 0.51 ms.",
+    "Elements that only meet by chance have any distance. Then there is nothing to learn, and "
+    "nothing is put together.",
 )
 EQUATIONS = (
     "Overlap:  shared time / time of the shorter peak  ≥  percentage",
@@ -174,7 +176,7 @@ class CoincidenceVisualizer(QWidget):
         self.redraw()
 
     def _build_result(self):
-        """The decisions, the signal of the event, and the distances in its samples."""
+        """The decisions and the signal of the event."""
         right = QVBoxLayout()
         right.setSpacing(6)
         right.addWidget(_section_label("Result"))
@@ -207,15 +209,7 @@ class CoincidenceVisualizer(QWidget):
         self._signal = HelpPlot()
         self._signal.setLabel("bottom", "Time (ms)")
         self._signal_card = _plot_card(self._signal, "")
-        right.addWidget(self._signal_card, 3)
-        right.addSpacing(4)
-        self._distances_title = _section_label("")
-        right.addWidget(self._distances_title)
-        self._distances = HelpPlot()
-        self._distances.setLabel("left", "Pairs")
-        self._distances.setLabel("bottom", "Distance between the centres (ms)")
-        self._distances_card = _plot_card(self._distances, "")
-        right.addWidget(self._distances_card, 2)
+        right.addWidget(self._signal_card, 1)
         return right
 
     def redraw(self, *_):
@@ -227,7 +221,6 @@ class CoincidenceVisualizer(QWidget):
         distance = (centres[1] - centres[0]) * DWELL_MS
         self._show_decisions(event, chosen, distance)
         self._draw_signal(event, centres)
-        self._draw_distances(event, distance)
 
     def _show_decisions(self, event, chosen, distance):
         """Say how many particles each method makes, and whether that is right."""
@@ -236,7 +229,7 @@ class CoincidenceVisualizer(QWidget):
         self._head.setText(_say(counts[chosen]).capitalize())
         rule, share = rule_of(event), overlap_of(event)
         if rule is None:
-            reason = f"distance {distance:.2f} ms, no narrow peak in these samples"
+            reason = f"distance {distance:.2f} ms, they only meet by chance in these samples"
         else:
             low, high = allowed_between(rule, *(peak["isotope"] for peak in event["peaks"][:2]))
             reason = f"distance {distance:.2f} ms, allowed {low:.2f} to {high:.2f} ms"
@@ -279,33 +272,3 @@ class CoincidenceVisualizer(QWidget):
         self._signal_card.key.setText("&nbsp;&nbsp;&nbsp;".join(
             [f"<span style='color:{color};font-weight:700'>—</span>&nbsp;{written(peak['isotope'])}"
              for color, peak in zip(COLORS, peaks)] + ["- -&nbsp;centre"]))
-
-    def _draw_distances(self, event, distance):
-        """Draw the distances in the samples of the event, chance, and what is allowed."""
-        plot, sample, rule = self._distances, SAMPLES[event["sample"]], rule_of(event)
-        plot.clear()
-        _hide_empty_legend(plot)
-        pairs = np.array(sample["pairs"])
-        middle = (np.arange(len(pairs)) + 0.5) / 2 - len(pairs) / 4
-        plot.addItem(pg.BarGraphItem(x=middle * DWELL_MS, height=pairs, width=0.42 * DWELL_MS,
-                                     brush=pg.mkBrush(COLORS[0]), pen=pg.mkPen(None)))
-        plot.addItem(pg.InfiniteLine(pos=sample["chance"], angle=0, pen=pg.mkPen(COLORS[1], width=2)))
-        key = [f"<span style='color:{COLORS[0]};font-weight:700'>▮</span>&nbsp;pairs",
-               f"<span style='color:{COLORS[1]};font-weight:700'>—</span>&nbsp;by chance"]
-        if rule is not None:
-            shade = pg.mkColor(COLORS[0])
-            shade.setAlpha(45)
-            region = pg.LinearRegionItem(allowed_between(rule, *sample["isotopes"]), movable=False,
-                                         brush=pg.mkBrush(shade), pen=pg.mkPen(None))
-            region.setZValue(-5)
-            plot.addItem(region)
-            key.append("<span style='color:#9cc6f3;font-weight:700'>▮</span>&nbsp;allowed distance")
-        plot.addItem(pg.InfiniteLine(pos=distance, angle=90, pen=pg.mkPen(
-            theme.palette.text_primary, width=2, style=Qt.PenStyle.DashLine)))
-        key.append("- -&nbsp;this event")
-        self._distances_card.key.setText("&nbsp;&nbsp;&nbsp;".join(key))
-        self._distances_title.setText(
-            f"All {written(sample['isotopes'][0])} and {written(sample['isotopes'][1])} "
-            "peaks of three runs of this sample")
-        plot.setYRange(0, pairs.max() * 1.12, padding=0)
-        plot.setXRange(-2, 2, padding=0)

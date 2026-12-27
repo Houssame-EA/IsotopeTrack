@@ -20,10 +20,10 @@ def add_insights_panel(canvas_dialog, splitter: QSplitter) -> InsightsPanel:
     Call from ``CanvasResultsDialog._build()`` after the splitter has its
     palette and canvas panes::
 
-        self.insights_panel = integrate_insights_panel(self, splitter)
+        self.insights_panel = add_insights_panel(self, splitter)
         splitter.setSizes([240, 820, 0])
 
-        self._insights_btn = make_insights_toggle_button(self, splitter)
+        self._insights_btn = insights_button(self, splitter)
         hl.addWidget(self._insights_btn)
 
     Args:

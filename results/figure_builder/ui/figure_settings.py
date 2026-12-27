@@ -32,26 +32,26 @@ class FigureSettingsDialog(QDialog):
         self.cfg = dict(figcfg)
         form = QFormLayout(self)
         form.setLabelAlignment(Qt.AlignRight)
-        self.width = QDoubleSpinBox()
-        self.width.setRange(1, 40)
-        self.width.setDecimals(2)
-        self.width.setSuffix(' in')
-        self.width.setValue(float(self.cfg['width']))
-        self.height = QDoubleSpinBox()
-        self.height.setRange(1, 40)
-        self.height.setDecimals(2)
-        self.height.setSuffix(' in')
-        self.height.setValue(float(self.cfg['height']))
+        self.page_width = QDoubleSpinBox()
+        self.page_width.setRange(1, 40)
+        self.page_width.setDecimals(2)
+        self.page_width.setSuffix(' in')
+        self.page_width.setValue(float(self.cfg['width']))
+        self.page_height = QDoubleSpinBox()
+        self.page_height.setRange(1, 40)
+        self.page_height.setDecimals(2)
+        self.page_height.setSuffix(' in')
+        self.page_height.setValue(float(self.cfg['height']))
         self.cm = QLabel('')
         size = QWidget()
         sl = QHBoxLayout(size)
         sl.setContentsMargins(0, 0, 0, 0)
-        sl.addWidget(self.width)
+        sl.addWidget(self.page_width)
         sl.addWidget(QLabel('×'))
-        sl.addWidget(self.height)
+        sl.addWidget(self.page_height)
         sl.addWidget(self.cm)
-        self.width.valueChanged.connect(self._update_cm)
-        self.height.valueChanged.connect(self._update_cm)
+        self.page_width.valueChanged.connect(self._update_cm)
+        self.page_height.valueChanged.connect(self._update_cm)
         self._update_cm()
         form.addRow('Size', size)
         preset = QComboBox()
@@ -59,15 +59,15 @@ class FigureSettingsDialog(QDialog):
         for name, wh in S.SIZE_PRESETS.items():
             preset.addItem(name, wh)
         preset.currentIndexChanged.connect(
-            lambda _i: preset.currentData() and (self.width.setValue(preset.currentData()[0]),
-                                                 self.height.setValue(preset.currentData()[1])))
+            lambda _i: preset.currentData() and (self.page_width.setValue(preset.currentData()[0]),
+                                                 self.page_height.setValue(preset.currentData()[1])))
         form.addRow('', preset)
         self.title = QLineEdit(self.cfg.get('title', ''))
         self.title.setPlaceholderText('optional')
         form.addRow('Figure title', self.title)
-        self.font = QFontComboBox()
-        self.font.setCurrentText(self.cfg.get('font_family') or 'DejaVu Sans')
-        form.addRow('Font', self.font)
+        self.font_box = QFontComboBox()
+        self.font_box.setCurrentText(self.cfg.get('font_family') or 'DejaVu Sans')
+        form.addRow('Font', self.font_box)
         self.font_size = self._spin(int(self.cfg.get('font_size') or 11), 5, 48)
         form.addRow('Base text size', self.font_size)
         self.title_size = self._spin(int(self.cfg.get('title_size') or 0), 0, 60, 'auto')
@@ -81,12 +81,12 @@ class FigureSettingsDialog(QDialog):
         self.axes_lw.setSingleStep(0.1)
         self.axes_lw.setValue(float(self.cfg.get('axes_linewidth') or 0.8))
         form.addRow('Axis line width', self.axes_lw)
-        self.palette = QComboBox()
+        self.palette_box = QComboBox()
         for name, cols in S.PALETTES.items():
-            self.palette.addItem(swatch_icon(cols), name, name)
-        self.palette.setIconSize(QSize(64, 14))
-        self.palette.setCurrentIndex(max(0, self.palette.findData(self.cfg.get('palette', 'Default'))))
-        form.addRow('Colour palette', self.palette)
+            self.palette_box.addItem(swatch_icon(cols), name, name)
+        self.palette_box.setIconSize(QSize(64, 14))
+        self.palette_box.setCurrentIndex(max(0, self.palette_box.findData(self.cfg.get('palette', 'Default'))))
+        form.addRow('Colour palette', self.palette_box)
         self.letters = QCheckBox('Label panels')
         self.letters.setChecked(bool(self.cfg.get('panel_letters', True)))
         self.letter_style = QComboBox()
@@ -136,16 +136,16 @@ class FigureSettingsDialog(QDialog):
         return s
 
     def _update_cm(self):
-        self.cm.setText(f'= {self.width.value() * 2.54:.1f} × {self.height.value() * 2.54:.1f} cm')
+        self.cm.setText(f'= {self.page_width.value() * 2.54:.1f} × {self.page_height.value() * 2.54:.1f} cm')
 
     def collect(self) -> dict:
         """Return the edited figure settings."""
         out = dict(self.cfg)
-        out.update(width=self.width.value(), height=self.height.value(),
-                   title=self.title.text(), font_family=self.font.currentText(),
+        out.update(width=self.page_width.value(), height=self.page_height.value(),
+                   title=self.title.text(), font_family=self.font_box.currentText(),
                    font_size=self.font_size.value(), title_size=self.title_size.value(),
                    label_size=self.label_size.value(), tick_size=self.tick_size.value(),
-                   axes_linewidth=self.axes_lw.value(), palette=self.palette.currentData(),
+                   axes_linewidth=self.axes_lw.value(), palette=self.palette_box.currentData(),
                    panel_letters=self.letters.isChecked(),
                    letter_style=self.letter_style.currentData(),
                    letter_size=self.letter_size.value(),

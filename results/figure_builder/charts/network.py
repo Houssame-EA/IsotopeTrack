@@ -129,6 +129,14 @@ def _prepare(M, how):
     return (M - M.mean(axis=0)) / sd
 
 
+def _components(X):
+    """Singular values and components of a matrix, without the part that is as long as the matrix."""
+    if X.shape[0] > 2 * X.shape[1]:
+        X = np.linalg.qr(X, mode='r')
+    _, sizes, components = np.linalg.svd(X, full_matrices=False)
+    return sizes, components
+
+
 def draw_pca(fig, ax, panel, table, report, style):
     """Principal components of particle compositions, with loadings drawn as arrows.
 
@@ -161,10 +169,10 @@ def draw_pca(fig, ax, panel, table, report, style):
         raise ExpressionError(f'Could not transform the values: {exc}')
     X = X[:, np.isfinite(X).all(axis=0)] if np.isfinite(X).all(axis=0).any() else X
     X = X - X.mean(axis=0)
-    U, S, Vt = np.linalg.svd(X, full_matrices=False)
+    S, Vt = _components(X)
     if S.size < 2:
         raise ExpressionError('Need at least two varying isotopes')
-    scores = U[:, :2] * S[:2]
+    scores = X @ Vt[:2].T
     var = S ** 2 / max(np.sum(S ** 2), 1e-300) * 100
     idx = np.flatnonzero(keep)
     size = float(panel.get('marker_size') or 16) * 0.7

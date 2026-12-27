@@ -316,7 +316,7 @@ class BatchSampleSelectorNodeItem(NodeItem, StatusNodeMixin):
         if s:
             for lk in s.workflow_links:
                 if lk.source_node == self.workflow_node:
-                    s._trigger_data_flow(lk)
+                    s.send_over(lk)
 
     def configure_node(self):
         if self.parent_window:

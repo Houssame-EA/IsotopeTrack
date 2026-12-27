@@ -9,6 +9,7 @@ import numpy as np
 from results.figure_builder.core.axes import style_axes
 from results.figure_builder.core.colorbars import add_colorbar
 from results.figure_builder.core.colors import cmap_name, ink
+from results.figure_builder.core.density import density_on, density_on_plane
 from results.figure_builder.core.expressions import ExpressionError, evaluate
 from results.figure_builder.core.groups import (
     base_mask,
@@ -22,14 +23,6 @@ from results.figure_builder.core.marks import draw_marks, draw_summary_box
 from results.figure_builder.core.report import handles
 from results.figure_builder.core.stats import draw_brackets, run_tests
 from results.figure_builder.core.values import finite_mask, nonzero_mask
-
-
-def _kde_on(values, grid):
-    """Gaussian KDE of ``values`` evaluated on ``grid`` (flat when degenerate)."""
-    from scipy import stats
-    if values.size < 3 or np.ptp(values) == 0:
-        return np.zeros_like(grid)
-    return stats.gaussian_kde(values)(grid)
 
 
 def _darker(color, factor=0.7):
@@ -62,16 +55,17 @@ def strip_colour_groups(panel, table, mask):
     if mode == 'rows':
         return []
     if mode == 'combination':
-        from results.figure_builder.charts.matrices import combination_keys
+        from results.figure_builder.charts.matrices import combinations_of
         from results.figure_builder.core.colors import panel_palette
-        keys, _v = combination_keys(table, item_exprs(panel, table), mask)
-        keep = mask & (keys != '') & (keys != 'none')
-        uniq, counts = np.unique(keys[keep].astype(str), return_counts=True)
-        order = uniq[np.argsort(-counts, kind='stable')]
+        found = combinations_of(table, item_exprs(panel, table), mask)
+        keep = found.kept()
+        counts = found.count(keep)
+        there = np.flatnonzero(counts)
+        order = there[np.argsort(-counts[there], kind='stable')]
         top = max(1, int(panel.get('top_n') or 8))
         pal = panel_palette(panel)
-        out = [(str(k), pal[i % len(pal)], keep & (keys == k)) for i, k in enumerate(order[:top])]
-        rest = keep & np.isin(keys.astype(str), order[top:])
+        out = [(found.labels[k], pal[i % len(pal)], found.codes == k) for i, k in enumerate(order[:top])]
+        rest = keep & np.isin(found.codes, order[top:])
         if rest.any():
             out.append(('Other', '#c4c8cf', rest))
         return out
@@ -115,7 +109,7 @@ def draw_strip(fig, ax, panel, table, report, style):
             return
         t = np.log10(v_all[idx]) if log else v_all[idx]
         if panel.get('sina', True) and idx.size > 3 and np.ptp(t) > 0:
-            dens = _kde_on(t, t)
+            dens = density_on(t, t)
             spread = dens / dens.max()
         else:
             spread = np.ones_like(t)
@@ -228,7 +222,7 @@ def draw_ridgeline(fig, ax, panel, table, report, style):
     curves = []
     for g, v in groups:
         t = np.log10(v) if log else v
-        dens = _kde_on(t, grid)
+        dens = density_on(t, grid)
         curves.append(dens / dens.max() if dens.max() > 0 else dens)
     xs = 10 ** grid if log else grid
     n = len(groups)
@@ -294,7 +288,6 @@ def draw_contour(fig, ax, panel, table, report, style):
     """
     if not panel.get('x') or not panel.get('y'):
         raise ExpressionError('Set both X and Y expressions')
-    from scipy import stats
     x = evaluate(panel['x'], table)
     y = evaluate(panel['y'], table)
     log_x, log_y = bool(panel.get('log_x')), bool(panel.get('log_y'))
@@ -322,8 +315,7 @@ def draw_contour(fig, ax, panel, table, report, style):
         ty = np.log10(y[m]) if log_y else y[m]
         if np.ptp(tx) == 0 or np.ptp(ty) == 0:
             continue
-        kde = stats.gaussian_kde(np.vstack([tx, ty]))
-        zz = kde(np.vstack([gx.ravel(), gy.ravel()])).reshape(gx.shape)
+        zz = density_on_plane(np.vstack([tx, ty]), np.vstack([gx.ravel(), gy.ravel()])).reshape(gx.shape)
         qs = np.linspace(zz.max() * 0.08, zz.max() * 0.95, levels)
         X = 10 ** gx if log_x else gx
         Y = 10 ** gy if log_y else gy

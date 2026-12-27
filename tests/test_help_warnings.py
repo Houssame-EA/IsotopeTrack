@@ -33,7 +33,7 @@ def test_a_slow_drift_is_found_and_the_window_helps(page):
     head, before = said(drift)
     assert head.startswith("Signal drift: +") and "during the run" in head
     assert not before[0][0] and not before[1][0]
-    drift.window.setChecked(True)
+    drift.moving.setChecked(True)
     head, after = said(drift)
     assert head.startswith("Signal drift: +") and after[0][0]
 
@@ -70,28 +70,8 @@ def test_the_limit_is_where_5_percent_are_lost(page, element):
 def test_small_particles_show_no_limit(page):
     """The page says so, as the app does."""
     saturation = page(help_warnings.SaturationVisualizer)
-    saturation.size.setValue(100)
+    saturation.largest.setValue(100)
     assert said(saturation)[0].endswith("limit not found")
-
-
-def test_closed_times_are_taken_out_of_the_analysis_time(page):
-    """Five times of 2 s leave 50 s of the minute."""
-    closed = page(help_warnings.ClosedVisualizer)
-    head, lines = said(closed)
-    assert head == "Autoblanker: closed for 17 % of the run"
-    assert "in 50.0 s" in lines[0][1] and lines[0][0] and not lines[1][0]
-    closed.leave_out.setChecked(False)
-    assert "No particles" in said(closed)[1][0][1]
-    closed.times.setValue(0)
-    assert said(closed)[0] == "The mass was never closed"
-
-
-def test_every_closed_time_can_cover_the_whole_run(page):
-    """Nothing is left to detect then, and nothing breaks."""
-    closed = page(help_warnings.ClosedVisualizer)
-    closed.times.setValue(60)
-    closed.long.setValue(5.0)
-    assert "100 %" in said(closed)[0]
 
 
 def test_the_pages_follow_the_theme():
@@ -100,7 +80,7 @@ def test_the_pages_follow_the_theme():
     window = help_dialogs.DetectionMethodsDialog()
     before = theme.name if hasattr(theme, "name") else None
     try:
-        for title in ("Signal Drift", "Saturation", "Autoblanker"):
+        for title in ("Coincidence", "Signal Drift", "Saturation"):
             window.open_page(title)
         assert len(window._pages_to_redraw) == 3
         for name in ("dark", "light"):

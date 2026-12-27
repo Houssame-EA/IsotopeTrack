@@ -32,7 +32,9 @@ from results.insights.search import category_keys, node_type_keys
 from results.insights.suggestion import NODE_TYPE_META, Suggestion
 from results.insights.worker import SearchWorker, keep_worker
 from tools.theme import theme as _theme
+from ui.widgets.breaking_label import BreakingLabel
 from utils.unit import units as app_units
+from widget.wrap_row import WrapRow
 
 _itk_log = logging.getLogger("IsotopeTrack.results.insights")
 
@@ -138,12 +140,8 @@ class InsightsPanel(MenusPart, CardsPart, AddingPart, QWidget):
         top.addWidget(self._refresh_btn, 0, Qt.AlignTop)
         head.addLayout(top)
 
-        self._sample_lbl = QLabel("")
-        self._sample_lbl.setObjectName("iScopeLbl")
-        self._sample_lbl.setWordWrap(True)
-        self._group_lbl = QLabel("")
-        self._group_lbl.setObjectName("iScopeLbl")
-        self._group_lbl.setWordWrap(True)
+        self._sample_lbl = BreakingLabel(name="iScopeLbl")
+        self._group_lbl = BreakingLabel(name="iScopeLbl")
         head.addWidget(self._sample_lbl)
         head.addWidget(self._group_lbl)
 
@@ -191,12 +189,7 @@ class InsightsPanel(MenusPart, CardsPart, AddingPart, QWidget):
         self._node_menu.aboutToHide.connect(self._refill_node_menu_later)
         self._node_btn.setMenu(self._node_menu)
         self._fill_node_menu()
-        types_row = QHBoxLayout()
-        types_row.addWidget(self._node_btn)
-        types_row.addWidget(self._types_btn)
-        types_row.addWidget(self._focus_btn)
-        types_row.addStretch()
-        head.addLayout(types_row)
+        head.addWidget(WrapRow([self._node_btn, self._types_btn, self._focus_btn], spacing=6))
         root.addWidget(self._hdr)
 
         self._bar = QProgressBar()

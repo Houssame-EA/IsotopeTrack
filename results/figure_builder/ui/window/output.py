@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication
 
 from results.figure_builder.core import engine as E
 from results.figure_builder.ui import interact, look
-from results.figure_builder.ui.preview import render_to_pixmap
+from results.figure_builder.ui.preview import picture_of, render_to_pixmap
 
 _itk_log = logging.getLogger("IsotopeTrack.results.figure_builder")
 
@@ -47,6 +47,10 @@ class OutputPart:
 
     PREVIEW_MAX_PIXELS = 16e6
     """Most pixels the preview is drawn with, however far it is zoomed in."""
+
+    CHANGES_WITH_FONTS = 20
+    """Drawings after which the fonts are opened again, see
+    :func:`~results.figure_builder.core.engine.release_font_memory`."""
 
     def _push_history(self):
         state = json.dumps(self.spec, sort_keys=True, default=str)
@@ -88,15 +92,19 @@ class OutputPart:
     def _schedule(self):
         self._timer.start()
 
-    def _preview_dpi(self) -> float:
-        """Resolution of the preview: enough to fill the window, more when magnified."""
+    def _preview_dpi(self, zoom: float | None = None) -> float:
+        """Resolution of the preview: enough to fill the window, more when magnified.
+
+        Args:
+            zoom: The magnification; None is the one of the preview now.
+        """
+        zoom = self.preview.zoom() if zoom is None else zoom
         fig = self.spec['figure']
         dpr = self.preview.devicePixelRatioF()
         w = max(100, self.preview.width()) * dpr
         h = max(100, self.preview.height()) * dpr
         dpi = min(w / float(fig['width']), h / float(fig['height']))
         dpi = float(max(40.0, min(240.0, dpi)))
-        zoom = self.preview.zoom()
         if zoom > 1.0:
             area = float(fig['width']) * float(fig['height'])
             dpi = min(dpi * zoom, (self.PREVIEW_MAX_PIXELS / max(area, 1e-6)) ** 0.5)
@@ -109,10 +117,32 @@ class OutputPart:
         self.zoom_in_btn.setEnabled(zoom < self.preview.ZOOM_MAX)
         self._schedule()
 
+    def _draw_preview(self):
+        """Draw the panels that changed; all of them when the window got another size.
+
+        A magnified preview shows the same drawing with more pixels.
+
+        Returns:
+            tuple: The picture, what was found, and the figure.
+        """
+        dpi = self._preview_dpi(1.0)
+        if self._panels_drawn is None or self._drawn_for != dpi or self._drawings >= self.CHANGES_WITH_FONTS:
+            E.release_font_memory()
+            self._drawings = 0
+        if self._panels_drawn is None or self._drawn_for != dpi:
+            fig = Figure()
+            FigureCanvasAgg(fig)
+            self._panels_drawn, self._drawn_for = E.drawing(fig), dpi
+        self._drawings += 1
+        fig = self._panels_drawn.fig
+        fig.set_dpi(dpi)
+        report = self._panels_drawn.update(self.spec, self.table)
+        return picture_of(fig, self._preview_dpi()), report, fig
+
     def _render(self):
         t0 = time.perf_counter()
         try:
-            pm, report, fig = render_to_pixmap(self.spec, self.table, self._preview_dpi())
+            pm, report, fig = self._draw_preview()
         except Exception as exc:
             _itk_log.exception('Figure Builder render failed')
             self.status.setText(f'Render failed: {exc}')
@@ -126,6 +156,7 @@ class OutputPart:
             _itk_log.exception('Figure Builder hit map failed')
             self._hits = []
         self.preview.set_figure_pixmap(pm)
+        self.node.keep_picture(pm)
         sel = self._panel(self.sketch.selected)
         self.preview.set_selection(sel['rect'] if sel else None)
         self.sketch.errors = dict(report.errors)

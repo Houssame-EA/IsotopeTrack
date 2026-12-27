@@ -13,6 +13,9 @@ from utils.unit import units
 
 _itk_log = logging.getLogger("IsotopeTrack.results.figure_builder")
 
+THUMBNAIL_WIDTH = 420.0
+"""Width of the hover preview on the canvas, in pixels."""
+
 
 class FigureBuilderNode(WorkflowNode):
     """Canvas node that draws a user-designed, multi-panel figure.
@@ -61,21 +64,35 @@ class FigureBuilderNode(WorkflowNode):
         Figure Builder window was ever opened. It is re-rendered only when the
         design or the incoming data changed.
         """
-        try:
-            key = (id(self.input_data), json.dumps(self.config, sort_keys=True, default=str))
-        except Exception:
-            key = None
+        key = self._design()
         if key is not None and key == getattr(self, '_thumb_key', None):
             return self._thumb
         try:
             width = float(self.config.get('figure', {}).get('width') or 8)
-            pm, _report, _fig = render_to_pixmap(self.config, self.build_table(), 420.0 / width)
+            pm, _report, _fig = render_to_pixmap(self.config, self.build_table(), THUMBNAIL_WIDTH / width)
         except Exception:
             _itk_log.exception('Figure Builder thumbnail failed')
             return None
         self._thumb = pm
         self._thumb_key = key
         return pm
+
+    def _design(self):
+        """What the picture of the node shows, to see whether it is still right; None when unknown."""
+        try:
+            return id(self.input_data), json.dumps(self.config, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            return None
+
+    def keep_picture(self, picture):
+        """Take what the window has just drawn as the hover preview, so that it is not drawn again.
+
+        Args:
+            picture (QPixmap): The figure as it is now.
+        """
+        from PySide6.QtCore import Qt
+        self._thumb = picture.scaledToWidth(int(THUMBNAIL_WIDTH), Qt.TransformationMode.SmoothTransformation)
+        self._thumb_key = self._design()
 
     @_figure_thumbnail.setter
     def _figure_thumbnail(self, _value):

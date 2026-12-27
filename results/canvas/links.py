@@ -260,6 +260,15 @@ class LinkItem(QGraphicsWidget):
             anchor.position_changed.connect(self.__update_curve)
         self.__update_curve()
 
+    def let_go(self):
+        """Stop following both ends, before the link is taken from the canvas.
+
+        A node that stays would otherwise go on moving the end of a link that
+        is gone, and keep it in memory.
+        """
+        self.set_source_anchor(None)
+        self.set_sink_anchor(None)
+
     def set_workflow_link(self, link):
         self.workflow_link = link
 

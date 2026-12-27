@@ -194,3 +194,34 @@ def test_every_kind_of_node_can_be_put_on_the_canvas_and_copied(scene):
     for kind in NODE_KINDS:
         node, item = scene.add_node(NODE_KINDS[kind](None), QPointF(0, 0))
         assert scene.duplicate_node(item).workflow_node.node_type == kind
+
+
+def test_a_batch_that_changed_is_sent_to_the_sample_nodes(scene, monkeypatch):
+    """Results after a new detection, with a Batch Windows node on the canvas."""
+    batch, sample = put(scene, "batch_sample_selector", "sample_selector")
+    plot, = put(scene, "histogram_plot")
+    join(scene, batch, sample)
+    join(scene, sample, plot)
+    sent, told = [], []
+    monkeypatch.setattr(flow, "send_over", sent.append)
+    for item in scene.node_items.values():
+        if hasattr(item, "_run_calculation_async"):
+            monkeypatch.setattr(item, "_run_calculation_async", lambda item=item: item._after_calc(item))
+    scene.refresh_sources(None, lambda *left: told.append(left))
+    assert [(link.source_node, link.sink_node) for link in sent] == [(batch, sample)]
+    assert told[-1] == (0, 2)
+
+
+def test_a_link_that_is_gone_no_longer_follows_its_nodes(scene, caplog):
+    """Neither the one that the mouse drew, nor one that was removed."""
+    source, plot = put(scene, "sample_selector", "histogram_plot")
+    _, port = ports(scene, source)
+    scene._drag.start(port, port.scenePos())
+    drawn = scene._drag._link
+    scene._drag.finish(QPointF(5000, 5000))
+    join(scene, source, plot)
+    item, = scene.link_items.values()
+    scene.delete_link(item)
+    assert drawn.source_anchor is None and item.source_anchor is None and item.sink_anchor is None
+    scene.node_items[source].setPos(QPointF(-300, 40))
+    assert "already deleted" not in caplog.text

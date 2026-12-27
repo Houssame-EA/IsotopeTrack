@@ -368,20 +368,18 @@ def _pie_items(panel, table, style):
             colors.append(pal[k % len(pal)])
         return labels, sizes, colors, int(base.sum()), True
     if mode in ('combinations', 'single_multi'):
-        from results.figure_builder.charts.matrices import combination_keys
-        exprs = item_exprs(panel, table)
-        keys, _v = combination_keys(table, exprs, base)
-        keep = base & (keys != '') & (keys != 'none')
+        from results.figure_builder.charts.matrices import combinations_of
+        combos = combinations_of(table, item_exprs(panel, table), base)
+        keep = combos.kept()
         if mode == 'single_multi':
-            single = keep & np.array([' + ' not in str(k) for k in keys])
-            multi = keep & ~single
+            single, multi = combos.kept('single'), combos.kept('multi')
             return (['Single element', 'Multiple elements'],
                     [float(np.sum(w[single])), float(np.sum(w[multi]))],
                     [pal[0], pal[1 % len(pal)]], int(keep.sum()), True)
-        found, first, inv = np.unique(keys[keep].astype(str), return_index=True, return_inverse=True)
+        found, first, inv = np.unique(combos.codes[keep], return_index=True, return_inverse=True)
         totals = np.bincount(np.asarray(inv).reshape(-1), weights=w[keep], minlength=len(found))
         seen = np.argsort(first, kind='stable')
-        uniq = [str(found[i]) for i in seen]
+        uniq = [combos.labels[found[i]] for i in seen]
         sizes = [float(totals[i]) for i in seen]
         order = np.argsort(-np.asarray(sizes), kind='stable')
         top = max(1, int(panel.get('top_n') or 8))
@@ -504,7 +502,7 @@ def draw_pie(fig, ax, panel, table, report, style):
 
 def draw_combinations(fig, ax, panel, table, report, style):
     """Most frequent element combinations (which isotopes occur together in a particle)."""
-    from results.figure_builder.charts.matrices import combination_keys
+    from results.figure_builder.charts.matrices import combinations_of
     exprs = item_exprs(panel, table)
     if not exprs:
         raise ExpressionError('List isotopes or expressions to combine')
@@ -514,27 +512,22 @@ def draw_combinations(fig, ax, panel, table, report, style):
     base = np.zeros(len(table), dtype=bool)
     for g in groups:
         base |= g.mask
-    keys, _values = combination_keys(table, exprs, base)
-    keys = np.where(base, keys, '')
-    filt = panel.get('combo_filter', 'all')
-    n_parts = np.array([0 if not k or k == 'none' else k.count(' + ') + 1 for k in keys])
-    keep = base & (keys != 'none')
-    if filt == 'single':
-        keep &= n_parts == 1
-    elif filt == 'multi':
-        keep &= n_parts >= 2
-    uniq, counts = np.unique(keys[keep], return_counts=True)
-    if uniq.size == 0:
+    combos = combinations_of(table, exprs, base)
+    keep = combos.kept(panel.get('combo_filter', 'all'))
+    counts = combos.count(keep)
+    there = np.flatnonzero(counts)
+    if there.size == 0:
         raise ExpressionError('No particles with these isotopes')
-    top = [uniq[i] for i in np.argsort(-counts)[:max(1, int(panel.get('top_n') or 15))]]
+    shown = there[np.argsort(-counts[there])[:max(1, int(panel.get('top_n') or 15))]]
+    top = [combos.labels[i] for i in shown]
     percent = bool(panel.get('as_percent', True))
     horizontal = bool(panel.get('horizontal'))
     width = 0.8 / len(groups)
     pos = np.arange(len(top), dtype=float)
     for gi, g in enumerate(groups):
-        gk = keys[g.mask & keep]
-        total = max(1, int((g.mask & keep).sum()))
-        vals = np.array([np.count_nonzero(gk == t) for t in top], dtype=float)
+        mine = combos.count(g.mask & keep)
+        total = max(1, int(mine.sum()))
+        vals = mine[shown].astype(float)
         if percent:
             vals = 100.0 * vals / total
         offs = pos - 0.4 + width * (gi + 0.5)
@@ -712,7 +705,7 @@ def sunburst_items(panel, table):
         ``[(companions, weight)]`` largest first, ``basis`` names the
         quantity used and ``n`` is the number of particles counted.
     """
-    from results.figure_builder.charts.matrices import combination_keys
+    from results.figure_builder.charts.matrices import combination_codes
     from results.figure_builder.core.expressions import split_symbol
     exprs = item_exprs(panel, table)
     if not exprs:
@@ -720,7 +713,7 @@ def sunburst_items(panel, table):
     base = np.zeros(len(table), dtype=bool)
     for g in resolve_groups(panel, table):
         base |= g.mask
-    _keys, values = combination_keys(table, exprs, base)
+    values = [np.nan_to_num(evaluate(e, table), nan=0.0) for e in exprs]
     basis = 'the figure\'s quantity'
     mass_values = []
     for e in exprs:
@@ -740,14 +733,18 @@ def sunburst_items(panel, table):
     w = particle_weights(panel, table)
     inner_totals: dict[str, float] = {}
     outer: dict[str, dict[str, float]] = {}
-    for i in np.flatnonzero(has_any):
-        m = int(main[i])
+    codes, patterns, _counts = combination_codes(values, has_any)
+    kinds, first, which = np.unique(codes[has_any] * len(names) + main[has_any], return_index=True,
+                                    return_inverse=True)
+    totals = np.bincount(which.reshape(-1), weights=w[has_any], minlength=len(kinds))
+    for kind in np.argsort(first):
+        code, m = divmod(int(kinds[kind]), len(names))
         el = names[m]
-        mates = [names[c] for c in range(len(names)) if c != m and detected[c, i]]
+        mates = [names[c] for c in np.flatnonzero(patterns[code]) if c != m]
         key = ('+ ' + ' + '.join(mates)) if mates else 'alone'
-        inner_totals[el] = inner_totals.get(el, 0.0) + w[i]
+        inner_totals[el] = inner_totals.get(el, 0.0) + totals[kind]
         outer.setdefault(el, {})
-        outer[el][key] = outer[el].get(key, 0.0) + w[i]
+        outer[el][key] = outer[el].get(key, 0.0) + totals[kind]
     inner = sorted(inner_totals.items(), key=lambda kv: -kv[1])
     ordered = {el: sorted(parts.items(), key=lambda kv: -kv[1]) for el, parts in outer.items()}
     return inner, ordered, basis, int(has_any.sum())

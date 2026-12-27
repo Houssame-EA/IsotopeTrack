@@ -3021,9 +3021,6 @@ class DetectionMethodsDialog(QDialog):
             ("Saturation", "fa6s.gauge-high",
              "Particles that are too high for the detector, and the limit that is measured in your sample.",
              self._tab_saturation),
-            ("Autoblanker", "fa6s.ban",
-             "Times in which a mass was closed, and why they have to be left out.",
-             self._tab_closed),
             ("Lookup Table", "fa6s.table-cells",
              "Compound Poisson-lognormal detection thresholds for each λ and σ.",
              self._tab_lut),
@@ -3147,15 +3144,6 @@ class DetectionMethodsDialog(QDialog):
         """
         from tools.help_warnings import SaturationVisualizer
         return self._page_to_redraw(SaturationVisualizer())
-
-    def _tab_closed(self):
-        """Build the Autoblanker page, with a simulated run.
-
-        Returns:
-            QWidget: Page content.
-        """
-        from tools.help_warnings import ClosedVisualizer
-        return self._page_to_redraw(ClosedVisualizer())
 
     def _page_to_redraw(self, page):
         """Keep a page, so that it is drawn again in the colours of another theme."""

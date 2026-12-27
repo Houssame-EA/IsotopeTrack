@@ -23,8 +23,9 @@ from results.insights.panel.widgets import (
     log_click,
 )
 from results.insights.suggestion import CATEGORY_META, NODE_TYPE_META, Suggestion
+from ui.widgets.breaking_label import BreakingLabel
 
-MOST_TILES = 6
+MOST_TILES = 5
 """Isotopes that are shown as tiles; more are only counted."""
 
 SHORT_NAMES = {
@@ -36,6 +37,9 @@ SHORT_NAMES = {
     "single_multiple_element_plot": "Single/multiple",
 }
 """Names of plots that are too long, or not clear, on a button."""
+
+NARROW_BUTTON = 40
+"""Least width of a button, in pixels; it gets a shorter text before that."""
 
 
 class FindingCard(QFrame):
@@ -79,28 +83,21 @@ class FindingCard(QFrame):
         root.addLayout(self._build_head())
 
         for text, name in ((self.finding.title, "iCardTitle"), (self.finding.reasoning, "iCardBody")):
-            label = QLabel(isotope_markup(text))
+            label = BreakingLabel(isotope_markup(text), name)
             label.setTextFormat(Qt.RichText)
-            label.setObjectName(name)
-            label.setWordWrap(True)
             root.addWidget(label)
         label.setTextInteractionFlags(Qt.TextSelectableByMouse)
 
         if self._samples_text:
-            samples = QLabel(self._samples_text)
-            samples.setObjectName("iMuted")
-            samples.setWordWrap(True)
-            root.addWidget(samples)
+            root.addWidget(BreakingLabel(self._samples_text, "iMuted"))
 
         evidence = self.finding.evidence
         strip = evidence_strip(evidence) if evidence is not None else None
         if strip is not None:
             root.addWidget(strip)
         if evidence is not None and evidence.failed:
-            note = QLabel("Not seen in " + ", ".join(f"{c.label} ({c.value})" for c in evidence.failed))
-            note.setObjectName("iStripNote")
-            note.setWordWrap(True)
-            root.addWidget(note)
+            root.addWidget(BreakingLabel(
+                "Not seen in " + ", ".join(f"{c.label} ({c.value})" for c in evidence.failed), "iStripNote"))
 
         explanation = explanation_for(self.finding.explain_key, self.finding.category)
         if self.finding.details or explanation is not None:
@@ -114,7 +111,7 @@ class FindingCard(QFrame):
     def _build_head(self):
         """The isotopes the finding is about, or its kind, and how strong it is."""
         head = QHBoxLayout()
-        head.setSpacing(4)
+        head.setSpacing(3)
         for name in self.finding.elements[:MOST_TILES]:
             head.addWidget(IsotopeTile(name))
         rest = len(self.finding.elements) - MOST_TILES
@@ -128,41 +125,60 @@ class FindingCard(QFrame):
 
     def _build_foot(self):
         """The buttons: the details, the plot and the explained figure."""
-        foot = QHBoxLayout()
+        foot = self._foot = QHBoxLayout()
         foot.setSpacing(5)
+        self._texts = {}
         if self._details is not None:
             foot.addWidget(self._details_btn)
         foot.addStretch()
         plot = NODE_TYPE_META.get(self.finding.node_type, "Plot")
         self._add_btn = self._button(
-            f"+ {SHORT_NAMES.get(self.finding.node_type, plot)}", "iAddBtn",
+            f"+ {SHORT_NAMES.get(self.finding.node_type, plot)}", "+ Plot", "iAddBtn",
             f"{plot}: adds this plot to the canvas, with a selector that holds only these samples "
             "and elements", self._clicked)
         if self._on_cluster is not None:
             self._cluster_btn = self._button(
-                "Clustering", "iFigureBtn",
+                "Clustering", "Cluster", "iFigureBtn",
                 "Explore the types further: adds a Clustering node with a selector that holds these "
                 "samples and elements", self._cluster_clicked)
             foot.addWidget(self._cluster_btn)
         foot.addWidget(self._add_btn)
         if self._on_figure is not None:
             self._figure_btn = self._button(
-                "Explained figure", "iFigureBtn",
+                "Explained figure", "Explained", "iFigureBtn",
                 "Adds a Figure Builder figure, panels a to f with a legend, that tells this "
                 "finding's story: the pattern, the evidence, what it means and its limits",
                 self._figure_clicked)
             foot.addWidget(self._figure_btn)
         return foot
 
-    @staticmethod
-    def _button(text, name, tip, clicked):
-        """A small button of the card."""
+    def _button(self, text, short, name, tip, clicked):
+        """A small button of the card, with a shorter text for a narrow panel."""
         button = QPushButton(text)
         button.setObjectName(name)
         button.setToolTip(tip)
+        button.setMinimumWidth(NARROW_BUTTON)
         button.setCursor(Qt.PointingHandCursor)
         button.clicked.connect(clicked)
+        self._texts[button] = text, short
         return button
+
+    def resizeEvent(self, event):
+        """Give the buttons the texts for which there is room."""
+        super().resizeEvent(event)
+        self._fit_buttons()
+
+    def _fit_buttons(self):
+        """Shorten the texts of the buttons when the card is too narrow for them."""
+        margins = self.layout().contentsMargins()
+        room = self.width() - margins.left() - margins.right()
+        for place in (0, 1):
+            for button, texts in self._texts.items():
+                if button.isEnabled() and button.text() != texts[place]:
+                    button.setText(texts[place])
+            items = [item for item in (self._foot.itemAt(i).widget() for i in range(self._foot.count())) if item]
+            if sum(item.sizeHint().width() + self._foot.spacing() for item in items) <= room:
+                break
 
     def _build_details(self, explanation) -> QWidget:
         """Build the hidden details section: key numbers, then the explanation."""
@@ -176,14 +192,10 @@ class FindingCard(QFrame):
             grid.setHorizontalSpacing(10)
             grid.setVerticalSpacing(2)
             for row, (label, value) in enumerate(self.finding.details):
-                name = QLabel(isotope_markup(str(label)))
-                name.setObjectName("iDetailKey")
+                name = BreakingLabel(isotope_markup(str(label)), "iDetailKey")
                 name.setTextFormat(Qt.RichText)
-                name.setWordWrap(True)
-                val = QLabel(isotope_markup(str(value)))
-                val.setObjectName("iDetailValue")
+                val = BreakingLabel(isotope_markup(str(value)), "iDetailValue")
                 val.setTextFormat(Qt.RichText)
-                val.setWordWrap(True)
                 val.setTextInteractionFlags(Qt.TextSelectableByMouse)
                 grid.addWidget(name, row, 0, Qt.AlignTop)
                 grid.addWidget(val, row, 1, Qt.AlignTop)
@@ -191,10 +203,8 @@ class FindingCard(QFrame):
             lay.addLayout(grid)
         if explanation is not None:
             for text in (explanation.found, explanation.meaning, explanation.check):
-                para = QLabel(isotope_markup(text))
-                para.setObjectName("iDetailText")
+                para = BreakingLabel(isotope_markup(text), "iDetailText")
                 para.setTextFormat(Qt.RichText)
-                para.setWordWrap(True)
                 lay.addWidget(para)
         return box
 
@@ -208,8 +218,7 @@ class FindingCard(QFrame):
         self._details.setVisible(shown)
         self._details_btn.setChecked(shown)
 
-    @staticmethod
-    def _confirm(button, text):
+    def _confirm(self, button, text):
         """Say on a button for a moment that it was done; its width stays."""
         before = button.text()
         button.setMinimumWidth(button.width())
@@ -220,6 +229,8 @@ class FindingCard(QFrame):
             """Put the button back as it was."""
             button.setText(before)
             button.setEnabled(True)
+            button.setMinimumWidth(NARROW_BUTTON)
+            self._fit_buttons()
 
         QTimer.singleShot(1400, button, restore)
 

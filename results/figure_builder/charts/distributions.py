@@ -6,6 +6,7 @@ import numpy as np
 
 from results.figure_builder.core.axes import style_axes
 from results.figure_builder.core.colors import ink
+from results.figure_builder.core.density import density_on
 from results.figure_builder.core.expressions import ExpressionError, evaluate
 from results.figure_builder.core.groups import value_groups
 from results.figure_builder.core.legends import add_legend, label_n
@@ -39,7 +40,6 @@ def draw_histogram(fig, ax, panel, table, report, style):
     With ``hist_percent`` every group's bars add up to 100%, so groups of
     very different size can be compared by shape.
     """
-    from scipy import stats
     triples = [t for t in value_groups(panel, table, with_weights=True) if t[1].size]
     if not triples:
         raise ExpressionError('No finite values to plot')
@@ -92,13 +92,12 @@ def draw_histogram(fig, ax, panel, table, report, style):
         if panel.get('kde') and v.size > 2 and not cumulative:
             t = np.log10(v) if log_x else v
             if np.ptp(t) > 0:
-                kde = stats.gaussian_kde(t)
                 grid = np.linspace(t.min(), t.max(), 256)
                 width = (np.log10(edges[1]) - np.log10(edges[0])) if log_x else (edges[1] - edges[0])
                 scale = 1.0 if density and not log_x else scale_n * width
                 if density and log_x:
                     scale = 1.0 / (np.log(10) * 10 ** grid)
-                yk = kde(grid) * scale
+                yk = density_on(t, grid) * scale
                 ax.plot(10 ** grid if log_x else grid, yk, color=g.color,
                         lw=float(panel.get('line_width') or 1.6), ls=panel.get('line_style') or '-')
         if not cumulative:

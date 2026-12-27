@@ -27,8 +27,16 @@ class DataPart:
         self._reload_table()
         self._on_select(self.sketch.selected)
 
+    def _table_of(self):
+        """What the table is made from: the particles and the quantity."""
+        return id(self.node.input_data), self.spec.get('data_type', 'Counts')
+
+    def _read_table(self):
+        """Make the table of the particles."""
+        self.table, self._read_from = self.node.build_table(), self._table_of()
+
     def _reload_table(self):
-        self.table = self.node.build_table()
+        self._read_table()
         problems = self.table.set_variables(self.spec.get('variables'))
         self.var_status.setText('\n'.join(f'{k}: {v}' for k, v in problems.items()))
         self.var_table.set_table_source(self.table)
@@ -46,7 +54,10 @@ class DataPart:
         self.data_type.blockSignals(True)
         self.data_type.setCurrentIndex(max(0, self.data_type.findData(self.spec.get('data_type', 'Counts'))))
         self.data_type.blockSignals(False)
-        self.table = self.node.build_table()
+        if self._table_of() != self._read_from:
+            self._read_table()
+        else:
+            self.table.set_variables(self.spec.get('variables'))
         self.var_table.set_table_source(self.table)
         self.editor.set_table(self.table, self._palette())
         self.data_view.set_table(self.table)

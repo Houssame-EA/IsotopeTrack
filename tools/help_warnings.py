@@ -1,7 +1,6 @@
 """The pages of the Detection Methods window about the warnings of the main window.
 
-"Signal drift", "Saturation" and "Autoblanker" each simulate a run and look at
-it with the checks and the detection of the app, so that what they say is what
+"Signal drift" and "Saturation" each simulate a run and look at it with the checks and the detection of the app, so that what they say is what
 the app would say.
 """
 from __future__ import annotations
@@ -12,7 +11,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -22,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.checks import closed, drift, linear_range
+from core.checks import drift, linear_range
 from tools.help_dialogs import (
     _hide_empty_legend,
     _left_column,
@@ -228,10 +226,10 @@ class DriftVisualizer(ExamplePage):
         self.change.setRange(-60, 200)
         self.change.setSuffix(" %")
         self.change.setValue(80)
-        self.window = QCheckBox("Apply")
+        self.moving = QCheckBox("Apply")
         return [("Drift", self.kind, None, "How the background changes."),
                 ("Change", self.change, 1, "How much it changes."),
-                ("Moving window", self.window, None, "The Window Size of the parameters table.")]
+                ("Moving window", self.moving, None, "The Window Size of the parameters table.")]
 
     def _plot_titles(self):
         return [("Signal of ²³Na with its background and threshold", 3),
@@ -263,7 +261,7 @@ class DriftVisualizer(ExamplePage):
         seconds = found[0].window_s if found else drift.SLOW_WINDOW_S
         detector = PeakDetection()
         background, threshold = _levels(detector.calculate_iterative_threshold(
-            signal, "Gaussian", alpha=1e-6, use_window_size=self.window.isChecked(),
+            signal, "Gaussian", alpha=1e-6, use_window_size=self.moving.isChecked(),
             window_size=int(seconds / self.STEP_S)), len(signal))
         particles = detector.find_particles_safe(time, signal, background, threshold)
         self._decide(found, name, places, particles)
@@ -341,13 +339,13 @@ class SaturationVisualizer(ExamplePage):
         self.end.setRange(300, 5000)
         self.end.setSingleStep(100)
         self.end.setValue(1200)
-        self.size = QSpinBox()
-        self.size.setRange(50, 2000)
-        self.size.setSingleStep(50)
-        self.size.setValue(400)
+        self.largest = QSpinBox()
+        self.largest.setRange(50, 2000)
+        self.largest.setSingleStep(50)
+        self.largest.setValue(400)
         return [("Isotopes", self.element, None, "The abundant one, and the rarer one to compare with."),
                 ("Most counts", self.end, 0.1, "The most counts that the detector gives for one point."),
-                ("Usual particle", self.size, 0.1, "Highest point of a usual particle, in counts.")]
+                ("Usual particle", self.largest, 0.1, "Highest point of a usual particle, in counts.")]
 
     def _plot_titles(self):
         return [("Highest point of the abundant isotope, counted and real", 3), ("Part of the run", 2)]
@@ -356,7 +354,7 @@ class SaturationVisualizer(ExamplePage):
         mass, rare_mass, ratio = self.ELEMENTS[self.element.currentText()]
         random, end, points = np.random.default_rng(7), float(self.end.value()), 60_000
         real, places = np.zeros(points), np.arange(20, points - 5, 40)
-        heights = self.size.value() * np.exp(random.normal(0, 0.8, len(places)))
+        heights = self.largest.value() * np.exp(random.normal(0, 0.8, len(places)))
         real[places[:, None] + np.arange(3)] = heights[:, None] * (0.5, 1.0, 0.4)
         end_rare = end * (rare_mass / mass) ** linear_range.ISOTOPE_POWER
         signal = random.poisson(linear_range.counted(real, end) + 1.0).astype(float)
@@ -400,114 +398,3 @@ class SaturationVisualizer(ExamplePage):
         dots(plot, places[shown & over] + 1, tops[shown & over], RED)
         plot.setXRange(0, 1600, padding=0.01)
         plot.setYRange(0, real[part].max() * 1.08, padding=0)
-
-
-class ClosedVisualizer(ExamplePage):
-    """Times without a signal, and what leaving them out changes."""
-
-    STEPS = (
-        "The <b>autoblanker</b> of the instrument closes a mass for a short time when its signal is "
-        "too strong. This protects the detector.",
-        "Nothing is measured then. These points are <b>not zero</b>, they are missing, so the app finds "
-        "no particles in this isotope until they are left out.",
-        "<b>Leave out</b> makes time ranges on the plot, 1 ms longer on both sides, because a particle "
-        "that is cut has only a part of its counts.",
-        "This time is also taken out of the <b>analysis time</b>, so the particles per mL stay right.",
-    )
-    EQUATIONS = (
-        "Analysis time = run − time that is left out",
-        "Particles per mL = particles / (transport rate × analysis time)",
-    )
-    NOTE = ("The closed times come from the run folder of the Nu Vitesse. Isotopes that were closed "
-            "together are in one message. With more than 40 closed times, the ones with the shortest "
-            "time between them are left out together.")
-    TRY = "Try it on a simulated run"
-    LENGTH_S, STEP_S, EVERY, COUNTS = 60.0, 1e-3, 200, 60
-
-    def _settings(self):
-        self.times = QSpinBox()
-        self.times.setRange(0, 60)
-        self.times.setValue(5)
-        self.long = QDoubleSpinBox()
-        self.long.setRange(0.05, 5.0)
-        self.long.setSingleStep(0.1)
-        self.long.setSuffix(" s")
-        self.long.setValue(2.0)
-        self.leave_out = QCheckBox("Leave out")
-        self.leave_out.setChecked(True)
-        return [("Closed", self.times, 1, "How many times the mass is closed."),
-                ("Each for", self.long, 10, "How long it stays closed."),
-                ("Closed times", self.leave_out, None, "The button Leave out of the message.")]
-
-    def _plot_titles(self):
-        return [("Signal of the isotope", 3), ("One closed time", 2)]
-
-    def _show(self):
-        from processing.peak_detection import PeakDetection
-
-        random = np.random.default_rng(2)
-        points = int(self.LENGTH_S / self.STEP_S)
-        time = np.arange(points) * self.STEP_S
-        signal = random.poisson(4.0, points).astype(float)
-        places = np.sort(random.integers(2, points - 5, points // self.EVERY))
-        np.add.at(signal, places[:, None] + np.arange(3), random.poisson(self.COUNTS * PEAK, (len(places), 3)))
-        times, long = self.times.value(), int(self.long.value() / self.STEP_S)
-        starts = ((np.arange(times) + 0.5) * points / max(times, 1)).astype(int) - long // 2
-        for start in starts:
-            signal[max(start, 0):start + long] = np.nan
-        found = next(one for one in closed.closed_together([("56Fe", signal)], 0.0, self.STEP_S) if one is not None)
-        ranges = found[0].ranges() if found else []
-        inside = np.zeros(points, bool)
-        for start, end in ranges:
-            inside |= (time >= start) & (time <= end)
-        used = self.leave_out.isChecked() and bool(ranges)
-        seconds = self.LENGTH_S - (inside.sum() * self.STEP_S if used else 0.0)
-        particles = []
-        if (used or not ranges) and not inside.all():
-            work, detector = np.where(inside, 0.0, signal), PeakDetection()
-            background, threshold = _levels(detector.calculate_iterative_threshold(
-                signal[~inside], "Gaussian", alpha=1e-6), points)
-            particles = detector.find_particles_safe(time, work, background, threshold)
-        self._decide(found, ranges, used, particles, seconds)
-
-        plot = self._start_plot(0, "Counts per dwell", "Time (s)", ("—", BLUE, "Signal"), ("●", GREEN, "Particles found"),
-                                ("▮", GREY, "closed" + (", left out" if used else "")))
-        curve(plot, time, signal, pg.mkPen(BLUE, width=1))
-        tops = np.array([int(part["left_idx"]) + int(np.argmax(
-            signal[int(part["left_idx"]):int(part["right_idx"]) + 1])) for part in particles], int)
-        dots(plot, time[tops], signal[tops], GREEN, 6)
-        for start, end in ranges:
-            band(plot, start, end, GREY)
-        highest = float(np.nanmax(signal)) if np.isfinite(signal).any() else 1.0
-        plot.setYRange(0, highest * 1.05, padding=0)
-        plot.setXRange(0, self.LENGTH_S, padding=0.01)
-
-        plot = self._start_plot(1, "Counts per dwell", "Time (s)", ("—", BLUE, "Signal"), ("▮", GREY, "left out"))
-        curve(plot, time, signal, pg.mkPen(BLUE, width=1))
-        dots(plot, time[tops], signal[tops], GREEN, 8)
-        view = ranges[len(ranges) // 2] if ranges else (self.LENGTH_S / 2, self.LENGTH_S / 2)
-        if ranges:
-            band(plot, *view, GREY)
-        beside = max((view[1] - view[0]) * 0.4, 0.15)
-        plot.setXRange(view[0] - beside, view[1] + beside, padding=0)
-        plot.setYRange(0, highest * 1.05, padding=0)
-
-    def _decide(self, found, ranges, used, particles, seconds):
-        """Say how long the mass was closed, and what is found."""
-        rate = len(particles) / seconds if seconds > 0 else 0.0
-        if not found:
-            self._say("The mass was never closed",
-                      (True, f"{len(particles)} particles in {seconds:.1f} s."),
-                      (True, f"{rate:.2f} particles per second."))
-            return
-        head = f"Autoblanker: closed for {100 * found[0].share:.0f} % of the run"
-        if used:
-            wrong = len(particles) / self.LENGTH_S
-            self._say(head,
-                      (True, f"{len(particles)} particles in {seconds:.1f} s: <b>{rate:.2f}</b> per second."),
-                      (False, f"With the whole run of {self.LENGTH_S:.0f} s it would be {wrong:.2f} per second, too few."))
-        else:
-            count = len(ranges)
-            self._say(head,
-                      (False, "No particles are found in this isotope now."),
-                      (False, f"Leave out {'this time' if count == 1 else f'these {count} times'} to use the rest."))

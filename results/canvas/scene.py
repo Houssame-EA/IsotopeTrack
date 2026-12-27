@@ -300,6 +300,7 @@ class CanvasScene(QGraphicsScene):
         if link in self.workflow_links:
             self.workflow_links.remove(link)
         self.link_items.pop(link, None)
+        item.let_go()
         self.removeItem(item)
         if link is not None and not self._undoing and not self._held:
             flow.forget_input(link.sink_node, self.workflow_links)

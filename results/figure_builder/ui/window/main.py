@@ -57,9 +57,10 @@ class FigureBuilderDialog(PagePart, MousePart, DesignsPart, DataPart, OutputPart
         self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
         node.config = E.normalise_spec(node.config)
         self.spec = node.config
-        self.table = node.build_table()
+        self._read_table()
         self._last_report = E.RenderReport()
         self.last_fig = None
+        self._panels_drawn, self._drawn_for, self._drawings = None, 0.0, 0
         self._hits = []
         self._history: list[str] = []
         self._hindex = -1

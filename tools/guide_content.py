@@ -398,8 +398,8 @@ SECTION_MAIN_WINDOW = dict(
                     <p><b>‹ ›</b> go through the messages of this sample,
                     <b>✕</b> only hides the card. Nothing changes until you
                     click.</p>
-                    <p>Help → Detection Methods has a page for each: <b>Signal
-                    Drift</b>, <b>Saturation</b> and <b>Autoblanker</b>.</p>
+                    <p>Help → Detection Methods has a page about <b>Signal
+                    Drift</b> and one about <b>Saturation</b>.</p>
                     """),
             ],
         ),
@@ -983,8 +983,7 @@ SECTION_MENUS = dict(
                     <p>Explains how the app finds particles, with examples
                     that you can change: Signal Simulator, Peak Integration,
                     Iterative Threshold, Watershed Splitting, Coincidence,
-                    Signal Drift, Saturation, Autoblanker and the CPLN Lookup
-                    Table.</p>
+                    Signal Drift, Saturation and the CPLN Lookup Table.</p>
                     """),
                 dict(
                     id="calibration_methods",

@@ -104,13 +104,13 @@ def test_figure_builder_axis_titles_follow_units(qapp):
     """A typed title such as Particle mass (fg) is shown in the chosen unit."""
     from matplotlib.figure import Figure
 
-    from results.figure_builder.core.engine import _show_units
+    from results.figure_builder.core.drawing import show_units
     unit_mod.units.set(ExportUnits(mass_unit="pg"))
     fig = Figure()
     ax = fig.add_subplot()
     ax.set_xlabel("Particle mass (fg)")
     ax.set_ylabel("AuNP sample")
-    _show_units(fig)
+    show_units(fig.axes)
     assert ax.get_xlabel() == "Particle mass (pg)"
     assert ax.get_ylabel() == "AuNP sample"
 

@@ -378,10 +378,20 @@ def render_to_pixmap(spec: dict, table: ParticleTable, dpi: float):
     FigureCanvasAgg(fig)
     fig.set_dpi(dpi)
     report = E.render(fig, spec, table)
+    return picture_of(fig, dpi), report, fig
+
+
+def picture_of(fig, dpi: float) -> QPixmap:
+    """The figure as it is, as a picture.
+
+    Args:
+        fig (matplotlib.figure.Figure): A figure on an Agg canvas.
+        dpi: Pixels per inch.
+    """
     fig.set_dpi(dpi)
     canvas = fig.canvas
     canvas.draw()
     buf = np.asarray(canvas.buffer_rgba())
     h, w, _ = buf.shape
     img = QImage(buf.tobytes(), w, h, 4 * w, QImage.Format_RGBA8888).copy()
-    return QPixmap.fromImage(img), report, fig
+    return QPixmap.fromImage(img)

@@ -133,6 +133,7 @@ Sample
 | Add a warning about the data | the check in `core/checks/`, without a window; then a `Kind` (`ui/warnings/board.py`) that gives a `Message` (`ui/warnings/card.py`) for each problem: what it is, a small drawing, what helps, and a button that does it. A long search is a generator that runs in `InSteps` (`ui/warnings/steps.py`). The kinds of the main window are in `ui/warnings/main_window.py`, those of the calibrations in `calibration_methods/ionic_warnings.py` and `te_warnings.py`, with their shared part in `run_warnings.py`. Nothing is changed before the user clicks, and everything can be taken back |
 | Add a search to Insights | a file in `results/insights/searches/` with a function that gets the context (`context.py`) and returns findings (`suggestion.py`); a line in the list of `search.py`; its text in `explain.py`; its explained figure in `figures/`, with a line in `figures/designs.py`. The heading of the panel is in `panel/describe.py`. A search has no window and is tested without one |
 | Add a kind of chart to the Figure Builder | a function in `results/figure_builder/charts/`, a line in `core/spec.py` and in `core/engine.py`, its settings in `ui/fields.py` and its icon in `ui/icons.py`. Groups, axes, legends, marks and color scales are shared: `core/groups.py`, `axes.py`, `legends.py`, `marks.py`, `colorbars.py` |
+| Make a chart of the Figure Builder fast | After a change only the panels that changed are drawn again (`core/drawing.py`), so a chart may only depend on its panel, the settings of the figure, the variables and the table. What takes long and does not depend on the panel goes through `table.remembered()`. Many values: `density_on()` (`core/density.py`), `combinations_of()` (`charts/matrices.py`), `table.having("sample", name)` instead of comparing texts |
 | Change the view of several signals | `ui/dialogs/multi_signal.py` asks which ones, `ui/widgets/overlay.py` gives them names and colors and draws them. The list with search, ticks and colors is `ChoiceList` (`ui/widgets/choice_list.py`), for every window in which several things are chosen |
 | Show the result of a transport rate | `ResultTiles` (`calibration_methods/result_tiles.py`), with `number_text()` for numbers that can be read |
 | Change particles or their amounts | call `window.results_canvas.mark(samples)` after it: the Results button stands out, and the canvas reads these samples again when it is opened |
@@ -175,9 +176,15 @@ Sample
   whose closing waits for that signal. An effect such as a shadow is worked out
   again each time something behind the widget changes: keep its picture
   (`ui/widgets/glass_card.py`).
-- **pyqtgraph traps**: nothing that is kept on a plot may hold the plot (a
-  closure, an attribute): Python then frees it at a random moment, which can
-  crash. Use `weakref`, and close a figure window with `close_for_good()`.
+  Never call something of a window like a function of Qt, such as
+  `self.window = QCheckBox()`: filters for the whole app call `widget.window()`
+  for every event (`tests/test_names_of_qt.py` looks for it). The name of a
+  sample can be long and has no spaces: show it in a `BreakingLabel`
+  (`ui/widgets/breaking_label.py`), or a narrow panel cuts it.
+- **pyqtgraph traps**: a `TextItem` made with `html=` ignores its `color`, and
+  a Mac in dark mode then writes in white: call `setColor()`.
+  Nothing that is kept on a plot may hold the plot (a closure, an
+  attribute): Python then frees it at a random moment, which can crash. Use `weakref`, and close a figure window with `close_for_good()`.
   Never change a layout from inside `geometryChanged` or `resizeEvent`; do it
   with a single-shot `QTimer`. A plain `QGraphicsPathItem` counts the width of
   its pen as data: give it `dataBounds()`. pyqtgraph reads `"#aarrggbb"` as
@@ -211,7 +218,7 @@ and after. When one is done, take it off this list.
 | File | Lines | How to split it |
 |---|---|---|
 | `widget/custom_plot_widget.py` | 3,364 | 15 classes: the signal plot, the spectrum plot, the settings window, the tools |
-| `tools/help_dialogs.py` | 3,730 | one file for each help window and each animation |
+| `tools/help_dialogs.py` | 3,719 | one file for each help window and each animation |
 
 **Then**
 

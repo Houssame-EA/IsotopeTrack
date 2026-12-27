@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QFrame, QGridLayout, QLabel
 
+from ui.widgets.breaking_label import BreakingLabel
+
 
 def evidence_cells(evidence) -> list[tuple[str, str, bool | None]]:
     """The evidence strip's cells: ``(heading, value, passed)``.
@@ -56,9 +58,8 @@ def evidence_strip(evidence) -> QFrame | None:
         key = QLabel(head)
         key.setObjectName("iStripKey")
         mark = "" if passed is None else ("✓ " if passed else "✗ ")
-        val = QLabel(mark + value)
-        val.setObjectName("iStripValue" if passed is None
-                          else ("iStripOk" if passed else "iStripBad"))
+        val = BreakingLabel(mark + value, "iStripValue" if passed is None
+                            else ("iStripOk" if passed else "iStripBad"))
         if head == "Reproducible" and evidence.replicates:
             val.setToolTip("\n".join(f"{'✓' if c.ok else '✗'} {c.label}: {c.value}"
                                       for c in evidence.replicates))

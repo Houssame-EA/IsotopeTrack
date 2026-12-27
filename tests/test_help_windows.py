@@ -59,14 +59,14 @@ def test_detection_methods_open_without_the_other_pages(show, monkeypatch):
     """Only the simulator is made at first; the other pages follow on a click."""
     built = []
     for name in ("_tab_simulator", "_tab_integration", "_tab_iterative", "_tab_watershed",
-                 "_tab_coincidence", "_tab_drift", "_tab_saturation", "_tab_closed", "_tab_lut"):
+                 "_tab_coincidence", "_tab_drift", "_tab_saturation", "_tab_lut"):
         real = getattr(help_dialogs.DetectionMethodsDialog, name)
         monkeypatch.setattr(help_dialogs.DetectionMethodsDialog, name,
                             lambda self, n=name, f=real: built.append(n) or f(self))
     window = show(help_dialogs.DetectionMethodsDialog)
     assert built == ["_tab_simulator"]
     width = window.width()
-    for index in (3, 1, 4, 2, 0, 3, 8):
+    for index in (3, 1, 4, 2, 0, 3, 7):
         window.show_page(index)
         QApplication.processEvents()
         assert window._help_stack.currentIndex() == index

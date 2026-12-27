@@ -94,7 +94,9 @@ class LinkDrag:
         for item in self._possible:
             if isValid(item):
                 item.set_drag_target("none")
-        self._scene.removeItem(self._link.sink_anchor)
+        end = self._link.sink_anchor
+        self._link.let_go()
+        self._scene.removeItem(end)
         self._scene.removeItem(self._link)
         self._start = self._link = self._target = None
         self._possible = []

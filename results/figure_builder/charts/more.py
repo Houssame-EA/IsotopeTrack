@@ -47,29 +47,21 @@ def _text_color(color) -> str:
 
 
 def _combination_counts(panel, table):
-    """Element combination of every kept particle, and the most frequent ones."""
-    from results.figure_builder.charts.matrices import combination_keys
+    """The particles kept, the most frequent combinations of their elements, and how many have each."""
+    from results.figure_builder.charts.matrices import combinations_of
     exprs = item_exprs(panel, table)
     if len(exprs) < 2:
         raise ExpressionError('List at least two isotopes or expressions')
-    groups = resolve_groups(panel, table)
-    if not groups:
+    if not resolve_groups(panel, table):
         raise ExpressionError('Every group is hidden')
-    base = base_mask(panel, table)
-    keys, _values = combination_keys(table, exprs, base)
-    keys = np.where(base, keys, '')
-    keep = base & (keys != '') & (keys != 'none')
-    n_parts = np.array([0 if not k or k == 'none' else k.count(' + ') + 1 for k in keys])
-    filt = panel.get('combo_filter', 'all')
-    if filt == 'single':
-        keep &= n_parts == 1
-    elif filt == 'multi':
-        keep &= n_parts >= 2
-    uniq, counts = np.unique(keys[keep], return_counts=True)
-    if uniq.size == 0:
+    found = combinations_of(table, exprs, base_mask(panel, table))
+    keep = found.kept(panel.get('combo_filter', 'all'))
+    counts = found.count(keep)
+    there = np.flatnonzero(counts)
+    if there.size == 0:
         raise ExpressionError('No particles with these isotopes')
-    order = np.argsort(-counts, kind='stable')
-    return exprs, groups, keys, keep, [str(uniq[i]) for i in order], counts[order]
+    order = there[np.argsort(-counts[there], kind='stable')]
+    return keep, [found.labels[i] for i in order], counts[order]
 
 
 def _item_stat(v, mask, stat, drop_zeros):
@@ -293,7 +285,7 @@ def _share_items(panel, table):
     """``(labels, sizes, colors, n)`` for a treemap."""
     pal = panel_palette(panel)
     if panel.get('share_mode', 'groups') == 'combinations':
-        _exprs, _groups, keys, keep, combos, counts = _combination_counts(panel, table)
+        keep, combos, counts = _combination_counts(panel, table)
         n = max(1, int(panel.get('top_n') or 8))
         labels = [(panel.get('item_labels') or {}).get(c) or c for c in combos[:n]]
         sizes = [float(c) for c in counts[:n]]

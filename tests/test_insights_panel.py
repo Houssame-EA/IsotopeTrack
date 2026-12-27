@@ -111,3 +111,22 @@ def test_every_sample_is_said_in_two_words():
     scope = AnalysisScope(names, "all", (9,) * 6, tuple(range(6)), tuple(resolve_groups(names)))
     assert describe_samples(finding(1), scope) == "All 6 samples"
     assert describe_samples(finding(1, samples=("A", "B")), scope) == "A, B"
+
+
+@pytest.mark.parametrize("category", ["correlation", "types", "time"])
+def test_nothing_is_cut_in_a_narrow_panel(panel, category):
+    """Long names of samples go on to the next line, and the buttons get shorter texts."""
+    name = "LiqQuant_34kyrBP_TGN161DB_N136_4_2022-12-13_17h13m12s"
+    about = finding(1, category, title=f"Drift in {name}", reasoning=f"Seen in {name}.", samples=(name,),
+                    elements=tuple(f"{mass}Pb" for mass in range(201, 209)), node_type="concentration_comparison")
+    card, = show(panel, [about])
+    card._toggle_details()
+    panel.resize(panel.MIN_WIDTH, 700)
+    QTest.qWait(60)
+    assert card.minimumSizeHint().width() <= panel._scroll.viewport().width() - 16
+    assert panel._card_w.width() == panel._scroll.viewport().width()
+    for button in card._texts:
+        assert button.sizeHint().width() <= button.width()
+    panel.resize(600, 700)
+    QTest.qWait(60)
+    assert card._figure_btn.text() == "Explained figure" if hasattr(card, "_figure_btn") else True

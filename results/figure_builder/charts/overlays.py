@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from results.figure_builder.core.colors import ink
+from results.figure_builder.core.density import density_on
 from results.figure_builder.core.expressions import pretty
 from results.figure_builder.core.report import handles
 from results.figure_builder.core.values import bin_edges, float_or_none, numbers
@@ -206,12 +207,11 @@ def _marginal_hist(mx, values, log, color, bins, vertical, edges):
 
 
 def _marginal_kde(mx, values, log, color, vertical, lo, hi):
-    from scipy import stats
     t = _to_space(values, log)
     if t.size < 3 or np.ptp(t) == 0:
         return
     grid = np.linspace(lo, hi, 200)
-    d = stats.gaussian_kde(t)(grid)
+    d = density_on(t, grid)
     xs = _from_space(grid, log)
     if vertical:
         mx.fill_betweenx(xs, 0, d, color=color, alpha=0.25, lw=0)

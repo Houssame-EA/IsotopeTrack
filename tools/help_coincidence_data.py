@@ -1,9 +1,7 @@
 """Real events for the page "Coincidence" of the Detection Methods window.
 
 Measured with a Nu Vitesse at a dwell time of 204.4 µs. ``SAMPLES`` holds what
-:func:`core.detection.coincidence.learn` finds in three runs of each sample,
-and the number of pairs of the first two isotopes at each distance, from -10
-to 10 dwells in steps of half a dwell.
+:func:`core.detection.coincidence.learn` finds in three runs of each sample.
 """
 from __future__ import annotations
 
@@ -12,36 +10,15 @@ DWELL_S = 204.4e-6
 SAMPLES = {
     "mix": {
         "name": "Au and Ag particles, mixed",
-        "isotopes": ["107Ag", "197Au"],
         "rule": None,
-        "chance": 2.7,
-        "pairs": [
-            2, 2, 5, 3, 5, 4, 1, 1, 3, 0, 2, 0, 2, 2,
-            4, 4, 1, 4, 5, 1, 0, 1, 7, 1, 5, 2, 2, 3,
-            2, 0, 1, 2, 0, 5, 1, 2, 3, 4, 3, 2,
-        ],
     },
     "shell": {
         "name": "Ag@Au particles, 80 nm",
-        "isotopes": ["107Ag", "197Au"],
         "rule": {"half_width": 0.0003066, "offsets": {"107Ag": 5.93e-05, "109Ag": 5.52e-05, "197Au": -0.0001145}, "apart": [], "pairs": 3},
-        "chance": 2.4,
-        "pairs": [
-            2, 3, 2, 1, 4, 3, 5, 5, 5, 5, 8, 4, 5, 5,
-            11, 29, 108, 555, 1024, 231, 58, 18, 12, 20, 10, 12, 16, 12,
-            7, 6, 7, 3, 1, 2, 2, 4, 1, 1, 1, 1,
-        ],
     },
     "alloy": {
         "name": "Fe-Cr-Co alloy particles",
-        "isotopes": ["56Fe", "52Cr"],
         "rule": {"half_width": 0.0002555, "offsets": {"52Cr": 1.84e-05, "56Fe": 4.09e-05, "59Co": -6.13e-05}, "apart": [], "pairs": 3},
-        "chance": 81.4,
-        "pairs": [
-            77, 73, 89, 83, 78, 71, 64, 67, 59, 49, 32, 13, 13, 11,
-            13, 11, 20, 57, 645, 5375, 5292, 226, 27, 18, 10, 12, 15, 9,
-            18, 29, 42, 69, 87, 81, 94, 88, 89, 89, 88, 84,
-        ],
     },
 }
 

@@ -117,10 +117,10 @@ def test_empty_text_panel_draws_nothing():
 
 def test_combination_names_an_element_once():
     """Two isotopes of one element make one name in a combination label."""
-    from results.figure_builder.charts.matrices import combination_keys
+    from results.figure_builder.charts.matrices import combinations_of
     t = table()
-    keys, _values = combination_keys(t, ["206Pb", "207Pb", "56Fe"], np.ones(len(t), dtype=bool))
-    assert set(keys) == {"Pb + Fe"}
+    found = combinations_of(t, ["206Pb", "207Pb", "56Fe"], np.ones(len(t), dtype=bool))
+    assert found.labels == ["Pb + Fe"] and set(found.codes) == {0}
 
 
 def test_the_charge_of_an_ion_is_raised_with_signs_that_the_font_has():

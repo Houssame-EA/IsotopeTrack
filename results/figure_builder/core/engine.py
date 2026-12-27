@@ -18,6 +18,7 @@ from results.figure_builder.charts import DRAWERS
 from results.figure_builder.core import massbias
 from results.figure_builder.core.axes import raise_isotopes, tidy_log_ticks
 from results.figure_builder.core.colorbars import CBAR_LOCATIONS, place_colorbar
+from results.figure_builder.core.drawing import Drawing
 from results.figure_builder.core.fit import fit_decorations
 from results.figure_builder.core.groups import Group, candidate_groups, resolve_groups
 from results.figure_builder.core.isotopes import counts_for_isotope_ratios
@@ -60,8 +61,6 @@ from results.figure_builder.core.styles import (
     STYLE_PRESETS,
     TEMPLATES,
     apply_style_preset,
-    font_stack,
-    palette_colors,
 )
 
 __all__ = [
@@ -209,6 +208,16 @@ def release_font_memory() -> None:
             "matplotlib font memory was not released", exc_info=True)
 
 
+def drawing(fig) -> Drawing:
+    """A figure that can be drawn again after a change, only where it changed.
+
+    Args:
+        fig: A :class:`matplotlib.figure.Figure`.
+    """
+    ensure_ternary_projection()
+    return Drawing(fig, _draw_panel)
+
+
 def render(fig, spec: dict, table: ParticleTable) -> RenderReport:
     """Draw ``spec`` onto ``fig`` (which is cleared first).
 
@@ -221,91 +230,18 @@ def render(fig, spec: dict, table: ParticleTable) -> RenderReport:
     Returns:
         RenderReport: statistics lines, per-panel errors and counts.
     """
-    import matplotlib
-    from matplotlib.patches import Rectangle
     release_font_memory()
-    spec = normalise_spec(spec)
-    figcfg = spec['figure']
-    report = RenderReport()
-    report.variable_errors = table.set_variables(spec.get('variables'))
-    fig.clear()
-    fw, fh = float(figcfg['width']), float(figcfg['height'])
-    fig.set_size_inches(fw, fh, forward=False)
-    bg = figcfg.get('background') or '#ffffff'
-    fig.set_facecolor(bg)
-    style = figcfg.get('label_style', 'isotope')
-    pal = palette_colors(figcfg.get('palette'))
-    ensure_ternary_projection()
-    fs = float(figcfg.get('font_size') or 12)
-    fonts, math_set = font_stack(figcfg.get('font_family'))
-    lw = float(figcfg.get('axes_linewidth') or 0.8)
-    rc = {
-        'font.family': fonts,
-        'mathtext.fontset': math_set,
-        'font.size': fs,
-        'axes.titlesize': float(figcfg.get('title_size') or fs * 1.05),
-        'axes.labelsize': float(figcfg.get('label_size') or fs),
-        'xtick.labelsize': float(figcfg.get('tick_size') or fs * 0.9),
-        'ytick.labelsize': float(figcfg.get('tick_size') or fs * 0.9),
-        'mathtext.default': 'regular',
-        'axes.titleweight': 'bold',
-        'axes.linewidth': lw,
-        'xtick.major.width': lw,
-        'ytick.major.width': lw,
-        'xtick.minor.width': lw * 0.7,
-        'ytick.minor.width': lw * 0.7,
-        'legend.frameon': False,
-        'xtick.major.size': 4.5,
-        'ytick.major.size': 4.5,
-        'xtick.minor.size': 2.5,
-        'ytick.minor.size': 2.5,
-        'xtick.major.pad': 4,
-        'ytick.major.pad': 4,
-        'axes.labelpad': 6,
-        'axes.titlepad': 8,
-        'savefig.facecolor': bg,
-        'lines.solid_capstyle': 'round',
-    }
-    ink = figcfg.get('ink') or ''
-    if ink:
-        rc.update({'text.color': ink, 'axes.labelcolor': ink, 'xtick.color': ink, 'ytick.color': ink,
-                   'axes.edgecolor': ink, 'axes.titlecolor': ink, 'legend.labelcolor': ink})
-    if figcfg.get('sketchy'):
-        rc['path.sketch'] = (1.1, 90.0, 2.0)
-    font_log = logging.getLogger('matplotlib.font_manager')
-    previous = font_log.level
-    font_log.setLevel(logging.ERROR)
-    try:
-        with matplotlib.rc_context(rc):
-            if figcfg.get('title'):
-                sup = fig.suptitle(figcfg['title'], fontweight='bold')
-                sup._fb_element = ('', 'figure_title')
-                textstyle.apply(sup, textstyle.resolve(figcfg, None, 'figure_title'))
-            for index, panel in enumerate(spec['panels']):
-                panel['_palette'] = pal
-                if panel.get('facet', 'none') == 'groups' and panel.get('kind') not in NO_FACET:
-                    _render_facets(fig, index, panel, spec, table, report, style, fw, fh, bg, Rectangle)
-                else:
-                    _render_panel(fig, index, panel, spec, table, report, style, fw, fh, bg, Rectangle)
-            _show_units(fig)
-    finally:
-        font_log.setLevel(previous)
-    return report
+    return drawing(fig).update(spec, table)
 
 
-def _show_units(fig) -> None:
-    """Name the app's chosen units in every axis and colour bar title.
-
-    The particles reach the figure in those units, so a title written with a
-    base unit, such as ``Particle mass (fg)``, is shown as ``Particle mass (pg)``.
-    """
-    from utils.unit import units
-    for ax in fig.axes:
-        for get, put in ((ax.get_xlabel, ax.set_xlabel), (ax.get_ylabel, ax.set_ylabel)):
-            text = get()
-            shown = units.relabel(text)
-            if shown != text:
-                put(shown)
+def _draw_panel(fig, index, panel, spec, table, report) -> None:
+    """Draw one panel, or a small copy of it for each group when the user wants that."""
+    from matplotlib.patches import Rectangle
+    settings = spec['figure']
+    several = panel.get('facet', 'none') == 'groups' and panel.get('kind') not in NO_FACET
+    (_render_facets if several else _render_panel)(
+        fig, index, panel, spec, table, report, settings.get('label_style', 'isotope'),
+        float(settings['width']), float(settings['height']), settings.get('background') or '#ffffff', Rectangle)
 
 
 NO_FACET = {'text', 'code', 'pairs', 'spectrum', 'ordered_map', 'cluster_tree'}

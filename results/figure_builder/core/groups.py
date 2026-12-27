@@ -66,23 +66,20 @@ def candidate_groups(panel: dict, table: ParticleTable) -> list[Group]:
     mode = panel.get('group_by', 'none')
     groups: list[Group] = []
     if mode == 'sample':
-        col = table.column('sample')
         for i, s in enumerate(table.samples()):
-            groups.append(Group(str(s), str(s), base & (col == s), pal[i % len(pal)]))
+            groups.append(Group(str(s), str(s), base & table.having('sample', s), pal[i % len(pal)]))
     elif mode == 'cluster':
-        col = table.column('cluster')
         names = table.clusters()
         if not names:
             raise ExpressionError('No clusters here; connect this node behind a Clustering node')
         for i, c in enumerate(names):
             color = OTHER_COLOR if c == UNCLASSIFIED else pal[i % len(pal)]
-            groups.append(Group(c, c, base & (col == c), color))
+            groups.append(Group(c, c, base & table.having('cluster', c), color))
     elif mode == 'class':
-        col = table.column('class')
         for i, c in enumerate(table.classes()):
             color = table.class_colors.get(c) or (
                 OTHER_COLOR if c == 'Unclassified' else pal[i % len(pal)])
-            groups.append(Group(str(c), str(c), base & (col == c), color))
+            groups.append(Group(str(c), str(c), base & table.having('class', c), color))
     elif mode == 'rules':
         remaining = base.copy()
         for i, rule in enumerate(panel.get('rules') or []):
@@ -217,8 +214,9 @@ def value_groups(panel, table, with_weights=False, with_masks=False):
     nz = nonzero_mask(panel, v)
     min_n = int(float_or_none(panel.get('min_count')) or 0)
     w_all = particle_weights(panel, table) if with_weights else None
+    nz = nz & finite_mask(v, log_flags=(log,))
     for g in resolve_groups(panel, table):
-        m = g.mask & nz & finite_mask(v, log_flags=(log,))
+        m = g.mask & nz
         b = trim_bounds(v[m], panel.get('trim_pct'))
         if b is not None:
             m &= (v >= b[0]) & (v <= b[1])
