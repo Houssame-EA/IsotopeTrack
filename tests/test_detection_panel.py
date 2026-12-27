@@ -174,28 +174,31 @@ def test_a_sample_that_is_imported_again_waits(window, monkeypatch):
 
 
 class Dialog:
-    """Batch Edit, answered with OK after some changes."""
+    """Batch Parameters for all samples, answered with Apply after some changes."""
 
     def __init__(self, monkeypatch, window, isotopes, change=lambda dialog: None):
-        monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
-
         def answer(dialog):
-            for name in isotopes:
-                dialog.element_checkboxes[name].setChecked(True)
-            dialog.select_all_samples()
-            self.shown = dialog.method_combo.currentText()
+            names = {plain: shown for shown, plain in dialog._names.items()}
+            dialog.isotopes.choose(names[name] for name in isotopes)
+            dialog.samples.choose_shown(True)
+            self.shown = dialog.fields["method"].currentText()
             change(dialog)
+            self.note, self.can_apply = dialog.note.text(), dialog.apply_button.isEnabled()
             return QDialog.DialogCode.Accepted
 
-        monkeypatch.setattr(panel_module.BatchElementParametersDialog, "exec", answer)
+        monkeypatch.setattr(panel_module.BatchSettingsDialog, "exec", answer)
         window.detection_panel.edit_several()
+
+
+def set_field(name, value):
+    return lambda dialog: dialog.fields[name].setValue(value)
 
 
 def test_batch_edit_keeps_the_sigma_of_each_isotope(window, monkeypatch):
     second = window.samples.names()[1]
     window.detection_panel.sigma_per_isotope_radio.setChecked(True)
     detection.change_settings(window, second, "56Fe", {"sigma": 0.8, "_sigma_from_sia": True})
-    Dialog(monkeypatch, window, ["56Fe", "197Au"], lambda dialog: dialog.min_points.setValue(2))
+    Dialog(monkeypatch, window, ["56Fe", "197Au"], set_field("min_continuous", 2))
     settings = window.sample_parameters[second]
     assert settings["56Fe"]["sigma"] == 0.8 and settings["56Fe"]["min_continuous"] == 2
     assert settings["197Au"]["min_continuous"] == 2 and settings["48Ti"]["min_continuous"] == 1
@@ -209,19 +212,52 @@ def test_batch_edit_shows_the_method_and_leaves_the_alpha_automatic(window, monk
             detection.change_settings(window, sample, name, {"method": "Automatic", "alpha": 1e-7})
     Dialog(monkeypatch, window, ["56Fe"])
     assert not window.sample_parameters[second]["56Fe"].get("alpha_user_set")
-    Dialog(monkeypatch, window, ["56Fe"], lambda dialog: dialog.confidence_level.setValue(1e-4))
+    Dialog(monkeypatch, window, ["56Fe"], set_field("alpha", 1e-4))
     assert window.sample_parameters[second]["56Fe"]["alpha"] == 1e-4
     assert window.sample_parameters[second]["56Fe"]["alpha_user_set"]
     for name in window.sample_parameters[first]:
         detection.change_settings(window, first, name, {"method": "Manual"})
-    assert Dialog(monkeypatch, window, []).shown == "Manual"
+    window.sample_table.open(second)
+    assert Dialog(monkeypatch, window, ["48Ti"]).shown == "Manual"
+
+
+def test_batch_edit_changes_only_what_the_user_changed(window, monkeypatch):
+    """All settings of the first isotope were given to all chosen ones."""
+    first, second = window.samples.names()
+    detection.change_settings(window, first, "48Ti", {"method": "Manual", "manual_threshold": 77.0})
+    detection.change_settings(window, second, "197Au", {"integration_method": "Midpoint", "iterative": False})
+    before = {(sample, name): dict(settings) for sample in (first, second)
+              for name, settings in window.sample_parameters[sample].items()}
+    asked = Dialog(monkeypatch, window, ["48Ti", "56Fe", "197Au"], set_field("min_continuous", 3))
+    assert asked.can_apply and "Minimum points" in asked.note and "3 isotopes in 2 samples" in asked.note
+    for (sample, name), settings in before.items():
+        assert window.sample_parameters[sample][name] == {**settings, "min_continuous": 3}
+
+
+def test_batch_edit_says_what_differs(window, monkeypatch):
+    first, second = window.samples.names()
+    for name in ("48Ti", "56Fe"):
+        detection.change_settings(window, first, name, {"valley_ratio": 0.3})
+    texts = []
+
+    def look(dialog):
+        texts.append((dialog._now["valley_ratio"].text(), dialog._now["min_continuous"].text(),
+                      dialog._now["alpha"].text(), dialog.values()))
+        dialog.fields["share_split_counts"].setCurrentText("No")
+        dialog.ticks["valley_ratio"].setChecked(True)
+        texts.append(dialog.values())
+
+    asked = Dialog(monkeypatch, window, ["48Ti"], look)
+    assert texts[0][:2] == ("2 different values now", "") and texts[0][3] == {}
+    assert texts[1] == {"share_split_counts": False, "valley_ratio": 0.3}
+    assert asked.can_apply and not Dialog(monkeypatch, window, [], look).can_apply
 
 
 def test_after_batch_edit_the_plot_follows_the_detection(window, monkeypatch):
     """The open isotope stays open, so its new peaks are shown."""
     window.open_isotope_named("56Fe")
     before = len(window.detected_peaks["56Fe"])
-    Dialog(monkeypatch, window, ["56Fe"], lambda dialog: dialog.min_points.setValue(2))
+    Dialog(monkeypatch, window, ["56Fe"], set_field("min_continuous", 2))
     assert window.parameters_table.currentRow() == window.parameters_table.row_of("56Fe")
     window.detect_particles()
     marked, _ = drawn(window.plot_widget, "Peak Maximum")

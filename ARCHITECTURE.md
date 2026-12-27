@@ -34,7 +34,7 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
    particles built from them, filtered copies, mass fields stored inside each
    particle, copies made by the canvas.
 3. **Interface, logic and data are mixed** in some files outside the main
-   window, such as `widget/custom_plot_widget.py`.
+   window, such as `tools/particle_filter.py`.
 
 ## 2. Where we are going
 
@@ -108,6 +108,7 @@ Sample
 | Work something out from the calibration | `update()` in `app/calibration.py`: it runs after every change of the calibration |
 | Show another number about the detected particles | `summary_of()` in `app/results.py` works it out, `ui/panels/summary.py` shows it |
 | Change what the Time, Count or Spectrum view shows | `ui/panels/signal_plot.py`, `count_plot.py` or `spectrum_plot.py`. Each has a `refresh()` that draws the open isotope of the open sample; `window.plot_panel.refresh()` is enough after any change |
+| Change how a plot looks, or add a plot with Plot Settings | `widget/plot_look.py`. What the user changed is kept for a kind of plot (`look_kind`: `"time"` for signals, `"calibration"` for fits) and put on the plot again after each drawing with `wear_look()`; a plot never sets a font or a color of the user by itself. The window is `widget/plot_settings.py`. The plots are `StyledPlotWidget` and `EnhancedPlotWidget` (`custom_plot_widget.py`), `calibration_plot.py` and `spectrum_plot.py`, their buttons are in `plot_tools.py` |
 | Add a view next to Time, Count and Spectrum | a plot with a `refresh()`, and its button in `VIEWS` (`ui/panels/plots.py`) |
 | Draw the signal of an isotope with its peaks | `trace_of()` in `app/signals.py` gives the signal, its time, peaks and levels; `draw_detection()` in `ui/widgets/signal_curves.py` draws them, in the main window and in the Transport Rate windows |
 | Use the resolved spectrum of a sample | `spectrum_of()` and `check_peak()` in `app/spectrum.py` |
@@ -115,13 +116,14 @@ Sample
 | Name an isotope | `"56Fe"` everywhere. `isotopes_of(window.selected_isotopes)` gives `Isotope` objects with `.name`, `.mass` and `.element`; `Isotope.named("56Fe")` finds one from its name. Never build or cut such a text by hand |
 | Use the signal of an isotope | `window.data_by_sample[sample]["56Fe"]`; an isotope that is not in it was not measured. `isotope_at(mass, signals)` (`core/model`) gives the isotope that is measured at a mass, such as one that interferes. An isobaric correction replaces the signal; `measured_signals()` in `app/isobaric.py` gives the one from before |
 | Keep one more thing about each isotope in a project | a dictionary by name. A project file has the names of version 1.15, `"Fe-55.9349"`, and the mass for a signal: `core/io/isotopes.py` changes them when a project is saved or opened, and is the only place that knows them. Add an entry to its `BY_ISOTOPE` or `BY_SAMPLE` only when an older version must read it |
+| Change which measured mass an isotope takes | `MassRules` (`core/model/masses.py`): the largest difference, and the masses that the user chose. Everything that looks for a mass asks `window.mass_rules`: the readers, the reserve of a project, the periodic table, Sensitivity and Transport Rate. `app/isotope_masses.py` lists the isotopes and changes the project; the signals from before stay with the sample (`other_masses`), so that nothing is lost when a run is gone, `ui/dialogs/isotope_masses.py` is the window |
 | Read a mass, an abundance or a density | `element_data()` in `core/model/elements.py`, the periodic table of the app |
 | Add a figure to the canvas | a package in `results/figures/`, with one line in `FIGURES` (`results/figures/catalog.py`): the palette, the icon, the menu and the projects follow from it. In the package, `node.py` has the node (`FigureNode`), `data.py` its settings and its numbers, without Qt, `settings.py` the settings window (`SettingsWindow`) and `window.py` the drawing (`PlotWindow` for pyqtgraph, `MatplotlibWindow` for Matplotlib) |
 | Change something in all figures | `results/figures/base/`. One file for each topic: `axes`, `bars`, `bins`, `histograms`, `scatters`, `legends`, `marks` (lines, bands, text boxes), `cuts` (a part left out of the y axis), `color_bars`, `tables`, `pies`, `palette`, `names` (how an isotope is written), `fonts`, `typed_texts` (titles and axis names that the user typed), `boxes` and `settings` (settings windows), `export` |
 | Add a kind of node to the canvas | the node, a `WorkflowNode` (`results/canvas/node.py`), what is drawn of it, a `NodeItem` (`node_item.py`), and a line for each in `NODE_KINDS` and `NODE_ITEMS` (`kinds.py`). What it takes in and gives out is in `IN_AND_OUT` (`rules.py`) |
 | Change the canvas | `results/canvas/`: `scene.py` has the nodes, links and undo, `rules.py` which nodes can be linked, `flow.py` how the data goes over the links and who lets go of it, `link_drag.py` links drawn with the mouse, `view.py` zoom and scrolling, `palette.py` the list on the left, `window.py` the window, `style.py` its colours. Several links change inside `with scene.data_held():`, then `scene.flush_data_flow()` sends the data once |
 | Change how figure windows open, close, show their small picture or are saved | `results/canvas/figure_windows.py`. A setting of a figure keeps its name, as projects are read by older versions too |
-| Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly |
+| Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly. A dialog is a `PageWindow` (`widget/page_window.py`), which gives the title, the cards, the note, the buttons and the table their look in both themes |
 | Add a command to a menu, or a button to the sidebar | `MENUS` (`ui/menu_bar.py`); `CALIBRATION` or `SAMPLES` (`ui/sidebar.py`). Each entry has a name, an icon and what is called with the window |
 | Tell the user something | `window.set_status(text)` and `window.set_progress(percent)` for the status bar, `window.notify(text)` for a message that goes away by itself |
 | Change what counts as signal drift | `core/checks/drift.py` finds it in the background of a run, `app/drift.py` goes through a project and lets the detection follow a drift (Window Size). The runs of a calibration are looked at by the same search |
@@ -134,6 +136,9 @@ Sample
 | Add a search to Insights | a file in `results/insights/searches/` with a function that gets the context (`context.py`) and returns findings (`suggestion.py`); a line in the list of `search.py`; its text in `explain.py`; its explained figure in `figures/`, with a line in `figures/designs.py`. The heading of the panel is in `panel/describe.py`. A search has no window and is tested without one |
 | Add a kind of chart to the Figure Builder | a function in `results/figure_builder/charts/`, a line in `core/spec.py` and in `core/engine.py`, its settings in `ui/fields.py` and its icon in `ui/icons.py`. Groups, axes, legends, marks and color scales are shared: `core/groups.py`, `axes.py`, `legends.py`, `marks.py`, `colorbars.py` |
 | Make a chart of the Figure Builder fast | After a change only the panels that changed are drawn again (`core/drawing.py`), so a chart may only depend on its panel, the settings of the figure, the variables and the table. What takes long and does not depend on the panel goes through `table.remembered()`. Many values: `density_on()` (`core/density.py`), `combinations_of()` (`charts/matrices.py`), `table.having("sample", name)` instead of comparing texts |
+| Change the single-ion distribution (SIA) | `loading/sia_reader.py` reads it and works out σ, without a window. `SIAManager` (`loading/SIA_manager.py`) keeps the one that is loaded and gives σ to the detection. The windows are in `ui/dialogs/sia/`: `window.py`, `plots.py` and `history.py` |
+| Change an equation of the isobaric correction | the table is `utils/isobaric_correction.py`; `Equations` (`app/isobaric_equations.py`) has what the user wrote or switched off and says what an isotope still needs; `app/isobaric.py` corrects the signals |
+| Change the compound of an element | `window.mass_fraction_service` keeps the formula, mass fraction and densities, for all samples or for one |
 | Change the view of several signals | `ui/dialogs/multi_signal.py` asks which ones, `ui/widgets/overlay.py` gives them names and colors and draws them. The list with search, ticks and colors is `ChoiceList` (`ui/widgets/choice_list.py`), for every window in which several things are chosen |
 | Show the result of a transport rate | `ResultTiles` (`calibration_methods/result_tiles.py`), with `number_text()` for numbers that can be read |
 | Change particles or their amounts | call `window.results_canvas.mark(samples)` after it: the Results button stands out, and the canvas reads these samples again when it is opened |
@@ -181,6 +186,9 @@ Sample
   for every event (`tests/test_names_of_qt.py` looks for it). The name of a
   sample can be long and has no spaces: show it in a `BreakingLabel`
   (`ui/widgets/breaking_label.py`), or a narrow panel cuts it.
+  Every widget of a window needs a parent, also one that is not shown: give it
+  the window, or do not make it. Python frees a widget without a parent at a
+  random moment, and `QApplication.topLevelWidgets()` can crash then.
 - **pyqtgraph traps**: a `TextItem` made with `html=` ignores its `color`, and
   a Mac in dark mode then writes in white: call `setColor()`.
   Nothing that is kept on a plot may hold the plot (a closure, an
@@ -209,7 +217,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 
 ### Files still to split
 
-The files with more than 1,000 lines, without the tests: 25 on 27 December 2026,
+The files with more than 1,000 lines, without the tests: 23 on 27 December 2026,
 48 before V16. They are split one at a time, with the same results before
 and after. When one is done, take it off this list.
 
@@ -217,7 +225,6 @@ and after. When one is done, take it off this list.
 
 | File | Lines | How to split it |
 |---|---|---|
-| `widget/custom_plot_widget.py` | 3,364 | 15 classes: the signal plot, the spectrum plot, the settings window, the tools |
 | `tools/help_dialogs.py` | 3,719 | one file for each help window and each animation |
 
 **Then**
@@ -226,9 +233,8 @@ and after. When one is done, take it off this list.
 |---|---|---|
 | `loading/csv/dialog.py` | 2,868 | one class of 2,063 lines: the settings of the files, the preview table, the selection of columns and rows |
 | `tools/particle_filter.py` | 2,850 | the node, the window, the filter rules without a window |
-| `loading/SIA_manager.py` | 2,633 | one class of 2,174 lines: the data and its history, the plots, the windows |
 | `results/ai/dialog.py` | 2,105 | one class of 2,028 lines: the chat, running the code, the exploration, the toolbar |
-| `widget/periodic_table_widget.py`, `results/results_periodic.py` | 2,018 and 1,309 | two periodic tables: see together what they can share |
+| `widget/periodic_table_widget.py`, `results/results_periodic.py` | 2,005 and 1,309 | two periodic tables: see together what they can share |
 | `results/cluster/live.py` | 1,847 | the data of the view, the workers, the controller |
 | `tools/theme.py` | 1,861 | the colors, and one file for each style sheet |
 | `tools/particle_classifier_simple_dialog.py` | 1,650 | one class of 1,477 lines: a file for each part of the window |
@@ -243,7 +249,7 @@ and after. When one is done, take it off this list.
 | `processing/peak_detection.py` | 2,341 | thresholds, peak finding, compound Poisson, into `core/detection/`. All results depend on it: compare on real runs |
 
 **Can stay**: a little over the limit and about one topic, or mostly text.
-`tools/guide_content.py` (3,725, text), `tools/equations_reference.py` (1,458,
+`tools/guide_content.py` (3,918, text), `tools/equations_reference.py` (1,458,
 text), `results/ai/benchmark.py` (1,823), `results/ai/widgets.py` (1,489),
 `results/ai/analysis.py` (1,139), `results/cluster/live_qt/panel.py` (1,464) and
 `scatter.py` (1,319), `loading/csv/preview_model.py` (1,415),
@@ -267,7 +273,7 @@ named in the two packaging specs), `widget/theme_switch.py`; the pictures
 
 | File | Names |
 |---|---|
-| `loading/SIA_manager.py` | `get_calculated_sigma`, `get_sia_info`, `is_overlay_loaded` |
+| `loading/SIA_manager.py` | `get_calculated_sigma`, `get_sia_info` |
 | `loading/csv/exclusions.py` | `redo_label` |
 | `loading/tofwerk_loading.py` | `calibrate_index_to_mass` |
 | `loading/vitesse_loading.py` | `get_dwelltime_from_info`, `is_nu_run_info_file` |
@@ -297,8 +303,7 @@ named in the two packaging specs), `widget/theme_switch.py`; the pictures
 | `ui/attention.py` | `is_on` |
 | `utils/interference_detection.py` | `nominal_spectrum` |
 | `utils/isobaric_correction.py` | `_abundance_at`, `_isotope_dict_at`, `equation_text_for`, `is_customized`, `monitor_candidates`, `override_key`, `term_to_dict` |
-| `widget/batch_parameters.py` | `update_selected_elements` |
-| `widget/custom_plot_widget.py` | `clear_plot`, `get_exclusion_mask` |
+| `widget/calibration_plot.py` | `clear_plot` |
 | `widget/interference_database.py` | `build_smart_preferred_isotopes`, `get_best_isotope`, `get_isotope_interference_summary`, `get_particle_relevant_interferences`, `has_any_interference`, `score_isotope` |
 | `widget/periodic_table_widget.py` | `add_save_load_buttons`, `clear_all_highlights`, `clear_selections_in_range_only`, `load_selected_isotopes`, `update_element_states` |
 
@@ -308,7 +313,7 @@ their test.
 | File | Names |
 |---|---|
 | `core/model/particles.py` | `rows_with` |
-| `loading/SIA_manager.py` | `get_per_mass_sigma` |
+| `loading/SIA_manager.py` | `get_per_mass_sigma`, `is_overlay_loaded` |
 | `loading/csv/exclusions.py` | `copy_to_all`, `is_row_excluded`, `undo_label` |
 | `loading/csv/preview_model.py` | `to_data_row` |
 | `processing/peak_detection.py` | `_assignments_to_regions`, `poisson_pdf`, `standard_quantile` |

@@ -149,3 +149,16 @@ def test_the_signals_are_drawn_with_a_line_of_the_legend_for_each_sample(window)
     assert plot.legend.columnCount == 2 and "Peak Maximum" in texts
     window.open_isotope_named("197Au")
     assert "Mass ¹⁹⁷Au" in [label.text for _, label in plot.legend.items]
+
+
+def test_an_isotope_is_found_with_plain_numbers():
+    """⁵⁶Fe was not found with 56Fe."""
+    from PySide6.QtWidgets import QApplication
+
+    from ui.widgets.choice_list import ChoiceList
+    QApplication.instance() or QApplication([])
+    shown = ChoiceList("Isotopes", "Search…", colored=False)
+    shown.fill([("⁵⁶Fe", "#000000", False), ("¹⁹⁷Au", "#000000", False)])
+    shown.search.setText("56fe")
+    shown.choose_shown(True)
+    assert [name for name, _ in shown.chosen()] == ["⁵⁶Fe"]

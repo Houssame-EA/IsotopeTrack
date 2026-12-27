@@ -1,18 +1,17 @@
 """Draw a signal over time, with what was detected in it.
 
-The main window and the Transport Rate windows draw it in the same way. A
-colour, size or symbol that the user gave a line or its points in the plot's
-own dialogs is used again when they are drawn again.
+The main window and the Transport Rate windows draw it in the same way. The
+plot gives the lines and points the look that the user chose, see
+:mod:`widget.plot_look`.
 """
 from __future__ import annotations
 
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor
 
 from core.detection.points import highest_points, integrated_points, peaks_in
-from widget.custom_plot_widget import LINE_STYLE_MAP, SCATTER_SYMBOLS, make_trace_pen
+from widget.plot_look import make_trace_pen
 
 SIGNAL = (30, 144, 255)
 BACKGROUND = (128, 128, 128)
@@ -72,14 +71,8 @@ def add_line(plot, time, counts, name, color=SIGNAL, style=Qt.PenStyle.SolidLine
         color: Any colour of pyqtgraph.
         style (Qt.PenStyle): Style of the line.
     """
-    own = getattr(plot, "_trace_settings", {}).get(name)
-    if own:
-        pen = make_trace_pen(QColor(own["color"]), own.get("width", 1),
-                             LINE_STYLE_MAP.get(own.get("style"), Qt.PenStyle.SolidLine))
-    else:
-        pen = make_trace_pen(color, 1, style)
     bends = np.diff(counts, n=2, append=np.inf, prepend=np.inf) != 0
-    plot.addItem(pg.PlotCurveItem(x=time[bends], y=counts[bends], pen=pen, name=name,
+    plot.addItem(pg.PlotCurveItem(x=time[bends], y=counts[bends], pen=make_trace_pen(color, 1, style), name=name,
                                   skipFiniteCheck=True, antialias=False))
 
 
@@ -105,14 +98,6 @@ def add_points(plot, x, y, name, role, brush, size, pen=None, **options):
     points = pg.ScatterPlotItem(x=x, y=y, symbol="o", size=size, brush=pg.mkBrush(brush),
                                 pen=pg.mkPen(pen), name=name, **options)
     points._role = role
-    points._legend_representative = True
-    own = getattr(plot, "_scatter_settings", {}).get(name)
-    if own:
-        color = QColor(own["color"])
-        points.setSymbol(SCATTER_SYMBOLS.get(own.get("symbol"), "o"))
-        points.setSize(own.get("size", size))
-        points.setBrush(pg.mkBrush(color))
-        points.setPen(pg.mkPen(color.darker(120), width=1))
     plot.addItem(points)
     return points
 
@@ -162,15 +147,13 @@ def label_plot(plot, title=None, legend_size=None):
     Args:
         plot (EnhancedPlotWidget): The plot.
         title (str | None): A new title; None keeps the one that it has.
-        legend_size (str | None): Size of the text in the legend, such as
-            ``"20pt"``; None keeps it.
+        legend_size (int | None): Size of the text in the legend, in points,
+            as long as the user did not choose another; None for the usual one.
     """
-    if legend_size is not None:
-        for _, label in plot.legend.items:
-            label.setText(label.text, size=legend_size)
+    plot.usual = {**type(plot).usual, **({"legend_size": legend_size} if legend_size else {})}
     plot.setLabel("left", "Counts")
     plot.setLabel("bottom", "Time (s)")
     if title is not None:
         plot.setTitle(title)
-    plot.apply_theme()
+    plot.wear_look()
     plot.setMouseEnabled(x=True, y=True)

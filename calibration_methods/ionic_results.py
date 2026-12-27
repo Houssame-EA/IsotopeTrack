@@ -32,7 +32,7 @@ from core.calibration.sensitivity_fits import BEST, MANUAL
 from core.checks.linearity import off_the_line
 from core.model import Isotope
 from tools.theme import theme
-from widget.custom_plot_widget import CalibrationPlotWidget
+from widget.calibration_plot import CalibrationPlotWidget
 
 ALL = "All Results"
 """What the filter shows of every isotope: all of its fits, or else the one that is used."""

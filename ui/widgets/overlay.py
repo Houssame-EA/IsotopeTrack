@@ -136,4 +136,4 @@ def _arrange_legend(plot, signals, drawn):
     legend.setColumnCount(max(columns, 1))
     for item, name in entries:
         legend.addItem(item, name)
-    label_plot(plot, legend_size="20pt" if len(entries) <= FEW else "12pt")
+    label_plot(plot, legend_size=20 if len(entries) <= FEW else 12)

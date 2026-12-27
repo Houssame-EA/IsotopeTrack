@@ -51,15 +51,15 @@ def take_compounds(window, found):
 
     Args:
         window (MainWindow): Window holding the project.
-        found (dict): ``mass_fractions``, ``densities`` and
+        found (dict): ``mass_fractions``, ``densities``, ``formulas`` and
             ``molecular_weights`` by element, and either ``apply_to_all`` or
             the ``selected_samples`` they are for.
     """
     fractions, densities = found["mass_fractions"], found["densities"]
-    weights = found.get("molecular_weights", {})
+    weights, formulas = found.get("molecular_weights", {}), found.get("formulas")
     service = window.mass_fraction_service
     if found["apply_to_all"]:
-        service.set_element_infos(fractions, densities, weights)
+        service.set_element_infos(fractions, densities, weights, formulas)
         for isotope, results in window.calibration.sensitivity.items():
             element = Isotope.named(isotope).element
             if element in densities:
@@ -67,7 +67,7 @@ def take_compounds(window, found):
                 if weights.get(element):
                     results["molecular_weight"] = weights[element]
     else:
-        service.set_sample_infos(fractions, densities, weights, found.get("selected_samples", []))
+        service.set_sample_infos(fractions, densities, weights, found.get("selected_samples", []), formulas)
     update(window)
 
 

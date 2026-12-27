@@ -22,8 +22,32 @@ from tools.theme import theme
 COLOR = Qt.ItemDataRole.UserRole
 """Where an entry keeps its colour."""
 
+PLAIN_DIGITS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
+"""Lets the user find ⁵⁶Fe by typing 56Fe."""
+
 ROW, BOX, SWATCH = 30, 16, 14
 """Height of a row, and sides of its checkbox and of its colour, in pixels."""
+
+
+def choice_qss(p):
+    """Style of the cards, for the window that they are in.
+
+    Args:
+        p (Palette): Colours of the theme.
+
+    Returns:
+        str: The style sheet.
+    """
+    return f"""
+        QFrame#choiceCard {{ background: {p.bg_secondary}; border: 1px solid {p.border_subtle};
+                            border-radius: 10px; }}
+        QLabel#choiceTitle {{ font-size: 13px; font-weight: 600; }}
+        QLabel#choiceCount {{ color: {p.text_muted}; font-size: 11px; }}
+        QToolButton#choiceLink {{ color: {p.accent}; border: none; padding: 2px 6px;
+                                 font-weight: 600; }}
+        QToolButton#choiceLink:hover {{ background: {p.bg_hover}; }}
+        QListWidget#choiceRows {{ background: transparent; border: none; outline: none; }}
+    """
 
 
 def _is_chosen(index):
@@ -36,6 +60,7 @@ class _Rows(QStyledItemDelegate):
 
     color_wanted = Signal(object)
     colors_used = True
+    colored = True
 
     def sizeHint(self, option, index):
         """Every row has the same height."""
@@ -56,6 +81,8 @@ class _Rows(QStyledItemDelegate):
         chosen = _is_chosen(index)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         box, text, swatch = self._parts(option.rect)
+        if not self.colored:
+            text.setRight(option.rect.right() - 8)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if hovered or option.state & QStyle.StateFlag.State_HasFocus:
@@ -79,6 +106,9 @@ class _Rows(QStyledItemDelegate):
         name = option.fontMetrics.elidedText(index.data(), Qt.TextElideMode.ElideMiddle, text.width())
         painter.drawText(text, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, name)
 
+        if not self.colored:
+            painter.restore()
+            return
         color = QColor(index.data(COLOR))
         painter.setPen(QPen(color, 1.4) if not self.colors_used else Qt.PenStyle.NoPen)
         painter.setBrush(color if self.colors_used else Qt.BrushStyle.NoBrush)
@@ -93,7 +123,7 @@ class _Rows(QStyledItemDelegate):
             place = event.position().toPoint()
             if not option.rect.contains(place):
                 return False
-            if self._parts(option.rect)[2].adjusted(-6, -6, 6, 6).contains(place):
+            if self.colored and self._parts(option.rect)[2].adjusted(-6, -6, 6, 6).contains(place):
                 self.color_wanted.emit(index)
                 return True
         elif not (kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Space):
@@ -115,13 +145,14 @@ class ChoiceList(QFrame):
 
     changed = Signal()
 
-    def __init__(self, title, search, parent=None):
+    def __init__(self, title, search, parent=None, colored=True):
         """Build the list, still empty.
 
         Args:
             title (str): Heading of the card.
             search (str): Hint in the search field.
             parent (QWidget | None): Optional parent widget.
+            colored (bool): Each entry has a colour that the user can change.
         """
         super().__init__(parent)
         self.setObjectName("choiceCard")
@@ -149,6 +180,7 @@ class ChoiceList(QFrame):
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self._rows = _Rows(self.list)
+        self._rows.colored = colored
         self._rows.color_wanted.connect(self._ask_color)
         self.list.setItemDelegate(self._rows)
         self.list.itemChanged.connect(self._tell)
@@ -257,7 +289,8 @@ class ChoiceList(QFrame):
         """Leave only the entries in the list that contain the typed text."""
         text = self.search.text().strip().lower()
         for item in self._items():
-            item.setHidden(text not in item.text().lower())
+            name = item.text().lower()
+            item.setHidden(text not in name and text not in name.translate(PLAIN_DIGITS))
 
     def _tell(self, *_):
         self._count.setText(f"{len(self.chosen())} of {self.list.count()}")

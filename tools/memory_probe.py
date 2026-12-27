@@ -263,6 +263,7 @@ _FIELD_CATEGORY = {
     ("signals", "time"): "signals",
     ("signals", "channels"): "signals",
     ("signals", "session_reserve"): "unselected isotopes",
+    ("signals", "other_masses"): "unselected isotopes",
     ("signals", "reserve_masses"): "unselected isotopes",
     ("signals", "raw_spectrum"): "spectrum",
     ("signals", "isobaric_backup"): "signals",

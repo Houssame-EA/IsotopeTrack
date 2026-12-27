@@ -63,6 +63,7 @@ _FINGERPRINT_FIELDS = (
     'sample_dilutions',
     'overlap_threshold_percentage',
     'coincidence_method',
+    'mass_rules',
     '_global_sigma',
     '_sigma_mode',
     'detection_states',

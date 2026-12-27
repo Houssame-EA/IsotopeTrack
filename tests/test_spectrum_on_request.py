@@ -161,7 +161,7 @@ def test_the_view_offers_to_load_the_spectrum(project_window, tmp_path):
 
 def test_spectrum_view_shows_the_button_only_with_an_action():
     """The button appears with a request and goes away with a plain message or a spectrum."""
-    from widget.custom_plot_widget import SpectrumPlotWidget
+    from widget.spectrum_plot import SpectrumPlotWidget
     w = SpectrumPlotWidget()
     w.resize(800, 400)
     w.show()

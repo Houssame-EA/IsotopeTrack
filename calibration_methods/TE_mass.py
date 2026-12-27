@@ -37,7 +37,6 @@ from calibration_methods.te_common import (
     row_of,
     scroll_to,
     texts_of,
-    theme_plot,
 )
 from calibration_methods.te_runs import arrays_of
 from calibration_methods.te_standards import IonicStandards
@@ -95,8 +94,6 @@ class MassMethodWidget(ParticleMethod):
         """Use the colours of the theme."""
         super().apply_theme()
         self.ionic.apply_theme()
-        for plot in (self.regression_plot, self.diameter_distribution_plot):
-            theme_plot(plot)
         if self._regression:
             self._draw_regression()
         if self._sizes:
@@ -423,7 +420,7 @@ class MassMethodWidget(ParticleMethod):
         plot.setYRange(-top * 0.05, top * 1.12, padding=0)
         plot.setLabel("left", "Average Counts")
         plot.setLabel("bottom", "Particle Mass", units="fg")
-        plot.apply_theme()
+        plot.wear_look()
 
     def calculate_transport_rate(self):
         """Divide the slope of the ionic standards by that of the particles.
@@ -539,7 +536,7 @@ class MassMethodWidget(ParticleMethod):
         plot.setYRange(0, highest * 1.3, padding=0)
         plot.setLabel("left", "Particles")
         plot.setLabel("bottom", "Diameter", units="nm")
-        plot.apply_theme()
+        plot.wear_look()
 
     def attach_project_store(self, project_path, index, ionic_index=None):
         """Read the signals of the samples and the standards from a project from now on.

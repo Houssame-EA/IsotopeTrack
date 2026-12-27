@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QProgressDialog
 
 from app.samples import free_name
 from core.detection.exclusions import excluded_time
+from core.model import MassRules
 from loading.csv import show_csv_structure_dialog
 from loading.csv.reader import masses_of, setups
 from loading.sample_reader import Job, read_samples, scan_samples, source_kind
@@ -39,6 +40,7 @@ class Run:
         setup (dict | None): How a data file is read, see :mod:`loading.csv.reader`.
         info (dict): What is known about the run once it was read.
         stored (dict | None): Where its signal is in the open project.
+        rules (MassRules): Which measured mass each isotope takes.
         error (str): Why there is no signal; empty when there is one, or when
             no isotope was chosen yet.
         signal (np.ndarray | None): Counts of the chosen isotope.
@@ -61,6 +63,7 @@ class Run:
     setup: dict | None = None
     info: dict = field(default_factory=dict)
     stored: dict | None = None
+    rules: MassRules = MassRules()
     error: str = ""
     signal: np.ndarray | None = None
     time: np.ndarray | None = None
@@ -163,6 +166,13 @@ def _find(window, paths, kind):
     return (new, problems) if len(new) + len(problems) == len(paths) else ([], [])
 
 
+def mass_rules_of(window):
+    """Which measured mass each isotope takes, as the main window above a calibration window says."""
+    while window is not None and not hasattr(window, "mass_rules"):
+        window = window.parentWidget()
+    return MassRules() if window is None else window.mass_rules
+
+
 @busy_while("Reading calibration files", own_progress=True, delay=0.4)
 def read_signals(window, runs, isotope, project=None):
     """Read the signal of an isotope from runs. What they had before is dropped.
@@ -173,7 +183,9 @@ def read_signals(window, runs, isotope, project=None):
         isotope (Isotope): The isotope.
         project (str | None): The open project, which may have the signals.
     """
+    rules = mass_rules_of(window)
     for run in runs:
+        run.rules = rules
         run.signal = run.time = run.found = None
         run.error = "Reading it was cancelled."
     problems = []
@@ -199,7 +211,7 @@ def _signal_of(run, isotope, project):
             return signal, np.arange(len(signal)) * float(run.stored.get("dwell") or 0.0), run.info
         except (ValueError, KeyError, OSError) as error:
             _itk_log.info("The project has no %s of %s: %s", isotope.name, run.name, error)
-    job = Job(run.name, run.path, {isotope.name: isotope.mass}, run.setup)
+    job = Job(run.name, run.path, {isotope.name: isotope.mass}, run.setup, run.rules)
     _, result, error = next(read_samples([job], lambda step: None))
     if error is not None:
         raise error

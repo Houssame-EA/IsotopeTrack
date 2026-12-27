@@ -33,7 +33,6 @@ from calibration_methods.te_common import (
     row_of,
     style_remove_button,
     texts_of,
-    theme_plot,
 )
 from calibration_methods.te_runs import add_runs, choose_runs, notes_of, run_from
 from core.calibration.concentrations import PPB, concentration_in, in_ppb
@@ -46,7 +45,8 @@ from ui.widgets.closed_bands import show_closed
 from ui.widgets.no_wheel import NoWheelComboBox
 from ui.widgets.signal_curves import add_line
 from ui.widgets.tight_table import TightTable
-from widget.custom_plot_widget import CalibrationPlotWidget, EnhancedPlotWidget
+from widget.calibration_plot import CalibrationPlotWidget
+from widget.custom_plot_widget import EnhancedPlotWidget
 
 FITS = {"Force through zero": "zero", "Simple linear": "simple", "Weighted": "weighted"}
 """The ways to draw the line, with their names in the result of the fit."""
@@ -156,7 +156,6 @@ class IonicStandards(QWidget):
         self.ionic_exclusion_status_label.setObjectName("hintLabel")
         layout.addWidget(self.ionic_exclusion_status_label)
         self.calibration_raw_plot = EnhancedPlotWidget()
-        self.calibration_raw_plot.showGrid(x=True, y=True, alpha=0.3)
         self.calibration_raw_plot.exclusionRegionsChanged.connect(self._keep_regions)
         self.calibration_widget = CalibrationPlotWidget()
         self.calibration_widget.point_exclusion_toggled.connect(self.toggle_point)
@@ -170,8 +169,6 @@ class IonicStandards(QWidget):
     def apply_theme(self):
         """Use the colours of the theme."""
         style_remove_button(self.remove_standards_btn, theme.palette)
-        for plot in (self.calibration_raw_plot, self.calibration_widget):
-            theme_plot(plot)
 
     @property
     def fit(self):
@@ -326,8 +323,6 @@ class IonicStandards(QWidget):
         plot.setLabel("left", "Counts")
         plot.setLabel("bottom", "Time (s)")
         ready = run is not None and run.signal is not None
-        plot.showGrid(x=ready, y=ready, alpha=0.3)
-        plot.plotItem.legend.setVisible(ready)
         with QSignalBlocker(plot):
             plot.set_exclusion_regions(regions_of(run.regions, self.isotope.name) if ready else [])
         plot.setTitle(None)
@@ -342,6 +337,7 @@ class IonicStandards(QWidget):
             add_line(plot, run.time, run.signal, "Raw Signal")
             show_closed(plot, run.time, run.signal)
             plot.setTitle(f"Raw Data - {run.name} ({self.isotope.name}) [{source}]")
+            plot.wear_look()
             self.calibration_sample_label.setText(
                 f"{run.name} - Avg: {np.nanmean(run.signal):.1f} counts [{source}]")
 

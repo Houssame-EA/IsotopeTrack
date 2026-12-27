@@ -9,11 +9,13 @@ from PySide6.QtWidgets import (QGridLayout, QPushButton, QVBoxLayout,
 from tools.theme import theme, glass_rgba
 from tools import window_glass
 from widget.colors import CATEGORY_COLORS
-from core.model import Isotope, element_data
+from core.model import Isotope, MassRules, element_data
 from loading import nu_blanking
 from utils.qt_layouts import remove_widgets
 from widget.modern_controls import marks_qss
 import logging
+
+import numpy as np
 _itk_log = logging.getLogger("IsotopeTrack.widget.periodic_table_widget")
 
 PRESET_LISTS = {
@@ -436,6 +438,7 @@ class IsotopeDisplay(QFrame):
         self.parent_button = None
         self.element_data = None
         self.available_masses = None
+        self.mass_rules = MassRules()
     
     def get_selected_isotopes_data(self):
         """
@@ -467,22 +470,20 @@ class IsotopeDisplay(QFrame):
             available_masses: List or array of available mass values
         """
         self.available_masses = available_masses
-        
-    def is_isotope_available(self, isotope_mass, tolerance=0.5):
-        """
-        Check if an isotope mass is available in the loaded data.
-        
+
+    def is_isotope_available(self, isotope_mass):
+        """Whether an isotope was measured.
+
         Args:
-            isotope_mass: Mass value of the isotope to check
-            tolerance: Tolerance value for mass matching
-            
+            isotope_mass (float): Its mass in the periodic table.
+
         Returns:
-            bool: True if isotope is available, False otherwise
+            bool: True also when nothing is known about what was measured.
         """
         if not self.available_masses:
             return True
-        return any(abs(available_mass - isotope_mass) < tolerance 
-                  for available_mass in self.available_masses)
+        name = Isotope(isotope_mass, self.element_symbol).name
+        return self.mass_rules.measured(name, isotope_mass, self.available_masses) is not None
         
     def set_isotopes(self, element):
         """Set the isotopes to display for an element.
@@ -766,6 +767,7 @@ class PeriodicTableWidget(QDialog):
         self._sample_name = None
         self._sample_masses = None
         self._project_available = {}
+        self.mass_rules = MassRules()
         self.buttons = {}
         self.current_element = None
         self.selected_preset = None
@@ -1046,6 +1048,7 @@ class PeriodicTableWidget(QDialog):
         control_layout.addWidget(clear_button)
         control_layout.addWidget(save_button)
         control_layout.addWidget(load_button)
+        self._control_layout = control_layout
         control_layout.addWidget(confirm_button)
         control_layout.addStretch()
         self._sample_label = QLabel("")
@@ -1053,6 +1056,19 @@ class PeriodicTableWidget(QDialog):
         
         self.layout().addLayout(control_layout, 10, 0, 1, -1)
         
+    def offer_masses(self, opened):
+        """Show the button for the masses that the isotopes take.
+
+        Args:
+            opened (callable): Called when it is clicked.
+        """
+        button = QPushButton("Masses…")
+        button.setToolTip("Which measured mass each isotope takes, and how far it may be from the one in the table")
+        button.clicked.connect(lambda: opened())
+        self._control_layout.insertWidget(self._control_layout.count() - 3, button)
+        self._toolbar_buttons.insert(-1, button)
+        self.apply_theme()
+
     def confirm_selections(self):
         """Gather all selected elements and isotopes, close, then emit the signal.
 
@@ -1401,7 +1417,7 @@ class PeriodicTableWidget(QDialog):
                                 for isotope in element['isotopes']:
                                     mass = isotope['mass'] if isinstance(isotope, dict) else isotope
                                     
-                                    if not any(abs(avail_mass - mass) < 1.0 for avail_mass in self.all_masses):
+                                    if not self._measured(symbol, self.all_masses, mass):
                                         continue
                                         
                                     abundance = isotope.get('abundance', 0) if isinstance(isotope, dict) else 0
@@ -1431,7 +1447,7 @@ class PeriodicTableWidget(QDialog):
                                 for isotope in element['isotopes']:
                                     mass = isotope['mass'] if isinstance(isotope, dict) else isotope
                                     
-                                    if not any(abs(avail_mass - mass) < 1.0 for avail_mass in self.all_masses):
+                                    if not self._measured(symbol, self.all_masses, mass):
                                         continue
                                         
                                     abundance = isotope.get('abundance', 0) if isinstance(isotope, dict) else 0
@@ -1564,19 +1580,7 @@ class PeriodicTableWidget(QDialog):
             if not element:
                 continue
             
-            element_isotopes = []
-            for isotope in element['isotopes']:
-                if isinstance(isotope, dict):
-                    element_isotopes.append(isotope['mass'])
-                else:
-                    element_isotopes.append(isotope)
-            
-            is_still_available = any(
-                any(abs(available_mass - isotope_mass) < 0.5 
-                    for available_mass in self.all_masses)
-                for isotope_mass in element_isotopes
-            )
-            
+            is_still_available = bool(self._measured(symbol, self.all_masses))
             if not is_still_available and button.isotope_display.selected_isotopes:
                 button.isotope_display.clear_selection()
                 button.clear_highlights()
@@ -1792,6 +1796,22 @@ class PeriodicTableWidget(QDialog):
         lbl.setText(" · ".join(parts) if self._sample_masses or acq_line else "")
         lbl.setToolTip(acq_tip)
 
+    def _measured(self, symbol, masses, only=None):
+        """The masses at which the isotopes of an element were measured.
+
+        Args:
+            symbol (str): Symbol of the element.
+            masses (Iterable[float]): What was measured.
+            only (float | None): Mass of the one isotope to look at.
+
+        Returns:
+            list[float]: From the lightest to the heaviest.
+        """
+        isotopes = [isotope["mass"] for isotope in self._elements_by_symbol[symbol]["isotopes"]
+                    if only is None or isotope["mass"] == only]
+        found = {self.mass_rules.measured(Isotope(mass, symbol).name, mass, masses) for mass in isotopes}
+        return sorted(found - {None})
+
     def update_available_masses(self, available_masses):
         """Update which elements are available based on detected masses.
 
@@ -1808,28 +1828,17 @@ class PeriodicTableWidget(QDialog):
                               for symbol, btn in self.buttons.items()}
         
         element_availability = {}
+        measured = np.asarray(available_masses, dtype=float)
+        in_open_sample = None if sample_masses is None else np.asarray(sample_masses, dtype=float)
         
-        for symbol, element in self._elements_by_symbol.items():
-            element_isotopes = []
-            for isotope in element['isotopes']:
-                if isinstance(isotope, dict):
-                    element_isotopes.append(isotope['mass'])
-                else:
-                    element_isotopes.append(isotope)
-                    
-            isotope_matches = [mass for mass in available_masses 
-                            if any(abs(mass - isotope) < 0.5 for isotope in element_isotopes)]
-            
-            in_sample = True
-            if sample_masses is not None:
-                isotope_matches = [mass for mass in sample_masses
-                                   if any(abs(mass - isotope) < 0.5 for isotope in element_isotopes)]
-                in_sample = len(isotope_matches) > 0
+        for symbol in self._elements_by_symbol:
+            matches = here = self._measured(symbol, measured)
+            if in_open_sample is not None:
+                here = self._measured(symbol, in_open_sample)
             element_availability[symbol] = {
-                'is_available': any(abs(mass - isotope) < 0.5
-                                    for mass in available_masses for isotope in element_isotopes),
-                'in_sample': in_sample,
-                'matches': isotope_matches
+                'is_available': bool(matches),
+                'in_sample': in_open_sample is None or bool(here),
+                'matches': here
             }
         
         elements_lost_availability = []
@@ -1845,6 +1854,7 @@ class PeriodicTableWidget(QDialog):
             btn.blank_mark = mark
             if btn.isotope_display:
                 btn.isotope_display.mass_notes = notes
+                btn.isotope_display.mass_rules = self.mass_rules
                 btn.isotope_display.set_available_masses(available_masses)
                 element = self._elements_by_symbol[symbol]
                 btn.isotope_display.set_isotopes(element)

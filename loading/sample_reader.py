@@ -14,6 +14,7 @@ from numpy.lib.recfunctions import structured_to_unstructured
 
 import loading.tofwerk_loading
 import loading.vitesse_loading
+from core.model import MassRules
 from loading.instrument_tuning import read_tuning
 from loading.nu_blanking import read_nu_blanking
 from loading.nu_method import read_nu_method
@@ -183,12 +184,14 @@ class Job(NamedTuple):
         masses (dict[str, float]): The mass of each isotope to read, by its name.
         setup (dict | None): How to read a data file, see
             :mod:`loading.csv.reader`.
+        rules (MassRules): Which measured mass each isotope takes.
     """
 
     name: str
     path: str | Path
     masses: dict
     setup: dict | None = None
+    rules: MassRules = MassRules()
 
 
 def read_samples(jobs, report):
@@ -244,13 +247,29 @@ def read_every_mass(path, setup=None):
 
 def _read(job, report):
     if source_kind(job.path) != "data":
-        return SampleReader(job.path, job.masses, job.name, report).read()
+        return SampleReader(job.path, job.masses, job.name, report, job.rules).read()
     if not job.setup:
         raise ValueError("Its columns are not known any more. Import the file again.")
-    from loading.csv.reader import read_data_file
-    signals, run_info, time = read_data_file(job.path, job.setup, job.masses.values())
-    return ({name: signals[mass] for name, mass in job.masses.items() if mass in signals},
+    from loading.csv.reader import masses_of, read_data_file
+    columns = _measured_masses(job.masses, masses_of(job.setup), job.rules)
+    signals, run_info, time = read_data_file(job.path, job.setup, columns.values())
+    return ({name: signals[mass] for name, mass in columns.items() if mass in signals},
             run_info, time, None)
+
+
+def _measured_masses(isotopes, masses, rules):
+    """The measured mass of each isotope.
+
+    Args:
+        isotopes (dict[str, float]): Masses of the isotopes, by name.
+        masses (Iterable[float]): Every mass that was measured.
+        rules (MassRules): Which of them each isotope takes.
+
+    Returns:
+        dict[str, float]: By isotope, without those that were not measured.
+    """
+    found = {name: rules.measured(name, mass, masses) for name, mass in isotopes.items()}
+    return {name: mass for name, mass in found.items() if mass is not None}
 
 
 class SampleReader:
@@ -261,13 +280,14 @@ class SampleReader:
         selected_masses (dict[str, float]): The mass of each isotope to read, by its name.
         sample_name (str): Name of the sample, for the log.
         report (callable | None): Called with the percent that is done.
+        rules (MassRules): Which measured mass each isotope takes.
     """
 
-    def __init__(self, folder_path, selected_masses, sample_name, report=None):
+    def __init__(self, folder_path, selected_masses, sample_name, report=None, rules=MassRules()):
         self.folder_path = folder_path
         self.selected_masses = selected_masses
         self.sample_name = sample_name
-        self.max_mass_diff = 0.5
+        self.rules = rules
         self._report = report or (lambda percent: None)
 
     @staticmethod
@@ -350,23 +370,6 @@ class SampleReader:
             traceback.print_exc()
             return None
 
-    def _measured_masses(self, available_masses):
-        """The measured mass that is closest to each selected isotope.
-
-        Args:
-            available_masses (np.ndarray): Every mass that was measured.
-
-        Returns:
-            dict[str, float]: By isotope, without those that were not measured.
-        """
-        found = {}
-        for name, mass in self.selected_masses.items():
-            differences = np.abs(available_masses - mass)
-            closest = np.argmin(differences)
-            if differences[closest] <= self.max_mass_diff:
-                found[name] = available_masses[closest]
-        return found
-
     def process_nu_data(self):
         """
         Process Nu Instruments data.
@@ -408,7 +411,7 @@ class SampleReader:
         
         self._report(60)
 
-        found = self._measured_masses(masses)
+        found = _measured_masses(self.selected_masses, masses, self.rules)
         
         if not found:
             _itk_log.info(
@@ -421,8 +424,7 @@ class SampleReader:
         selected_data = loading.vitesse_loading.select_nu_signals(
             masses=masses,
             signals=signals,
-            selected_masses=found,
-            max_mass_diff=self.max_mass_diff
+            selected_masses=found
         )
         
         self._report(90)
@@ -463,7 +465,7 @@ class SampleReader:
         
         masses = loading.tofwerk_loading.read_tofwerk_masses(h5_file)
         _itk_log.debug(f"Mass range: {np.min(masses):.4f} to {np.max(masses):.4f}")
-        found = self._measured_masses(masses)
+        found = _measured_masses(self.selected_masses, masses, self.rules)
         _itk_log.debug(f"Mass mapping found: {found}")
         if not found:
             raise ValueError("No matching masses found within tolerance. Available masses: " +

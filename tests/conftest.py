@@ -43,6 +43,23 @@ def _base_units(monkeypatch):
     monkeypatch.setattr(unit_mod.units, "_current", unit_mod.ExportUnits())
 
 
+@pytest.fixture(autouse=True)
+def kept_looks(monkeypatch):
+    """Run every test with the usual look of the plots, and keep what it changes away from the user's settings.
+
+    Returns:
+        dict: What was kept for the next start of the app.
+    """
+    import types
+
+    from widget import plot_look
+    kept = {}
+    monkeypatch.setattr(plot_look, "_settings", lambda: types.SimpleNamespace(
+        value=kept.get, setValue=kept.__setitem__))
+    monkeypatch.setattr(plot_look, "_kept", {})
+    return kept
+
+
 @pytest.fixture
 def project_window(monkeypatch):
     """A main window with two detected samples, on the iron of the first one.

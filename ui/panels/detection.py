@@ -49,11 +49,11 @@ from tools.theme import (
 )
 from ui.attention import set_attention
 from ui.busy_lock import busy
+from ui.dialogs.batch_settings import BatchSettingsDialog
 from ui.dialogs import saturation as saturation_ui
 from ui.dialogs.multi_signal import MultiSignalDialog
 from ui.panels.coincidence import CoincidenceChoice
 from ui.widgets.no_wheel import NoWheelSpinBox
-from widget.batch_parameters import BatchElementParametersDialog
 from widget.windows import release_window
 from widget.wrap_row import EqualButtonRow, WrapRow
 
@@ -373,30 +373,24 @@ class DetectionPanel(QGroupBox):
         if not window.selected_isotopes:
             QMessageBox.warning(window, "No Elements", "Please select elements first.")
             return
-        dialog = BatchElementParametersDialog(
-            window, {isotope.name: isotope.name for isotope in sorted(window.isotopes)},
-            window.sample_parameters.get(window.current_sample, {}),
-            list(window.sample_to_folder_map))
+        dialog = BatchSettingsDialog(
+            window, sorted(window.isotopes), window.samples.names(), window.sample_parameters,
+            window.current_sample, window.open_isotope and window.open_isotope.name)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        (samples, isotopes), values = dialog.chosen(), dialog.values()
         release_window(dialog)
         if not accepted:
             return
-        isotopes, values = dialog.selected_elements, dialog.get_parameters()
-        samples = dialog.get_selected_samples()
-        if not samples and window.current_sample:
-            samples = [window.current_sample]
         window.user_action_logger.log_action(
             "PARAMETER_CHANGE", "Batch parameters applied",
-            {"elements": list(isotopes), "sample_count": len(samples), "method": values["method"]})
-        for sample in samples:
-            for name in isotopes:
-                detection.change_settings(window, sample, name, values)
+            {"elements": isotopes, "sample_count": len(samples), "settings": sorted(values)})
+        changed = sum(detection.change_settings(window, sample, name, values)
+                      for sample in samples for name in isotopes)
         self.refresh()
         self.update_attention()
         window.warnings.refresh()
-        QMessageBox.information(
-            window, "Parameters Updated",
-            f"Updated parameters for {len(isotopes)} elements across {len(samples)} samples.")
+        window.set_status(f"Changed {len(isotopes)} isotopes in {len(samples)} samples. Run Detect Peaks."
+                          if changed else "The chosen isotopes have these settings already.")
 
     def show_all_signals(self):
         """Let the user choose signals of several isotopes and samples to look at together."""

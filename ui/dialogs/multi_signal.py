@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLa
 
 from core.model import isotopes_of
 from tools.theme import app_qss, theme
-from ui.widgets.choice_list import ChoiceList
+from ui.widgets.choice_list import ChoiceList, choice_qss
 from ui.widgets.overlay import overlays
 
 SAMPLE_COLORS = ("#1f77b4", "#d62728", "#2ca02c", "#ff7f0e", "#9467bd",
@@ -86,16 +86,7 @@ class MultiSignalDialog(QDialog):
 
     def _apply_theme(self, *_):
         p = theme.palette
-        self.setStyleSheet(app_qss(p) + f"""
-            QFrame#choiceCard {{ background: {p.bg_secondary}; border: 1px solid {p.border_subtle};
-                                border-radius: 10px; }}
-            QLabel#choiceTitle {{ font-size: 13px; font-weight: 600; }}
-            QLabel#choiceCount {{ color: {p.text_muted}; font-size: 11px; }}
-            QToolButton#choiceLink {{ color: {p.accent}; border: none; padding: 2px 6px;
-                                     font-weight: 600; }}
-            QToolButton#choiceLink:hover {{ background: {p.bg_hover}; }}
-            QListWidget#choiceRows {{ background: transparent; border: none; outline: none; }}
-        """)
+        self.setStyleSheet(app_qss(p) + choice_qss(p))
 
     def _update(self):
         """Say what will be drawn, and in which colours."""

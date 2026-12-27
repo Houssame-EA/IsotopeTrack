@@ -20,7 +20,7 @@ from save_export.fast_project_io import (
 from app import coincidence, detection, sample_info
 from app.samples import take_waiting_files
 from core.io import isotopes as isotope_names
-from core.model import ParticleTable, isotopes_by_name
+from core.model import MassRules, ParticleTable, isotopes_by_name
 from calibration_methods import calibration_registry
 from save_export.calibration_store import refresh_calibration_snapshot
 from ui.busy_lock import busy, busy_until_done, finished
@@ -707,6 +707,7 @@ Terminal=false
         self.main_window.sample_dilutions = project_data.get('sample_dilutions', {})
         
         coincidence.from_project(self.main_window, project_data)
+        self.main_window.mass_rules = MassRules()
         self.main_window._global_sigma = project_data.get('_global_sigma', 0.55)
         self.main_window._sigma_mode = project_data.get('_sigma_mode', 'global')
         self.main_window._exclusion_regions_by_sample = project_data.get('_exclusion_regions_by_sample', {})

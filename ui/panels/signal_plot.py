@@ -11,7 +11,6 @@ from PySide6.QtGui import QColor
 from app.signals import trace_of
 from core.detection.exclusions import after_editing, regions_of
 from core.detection.points import highest_points, integrated_points, peaks_in
-from tools.theme import theme
 from ui.widgets.closed_bands import look_closed, show_closed
 from ui.widgets.overlay import draw_overlays
 from ui.widgets.signal_curves import (
@@ -50,6 +49,7 @@ class SignalPlot(EnhancedPlotWidget):
     _closed = ()
     """The ranges that leave out what the autoblanker closed."""
     shows_particle = False
+    title_kind = "signal"
 
     def __init__(self, window):
         """Build the plot, still empty.
@@ -73,8 +73,8 @@ class SignalPlot(EnhancedPlotWidget):
             window.status_label.setText(NO_TIME_AXIS)
             trace = None
         if trace is not None:
-            self._draw(trace)
             self._shown = sample, isotope, _range_of(trace.time), _range_of(trace.signal)
+            self._draw(trace)
             self.enableAutoRange()
             self.getPlotItem().getViewBox().autoRange()
             if across is not None:
@@ -120,11 +120,12 @@ class SignalPlot(EnhancedPlotWidget):
         if trace.peaks is None:
             add_line(self, trace.time, trace.signal,
                      f"Raw Signal {trace.isotope.superscript}", "b")
+            self.wear_look()
             return
         draw_detection(self, trace.time, trace.signal, trace.peaks, trace.background,
                        trace.threshold, f"Mass {trace.isotope.superscript}")
         self._mark_out_of_range(trace)
-        label_plot(self, legend_size="20pt")
+        label_plot(self, legend_size=20)
 
     def _mark_out_of_range(self, trace):
         """Mark the peaks that the linear-range filter found."""
@@ -200,7 +201,6 @@ class SignalPlot(EnhancedPlotWidget):
         part = slice(first, last + 1)
         self._mark_particle(start, end)
         self.legend = self.addLegend(offset=(15, 120))
-        self._style_legend(self.legend)
 
         low, high = np.inf, -np.inf
         shown = [(window.isotope_named(name), value) for name, value in counts.items() if value > 0]
@@ -210,8 +210,9 @@ class SignalPlot(EnhancedPlotWidget):
                 continue
             dark, light, _ = element_colors[number % len(element_colors)]
             signal = trace.signal[part]
-            self.plot(trace.time[part], signal, pen=pg.mkPen(dark, width=1),
-                      name=f"{isotope.superscript} ({value:.0f} counts)", antialias=False)
+            line = self.plot(trace.time[part], signal, pen=pg.mkPen(dark, width=1),
+                             name=f"{isotope.superscript} ({value:.0f} counts)", antialias=False)
+            line.part = f"Particle {isotope.superscript}"
             signal = signal[np.isfinite(signal)]
             if len(signal):
                 low, high = min(low, float(signal.min())), max(high, float(signal.max()))
@@ -309,10 +310,17 @@ class SignalPlot(EnhancedPlotWidget):
         elif trace.threshold > 0:
             self.plot(list(view), [trace.threshold] * 2, pen=pen, antialias=False)
 
-    def apply_theme(self, *args):
-        """Use the colours of the current theme, also for the edges of a particle."""
-        super().apply_theme(*args)
-        color = QColor(theme.palette.plot_fg)
+    def names_now(self):
+        """The open sample and isotope while their signal is shown."""
+        if self._shown is None:
+            return {}
+        sample, isotope = self._shown[:2]
+        return {"isotope": isotope.superscript, "sample": sample}
+
+    def wear_look(self):
+        """Look as the user wants, also the edges of a particle."""
+        super().wear_look()
+        color = QColor(self.text_style().color)
         color.setAlpha(150)
         for edge in self._edges:
             edge.setPen(pg.mkPen(color, width=1.5, style=Qt.PenStyle.DashLine))

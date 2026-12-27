@@ -132,6 +132,10 @@ Every user action, warning and error of the session is recorded in the **Applica
 
 <img src="images/periodic_table.png" width="750">
 
+Each isotope takes the closest measured mass. **Masses…** shows them, and another mass can be chosen when an isotope takes the wrong peak:
+
+<img src="images/isotope_masses.png" width="650">
+
 After **Detect Peaks**, the signal view overlays the background level, detection threshold, integrated points (orange) and peak maxima (green):
 
 <img src="images/signal.png" width="850">
@@ -149,6 +153,10 @@ Selecting a row in the results table highlights that particle in red:
 <img src="images/multi_signal_display.png" width="450">
 <img src="images/particle_signal.png" width="850">
 
+**Plot Settings** (right-click a plot) changes fonts, colours, lines and the grid. The app keeps them for every sample and the next start:
+
+<img src="images/signal_plot_settings.png" width="450">
+
 </details>
 
 <details>
@@ -156,7 +164,7 @@ Selecting a row in the results table highlights that particle in red:
 
 <br>
 
-**Batch Edit Parameters** applies identical settings to any set of elements and samples at once:
+**Batch Edit Parameters** changes the settings you tick for any set of isotopes and samples at once:
 
 <img src="images/Batch_parameters.png" width="600">
 
@@ -188,10 +196,9 @@ The **detector linear-range filter** flags particles whose highest point is abov
 <img src="images/TE_mass_based.png" width="850">
 <img src="images/TE_number_based.png" width="850">
 
-**Calibration Information** summarises everything: which transport methods are in use, and the full per-isotope table with MDL/MQL (fg) and SDL/SQL (nm):
+**Calibration Info** shows everything on one page: which transport methods are in use, and the full per-isotope table with MDL/MQL (fg) and SDL/SQL (nm):
 
-<img src="images/calibration_info_TE.png" width="700">
-<img src="images/calibration_info_ionic.png" width="850">
+<img src="images/calibration_info.png" width="850">
 
 The **Mass Fraction Calculator** converts compound formulas (e.g. TiO2, Fe3O4) into mass fractions, molecular weights and densities from the built-in materials database:
 

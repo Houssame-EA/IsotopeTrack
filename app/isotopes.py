@@ -9,12 +9,15 @@ from __future__ import annotations
 import logging
 
 from app import detection
-from core.model import SAME_MASS, isotope_at, isotopes_of
+from core.model import Isotope, isotope_at, isotopes_of
 from core.model.sample import UNSET
 from loading.sample_reader import Job
-from save_export.isotope_reserve import match_reserve_masses, read_reserve_channels
+from save_export.isotope_reserve import MAX_MASS_DIFF, match_reserve_masses, read_reserve_channels
 
 _itk_log = logging.getLogger("IsotopeTrack.app.isotopes")
+
+SAME_PEAK = 0.002
+"""How far a stored mass may be from the measured one to be the same peak, in u. It differs less from run to run."""
 
 
 def difference(before, chosen):
@@ -50,14 +53,37 @@ def add_from_memory(window, added):
         measured, channels = sample.info.masses, sample.signals.channels
         new = channels is UNSET
         for isotope in window.isotopes if new or measured else added:
-            if not new and (isotope.name in channels or _take_from_memory(sample.signals, isotope)):
+            if window.mass_rules.is_left_out(isotope.name):
                 continue
-            if new or not measured or any(abs(isotope.mass - mass) <= SAME_MASS for mass in measured):
+            if not new and (isotope.name in channels
+                            or _take_at_its_mass(window, sample, isotope)
+                            or _take_from_memory(sample.signals, isotope, measured, window.mass_rules)):
+                continue
+            if new or not measured or window.mass_rules.measured(isotope.name, isotope.mass, measured) is not None:
                 missing.setdefault(sample.name, []).append(isotope)
     return missing
 
 
-def _take_from_memory(signals, isotope):
+def _take_at_its_mass(window, sample, isotope):
+    """Give a sample the signal of an isotope from before it took another mass.
+
+    Args:
+        window (MainWindow): Window holding the project.
+        sample (Sample): The sample.
+        isotope (Isotope): The isotope.
+
+    Returns:
+        bool: Whether it was there.
+    """
+    held = sample.signals.other_masses or {}
+    mine = held and window.mass_rules.measured(isotope.name, isotope.mass, sample.info.masses or window.all_masses)
+    found = next((mass for mass in held if mine and abs(mass - mine) <= SAME_PEAK), None)
+    if found is not None:
+        sample.signals.channels[isotope.name] = held[found]
+    return found is not None
+
+
+def _take_from_memory(signals, isotope, masses, rules):
     """Give a sample the signal of an isotope that is in memory.
 
     Isotopes of the same mass, such as 58Fe and 58Ni, were measured as one
@@ -66,6 +92,8 @@ def _take_from_memory(signals, isotope):
     Args:
         signals (SampleSignals): The signals of the sample.
         isotope (Isotope): The isotope.
+        masses (list[float] | None): What was measured, None when it is not known.
+        rules (MassRules): Which measured mass each isotope takes.
 
     Returns:
         bool: Whether it was there.
@@ -75,11 +103,20 @@ def _take_from_memory(signals, isotope):
         signals.channels[isotope.name] = kept.pop(isotope.name)
         return True
     for held in (signals.channels, kept):
-        same = isotope_at(isotope.mass, held)
+        same = _at_the_same_mass(isotope, held, masses, rules)
         if same is not None:
             signals.channels[isotope.name] = measured.get(same, held[same])
             return True
     return False
+
+
+def _at_the_same_mass(isotope, names, masses, rules):
+    """Which of some isotopes was measured at the same mass as another one, None when none was."""
+    if not masses:
+        return isotope_at(isotope.mass, names)
+    mine = rules.measured(isotope.name, isotope.mass, masses)
+    return next((name for name in names if mine is not None
+                 and rules.measured(name, Isotope.named(name).mass, masses) == mine), None)
 
 
 def in_reserve(window, missing):
@@ -97,12 +134,34 @@ def in_reserve(window, missing):
     found = {}
     for name, isotopes in missing.items():
         if window._project_filepath and name in window.data_by_sample:
-            stored = match_reserve_masses(window.sample_reserve_masses.get(name) or (),
-                                          [isotope.mass for isotope in isotopes])
+            held, measured = window.sample_reserve_masses.get(name) or (), window.samples[name].info.masses
+            wanted = {isotope.name: window.mass_rules.measured(isotope.name, isotope.mass, measured or held)
+                      for isotope in isotopes}
+            stored = match_reserve_masses(held, [mass for mass in wanted.values() if mass is not None],
+                                          SAME_PEAK if measured else MAX_MASS_DIFF)
             if stored:
-                found[name] = {isotope.name: stored[isotope.mass] for isotope in isotopes
-                               if isotope.mass in stored}
+                found[name] = {isotope: stored[mass] for isotope, mass in wanted.items() if mass in stored}
     return found
+
+
+def used_masses(window, sample):
+    """At which masses the signals of a sample were measured, to leave them out of its reserve.
+
+    Args:
+        window (MainWindow): Window holding the project.
+        sample (str): Name of the sample.
+
+    Returns:
+        tuple[list[float], float]: The masses, and how far a stored one may be
+        from them to be the same, in u. When it is not known what was measured,
+        they are those of the periodic table.
+    """
+    measured = window.samples[sample].info.masses
+    isotopes = [Isotope.named(name) for name in window.data_by_sample.get(sample) or ()]
+    if not measured:
+        return [isotope.mass for isotope in isotopes], MAX_MASS_DIFF
+    found = [window.mass_rules.measured(isotope.name, isotope.mass, measured) for isotope in isotopes]
+    return [mass for mass in found if mass is not None], SAME_PEAK
 
 
 def read_reserve(project, stored, report):
@@ -139,7 +198,7 @@ def jobs_for(window, missing):
         list[Job]: One for each sample of which the run folder or file is known.
     """
     return [Job(name, info.source, {isotope.name: isotope.mass for isotope in isotopes},
-                info.setup or None)
+                info.setup or None, window.mass_rules)
             for name, isotopes in missing.items()
             if (info := window.samples[name].info).source]
 

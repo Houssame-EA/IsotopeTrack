@@ -44,7 +44,6 @@ from calibration_methods.te_common import (
     section_stylesheet,
     show_status,
     style_remove_button,
-    theme_plot,
 )
 from calibration_methods.te_detection import detect_sample
 from calibration_methods.te_parameters import DetectionSettingsTable
@@ -170,7 +169,6 @@ class ParticleMethod(QMainWindow):
         p = theme.palette
         self.setStyleSheet(base_stylesheet(p) + section_stylesheet(p))
         style_remove_button(self.remove_samples_btn, p)
-        theme_plot(self.plot_widget)
 
     def _build_page(self):
         page = QWidget()
@@ -422,6 +420,17 @@ class ParticleMethod(QMainWindow):
         self._show_samples()
         self._show_signals()
 
+    def masses_changed(self, isotopes):
+        """Read the signals again when the chosen isotope takes another measured mass now.
+
+        Args:
+            isotopes (Container[Isotope]): Those that take another one.
+        """
+        for run in self._runs():
+            run.stored = None
+        if self.isotope in isotopes:
+            self.use_isotope(self.selected_element)
+
     def _new_isotope(self, before):
         """Take away what was typed for another isotope.
 
@@ -544,7 +553,7 @@ class ParticleMethod(QMainWindow):
         if run.found:
             draw_detection(plot, run.time, run.signal, run.particles, run.found["lambda_bkgd"],
                            run.found["threshold"], "Raw Signal")
-            label_plot(plot, f"Particle Detection Results – {run.name}", legend_size="20pt")
+            label_plot(plot, f"Particle Detection Results – {run.name}", legend_size=20)
         else:
             add_line(plot, run.time, run.signal, "Raw Signal")
             add_legend(plot)

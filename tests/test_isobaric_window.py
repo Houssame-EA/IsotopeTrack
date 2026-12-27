@@ -184,7 +184,7 @@ def test_reverting_an_uncorrected_sample_does_nothing(window):
 
 @pytest.fixture
 def dialog(window):
-    from widget.isobaric_correction_dialog import IsobaricCorrectionDialog
+    from ui.dialogs.isobaric_window import IsobaricCorrectionDialog
     dlg = IsobaricCorrectionDialog(window)
     window._isobaric_dialog = dlg
     yield dlg
@@ -229,3 +229,72 @@ def test_dialog_all_samples_applies_and_reverts_everywhere(window, dialog):
     assert not window.isobaric_applied
     for s in ("A", "B"):
         assert np.array_equal(window.data_by_sample[s][CD], raw[s])
+
+
+@pytest.fixture
+def kept(monkeypatch):
+    """The equations of the user, kept in memory instead of the file."""
+    from utils import isobaric_correction
+    saved = {}
+    monkeypatch.setattr(isobaric_correction, "load_overrides", lambda *a: dict(saved))
+    monkeypatch.setattr(isobaric_correction, "save_overrides",
+                        lambda overrides, *a: (saved.clear(), saved.update(overrides)))
+    return saved
+
+
+def test_an_isotope_can_be_left_out(window, kept, dialog):
+    """Every equation that could be calculated was applied."""
+    dialog.reload()
+    equation = dialog._chosen()
+    assert equation.isotope.name == CD and equation.ready
+    raw = _raw(window)
+    dialog.table.cellWidget(0, 0).setChecked(False)
+    assert dialog.table.item(0, 3).text() == "not used" and not dialog.apply_btn.isEnabled()
+    assert kept == {"eq::Cd 114": {"off": True}}
+    dialog.reload()
+    assert not dialog._chosen().used
+    dialog.table.cellWidget(0, 0).setChecked(True)
+    assert not kept
+    dialog.apply_btn.click()
+    assert not np.array_equal(window.data_by_sample["A"][CD], raw["A"])
+
+
+def test_an_equation_of_the_user(window, kept, dialog):
+    dialog.reload()
+    dialog.expr_edit.setText("raw - 2*Sn118")
+    dialog.expr_edit.textEdited.emit("raw - 2*Sn118")
+    assert kept == {"eq::Cd 114": {"expr": "raw - 2*Sn118"}} and not dialog.reset_btn.isHidden()
+    dialog.expr_edit.setText("raw - 2*")
+    dialog.expr_edit.textEdited.emit("raw - 2*")
+    assert "Not used" in dialog.state_label.text() and kept["eq::Cd 114"]["expr"] == "raw - 2*Sn118"
+    dialog.reset_btn.click()
+    assert not kept and dialog.expr_edit.text() == dialog._chosen().usual
+
+
+def test_an_isotope_that_the_equation_needs_can_be_added(window, kept, dialog, monkeypatch):
+    """The window said that a channel was not measured, also when the isotope was only not chosen."""
+    from ui import importing
+    window.selected_isotopes = {"Cd": SEL["Cd"]}
+    for sample in ("A", "B"):
+        window.data_by_sample[sample].pop(SN)
+    window.all_masses = [113.9034, 117.9016]
+    dialog.reload()
+    assert dialog.table.item(0, 3).text() == "needs ¹¹⁸Sn"
+    assert dialog.add_isotope.text() == "Add ¹¹⁸Sn" and not dialog.add_isotope.isHidden()
+    asked = []
+    monkeypatch.setattr(importing, "change_isotopes", lambda window, chosen: asked.append(chosen))
+    dialog.add_isotope.click()
+    assert list(asked[0]) == ["Cd", "Sn"]
+    window.all_masses = [113.9034]
+    dialog.reload()
+    assert dialog.add_isotope.isHidden()
+
+
+def test_the_texts_can_be_read_in_dark_mode(window, kept, dialog):
+    """The rows were black on a dark background."""
+    from tools.theme import theme
+    before = theme.palette.name
+    theme.set_theme("dark")
+    dialog.reload()
+    assert dialog.table.item(0, 2).foreground().color().lightness() > 150
+    theme.set_theme(before)

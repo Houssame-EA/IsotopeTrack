@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from app.isotopes import add_from_memory
-from core.model import Isotope
+from core.model import Isotope, MassRules
 from core.model.sample import SampleStore
 from save_export.isotope_reserve import (
     SOURCE_SESSION, read_reserve_channels, write_sample_reserve,
@@ -45,7 +45,7 @@ def fake_window(session_reserve):
     sample.info.source = "/Volumes/gone/S"
     sample.signals.channels = {"47Ti": np.ones(3)}
     sample.signals.session_reserve = session_reserve
-    return SimpleNamespace(samples=store, isotopes=[]), sample.signals
+    return SimpleNamespace(samples=store, isotopes=[], mass_rules=MassRules()), sample.signals
 
 
 def test_reselected_isotope_comes_back_without_the_raw_data():

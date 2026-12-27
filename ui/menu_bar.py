@@ -13,7 +13,7 @@ from tools.logging_utils import logging_manager
 from tools.theme import theme
 from ui import session
 from ui.busy_lock import unless_busy
-from ui.dialogs import calibration, isobaric
+from ui.dialogs import calibration, isobaric, isotope_masses
 from ui.dialogs.settings_dialog import open_settings
 
 _KEYS = QKeySequence.StandardKey
@@ -36,6 +36,7 @@ MENUS = {
     )),
     "Tools": ("fa6s.wrench", (
         ("Isobaric Correction", "fa6s.eraser", "Ctrl+Shift+B", isobaric.open_dialog),
+        ("Isotope Masses", "fa6s.crosshairs", None, isotope_masses.open_isotope_masses),
         ("Add/Edit Element PT", "fa6s.atom", "Ctrl+T", lambda window: window.show_periodic_table()),
         ("Mass Fraction Calculator", "fa6s.calculator", "Ctrl+Shift+M", calibration.open_mass_fractions),
         ("Sensitivity", "fa6s.gear", "Ctrl+Shift+I", calibration.open_sensitivity),

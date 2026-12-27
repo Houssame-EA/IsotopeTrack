@@ -18,13 +18,13 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QCoreApplication
-from app import coincidence
+from app import coincidence, isotopes
 from app.samples import take_waiting_files
 from calibration_methods import calibration_registry
 from core.io import isotopes as isotope_names
 from core.io import sample_info
 from core.io.particles import pickled, to_project
-from core.model import ParticleTable
+from core.model import MassRules, ParticleTable
 from loading.sample_reader import source_kind
 from save_export.isotope_reserve import ReserveSource, write_sample_reserve, SOURCE_NONE
 from save_export.calibration_store import snapshot_state, te_snapshot_state, write_ionic_data
@@ -72,6 +72,7 @@ def build_metadata(mw: MainWindow):
         'overlap_threshold_percentage': mw.overlap_threshold_percentage,
         'coincidence_method': mw.coincidence_method,
         'coincidence_rules': mw.coincidence_rules,
+        'mass_rules': mw.mass_rules.to_project(),
         '_global_sigma': mw._global_sigma,
         '_sigma_mode': getattr(mw, '_sigma_mode', 'global'),
         '_exclusion_regions_by_sample': getattr(mw, '_exclusion_regions_by_sample', {}),
@@ -86,6 +87,8 @@ def build_metadata(mw: MainWindow):
         'sample_mass_fractions': mw.mass_fraction_service.sample_mass_fractions,
         'sample_densities': mw.mass_fraction_service.sample_densities,
         'sample_molecular_weights': mw.mass_fraction_service.sample_molecular_weights,
+        'element_formulas': mw.mass_fraction_service.element_formulas,
+        'sample_formulas': mw.mass_fraction_service.sample_formulas,
 
         'sample_dilutions': getattr(mw, 'sample_dilutions', {}),
         'sample_status': getattr(mw, 'sample_status', {}),
@@ -490,9 +493,11 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                         kept = {isotope: before.get(isotope, signal) for isotope, signal
                                 in mw.session_reserve.get(sample_name, {}).items()}
                         try:
+                            used, within = isotopes.used_masses(mw, sample_name)
+                            kept = isotope_names.signals_to_project(kept, mw.selected_isotopes)
+                            kept.update(mw.samples[sample_name].signals.other_masses or {})
                             written, origin = write_sample_reserve(
-                                zf, sample_name, list(signals[sample_name]), folder_path, source,
-                                kept=isotope_names.signals_to_project(kept, mw.selected_isotopes))
+                                zf, sample_name, used, folder_path, source, kept=kept, max_diff=within)
                         except Exception:
                             logger.exception(f"Could not save unselected isotopes for {sample_name}")
                             written, origin = [], SOURCE_NONE
@@ -681,6 +686,7 @@ def _restore_metadata(mw: MainWindow, metadata):
         if attr in metadata:
             setattr(mw, attr, metadata[attr])
     coincidence.from_project(mw, metadata)
+    mw.mass_rules = MassRules.from_project(metadata.get('mass_rules'))
     particles_as_tables(mw)
 
     mw._ionic_saved_state = metadata.get('ionic_session')
@@ -689,6 +695,7 @@ def _restore_metadata(mw: MainWindow, metadata):
     mass_fraction_service_attrs = [
         'element_mass_fractions', 'element_densities', 'element_molecular_weights',
         'sample_mass_fractions', 'sample_densities', 'sample_molecular_weights',
+        'element_formulas', 'sample_formulas',
     ]
 
     for attr in mass_fraction_service_attrs:

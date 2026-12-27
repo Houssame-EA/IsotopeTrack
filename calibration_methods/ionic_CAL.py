@@ -46,7 +46,6 @@ from calibration_methods.te_common import (
     return_button_icon_color,
     return_button_style,
     style_remove_button,
-    theme_plot,
 )
 from calibration_methods.te_runs import choose_runs, each_with_progress
 from core.calibration.sensitivity import SENSITIVITY
@@ -59,8 +58,7 @@ from core.io.isotopes import (
     session_to_file,
     standard_ranges_from_project,
 )
-from core.model import isotopes_of
-from widget.windows import release_window
+from core.model import MassRules, isotopes_of
 from save_export.ionic_session import load_session_from_csv, save_session_to_csv
 from tools.logging_utils import logging_manager
 from tools.theme import theme
@@ -70,6 +68,7 @@ from ui.widgets.closed_bands import show_closed
 from ui.widgets.signal_curves import add_line
 from widget.custom_plot_widget import EnhancedPlotWidget
 from widget.periodic_table_widget import PeriodicTableWidget
+from widget.windows import release_window
 
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.ionic_CAL")
 
@@ -289,7 +288,6 @@ class IonicCalibrationWindow(QMainWindow):
         self.return_button.setStyleSheet(return_button_style(p))
         self.return_button.setIcon(qta.icon("fa6s.house", color=return_button_icon_color(p)))
         style_remove_button(self.remove_samples_btn, p)
-        theme_plot(self.count_vs_time_widget)
         self.results_tab.apply_theme()
 
     def _back_to_main(self):
@@ -408,6 +406,7 @@ class IonicCalibrationWindow(QMainWindow):
         new = add_standards(self, self.standards, paths, self._masses_of_samples())
         if not new:
             return
+        self._use_mass_rules()
         self.table.add(new)
         self.update_periodic_table()
         self._draw_signal()
@@ -527,6 +526,7 @@ class IonicCalibrationWindow(QMainWindow):
         add_line(plot, standard.time, signal / standard.dwell if in_cps else signal, isotope.name)
         show_closed(plot, standard.time, signal)
         plot.setTitle(f"{isotope.superscript} in {standard.name}")
+        plot.wear_look()
         plot.enableAutoRange()
 
     def _keep_regions(self):
@@ -537,6 +537,18 @@ class IonicCalibrationWindow(QMainWindow):
                 standard.regions, self.count_vs_time_widget.get_exclusion_regions(), isotope.name)
             mark_project_unsaved(self)
             self.warnings.look()
+
+    def _use_mass_rules(self):
+        """Let the standards take the same masses as the samples."""
+        rules = getattr(self.parent_window, "mass_rules", MassRules())
+        for standard in self.standards.values():
+            standard.rules = rules
+
+    def masses_changed(self):
+        """Show the signals of the masses that the isotopes take now. The slopes stay until they are calculated again."""
+        self._use_mass_rules()
+        self._draw_signal()
+        self.warnings.look()
 
     def regions_changed(self):
         """Use the standards again after a warning left out a time range of one, or took it back."""
@@ -690,6 +702,7 @@ class IonicCalibrationWindow(QMainWindow):
             standard.regions = regions.get(path, [])
         self.standards.clear()
         self.standards.update(standards)
+        self._use_mass_rules()
         self._restore(state, [path if path in standards else None for path in state.get("folder_paths") or ()])
         self.update_periodic_table()
         self.data_modified = False

@@ -7,7 +7,7 @@ from app import spectrum
 from loading.spectrum import read_sample_spectrum
 from ui.busy_lock import busy
 from ui.progress import run_in_background
-from widget.custom_plot_widget import SpectrumPlotWidget
+from widget.spectrum_plot import SpectrumPlotWidget
 
 NO_SPECTRUM = (
     "No resolved spectrum for this sample.\n\nIt needs the .raw snapshot files "
@@ -30,7 +30,7 @@ class SpectrumPlot(SpectrumPlotWidget):
     def refresh(self):
         """Show the open sample, zoomed to the open isotope."""
         window = self._window()
-        sample = window.current_sample
+        sample = self.open_sample = window.current_sample
         found = spectrum.spectrum_of(window, sample)
         if found is None:
             if spectrum.waits(window, sample):

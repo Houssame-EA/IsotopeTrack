@@ -298,16 +298,6 @@ def fixed_item(text, data=None):
     return item
 
 
-def theme_plot(plot):
-    """Give a plot the background and the title colour of the theme.
-
-    Args:
-        plot (EnhancedPlotWidget): The plot.
-    """
-    plot.setBackground(theme.palette.plot_bg)
-    plot.setTitle(plot.getPlotItem().titleLabel.text or None)
-
-
 def add_row(table, texts):
     """Add a row to a table.
 

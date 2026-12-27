@@ -6,12 +6,12 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor
 
 from results.figures.base.bars import edges_of
-from widget.color_picker import pick_color_hex
-from widget.custom_plot_widget import (
+from results.figures.base.editors import (
     AxisLabelEditorDialog,
     BackgroundEditorDialog,
     TitleEditorDialog,
 )
+from widget.color_picker import pick_color_hex
 from widget.windows import release_window
 
 NEAR = 20

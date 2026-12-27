@@ -19,7 +19,7 @@ from core.calibration.sensitivity import SENSITIVITY
 from widget.windows import release_window
 from save_export.calibration_store import ionic_fingerprint, read_ionic_data
 from ui.busy_lock import busy_while
-from widget.calibration_info import CalibrationInfoDialog
+from ui.dialogs.calibration_info import CalibrationInfoDialog
 
 _itk_log = logging.getLogger("IsotopeTrack.ui.dialogs.calibration")
 
@@ -195,7 +195,7 @@ def open_mass_fractions(window):
     if not window.compound_db.is_loaded:
         window.compound_db.auto_load_csv()
     from tools.mass_fraction_calculator import MassFractionCalculator
-    calculator = MassFractionCalculator(
-        window.selected_isotopes, window.periodic_table_info, window.compound_db, window)
+    calculator = MassFractionCalculator(window)
     calculator.mass_fractions_updated.connect(window.handle_mass_fractions_updated)
     calculator.exec()
+    release_window(calculator)

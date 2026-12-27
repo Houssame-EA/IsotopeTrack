@@ -10,7 +10,7 @@ from nu_run import write_run
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app import isotopes
-from core.model import Isotope
+from core.model import Isotope, MassRules
 from core.model.sample import SampleStore
 from ui.dialogs import open_data
 
@@ -190,6 +190,7 @@ def fake_window(**signals):
     for name, value in signals.items():
         setattr(sample.signals, name, value)
     window = SimpleNamespace(
+        mass_rules=MassRules(),
         samples=store, isotopes=[Isotope(1.0, "H"), Isotope(2.0, "D")],
         **{name: store.view(name) for name in ("data_by_sample", "session_reserve", "sample_detected_peaks")})
     return window, sample

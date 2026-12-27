@@ -112,7 +112,7 @@ def test_theme_hooks_end_with_their_widget(app, kind):
     from results.canvas import sample_dialog, samples_dialog
     from results.figure_builder.ui import look
     from results.results_periodic import CompactPeriodicTableWidget, IsotopeChipSelector
-    from widget.custom_plot_widget import _install_theme_subscription
+    from widget.page_window import PageWindow
     owner = QMainWindow()
 
     def styled(install):
@@ -125,7 +125,7 @@ def test_theme_hooks_end_with_their_widget(app, kind):
         "multiple_sample_selector": lambda: samples_dialog.MultipleSampleSelectorDialog(owner, ["A"], ["A"], [], {}),
         "chip_selector": lambda: IsotopeChipSelector(owner),
         "periodic_table": lambda: CompactPeriodicTableWidget(owner),
-        "editor_dialog": lambda: styled(_install_theme_subscription),
+        "editor_dialog": lambda: PageWindow("Title", "About", owner),
         "figure_builder_style": lambda: styled(look.style),
     }[kind]
     assert theme_receivers_left_by(app, make) == 0

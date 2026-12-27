@@ -63,6 +63,8 @@ _MASS_FRACTION_SERVICE_FIELDS = {
     'sample_mass_fractions',
     'sample_densities',
     'sample_molecular_weights',
+    'element_formulas',
+    'sample_formulas',
 }
 
 MAX_DEPTH = 40
@@ -92,6 +94,10 @@ class UndoManager(QObject):
     def stop(self):
         """Stop watching for input changes."""
         self._timer.stop()
+
+    def forget(self):
+        """Forget all steps, as after a new import."""
+        self._sample_sig = None
 
     def _snapshot(self):
         """Return the current editable inputs pickled, or None on failure."""

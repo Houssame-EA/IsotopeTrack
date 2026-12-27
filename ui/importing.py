@@ -13,7 +13,8 @@ import shiboken6
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from app import isotopes, samples
+from app import isotope_masses, isotopes, samples
+from calibration_methods.te_window import ParticleMethod
 from loading.csv import show_csv_structure_dialog
 from loading.csv.reader import masses_of
 from loading.sample_reader import (
@@ -338,6 +339,80 @@ def change_isotopes(window, chosen, from_calibration=False):
         window.results_canvas.mark()
         window.warnings.look()
     window.unsaved_changes = True
+
+
+@busy_while("Reading the masses", delay=0.25, beside=WHILE_LOADING)
+def change_masses(window, rules):
+    """Let isotopes take other measured masses, and read their signals again.
+
+    What was detected in all samples is forgotten, as after a new import, when
+    the signal of a chosen isotope changes. When a run cannot be read,
+    everything stays as it was.
+
+    Args:
+        window (MainWindow): The main window.
+        rules (MassRules): Which measured mass each isotope takes from now on.
+
+    Returns:
+        bool: Whether the rules are used now.
+    """
+    moved = isotope_masses.changed(window, rules)
+    change = isotope_masses.Change(window, rules)
+    if moved:
+        window.set_progress(0, visible=True)
+        try:
+            loaded = _load_isotopes(window, moved)
+            if loaded and (lost := change.lost()):
+                _say_not_here(window, lost)
+                loaded = False
+        except _Closed:
+            return False
+        except Exception as error:
+            _itk_log.exception("Could not read the masses")
+            QMessageBox.critical(window, "Error", f"Error reading the masses: {error!s}")
+            loaded = False
+        window.set_progress(100, visible=False)
+        if not loaded:
+            change.take_back()
+            window.set_status("The masses were not changed")
+            return False
+        change.keep()
+        window._undo_manager.forget()
+        if not window.sample_table.open():
+            window.detection_panel.refresh()
+        window.results_canvas.mark()
+        window.warnings.look()
+    window.unsaved_changes = True
+    window.isotope_chooser.follow_masses()
+    _tell_calibrations(window, moved)
+    window.set_status(f"Read {', '.join(isotope.name for isotope in moved)} again. Run Detect Peaks."
+                      if moved else "The masses were changed")
+    return True
+
+
+def _say_not_here(window, lost):
+    """Say why isotopes cannot take another mass: the runs of some samples are not here.
+
+    Args:
+        window (MainWindow): The main window.
+        lost (dict[str, list[str]]): The isotopes that would have no signal any more, by sample.
+    """
+    names = list(dict.fromkeys(name for isotopes_ in lost.values() for name in isotopes_))
+    QMessageBox.warning(
+        window, "Isotope Masses",
+        f"The signal of {', '.join(names[:8])}{'…' if len(names) > 8 else ''} at the new mass is only in the run, "
+        f"and the run of {'this sample is' if len(lost) == 1 else f'these {len(lost)} samples is'} not here:\n\n"
+        + "\n".join(f"• {sample}" for sample in list(lost)[:8]) + ("\n…" if len(lost) > 8 else "")
+        + "\n\nNothing was changed.")
+
+
+def _tell_calibrations(window, moved):
+    """Let the open calibration windows take the same masses."""
+    if window.ionic_calibration_window is not None:
+        window.ionic_calibration_window.masses_changed()
+    if window.transport_rate_window is not None:
+        for method in window.transport_rate_window.findChildren(ParticleMethod):
+            method.masses_changed(moved)
 
 
 def _load_isotopes(window, added):

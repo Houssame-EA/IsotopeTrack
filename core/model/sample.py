@@ -102,6 +102,8 @@ class SampleSignals:
         reserve_masses: Masses of the unselected isotopes kept in the project.
         session_reserve: Signal of each isotope that was taken out in this
             session.
+        other_masses: Signals that isotopes had before they took another
+            measured mass, by the mass at which they were measured.
         raw_spectrum: Resolved spectrum of the run.
         raw_spectrum_missing: The spectrum could not be found.
         raw_spectrum_on_request: The spectrum is loaded only when asked for.
@@ -114,6 +116,7 @@ class SampleSignals:
     channels: Any = UNSET
     reserve_masses: Any = UNSET
     session_reserve: Any = UNSET
+    other_masses: Any = UNSET
     raw_spectrum: Any = UNSET
     raw_spectrum_missing: bool = False
     raw_spectrum_on_request: bool = False

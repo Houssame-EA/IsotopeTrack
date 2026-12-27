@@ -14,6 +14,7 @@ OPENS = {
     "Import Data": "Select Data Source", "Save Project": "Save Project",
     "Save Project As…": "Save Project As", "Load Project": "Load Project", "Export": "Warning",
     "Isobaric Correction": "Isobaric Correction", "Add/Edit Element PT": "No Data Loaded",
+    "Isotope Masses": "Isotope Masses",
     "Mass Fraction Calculator": "No Elements Selected", "Sensitivity": "Ionic Calibration Analysis",
     "Dilution Factor": "No Samples", "Settings…": "Settings", "Results": "No Data",
     "Show Application Log": "IsotopeTrack — ", "Welcome Screen": "Welcome",

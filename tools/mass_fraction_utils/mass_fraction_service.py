@@ -2,45 +2,70 @@
 This file contains code that help the Mass Fraction Calculator to share its
 data with other parts of the code.
 """
-from typing import Optional
-
 from tools.periodic_table_utils.periodic_table_info import PeriodicTableInfo
 
 
+def _replace(kept, values, elements):
+    """Give some elements new values; one without a new value loses its old one."""
+    for element in elements:
+        kept.pop(element, None)
+    kept.update(values)
+
+
 class MassFractionService:
-    """Is the manager and provider for Mass Fractions data."""
+    """Is the manager and provider for Mass Fractions data.
+
+    The values of a sample are used before those of all samples. The formulas
+    are only kept to show the user which compound the values are from.
+    """
 
     def __init__(self, periodic_table_info: PeriodicTableInfo):
         self.element_mass_fractions = {}
         self.element_densities = {}
         self.element_molecular_weights = {}
+        self.element_formulas = {}
 
         self.sample_mass_fractions = {}
         self.sample_densities = {}
         self.sample_molecular_weights = {}
+        self.sample_formulas = {}
 
         self.periodic_table_info = periodic_table_info
 
     def set_element_infos(self,
                           mass_fractions: dict,
                           densities: dict,
-                          molecular_weights: dict) -> None:
+                          molecular_weights: dict,
+                          formulas: dict | None = None) -> None:
         """
-        Updates element level information.
+        Updates the information of all samples.
+
+        What single samples had for these elements is forgotten; it was used
+        instead of the new values.
+
         Args:
             mass_fractions: Mass fractions at an element level
             densities: Densities at an element level
             molecular_weights: Molecular weights at an element level
+            formulas: The compounds that they are from, by element
         """
-        self.element_mass_fractions = mass_fractions.copy()
-        self.element_densities = densities.copy()
-        self.element_molecular_weights = molecular_weights.copy()
+        for kept, values in ((self.element_mass_fractions, mass_fractions), (self.element_densities, densities),
+                             (self.element_molecular_weights, molecular_weights),
+                             (self.element_formulas, formulas or {})):
+            _replace(kept, values, mass_fractions)
+        for by_sample in (self.sample_mass_fractions, self.sample_densities,
+                          self.sample_molecular_weights, self.sample_formulas):
+            for sample in list(by_sample):
+                _replace(by_sample[sample], {}, mass_fractions)
+                if not by_sample[sample]:
+                    del by_sample[sample]
 
     def set_sample_infos(self,
                          mass_fractions: dict,
                          densities: dict,
                          molecular_weights: dict,
-                         selected_samples: list[str]) -> None:
+                         selected_samples: list[str],
+                         formulas: dict | None = None) -> None:
         """
         Updates sample level information for selected samples
         Args:
@@ -48,18 +73,25 @@ class MassFractionService:
             densities: Densities at a sample level
             molecular_weights: Molecular weights at a sample level
             selected_samples: Samples selected for the change.
+            formulas: The compounds that they are from, by element
         """
         for sample_name in selected_samples:
-            if sample_name not in self.sample_mass_fractions:
-                self.sample_mass_fractions[sample_name] = {}
-            if sample_name not in self.sample_densities:
-                self.sample_densities[sample_name] = {}
-            if sample_name not in self.sample_molecular_weights:
-                self.sample_molecular_weights[sample_name] = {}
+            for by_sample, values in ((self.sample_mass_fractions, mass_fractions), (self.sample_densities, densities),
+                                      (self.sample_molecular_weights, molecular_weights),
+                                      (self.sample_formulas, formulas or {})):
+                _replace(by_sample.setdefault(sample_name, {}), values, mass_fractions)
 
-            self.sample_mass_fractions[sample_name].update(mass_fractions.copy())
-            self.sample_densities[sample_name].update(densities.copy())
-            self.sample_molecular_weights[sample_name].update(molecular_weights.copy())
+    def get_formula(self, element, sample_name=None):
+        """The compound that the values of an element are from.
+
+        Returns:
+            str | None: Its formula, the element itself when it is pure, and
+            None when the values are from a project that does not tell.
+        """
+        formula = self.sample_formulas.get(sample_name, {}).get(element) or self.element_formulas.get(element)
+        if sample_name in self.sample_mass_fractions and element in self.sample_mass_fractions[sample_name]:
+            formula = self.sample_formulas.get(sample_name, {}).get(element)
+        return formula or (element if self.get_mass_fraction(element, sample_name) == 1.0 else None)
 
     def get_mass_fraction(self, element, sample_name=None):
         """Get mass fraction for element in compound.
@@ -120,10 +152,12 @@ class MassFractionService:
         self.element_mass_fractions: dict = {}
         self.element_densities: dict = {}
         self.element_molecular_weights: dict = {}
+        self.element_formulas: dict = {}
 
         self.sample_mass_fractions: dict = {}
         self.sample_densities: dict = {}
         self.sample_molecular_weights: dict = {}
+        self.sample_formulas: dict = {}
 
     def add_fingerprint_to(self, crypto):
         """

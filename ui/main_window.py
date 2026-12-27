@@ -41,6 +41,7 @@ from core.calibration.amounts import sphere_diameter
 from core.detection.settings import DEFAULT_SIGMA
 from core.model import (
     Calibration,
+    MassRules,
     install_legacy_attributes,
     isotopes_by_name,
     isotopes_of,
@@ -106,6 +107,7 @@ class MainWindow(QMainWindow):
             analysed, as masses by element.
         open_isotope (Isotope | None): The one that the plot and the tables show.
         all_masses (list[float] | None): Every mass that was measured.
+        mass_rules (MassRules): Which measured mass each isotope takes.
         calibration (Calibration): Transport rate and sensitivities.
         unsaved_changes (bool): Something changed since the project was saved.
     """
@@ -160,6 +162,7 @@ class MainWindow(QMainWindow):
         self.coincidence_method = coincidence.OVERLAP
         self.coincidence_rules = {}
         self.overlap_threshold_percentage = coincidence.DEFAULT_PERCENTAGE
+        self.mass_rules = MassRules()
         self.transport_rate_methods = calibration_registry.default_transport_labels()
         self.calibration = Calibration()
         self.periodic_table_info = PeriodicTableInfo()
@@ -595,6 +598,7 @@ class MainWindow(QMainWindow):
         self.selected_isotopes = {}
         self.samples.clear()
         self.all_masses = None
+        self.mass_rules = MassRules()
         self.current_sample = None
         self.saturation_limit_overrides = {}
         self.saturation_sample_limits = {}
