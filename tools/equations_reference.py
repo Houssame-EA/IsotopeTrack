@@ -132,8 +132,7 @@ REFERENCES = {
                  "nanoparticles by single particle ICP-MS. <i>Analytical "
                  "Chemistry</i>, 91(20), 13275–13284.",
         url="https://doi.org/10.1021/acs.analchem.9b04007",
-        used="Source of the transport-efficiency / size-detection-limit "
-             "figure shown in the Transport Rate tab."),
+        used="The transport efficiency and the size detection limit."),
     "cuss2025": dict(
         label="Cuss 2025",
         citation="Cuss, C. W., Benedetti, M. F., Costamanga, C., "
@@ -353,7 +352,7 @@ REFERENCES = {
 }
 
 
-def render_latex(latex, color, fontsize=13, scale=2.0):
+def render_latex(latex, color, fontsize=15, scale=2.0):
     """Render a LaTeX (mathtext) string to a high-DPI QPixmap.
 
     Args:
@@ -376,7 +375,7 @@ def render_latex(latex, color, fontsize=13, scale=2.0):
         canvas = FigureCanvasAgg(fig)
         fig.patch.set_alpha(0.0)
         text = fig.text(0, 0, f"${latex}$", fontsize=fontsize,
-                        color=color, ha="left", va="bottom")
+                        color=color, ha="left", va="bottom", math_fontfamily="stix")
         canvas.draw()
         bbox = text.get_window_extent()
         pad = 4 * scale
@@ -397,10 +396,38 @@ def render_latex(latex, color, fontsize=13, scale=2.0):
         return None
 
 
+class Prose(QLabel):
+    """Rich text in the colours of the theme, with links that can be read on light and dark."""
+
+    def __init__(self, html, pixels=13, parent=None):
+        """Show the text.
+
+        Args:
+            html (str): Rich text.
+            pixels (int): Size of the letters.
+            parent (QWidget | None): Parent widget.
+        """
+        super().__init__(parent)
+        self._html, self._pixels = html, pixels
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.RichText)
+        self.setOpenExternalLinks(True)
+        self.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.apply_theme()
+        theme.themeChanged.connect(self.apply_theme)
+
+    def apply_theme(self, *_):
+        """Use the colours of the theme."""
+        p = theme.palette
+        self.setText(self._html.replace("<a ", f"<a style='color:{p.accent}' "))
+        self.setStyleSheet(
+            f"font-size:{self._pixels}px; line-height:1.5; color:{p.text_primary}; background:transparent;")
+
+
 class EquationLabel(QLabel):
     """Label displaying one LaTeX equation, re-rendered on theme change."""
 
-    def __init__(self, latex, fontsize=13, parent=None):
+    def __init__(self, latex, fontsize=15, parent=None):
         """Store the LaTeX source and render it.
 
         Args:
@@ -440,10 +467,7 @@ class ExampleBox(QFrame):
         self.setObjectName("exampleBox")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 10, 14, 12)
-        self._label = QLabel(f"<p><b>Worked example</b></p>{html}")
-        self._label.setWordWrap(True)
-        self._label.setTextFormat(Qt.RichText)
-        self._label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self._label = Prose(f"<p><b>Worked example</b></p>{html}", 12)
         lay.addWidget(self._label)
         self.apply_theme()
         theme.themeChanged.connect(self.apply_theme)
@@ -459,9 +483,6 @@ class ExampleBox(QFrame):
                 border-radius: 6px;
             }}
         """)
-        self._label.setStyleSheet(
-            f"font-size:12px; line-height:1.5; "
-            f"color:{p.text_primary}; background:transparent;")
 
 
 class RefEntry(QFrame):
@@ -483,13 +504,9 @@ class RefEntry(QFrame):
         link = ""
         if ref["url"]:
             link = (f"<br><a href='{ref['url']}'>{ref['url']}</a>")
-        self._label = QLabel(
+        self._label = Prose(
             f"<p><b>[{ref['label']}]</b>&nbsp; {ref['citation']}<br>"
-            f"<i>Used in IsotopeTrack for:</i> {ref['used']}{link}</p>")
-        self._label.setWordWrap(True)
-        self._label.setTextFormat(Qt.RichText)
-        self._label.setOpenExternalLinks(True)
-        self._label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+            f"<i>Used in IsotopeTrack for:</i> {ref['used']}{link}</p>", 12)
         lay.addWidget(self._label)
         self.apply_theme()
         theme.themeChanged.connect(self.apply_theme)
@@ -511,9 +528,6 @@ class RefEntry(QFrame):
                 border-radius: 6px;
             }}
         """)
-        self._label.setStyleSheet(
-            f"font-size:12px; line-height:1.5; "
-            f"color:{p.text_primary}; background:transparent;")
 
     def flash(self):
         """Briefly highlight the entry after a citation click."""
@@ -554,26 +568,6 @@ def _handle_link(href, container):
             entry.flash()
     else:
         QDesktopServices.openUrl(QUrl(href))
-
-
-def _prose_label(html):
-    """Create a themed rich-text prose label.
-
-    Args:
-        html (str): Rich-text content.
-
-    Returns:
-        QLabel: Configured label.
-    """
-    label = QLabel(html)
-    label.setWordWrap(True)
-    label.setTextFormat(Qt.RichText)
-    label.setOpenExternalLinks(True)
-    label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-    label.setStyleSheet(
-        f"font-size:13px; line-height:1.5; "
-        f"color:{theme.palette.text_primary}; background:transparent;")
-    return label
 
 
 def _where_html(rows):
@@ -623,15 +617,15 @@ def build_topic_widget(topic_key, parent=None):
 
     for kind, payload in TOPICS[topic_key]:
         if kind == "h":
-            lay.addWidget(_connect(_prose_label(payload)))
+            lay.addWidget(_connect(Prose(payload)))
         elif kind == "eq":
             lay.addWidget(EquationLabel(payload))
         elif kind == "where":
-            lay.addWidget(_connect(_prose_label(_where_html(payload))))
+            lay.addWidget(_connect(Prose(_where_html(payload))))
         elif kind == "ex":
             lay.addWidget(ExampleBox(payload))
         elif kind == "refs":
-            lay.addWidget(_prose_label(
+            lay.addWidget(Prose(
                 "<h3>References</h3>"
                 "<p>Click a citation marker anywhere above to jump here; "
                 "click a link to open the study.</p>"))
@@ -644,10 +638,12 @@ def build_topic_widget(topic_key, parent=None):
 
 TOPIC_SENSITIVITY = [
     ("h", """
-     <h2>Sensitivity — equations &amp; worked examples</h2>
+     <h2>Equations &amp; worked examples</h2>
      <p>Three regression models relate the measured signal <i>S</i> (cps)
-     of dissolved standards to their concentration <i>C</i>; the best R²
-     is selected automatically.</p>
+     of dissolved standards to their concentration <i>C</i>. IsotopeTrack
+     fits all three. It uses <b>Force through zero</b> until you choose
+     another one; <b>Auto (Best R²)</b> takes the one with the highest R²
+     for every isotope.</p>
      <h3>1 · Force through zero (FTZ)</h3>
      <p>Least squares with the intercept fixed at zero — appropriate when
      a blank produces no signal.</p>"""),
@@ -665,7 +661,7 @@ TOPIC_SENSITIVITY = [
      S = 0, 4 824, 12 059, 24 118, 48 236 cps.</p>
      <p>Σ CᵢSᵢ = 2·4824 + 5·12059 + 10·24118 + 20·48236 = 1 275 843;
      Σ Cᵢ² = 4 + 25 + 100 + 400 = 529.</p>
-     <p><b>a = 1 275 843 / 529 = 2 412 cps/ppb</b>, R² = 0.9997.</p>"""),
+     <p><b>a = 1 275 843 / 529 = 2 412 cps/ppb</b>, R² = 1.0000.</p>"""),
     ("h", """
      <h3>2 · Simple linear (OLS)</h3>
      <p>Ordinary least squares with a free intercept — accounts for a
@@ -755,13 +751,16 @@ TOPIC_SENSITIVITY = [
 
 TOPIC_TRANSPORT = [
     ("h", """
-     <h2>Transport Rate — equations &amp; worked examples</h2>
+     <h2>Equations &amp; worked examples</h2>
      <p>The transport rate η<sub>V</sub> (µL/s) is the volume of sample
      that reaches the plasma per unit time
      <a href='ref:pace2011'>[Pace 2011]</a>. The average of the selected
-     methods is used in every conversion. The transport-efficiency and
-     size-detection-limit figure shown above is adapted from
-     <a href='ref:hadioui2019'>[Hadioui 2019]</a>.</p>
+     methods is used in every conversion.</p>
+     <p>An error of η<sub>V</sub> goes into every result: the mass of a
+     particle is proportional to η<sub>V</sub>, its diameter to
+     η<sub>V</sub><sup>1/3</sup>, and the number of particles per mL to
+     1/η<sub>V</sub>. More sample in the plasma also lowers the size that can
+     be detected <a href='ref:hadioui2019'>[Hadioui 2019]</a>.</p>
      <h3>1 · Liquid weight method</h3>
      <p>Direct gravimetric measurement over a timed aspiration.</p>"""),
     ("eq", r"m_{consumed} = m_{initial} - m_{final}"),

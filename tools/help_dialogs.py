@@ -14,9 +14,11 @@ import pyqtgraph as pg
 from pathlib import Path
 from scipy import stats as sp_stats
 from widget.windows import release_window
+from tools.equations_figures import figures_of
 from tools.help_plot import HelpPlot
 
 from tools.theme import theme
+from ui import icons
 from utils.qt_layouts import remove_widgets
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.help_dialogs")
@@ -3348,44 +3350,6 @@ def _tint_nav(dialog):
                              color=p.text_secondary, color_on=p.text_primary))
 
 
-def _styled_label(html, bg=None, border=None):
-    """
-    Rich-text prose label styled by the help window style sheet.
-
-    Args:
-        html (str): HTML content for the label.
-        bg: Ignored (kept for backwards compatibility).
-        border: Ignored (kept for backwards compatibility).
-
-    Returns:
-        QLabel: Rich-text label with no box.
-    """
-    lbl = QLabel(html)
-    lbl.setWordWrap(True)
-    lbl.setTextFormat(Qt.RichText)
-    lbl.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-    lbl.setObjectName("helpProse")
-    return lbl
-
-
-def _equation_label(html):
-    """
-    Equation block with a thin accent bar on the left.
-
-    Args:
-        html (str): HTML content containing the equation(s).
-
-    Returns:
-        QLabel: Equation-styled label.
-    """
-    lbl = QLabel(html)
-    lbl.setWordWrap(True)
-    lbl.setTextFormat(Qt.RichText)
-    lbl.setObjectName("helpEquation")
-    lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-    return lbl
-
-
 class CalibrationMethodsDialog(QDialog):
     """Dialog displaying calibration method descriptions and equations."""
 
@@ -3400,17 +3364,17 @@ class CalibrationMethodsDialog(QDialog):
         self.resize(980, 780)
 
         _build_sidebar_window(self, "Equations", [
-            ("Sensitivity", "fa6s.chart-line",
-             "Signal of dissolved standards against their concentration; the model "
-             "with the highest R² is used.",
-             self._tab_ionic),
-            ("Transport Rate", "fa6s.droplet",
-             "How the transport rate η is calculated, with the equations of each method.",
-             self._tab_transport),
+            ("Sensitivity", icons.SENSITIVITY,
+             "How many counts per second an isotope gives for a concentration, from dissolved standards.",
+             lambda: self._topic_tab("sensitivity")),
+            ("Transport Rate", icons.TRANSPORT_RATE,
+             "How much of the sample reaches the plasma in a second. It is needed to turn counts into "
+             "mass, size and particles per mL.",
+             lambda: self._topic_tab("transport")),
             ("Detection && SIA", "fa6s.magnifying-glass",
              "Detection thresholds and the single-ion area (SIA) equations.",
              lambda: self._topic_tab("detection")),
-            ("Quantification", "fa6s.scale-balanced",
+            ("Quantification", icons.CALCULATE,
              "From counts to mass, moles, diameter and concentration.",
              lambda: self._topic_tab("quantification")),
             ("Clustering", "fa6s.circle-nodes",
@@ -3434,31 +3398,6 @@ class CalibrationMethodsDialog(QDialog):
         """Reapply the theme each time the dialog becomes visible."""
         self.apply_theme()
         super().showEvent(event)
-
-    def _img(self, path, w=600, h=400):
-        """
-        Load and scale an image resource into a QLabel.
-
-        Args:
-            path (str): Relative path under the resource directory.
-            w (int): Maximum display width.
-            h (int): Maximum display height.
-
-        Returns:
-            QLabel: Label containing the scaled pixmap, or an error message.
-        """
-        try:
-            pm = QPixmap(str(get_resource_path(path)))
-            if not pm.isNull():
-                lbl = QLabel()
-                lbl.setPixmap(
-                    pm.scaled(w, h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                )
-                lbl.setAlignment(Qt.AlignCenter)
-                return lbl
-        except Exception:
-            _itk_log.exception("Handled exception in _img")
-        return QLabel(f"<i style='color:red'>Image not found: {path}</i>")
 
     def _scroll(self, *widgets):
         """
@@ -3492,42 +3431,20 @@ class CalibrationMethodsDialog(QDialog):
         return sc
 
 
-    def _tab_ionic(self):
-        """
-        Build the Sensitivity tab: intro, figure, and the LaTeX equations
-        with worked examples and clickable references.
-
-        Returns:
-            QScrollArea: Tab widget with description, image and equations.
-        """
-        return self._scroll(
-            _styled_label(
-                "<h2>Ionic Calibration (Sensitivity)</h2>"
-                "<p>Standard solutions of known concentration are measured "
-                "and a regression of signal (counts·s⁻¹) vs. concentration "
-                "is performed. IsotopeTrack fits three models automatically "
-                "and selects the one with the highest R².</p>",
-                bg="#eef4ff", border="#4a90d9",
-            ),
-            self._img("images/ionic_calibration.png"),
-            self._equations_widget("sensitivity"),
-        )
-
-
     def _topic_tab(self, topic_key):
         """
         Build a scrollable tab from one equations-reference topic, with
-        LaTeX equations, parameter definitions, worked examples and
+        its pictures, LaTeX equations, parameter definitions, worked examples and
         references.
 
         Args:
-            topic_key (str): Topic key ('detection', 'quantification',
-                'clustering').
+            topic_key (str): Topic key ('sensitivity', 'transport',
+                'detection', 'quantification', 'clustering').
 
         Returns:
             QWidget: Scrollable tab widget.
         """
-        return self._scroll(self._equations_widget(topic_key))
+        return self._scroll(*figures_of(topic_key), self._equations_widget(topic_key))
 
     def _equations_widget(self, topic_key):
         """
@@ -3549,29 +3466,7 @@ class CalibrationMethodsDialog(QDialog):
             fallback.setAlignment(Qt.AlignCenter)
             return fallback
 
-    def _tab_transport(self):
-        """
-        Build the Transport Rate tab with all three method equations.
 
-        Returns:
-            QScrollArea: Tab widget with descriptions, equations, and images.
-        """
-        return self._scroll(
-            _styled_label(
-                "<h2>Transport Rate Calibration</h2>"
-                "<p>The transport rate (η, µL·s⁻¹) is the volume of sample "
-                "delivered to the plasma per second. It is required to convert "
-                "detected particle counts into mass and number concentration.</p>"
-                "<p>Errors in transport rate propagate directly into size and "
-                "concentration errors — see the clickable references below.</p>",
-                bg="#eef4ff", border="#4a90d9",
-            ),
-
-            self._img("images/methods.png"),
-            self._img("images/transport_effect.png"),
-            self._equations_widget("transport"),
-        )
-        
 class AboutDialog(QDialog):
     """About IsotopeTrack: logo, version, short description and useful links."""
 

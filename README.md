@@ -35,7 +35,7 @@
 - **Coincidence** — peaks of different isotopes become one particle by their overlap (percentage of your choice), or by the distance of their centres, learned from your samples (Dev new)
 - **Warnings about the data** — signal drift, saturation and masses closed by the autoblanker in the main window, signal drift, closed masses and points off the line in Sensitivity and Transport Rate, each with a suggestion that can be applied and taken back
 - **Transport rate calibration** — liquid weight, particle number, and particle mass methods
-- **Ionic calibration** — automatic model selection (force through zero, linear, weighted linear)
+- **Ionic calibration** — force through zero, linear and weighted linear fits, with the best R² for every isotope in one click
 - **16 result plot types** on a drag-and-drop canvas — histograms, heatmaps, correlation, clustering, isotope ratios, ternary plots, network graphs, and more
 - Supports **Nu Vitesse folders** (`run.info`), **TOFWERK** (`.h5`), and **CSV** formats
 - Built-in **materials database** with mass fraction and density lookup
@@ -56,7 +56,7 @@ Use the periodic table interface to select the isotopes of interest. Selected is
 A blue button at the top right says when a signal drifts, when particles are too high for the detector, or when the autoblanker closed a mass. Each message has a suggestion that you can apply and take back. Nothing is changed by itself.
 
 ### 4 · Ionic Calibration (Sensitivity)
-Configure ionic calibration to convert raw counts to mass. Use `-1` to exclude samples from specific calibration sets. When a standard was measured several times, **Drift and correction** shows its signals next to each other, with the drift and the signal after the correction. IsotopeTrack evaluates three calibration models and automatically selects the best R². Manual override is available.
+Configure ionic calibration to convert raw counts to mass. Use `-1` to exclude samples from specific calibration sets. When a standard was measured several times, **Drift and correction** shows its signals next to each other, with the drift and the signal after the correction. IsotopeTrack fits three calibration models. Force through zero is used until you choose another one, or **Auto (Best R²)** for the best one of every isotope. A slope can also be typed by hand.
 
 ### 5 · Transport Rate Calibration
 Calibrate aerosol transport efficiency using one of three methods: liquid weight, particle number, or particle mass. Average multiple measurements or select the most reliable single value.

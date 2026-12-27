@@ -55,8 +55,8 @@ SECTION_MAIN_WINDOW = dict(
                     isotope gives for a concentration.</p>
                     <p>Load the standards, enter their concentrations, and the app
                     fits a line for each isotope. Enter <code>-1</code> to leave a
-                    standard out. The fit with the best R² is used, unless you
-                    choose another one.</p>
+                    standard out. The line through zero is used until you
+                    choose another fit, or <b>Auto (Best R²)</b>.</p>
                     """),
                 dict(
                     id="show_calibration_info",

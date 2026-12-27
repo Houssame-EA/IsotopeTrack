@@ -401,8 +401,8 @@ class UserGuideDialog(QDialog):
 
             <h3>4 · Ionic calibration (Sensitivity)</h3>
             <p>Load the standards and type their concentrations. The app fits three
-            kinds of lines and takes the one with the best R², unless you choose
-            another. <code>-1</code> leaves a standard out.</p>
+            kinds of lines and uses the one through zero until you choose another
+            one, or <b>Auto (Best R²)</b>. <code>-1</code> leaves a standard out.</p>
 
             <h3>5 · Transport rate</h3>
             <p>Use one of three methods: liquid weight, mass based or number based.
