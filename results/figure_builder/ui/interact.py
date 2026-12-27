@@ -38,6 +38,7 @@ from results.figure_builder.core import styles as S
 from results.figure_builder.core import textstyle as T
 from results.figure_builder.core.expressions import DATA_TYPES, plain
 from results.figure_builder.core.recipes import RECIPES
+from results.figure_builder.ui.clipboard import copied_images
 from results.figure_builder.ui.widgets import ColorButton
 from utils.unit import units
 from widget.windows import release_window
@@ -628,7 +629,7 @@ def _legend_menu(win, menu, panel):
 def _panel_menu(win, menu, panel, fx, fy):
     kind = panel['kind']
     types = _submenu(menu, 'Chart type')
-    for key, label in E.PANEL_KINDS.items():
+    for key, label in E.KINDS_TO_ADD.items():
         _add(types, label, lambda k=key: win.set_panel_kind(panel, k), checked=kind == key)
     quantity = _submenu(menu, 'Quantity (unit)')
     _add(quantity, f'Figure default ({units.relabel(win.spec.get("data_type", "Counts"))})',
@@ -817,8 +818,10 @@ def _page_menu(win, menu, fx, fy, hit):
         _add(menu, 'Text style of the figure title…',
              lambda: win.after_edit(style_dialog(win, None, ['figure_title'], 'Style — figure title')))
         menu.addSeparator()
+    if copied_images():
+        _add(menu, 'Paste image', win.paste_images)
     add = _submenu(menu, 'Add panel here')
-    for key, label in E.PANEL_KINDS.items():
+    for key, label in E.KINDS_TO_ADD.items():
         _add(add, label, lambda k=key: win.add_panel(k, at=(fx, fy)))
     like = _submenu(menu, 'Add a node figure here')
     for key, label in RECIPES.items():

@@ -7,6 +7,9 @@ draws. The functions here take such links apart.
 
 import pyqtgraph as pg
 from PySide6.QtCore import QObject, Qt
+from PySide6.QtWidgets import QApplication
+
+from utils.garbage import no_garbage_collection
 
 
 def is_alive(window):
@@ -19,6 +22,23 @@ def is_alive(window):
         return window is not None and window.objectName() is not None
     except RuntimeError:
         return False
+
+
+def widgets_of_app(windows_only=True):
+    """The windows of the app, or all of its widgets.
+
+    Python 3.11 can look for unused objects while Qt's list is turned into
+    Python objects. When it then deletes a menu that is still to come in that
+    list, the app crashes. That is why it waits until the list is made.
+
+    Args:
+        windows_only (bool): Leave out the widgets inside of windows.
+
+    Returns:
+        list[QWidget]: The widgets, also those that are not on the screen.
+    """
+    with no_garbage_collection():
+        return QApplication.topLevelWidgets() if windows_only else QApplication.allWidgets()
 
 
 def release_window(window):

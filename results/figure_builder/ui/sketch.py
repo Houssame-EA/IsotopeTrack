@@ -521,7 +521,7 @@ class LayoutSketch(QWidget):
         self.select(panel['id'])
         menu = QMenu(self)
         kinds = menu.addMenu('Chart type')
-        for key, label in E.PANEL_KINDS.items():
+        for key, label in E.KINDS_TO_ADD.items():
             act = QAction(label, kinds)
             act.setCheckable(True)
             act.setChecked(panel.get('kind') == key)

@@ -1,0 +1,100 @@
+"""Images that are pasted in the figure."""
+
+from __future__ import annotations
+
+import math
+
+from results.figure_builder.core import engine as E
+from results.figure_builder.ui.clipboard import copied_images
+
+WIDE = 1.9
+"""A panel that is so many times as wide as high suits an image without a shape of its own."""
+
+STORED_KINDS = ('image', 'spectrum')
+"""The kinds that can be pasted."""
+
+HIGHEST = 40.0
+"""Largest height of the page, in inches."""
+
+SLACK = 1e-3
+"""Parts of the page that do not count as an overlap."""
+
+
+def image_rects(count: int, room: list[float], page: tuple[float, float], shape: float = WIDE) -> list[list[float]]:
+    """Places for images, in as many columns as give each the best shape.
+
+    Args:
+        count (int): Number of images.
+        room (list[float]): Left, top, width and height of the place for all, as parts of the page.
+        page (tuple[float, float]): Width and height of the page.
+        shape (float): Width over height that a panel should have.
+
+    Returns:
+        list[list[float]]: A place for each image, row by row.
+    """
+    wide, high = room[2] * page[0], room[3] * page[1]
+    best = min(range(1, count + 1), key=lambda columns: abs(math.log(
+        (wide / columns) / (high / math.ceil(count / columns)) / shape)))
+    return E.facet_rects(room, count, best)
+
+
+class PastePart:
+    """Paste: the images that were copied in another window become panels."""
+
+    def paste_images(self):
+        """Add the images on the clipboard to the page."""
+        panels = copied_images()
+        if panels:
+            self.add_images(panels)
+        else:
+            self.status.setText('There is no copied image to paste')
+
+    def add_images(self, panels: list[dict]):
+        """Add images to the page: on the whole of it when it is still empty, else beside or below the last panel.
+
+        Args:
+            panels (list[dict]): The settings of a panel for each image.
+        """
+        if not panels:
+            return
+        made = [E.make_panel(**panel) for panel in panels]
+        settings = self.spec['figure']
+        if all(set(panel) <= {'id', 'rect', 'kind'} for panel in E.strip_spec(self.spec)['panels']):
+            page = float(settings['width']), float(settings['height'])
+            for panel, rect in zip(made, image_rects(len(made), [0.0, 0.0, 1.0, 1.0], page)):
+                panel['rect'] = rect
+            self.spec['panels'] = made
+        else:
+            for panel in made:
+                panel['rect'] = self._free_place()
+                self.spec['panels'].append(panel)
+        self.sketch.set_spec(self.spec)
+        self.sketch.select(made[0]['id'])
+        self._status_note = f"{len(made)} image{'s' if len(made) > 1 else ''} pasted"
+        self._on_layout()
+
+    def _free_place(self) -> list[float]:
+        """A place beside the last image, or below all panels; the page gets higher when there is no room."""
+        settings, panels = self.spec['figure'], self.spec['panels']
+        page_width, page_height = float(settings['width']), float(settings['height'])
+        x, y, w, h = panels[-1]['rect']
+        if panels[-1]['kind'] not in STORED_KINDS:
+            x, w, h = 0.0, 0.5, page_width / 2 / WIDE / page_height
+        elif x + 2 * w <= 1 + SLACK and not any(_overlap([x + w, y, w, h], panel['rect']) for panel in panels):
+            return [x + w, y, w, h]
+        below = max(panel['rect'][1] + panel['rect'][3] for panel in panels)
+        higher = max(1.0, below + h)
+        if higher > 1 + SLACK and page_height * higher <= HIGHEST:
+            settings['height'] = round(page_height * higher, 3)
+            higher = settings['height'] / page_height
+            for panel in panels:
+                left, top, wide, high = panel['rect']
+                panel['rect'] = [left, top / higher, wide, high / higher]
+            below, h = below / higher, h / higher
+        return [0.0, min(below, 1.0 - h), w, h]
+
+
+def _overlap(one, other) -> bool:
+    """Whether two places have more than an edge in common."""
+    return all(one[side] + SLACK < other[side] + other[side + 2] and other[side] + SLACK < one[side] + one[side + 2]
+               for side in (0, 1))

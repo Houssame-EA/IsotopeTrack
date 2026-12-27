@@ -13,11 +13,11 @@ import weakref
 import pyqtgraph as pg
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QApplication
 
 from tools.theme import theme
 from utils.notation import kind_of_name
 from widget.plot_text import SIDES, TextStyle
+from widget.windows import widgets_of_app
 
 _itk_log = logging.getLogger("IsotopeTrack.widget.plot_look")
 
@@ -54,7 +54,7 @@ _plots = {}
 
 def redraw_axes():
     """Write the numbers at the axes of every open plot again, after the notation changed."""
-    for plot in QApplication.allWidgets():
+    for plot in widgets_of_app(windows_only=False):
         if isinstance(plot, pg.PlotWidget):
             for side in SIDES:
                 axis = plot.getPlotItem().getAxis(side)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -27,6 +27,7 @@ from results.figure_builder.core.expressions import DATA_TYPES
 from results.figure_builder.core.recipes import RECIPES
 from results.figure_builder.node import FigureBuilderNode
 from results.figure_builder.ui import interact, look
+from results.figure_builder.ui.clipboard import copied_images
 from results.figure_builder.ui.dataview import DataExplorer
 from results.figure_builder.ui.editor import PanelEditor
 from results.figure_builder.ui.help_text import HELP_HTML
@@ -40,12 +41,13 @@ from results.figure_builder.ui.window.designs import DesignsPart
 from results.figure_builder.ui.window.mouse import MousePart
 from results.figure_builder.ui.window.output import OutputPart
 from results.figure_builder.ui.window.page import PagePart
+from results.figure_builder.ui.window.paste import PastePart
 from tools import window_glass
 from widget.unit_combo import UnitComboBox
 from widget.windows import release_window
 
 
-class FigureBuilderDialog(PagePart, MousePart, DesignsPart, DataPart, OutputPart, ChromePart, QDialog):
+class FigureBuilderDialog(PagePart, PastePart, MousePart, DesignsPart, DataPart, OutputPart, ChromePart, QDialog):
     """Window where a figure is designed panel by panel."""
 
     def __init__(self, node: FigureBuilderNode, parent_window=None):
@@ -141,11 +143,15 @@ class FigureBuilderDialog(PagePart, MousePart, DesignsPart, DataPart, OutputPart
         bar.addWidget(self._sep())
         add_menu = QMenu(self)
         self._kind_actions = {key: add_menu.addAction(label, lambda k=key: self.add_panel(k))
-                              for key, label in E.PANEL_KINDS.items()}
+                              for key, label in E.KINDS_TO_ADD.items()}
         add_menu.addSeparator()
         self._recipe_menu = add_menu.addMenu('Like a node of the app')
         for key, label in RECIPES.items():
             self._recipe_menu.addAction(label, lambda k=key: self.add_recipe(k))
+        paste = QAction('Paste image', add_menu)
+        paste.triggered.connect(self.paste_images)
+        add_menu.insertAction(add_menu.actions()[0], paste)
+        add_menu.aboutToShow.connect(lambda: paste.setVisible(bool(copied_images())))
         bar.addWidget(self._tool('Add panel', 'fa6s.square-plus', 'Add a panel of a given type',
                                  menu=add_menu))
         bar.addWidget(self._tool('Gallery', 'fa6s.images', 'See every chart type drawn with your data '
@@ -350,6 +356,7 @@ class FigureBuilderDialog(PagePart, MousePart, DesignsPart, DataPart, OutputPart
                           (QKeySequence('Ctrl+Shift+Z'), self.redo),
                           (QKeySequence('Ctrl+D'), self.sketch.duplicate_selected),
                           (QKeySequence('Ctrl+Shift+C'), self._copy),
+                          (QKeySequence.Paste, self.paste_images),
                           (QKeySequence('Ctrl+E'), self._export),
                           (QKeySequence.ZoomIn, self.preview.zoom_in),
                           (QKeySequence('Ctrl+='), self.preview.zoom_in),

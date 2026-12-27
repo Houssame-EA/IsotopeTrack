@@ -28,7 +28,7 @@ from results.figure_builder.core.report import RenderReport
 
 SHAPE_KINDS = {'scatter', 'line', 'density', 'hexbin', 'contour', 'histogram', 'box', 'violin',
                'strip', 'bar', 'combinations', 'composition', 'ridgeline', 'code', 'ecdf',
-               'lollipop', 'timeline', 'pca', 'estimate'}
+               'lollipop', 'timeline', 'pca', 'estimate', 'image'}
 """Panel kinds that can carry grey areas and reference lines."""
 from results.figure_builder.core import textstyle
 from results.figure_builder.core.expressions import ExpressionError, ParticleTable
@@ -36,6 +36,7 @@ from results.figure_builder.core.spec import (
     CODE_EXAMPLE,
     FIGURE_DEFAULTS,
     GROUP_MODES,
+    KINDS_TO_ADD,
     OTHER_COLOR,
     PALETTE,
     PANEL_DEFAULTS,
@@ -70,6 +71,7 @@ __all__ = [
     'DRAWERS',
     'FIGURE_DEFAULTS',
     'GROUP_MODES',
+    'KINDS_TO_ADD',
     'OTHER_COLOR',
     'PAIRWISE_TESTS',
     'PALETTE',
@@ -106,7 +108,8 @@ def _inner_rect(rect, fig_w, fig_h, panel):
     kind = panel.get('kind', 'scatter')
     has_title = bool(panel.get('title'))
     has_y2 = kind == 'scatter' and bool((panel.get('y2') or '').strip())
-    has_cbar = kind in ('density', 'hexbin') or (kind in ('scatter', 'ternary')
+    one_image = kind == 'image' and len((panel.get('image') or {}).get('layers') or ()) == 1
+    has_cbar = kind in ('density', 'hexbin') or one_image or (kind in ('scatter', 'ternary')
                                                   and bool((panel.get('color_by') or '').strip()))
     x, y, w, h = rect
     if kind == 'pie':
@@ -120,7 +123,7 @@ def _inner_rect(rect, fig_w, fig_h, panel):
     elif kind == 'radar':
         ml, mr, mb, mt = 0.6, 0.6, 0.45, 0.75 if has_title else 0.5
     else:
-        ml, mb = 0.75, 0.62
+        ml, mb = (0.2, 0.2) if kind == 'image' and panel.get('no_axes') else (0.75, 0.62)
         mr = 0.75 if has_y2 else 0.2
         cbar_loc = panel.get('cbar_loc') or 'right'
         mt = 0.4 if has_title else 0.18
@@ -244,7 +247,7 @@ def _draw_panel(fig, index, panel, spec, table, report) -> None:
         float(settings['width']), float(settings['height']), settings.get('background') or '#ffffff', Rectangle)
 
 
-NO_FACET = {'text', 'code', 'pairs', 'spectrum', 'ordered_map', 'cluster_tree'}
+NO_FACET = {'text', 'code', 'image', 'pairs', 'spectrum', 'ordered_map', 'cluster_tree'}
 """Panel kinds that cannot be split into one small plot per group."""
 
 SHARED_LIMIT_KINDS = {'scatter', 'line', 'density', 'hexbin', 'contour', 'histogram', 'box', 'violin',
@@ -402,7 +405,7 @@ def _render_panel(fig, index, panel, spec, table, report, style, fw, fh, bg, Rec
     report.artists[panel['id']] = {'ax': ax}
     ptable = table.view(panel.get('data_type'))
     try:
-        if len(table) == 0 and kind not in ('text', 'code', 'spectrum'):
+        if len(table) == 0 and kind not in ('text', 'code', 'spectrum', 'image'):
             raise ExpressionError('No particles: connect a sample or filter node')
         panel = counts_for_isotope_ratios(panel, ptable)
         panel = massbias.prepare(panel, ptable, report)
@@ -414,7 +417,7 @@ def _render_panel(fig, index, panel, spec, table, report, style, fw, fh, bg, Rec
         if kind not in ('text', 'code'):
             tidy_log_ticks(ax)
             if (panel.get('label_style') or style) == 'isotope':
-                raise_isotopes(ax, ptable.labels)
+                raise_isotopes(ax, [*ptable.labels, *((panel.get('image') or {}).get('isotopes') or ())])
         textstyle.apply_panel(report.artists[panel['id']], panel, figcfg)
         hd = report.artists[panel['id']]
         if hd.get('cbar') is not None:

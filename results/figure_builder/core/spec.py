@@ -62,8 +62,13 @@ PANEL_KINDS = {
     'text': 'Text / annotation',
     'code': 'Python code',
     'spectrum': 'Mass spectrum (from an Insights card)',
+    'image': 'Image (pasted)',
 }
 """Panel kinds and their display names."""
+
+
+KINDS_TO_ADD = {kind: name for kind, name in PANEL_KINDS.items() if kind != 'image'}
+"""The kinds in the menus. An image is only there once it was pasted."""
 
 
 GROUP_MODES = {
@@ -381,6 +386,10 @@ PANEL_DEFAULTS = {
     'spec_marks': [],
     'spec_units': '',
     'spec_normalise': False,
+    'image': {},
+    'smooth': False,
+    'scale_bar': '',
+    'no_axes': False,
     'caption': False,
     'omap_order': '',
     'omap_merge': True,

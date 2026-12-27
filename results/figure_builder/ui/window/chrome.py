@@ -49,9 +49,6 @@ class ChromePart:
         if getattr(self, '_glass_active', False):
             glass_tabs = """
         QFrame#fbSidebar QTabWidget::pane { background: transparent; border: none; }
-        QFrame#fbSidebar QScrollArea,
-        QFrame#fbSidebar QWidget#qt_scrollarea_viewport,
-        QFrame#fbSidebar QWidget#qt_scrollarea_viewport > QWidget { background: transparent; }
         """
         return f"""
         QDialog#figureBuilderDialog {{ background: {dialog_bg}; }}
@@ -59,6 +56,9 @@ class ChromePart:
                             border-right: 1px solid {p.border_subtle}; }}
         QWidget#fbMain {{ background: {p.bg_primary}; }}
         QSplitter#fbSplit::handle {{ background: {p.border_subtle}; }}
+        QFrame#fbSidebar QScrollArea,
+        QFrame#fbSidebar QWidget#qt_scrollarea_viewport,
+        QFrame#fbSidebar QWidget#qt_scrollarea_viewport > QWidget {{ background: transparent; }}
         {glass_tabs}
         QToolButton#fbWrapTab {{
             background: transparent; color: {p.text_secondary}; border: none;

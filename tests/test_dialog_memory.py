@@ -155,3 +155,15 @@ def test_calibration_windows_take_all_their_parts_with_them(app):
     flush(app)
     flush(app)
     assert not any(shiboken6.isValid(part) for part in parts)
+
+
+def test_nothing_is_deleted_while_the_list_of_windows_is_made(app, monkeypatch):
+    """Python 3.11 deleted an unused plot menu in the middle of the list, and the app crashed."""
+    import gc
+
+    from widget.windows import widgets_of_app
+    seen = []
+    for name in ("topLevelWidgets", "allWidgets"):
+        monkeypatch.setattr(QApplication, name, lambda name=name: seen.append((name, gc.isenabled())) or [name])
+    assert widgets_of_app() == ["topLevelWidgets"] and widgets_of_app(windows_only=False) == ["allWidgets"]
+    assert seen == [("topLevelWidgets", False), ("allWidgets", False)] and gc.isenabled()

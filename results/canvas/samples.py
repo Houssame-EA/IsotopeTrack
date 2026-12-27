@@ -6,11 +6,10 @@ from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication
-
 from results.particle_reader import particle_values
 from utils.dilution import detect_dilution_for_sample, normalize_factor
 from widget.dilution_fields import SampleDilution
+from widget.windows import widgets_of_app
 
 _itk_log = logging.getLogger("IsotopeTrack.results.canvas.samples")
 
@@ -60,7 +59,7 @@ def main_windows():
     """
     Return every visible MainWindow in this process.
 
-    Uses ``QApplication.topLevelWidgets`` so that windows opened via the
+    Uses the list of all windows so that windows opened via the
     Windows taskbar (which bypass the ``app.main_windows`` list) are also
     included.  Identifies MainWindow instances by the presence of
     ``window_number`` to avoid a circular import with ``ui/main_window.py``.
@@ -73,7 +72,7 @@ def main_windows():
             sorted by ``window_number``.
     """
     windows = [
-        w for w in QApplication.topLevelWidgets()
+        w for w in widgets_of_app()
         if hasattr(w, 'window_number') and w.isVisible()
     ]
     windows.sort(key=lambda w: getattr(w, 'window_number', 0))

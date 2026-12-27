@@ -48,6 +48,9 @@ class OutputPart:
     PREVIEW_MAX_PIXELS = 16e6
     """Most pixels the preview is drawn with, however far it is zoomed in."""
 
+    HISTORY_LETTERS = 50_000_000
+    """Most letters that the steps for undo take together; a design with large images has fewer steps."""
+
     CHANGES_WITH_FONTS = 20
     """Drawings after which the fonts are opened again, see
     :func:`~results.figure_builder.core.engine.release_font_memory`."""
@@ -58,7 +61,7 @@ class OutputPart:
             return
         del self._history[self._hindex + 1:]
         self._history.append(state)
-        if len(self._history) > 200:
+        while len(self._history) > 200 or (len(self._history) > 2 and sum(map(len, self._history)) > self.HISTORY_LETTERS):
             self._history.pop(0)
         self._hindex = len(self._history) - 1
         self._update_undo_buttons()

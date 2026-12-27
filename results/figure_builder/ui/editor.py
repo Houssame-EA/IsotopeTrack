@@ -392,6 +392,8 @@ class PanelEditor(QWidget):
             self.error.hide()
             return
         self._loading = True
+        kinds = self.widgets['kind'][1]
+        kinds.view().setRowHidden(kinds.findData('image'), panel.get('kind') != 'image')
         for key, (kind, w) in self.widgets.items():
             v = panel.get(key, E.PANEL_DEFAULTS.get(key))
             if kind == 'combo':
@@ -473,6 +475,13 @@ class PanelEditor(QWidget):
             if k == key:
                 return kinds
         return set()
+
+    def _visible_for_image(self, key):
+        """An image of one isotope has a colour map, several over each other have a legend."""
+        several = len((self.panel.get('image') or {}).get('layers') or ()) > 1
+        if key.startswith('legend') or key == 'marks_in_legend':
+            return several
+        return not (several and (key.startswith('cbar') or key in ('colormap', 'reverse_cmap', 'c_min', 'c_max')))
 
     def _visible(self, key, kinds):
         """Whether ``key`` should show for the current panel state."""
@@ -557,6 +566,8 @@ class PanelEditor(QWidget):
             return True
         if key in ('c_min', 'c_max') and kind in ('scatter', 'ternary'):
             return bool((p.get('color_by') or '').strip())
+        if kind == 'image':
+            return kind in kinds and self._visible_for_image(key)
         if key == 'show_missing':
             return kind == 'scatter' and bool((p.get('color_by') or '').strip())
         if key in ('missing_color', 'missing_label'):
