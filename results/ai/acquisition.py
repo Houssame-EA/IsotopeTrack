@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from collections import Counter
 
 import numpy as np
 import pandas as pd
@@ -38,6 +39,27 @@ SUMMARY_COLUMNS = [
     'slope_cps_per_ppb', 'calibration_method', 'transport_rate_ul_s',
     'dwell_ms', 'acquisition_s', 'volume_ml', 'dilution',
 ]
+
+
+QUALITY_COLUMNS = ['sample', 'run', 'element', 'particles', 'limit_counts', 'limit_from', 'above_limit',
+                   'above_limit_pct', 'removed_by_filter', 'background_change_pct', 'change_from_s', 'change_to_s']
+"""What the checks of the app found, one row per run and element."""
+
+
+def quality_frame(rows):
+    """The findings of the checks as a table.
+
+    Args:
+        rows (Iterable[dict]): With some of :data:`QUALITY_COLUMNS`.
+
+    Returns:
+        pandas.DataFrame: The worst first.
+    """
+    frame = pd.DataFrame(rows).reindex(columns=QUALITY_COLUMNS)
+    if not len(frame):
+        return frame
+    worst = np.maximum(frame['above_limit_pct'].fillna(0), frame['background_change_pct'].abs().fillna(0))
+    return frame.loc[worst.sort_values(ascending=False, kind='stable').index].reset_index(drop=True)
 
 
 def match_label(name, labels):
@@ -204,6 +226,15 @@ class Acquisition:
                     self._summary = frame[SUMMARY_COLUMNS + [c for c in frame.columns
                                                              if c not in SUMMARY_COLUMNS]]
         return self._summary.copy()
+
+
+    def quality(self):
+        """What the checks of the app found: particles above the detector limit, and backgrounds that change.
+
+        Returns:
+            pandas.DataFrame: See :data:`QUALITY_COLUMNS`; empty when nothing was checked.
+        """
+        return quality_frame([])
 
 
 class StaticAcquisition(Acquisition):
@@ -442,6 +473,35 @@ class WindowAcquisition(Acquisition):
                     'volume_ml': volume,
                     'dilution': dilution,
                 }
+
+
+    def quality(self):
+        """The limits and drifts that the main window found; nothing is searched for here."""
+        limits = getattr(self._w, 'saturation_filter', None)
+        drifts = getattr(getattr(getattr(self._w, 'warnings', None), 'drift', None), 'found', None) or {}
+        rows = []
+        for run in self._runs:
+            names = self.labels(run)
+            info = limits.limit_info(run, names) if limits is not None else {}
+            high = Counter(event[2] for event in limits.trigger_events(run)) if limits is not None else Counter()
+            for name in names:
+                count = limits.count_of(run, name) if limits is not None else 0
+                known = info.get(name) or {}
+                limit = known.get('limit')
+                above = np.nan if limit is None else high[name]
+                change, start, end = np.nan, np.nan, np.nan
+                for drift in drifts.get(run) or ():
+                    found = dict(drift.changes).get(name)
+                    if found is not None and not abs(change) > abs(100 * found):
+                        change, start, end = 100 * found, drift.start, drift.end
+                if count or np.isfinite(change):
+                    rows.append({
+                        'sample': self.sample_of(run), 'run': run, 'element': name, 'particles': count,
+                        'limit_counts': _num(limit), 'limit_from': known.get('source') if limit is not None else 'not found',
+                        'above_limit': above, 'above_limit_pct': 100.0 * above / count if count else np.nan,
+                        'removed_by_filter': bool(limits is not None and limits.enabled and limits.remove),
+                        'background_change_pct': change, 'change_from_s': start, 'change_to_s': end})
+        return quality_frame(rows)
 
 
 def from_dataset(data_context, parent_window, run_to_sample=None):

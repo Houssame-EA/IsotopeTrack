@@ -14,16 +14,14 @@ are trimmed, and writes its summary from that ledger.
 from widget.windows import release_window
 import logging
 import os
-import subprocess
 import threading
-import time
 
 import shiboken6
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QCursor, QKeySequence
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, QProgressBar, QPushButton,
+    QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton,
     QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -31,25 +29,28 @@ from results.ai.attachments import (
     IMAGE_EXTS, extract_pdf_text, read_image_b64, read_text_file, try_parse_table,
 )
 from results.ai.data import Dataset
+from results.ai.effort import check_request, context_for, effort_of, room_for_reply
 from results.ai.exploration import (
     ExplorationState, compact_messages, first_look, is_done, parse_plan, repeat_request,
 )
 from results.ai.prompts import (
-    build_system_prompt, code_first_request, correction_request, empty_reply_request, explore_fix_request,
+    alternate, build_system_prompt, code_first_request, correction_request, cut_reply_request, empty_reply_request,
+    ends_in_code, explore_fix_request,
     figure_fix_request, first_exploration_message, fit_messages, interpretation_request, is_empty_reply,
     needs_code, reply_reserve, suggest_questions, summary_request, turn_feedback,
 )
+from results.ai.model_menu import EffortButton, ModelButton, ModelFinder
+from results.ai.model_side import ModelSide, _settings, runs_here
+from results.ai.queue_panel import EXPLORE, QueuePanel, Waiting
 from results.ai.report import build_html
 from results.ai.sandbox import result_digest, unverified_numbers
-from results.ai.memory import mlx_model_folder
 from results.ai.servers import (
-    MLX_BASE, OLLAMA_BASE, fetch_ollama_models, fetch_openai_models, install_server_shutdown_hooks,
-    mlx_server_command, note_model_in_use, park_thread, pids_listening_on, port_of,
-    register_launched_server, retire_thread, shutdown_launched_servers, terminate_pids,
-    unload_ollama_model,
+    MLX_BASE, OLLAMA_BASE, install_server_shutdown_hooks,
+    note_model_in_use, park_thread, retire_thread, shutdown_launched_servers,
 )
-from results.ai.settings import BackendDialog, CustomizeDialog
-from results.ai.streaming import CodeWorker, ProbeWorker, StreamWorker
+from results.ai.settings import CustomizeDialog
+from results.ai.start_page import StartPage
+from results.ai.streaming import CodeWorker, StreamWorker
 from results.ai.theme import CODE_RE, Theme, cut_after_code, fs, strip_thinking
 from results.ai.widgets import (
     AttachmentChip, AttachmentPreview, AutoGrowTextEdit, CodeBubble, ComposerResizeHandle,
@@ -61,8 +62,6 @@ from tools.theme import theme as global_theme
 
 _itk_log = logging.getLogger("IsotopeTrack.results.ai.dialog")
 
-MAX_FIX_ATTEMPTS = 3
-
 
 def _icon(name, color):
     """A qtawesome icon, or an empty icon when qtawesome is unavailable."""
@@ -72,10 +71,23 @@ def _icon(name, color):
     except Exception:
         return QIcon()
 
-MAX_FIGURE_FIXES = 1
+
+MANY_PARTICLES = 20_000
+"""From here the particle table is made in a thread before the first question."""
+
+NOT_SAVED = ('custom_api_key',)
+"""Settings that are never kept on the disk."""
+
+DEFAULT_QUESTION = (
+    "Explore the dataset for anything surprising: molar ratios that differ between samples or are "
+    "fixed, isotope ratios away from natural, element ratios far from the upper crust, element pairs "
+    "that scale differently with size, and combinations found in one sample only.")
+
+CHIPS = 4
+"""Questions that stay above a conversation once it began."""
 
 
-class AIChatDialog(QDialog):
+class AIChatDialog(ModelSide, QDialog):
     """Chat window of the AI Assistant node."""
 
     COMPOSER_HINT = "Enter to send · Shift+Enter for a new line"
@@ -115,7 +127,12 @@ class AIChatDialog(QDialog):
         self._cfg = {'backend': 'ollama', 'model': '', 'mlx_host': MLX_BASE,
                      'temperature': 0.2, 'num_ctx': 8192, 'explore_max_turns': 10,
                      'interpret_results': True, 'verify_numbers': True, 'fix_figures': True,
-                     'thinking': False, 'idle_unload_min': 10, 'unload_on_close': True}
+                     'effort': str(_settings().value("ai/effort", "Medium")),
+                     'idle_unload_min': 10, 'unload_on_close': True}
+        self._next_cfg = None
+        self._next_data = None
+        self._finder = ModelFinder(self)
+        self._finder.found.connect(self._models_found)
         self._idle_timer = QTimer(self)
         self._idle_timer.setSingleShot(True)
         self._idle_timer.timeout.connect(self._on_idle_timeout)
@@ -161,17 +178,30 @@ class AIChatDialog(QDialog):
 
     @property
     def _num_ctx(self):
-        """Context window of the configured model."""
-        try:
-            return max(2048, int(self._cfg.get('num_ctx', 8192) or 8192))
-        except (TypeError, ValueError):
-            return 8192
+        """Context window of the configured model, large enough for the chosen effort."""
+        return context_for(self._cfg)
+
+    @property
+    def _reply_room(self):
+        """Tokens kept free for a reply and the thinking before it."""
+        return room_for_reply(self._cfg, reply_reserve(self._num_ctx))
+
+    @property
+    def _working(self):
+        """Whether a question, an exploration or the start of a model is going on."""
+        return bool(self._turn is not None or self._worker or self._code_worker or self._exp_mode or self._loading)
 
     def _worker_cfg(self):
         """Backend settings for one request, with the reply budget set."""
         cfg = dict(self._cfg)
-        cfg['max_reply_tokens'] = reply_reserve(self._num_ctx)
+        cfg.update(num_ctx=self._num_ctx, max_reply_tokens=self._reply_room,
+                   thinking=effort_of(cfg).thinks and not (self._turn or {}).get('no_thinking')
+                   and not getattr(self._exp, 'no_thinking', False))
         return cfg
+
+    def _fit(self, messages, system, pinned=0):
+        """The messages that fit beside the system prompt and the reply."""
+        return alternate(fit_messages(messages, system, self._num_ctx, pinned=pinned, reserve=self._reply_room))
 
     def _system_prompt(self, mode='chat'):
         """System prompt for the current data, cached until the data changes."""
@@ -196,143 +226,91 @@ class AIChatDialog(QDialog):
         self._cur.transcript.append({'kind': kind, **data})
 
     def _busy(self, label):
-        """Lock the input while the model works."""
+        """Show that the model works. Another question can be written and waits in the line."""
         self._idle_timer.stop()
         self._set_sidebar_enabled(False)
-        self._input.setEnabled(False)
-        self._sendb.setVisible(False)
         self._stop.setVisible(True)
-        self._attach_btn.setEnabled(False)
-        self._explore_btn.setEnabled(False)
+        self._input.setPlaceholderText("Ask the next question, it waits until this one is done…")
         self._think.setVisible(True)
         self._tlbl.setText(label)
 
     def _idle(self):
-        """Unlock the input after the model finished and release the worker."""
+        """Release the worker after the model finished, take over what waited, and go on with the line."""
         park_thread(self._worker)
         self._worker = None
+        self._loading = None
+        self._interpreting = False
         self._think.setVisible(False)
         self._stop.setVisible(False)
-        self._sendb.setVisible(True)
-        self._explore_btn.setEnabled(self._ds is not None and len(self._ds) > 0)
-        QTimer.singleShot(5000, lambda: self._speed.setVisible(False))
+        self._speed.setVisible(False)
         self._enable()
         self._arm_idle_timer()
+        if self._next_cfg is not None:
+            cfg, self._next_cfg = self._next_cfg, None
+            self._use_cfg(cfg)
+        if self._next_data is not None:
+            (data,), self._next_data = self._next_data, None
+            self.update_data_context(data)
+        QTimer.singleShot(0, self._next_question)
 
-    def _arm_idle_timer(self):
-        """Start the countdown after which the model's memory is freed."""
-        minutes = int(self._cfg.get('idle_unload_min', 10) or 0)
-        if minutes > 0 and self._cfg.get('model') and self._cfg.get('backend') in ('ollama', 'mlx'):
-            self._idle_timer.start(minutes * 60_000)
-
-    def _on_idle_timeout(self):
-        """Free the model's memory after the idle time, unless work is still running."""
-        if self._worker is not None or self._code_worker is not None or self._exp_mode or self._loading:
-            self._arm_idle_timer()
+    def _next_question(self):
+        """Ask the first question of the line, when nothing else is going on."""
+        if not shiboken6.isValid(self) or self._working:
             return
-        minutes = int(self._cfg.get('idle_unload_min', 10) or 0)
-        self._free_model_memory(f"after {minutes} minutes without questions")
+        waiting = self._queue.take()
+        if waiting is not None:
+            self._begin(waiting)
 
-    def _free_model_memory(self, reason=''):
-        """Unload the model so its memory goes back to other programs.
-
-        Ollama unloads at once and loads the model again on the next request.
-        An MLX server is stopped only when this app started it; it is started
-        again automatically on the next question.
+    def _begin(self, waiting):
+        """Start with a question: with the model running and the particles read.
 
         Args:
-            reason (str): Shown in the status line, e.g. "after 10 minutes without questions".
-
-        Returns:
-            bool: True when memory was freed.
+            waiting (Waiting): The question.
         """
-        self._idle_timer.stop()
-        backend, model = self._cfg.get('backend'), self._cfg.get('model', '')
-        freed = False
-        try:
-            if backend == 'ollama' and model:
-                freed = unload_ollama_model(model, OLLAMA_BASE)
-            elif backend == 'mlx':
-                freed = shutdown_launched_servers() > 0
-        except Exception:
-            _itk_log.exception("Could not free the model's memory")
-        if freed:
-            self._unloaded = True
-            _itk_log.info("Freed the memory of %s %s", backend, reason)
-            try:
-                self._set_dot('text_tertiary')
-                self._status.setText(f"{model.split('/')[-1]} · unloaded {reason}".strip()
-                                     + " — reloads on your next question")
-            except RuntimeError:
-                pass
-        return freed
-
-    def _mlx_needs_start(self):
-        """Whether the chosen MLX model is on this computer but its server is not running.
-
-        Returns:
-            bool: True when the server should be started before asking.
-        """
-        if self._cfg.get('backend') != 'mlx':
-            return False
-        model = self._cfg.get('model', '')
-        if not model or not mlx_model_folder(model):
-            return False
-        host = self._cfg.get('mlx_host') or MLX_BASE
-        return not fetch_openai_models(host, timeout=1.5)[1]
-
-    def _start_mlx_then(self, action):
-        """Start the MLX server for the chosen model, then run *action* once it answers.
-
-        Args:
-            action (callable): What to do when the model is loaded, e.g. send the question.
-        """
-        model = self._cfg.get('model', '')
-        host = self._cfg.get('mlx_host') or MLX_BASE
-        cmd = mlx_server_command(model, port_of(host))
-        if not cmd:
-            self._add_widget(NoticeBubble("mlx_lm is not installed — run: pip install mlx-lm", kind='error'))
+        if not self._ensure_backend_ready():
+            self._put_back(waiting)
+            self._open_settings()
             return
-        try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            register_launched_server(proc)
-            install_server_shutdown_hooks()
-        except Exception as e:
-            _itk_log.exception("Could not start the MLX server")
-            self._add_widget(NoticeBubble(f"Could not start the model: {e}", kind='error'))
+        if self._mlx_needs_start():
+            self._start_mlx_then(lambda: self._begin(waiting), waiting)
             return
-        self._busy(f"Loading {model.split('/')[-1]}…")
-        self._loading = {'deadline': time.monotonic() + 300, 'action': action, 'host': host}
-        QTimer.singleShot(1500, self._poll_loading)
+        if self._reading is not None and self._reading.is_alive():
+            self._user_stopped = False
+            self._busy("Reading your particles…")
+            self._loading = {'waiting': waiting}
+            QTimer.singleShot(60, lambda state=self._loading: self._await_particles(state))
+            return
+        if waiting.kind == EXPLORE:
+            self._start_exploration(waiting.text)
+        else:
+            self._start_question(waiting.text, waiting.files)
 
-    def _poll_loading(self):
-        """Wait for the MLX server to answer, then continue with the pending action."""
-        state = self._loading
-        if state is None or self._user_stopped:
-            self._loading = None
+    def _await_particles(self, state):
+        """Go on with a question once the particle table is there."""
+        if self._loading is not state:
             return
-        if fetch_openai_models(state['host'], timeout=1.5)[1]:
-            self._loading = None
-            self._set_dot('success_dot')
-            self._status.setText(f"MLX: {self._cfg.get('model', '').split('/')[-1]}")
-            self._idle()
-            state['action']()
+        if self._reading is not None and self._reading.is_alive():
+            QTimer.singleShot(60, lambda: self._await_particles(state))
             return
-        if time.monotonic() > state['deadline']:
-            self._loading = None
-            self._idle()
-            self._add_widget(NoticeBubble("The model did not load in time. Check that it fits in memory, "
-                                          "or start it from the Model settings.", kind='error'))
-            return
-        QTimer.singleShot(1500, self._poll_loading)
+        self._loading = None
+        self._begin(state['waiting'])
 
-    def _mark_reloaded(self):
-        """Turn the status back to connected once a freed model is used again."""
-        if getattr(self, '_unloaded', False):
-            self._unloaded = False
-            backend, model = self._cfg.get('backend', ''), self._cfg.get('model', '')
-            self._set_dot('success_dot')
-            self._status.setText(f"{'Ollama' if backend == 'ollama' else 'MLX'}: {model.split('/')[-1]}")
+    def _put_back(self, waiting):
+        """Put a question that could not be asked back: in the box, or at the start of the line."""
+        if not self._input.text() and not self._pending_files:
+            self._edit_waiting(waiting)
+        else:
+            self._queue.waiting.insert(0, waiting)
+            self._queue.hold()
+
+    def _edit_waiting(self, waiting):
+        """Put a question of the line into the box, to change it."""
+        self._input.setText("\n".join(filter(None, (self._input.text(), waiting.text))))
+        for entry in waiting.files:
+            self._pending_files.append(entry)
+            kind = entry.get('type', 'text')
+            self._add_preview(entry.get('name', '?'), kind, entry, image_b64=entry.get('data') if kind == 'image' else None)
+        self._input.setFocus()
 
     def _start_worker(self, messages, system, on_done, on_error=None, stream_to_bubble=True):
         """Start one streaming request.
@@ -350,55 +328,73 @@ class AIChatDialog(QDialog):
         note_model_in_use(backend, self._cfg.get('model', ''), host)
         attachments = self._turn.get('attachments', []) if self._turn and stream_to_bubble else []
         self._mark_reloaded()
-        self._worker = StreamWorker(self._cfg.get('backend', ''), messages, system,
-                                    self._worker_cfg(), attachments)
+        worker = self._worker = StreamWorker(self._cfg.get('backend', ''), messages, system,
+                                             self._worker_cfg(), attachments)
+
+        def mine(slot):
+            """Ignore what this worker sent before it was stopped: it can still wait in the event loop."""
+            return lambda *args: slot(*args) if shiboken6.isValid(self) and self._worker is worker else None
         if self._turn is not None:
             self._turn['attachments'] = []
         if stream_to_bubble:
             self._sb = StreamBubble()
             self._add_widget(self._sb)
-            self._worker.token_received.connect(self._on_tok)
-        self._worker.stats_update.connect(self._on_stats)
-        self._worker.usage_update.connect(self._on_usage)
-        self._worker.stream_done.connect(on_done)
-        self._worker.error_occurred.connect(on_error or self._on_err)
+            worker.token_received.connect(mine(self._on_tok))
+        worker.stats_update.connect(mine(self._on_stats))
+        worker.usage_update.connect(mine(self._on_usage))
+        if hasattr(worker, 'thinking_update'):
+            worker.thinking_update.connect(mine(self._on_thought))
+        worker.stream_done.connect(mine(on_done))
+        worker.error_occurred.connect(mine(on_error or self._on_err))
+        self._speed.setText('')
         self._speed.setVisible(True)
         self._worker.start()
 
     def _send(self):
-        """Send the composer text as a question about the data."""
+        """Send the composer text as a question about the data, or put it in the line while the model works."""
         text = self._input.text().strip()
         if not text and not self._pending_files:
             return
-        if self._worker:
+        waiting = Waiting(text, list(self._pending_files))
+        self._input.clear()
+        self._clear_attachments()
+        self._submit(waiting)
+
+    def _submit(self, waiting):
+        """Ask a question now, or after those before it. A line that is held stays held.
+
+        Args:
+            waiting (Waiting): The question.
+        """
+        if self._working or (self._queue.waiting and not self._queue.is_held):
+            self._queue.add(waiting)
             return
-        if not self._ensure_backend_ready():
-            self._open_settings()
-            return
-        if self._mlx_needs_start():
-            self._start_mlx_then(self._send)
-            return
+        self._begin(waiting)
+
+    def _start_question(self, text, attachments):
+        """Ask the model a question.
+
+        Args:
+            text (str): The question.
+            attachments (list[dict]): Files that belong to it.
+        """
         self._user_stopped = False
         self._maybe_set_conv_title(text)
-        attachments = list(self._pending_files)
         for a in attachments:
             self._add_widget(AttachmentChip(a['name'], a.get('type', 'text')))
         if text:
             self._add_user(text)
             self._record('user', text=text)
-        self._input.clear()
-        self._clear_attachments()
         self._history.append({"role": "user", "content": text or "(see attached file)"})
         self._turn = {'fixes': 0, 'figure_fixes': 0, 'numbers': [], 'attempt_widgets': [],
-                      'attachments': attachments}
+                      'attachments': attachments, 'question': text}
         self._busy("Thinking…")
         self._request_answer()
 
     def _request_answer(self):
         """Ask the model for an answer to the latest message."""
         system = self._system_prompt('chat')
-        msgs = fit_messages(list(self._history), system, self._num_ctx)
-        self._start_worker(msgs, system, self._on_done)
+        self._start_worker(self._fit(list(self._history), system), system, self._on_done)
 
     def _run_codes(self, codes, on_done):
         """Run code blocks one after the other in the background.
@@ -436,8 +432,10 @@ class AIChatDialog(QDialog):
         except Exception:
             _itk_log.exception("Could not prepare the detection limits")
         park_thread(self._code_worker)
-        self._code_worker = CodeWorker(code, self._ds)
-        self._code_worker.result_ready.connect(self._on_code_result)
+        worker = self._code_worker = CodeWorker(code, self._ds)
+        worker.result_ready.connect(
+            lambda code, res: self._on_code_result(code, res)
+            if shiboken6.isValid(self) and self._code_worker is worker else None)
         self._code_worker.start()
 
     def _hold_focus(self):
@@ -509,9 +507,9 @@ class AIChatDialog(QDialog):
 
     def _on_done(self, full):
         """Handle the model's answer: run its code, fix problems, then explain."""
-        if self._user_stopped:
-            self._user_stopped = False
+        if self._user_stopped or self._turn is None:
             return
+        cut = getattr(self._worker, 'truncated', False)
         clean = cut_after_code(strip_thinking(full).strip())
         if self._sb:
             self._sb.finalise(clean)
@@ -523,6 +521,18 @@ class AIChatDialog(QDialog):
         if not codes:
             has_data = self._ds is not None and len(self._ds) > 0
             turn = self._turn or {}
+            if cut and not turn.get('cut') and ends_in_code(clean):
+                turn['cut'] = True
+                self._history.append({"role": "user", "content": cut_reply_request()})
+                turn['attempt_widgets'].append(self._add_widget(NoticeBubble(
+                    "The reply was too long and its code was cut — asking for a shorter one.", kind='warn')))
+                self._tlbl.setText("Asking again…")
+                self._request_answer()
+                return
+            if turn.get('checking'):
+                self._record('assistant', text=prose)
+                self._finish_turn()
+                return
             if turn and not turn.get('emptied') and is_empty_reply(prose):
                 turn['emptied'] = True
                 self._history.append({"role": "user", "content": empty_reply_request()})
@@ -579,19 +589,20 @@ class AIChatDialog(QDialog):
             self._turn['attempt_widgets'].extend(self._show_result(code, res))
         self._scrollb()
         errors = [r.error for _, r in results if r.error]
-        if errors and self._turn['fixes'] < MAX_FIX_ATTEMPTS:
+        effort = effort_of(self._cfg)
+        if errors and self._turn['fixes'] < effort.fixes:
             self._turn['fixes'] += 1
             digest = '\n\n'.join(result_digest(r, 6) for _, r in results if r.produced)
             self._history.append({"role": "user", "content": correction_request(errors[0], digest)})
             self._turn['attempt_widgets'].append(self._add_widget(NoticeBubble(
                 f"{errors[0].splitlines()[0]} — asking the model to fix it "
-                f"(attempt {self._turn['fixes']}/{MAX_FIX_ATTEMPTS})", kind='warn')))
+                f"(attempt {self._turn['fixes']}/{effort.fixes})", kind='warn')))
             self._tlbl.setText("Fixing the code…")
             self._request_answer()
             return
         warns = [w for _, r in results for w in r.warnings]
         if (warns and not errors and self._cfg.get('fix_figures', True)
-                and self._turn['figure_fixes'] < MAX_FIGURE_FIXES):
+                and self._turn['figure_fixes'] < effort.figure_fixes):
             self._turn['figure_fixes'] += 1
             self._history.append({"role": "user", "content": figure_fix_request(warns)})
             self._turn['attempt_widgets'].append(self._add_widget(NoticeBubble(
@@ -627,16 +638,14 @@ class AIChatDialog(QDialog):
             self._interpreting = True
             self._tlbl.setText("Reading the results…")
             system = self._system_prompt('chat')
-            msgs = fit_messages(list(self._history), system, self._num_ctx)
-            self._start_worker(msgs, system, self._on_interpret_done)
+            self._start_worker(self._fit(list(self._history), system), system, self._on_interpret_done)
             return
         self._finish_turn()
 
     def _on_interpret_done(self, full):
         """Show the grounded takeaway and check its numbers."""
         self._interpreting = False
-        if self._user_stopped:
-            self._user_stopped = False
+        if self._user_stopped or self._turn is None:
             return
         prose = CODE_RE.sub('', strip_thinking(full)).strip()
         if self._sb:
@@ -653,7 +662,20 @@ class AIChatDialog(QDialog):
                 if bad:
                     self._add_widget(NoticeBubble(
                         "Not found in the computed results: " + ", ".join(bad[:8]), kind='warn'))
+        if effort_of(self._cfg).checks and not self._turn.get('checking') and self._ds is not None and len(self._ds):
+            self._check_answer()
+            return
         self._finish_turn()
+
+    def _check_answer(self):
+        """Let the model test its own answer once with other code, for the effort Extra."""
+        numbers = self._turn['numbers']
+        self._turn = {'fixes': 0, 'figure_fixes': 0, 'numbers': numbers, 'attempt_widgets': [],
+                      'attachments': [], 'checking': True}
+        self._add_widget(NoticeBubble("Checking the answer with a second test…", kind='info'))
+        self._history.append({"role": "user", "content": check_request()})
+        self._tlbl.setText("Checking the answer…")
+        self._request_answer()
 
     def _finish_turn(self):
         """End a question: scroll, unlock the input."""
@@ -662,29 +684,67 @@ class AIChatDialog(QDialog):
         self._idle()
 
     def _on_err(self, err):
-        """Show a backend error and unlock the input."""
+        """Show a backend error and unlock the input. The question goes back to the box."""
         if self._user_stopped:
-            self._user_stopped = False
             return
         if self._sb:
             self._sb.finalise()
+            if not self._sb.has_text:
+                self._drop_widget(self._sb)
             self._sb = None
+        if getattr(self._worker, 'only_thought', False) and self._turn is not None and not self._turn.get('no_thinking'):
+            self._turn['no_thinking'] = True
+            self._tlbl.setText("Answering without more thinking…")
+            system = self._system_prompt('chat')
+            self._start_worker(self._fit(list(self._history), system), system,
+                               self._on_interpret_done if self._interpreting else self._on_done)
+            return
+        self._queue.hold()
         if self._interpreting:
             self._interpreting = False
             if self._history and self._history[-1]['role'] == 'user':
-                self._history.pop()
+                digest = (self._turn or {}).get('digest', '')
+                self._history[-1] = {"role": "user", "content": "[Results of the code above]\n" + digest[:3000]}
+            self._show_error(f"The results are complete, but the model could not explain them: {err}")
             self._finish_turn()
             return
+        turn, question = self._turn or {}, ''
         if self._history and self._history[-1]['role'] == 'user':
-            self._history.pop()
-        self._add_widget(NoticeBubble(f"Error: {err}", kind='error'))
+            question = self._history.pop()['content']
+        self._show_error(str(err))
+        if turn.get('question') and turn['question'] == question and not self._input.text():
+            self._input.setText(question)
         self._finish_turn()
 
+    def _show_error(self, text):
+        """Show what went wrong in the conversation, and in its report."""
+        self._add_widget(NoticeBubble(text, kind='error'))
+        self._record('error', text=text)
+        self._show_start()
+        self._scrollb()
+
+    def _drop_widget(self, widget):
+        """Take a widget out of the conversation."""
+        if widget in self._widgets:
+            self._widgets.remove(widget)
+        widget.setParent(None)
+        widget.deleteLater()
+
     def _do_stop(self):
-        """Stop the request in progress."""
-        if not self._worker and not self._code_worker and not self._exp_mode:
+        """Stop what is going on, wherever it is. The questions in the line are kept, but not asked."""
+        if not self._working:
             return
         self._user_stopped = True
+        self._queue.hold()
+        if self._loading is not None:
+            state, self._loading = self._loading, None
+            if state.get('proc') is not None:
+                threading.Thread(target=shutdown_launched_servers, daemon=True).start()
+            if state.get('waiting') is not None:
+                self._put_back(state['waiting'])
+            if self._turn is None and not self._worker and not self._code_worker and not self._exp_mode:
+                self._idle()
+                return
         self._interpreting = False
         for w in (self._worker, self._code_worker):
             if w is None:
@@ -703,13 +763,15 @@ class AIChatDialog(QDialog):
         self._code_queue = []
         self._code_done = None
         self._code_results = []
+        written = ''
         if self._sb:
-            try:
-                self._sb._raw = (self._sb._raw or "").rstrip() + "\n\n*[Stopped]*"
-                self._sb.finalise()
-            except Exception:
-                _itk_log.exception("Handled exception in _do_stop")
+            written = self._sb.text()
+            self._sb.finalise()
+            if not self._sb.has_text:
+                self._drop_widget(self._sb)
             self._sb = None
+        if not self._exp_mode and self._history and self._history[-1]['role'] == 'user':
+            self._history.append({"role": "assistant", "content": f"{written}\n\n[Stopped by the user]".strip()})
         for sig in ('token_received', 'stats_update', 'usage_update', 'stream_done', 'error_occurred'):
             try:
                 getattr(self._worker, sig).disconnect()
@@ -728,34 +790,33 @@ class AIChatDialog(QDialog):
 
     def _clear_chat(self):
         """Empty the conversation on screen."""
-        if self._worker:
-            return
+        if self._working:
+            self._do_stop()
+        self._queue.clear()
         for w in list(self._widgets):
             w.setParent(None)
             w.deleteLater()
         self._widgets.clear()
         self._history.clear()
         self._cur.transcript.clear()
-        self._add_ai("Chat cleared. Ask me anything about your data.")
+        self._show_start()
 
     def _explore(self):
         """Start a multi-turn exploration of the data."""
         if self._ds is None or not len(self._ds):
             self._add_ai("⚠ Connect particle data first — exploration needs it.")
             return
-        if self._worker:
-            return
-        if not self._ensure_backend_ready():
-            self._open_settings()
-            return
-        if self._mlx_needs_start():
-            self._start_mlx_then(self._explore)
-            return
-        question = self._input.text().strip() or (
-            "Explore the dataset for anything surprising: molar ratios that differ between samples or are "
-            "fixed, isotope ratios away from natural, element ratios far from the upper crust, element pairs "
-            "that scale differently with size, and combinations found in one sample only.")
+        waiting = Waiting(self._input.text().strip(), kind=EXPLORE)
         self._input.clear()
+        self._submit(waiting)
+
+    def _start_exploration(self, question):
+        """Begin an exploration.
+
+        Args:
+            question (str): What to look for; empty for anything surprising.
+        """
+        question = question or DEFAULT_QUESTION
         self._user_stopped = False
         self._exp_mode = True
         self._exp = ExplorationState(question=question, max_turns=int(self._cfg.get('explore_max_turns', 10)))
@@ -810,7 +871,7 @@ class AIChatDialog(QDialog):
         self._exp_session.set_progress(st.turn, st.max_turns, f"Turn {st.turn}: {what}")
         self._tlbl.setText(f"Exploring — turn {st.turn}/{st.max_turns}…")
         system = self._system_prompt('explore')
-        msgs = fit_messages(compact_messages(st.messages), system, self._num_ctx, pinned=1)
+        msgs = self._fit(compact_messages(st.messages), system, pinned=1)
         self._start_worker(msgs, system, self._on_exp_turn_done, self._on_exp_err, stream_to_bubble=False)
 
     def _on_exp_turn_done(self, full):
@@ -886,6 +947,13 @@ class AIChatDialog(QDialog):
         """Handle a backend error during exploration."""
         if self._user_stopped or not self._exp_mode:
             return
+        if getattr(self._worker, 'only_thought', False) and not self._exp.no_thinking:
+            self._exp.no_thinking = True
+            system = self._system_prompt('explore')
+            self._start_worker(self._fit(compact_messages(self._exp.messages), system, pinned=1), system,
+                               self._on_exp_turn_done, self._on_exp_err, stream_to_bubble=False)
+            return
+        self._queue.hold()
         if self._exp.turn <= 1:
             self._exp_session.mark_cancelled(f"backend error: {err}")
             self._teardown_exploration()
@@ -902,7 +970,7 @@ class AIChatDialog(QDialog):
         self._tlbl.setText("Writing the summary…")
         st.messages.append({"role": "user", "content": summary_request(st.ledger.as_text(), st.question)})
         system = self._system_prompt('explore')
-        msgs = fit_messages(compact_messages(st.messages), system, self._num_ctx, pinned=1)
+        msgs = self._fit(compact_messages(st.messages), system, pinned=1)
         self._start_worker(msgs, system, self._on_exp_summary_done, self._on_exp_summary_err,
                            stream_to_bubble=False)
 
@@ -933,6 +1001,7 @@ class AIChatDialog(QDialog):
             return
         if self._exp_session:
             self._exp_session.mark_cancelled(f"summary failed: {err}")
+        self._queue.hold()
         self._keep_unfinished_exploration(f"the summary request failed ({str(err)[:120]})")
         self._teardown_exploration()
         self._idle()
@@ -974,20 +1043,44 @@ class AIChatDialog(QDialog):
         Args:
             data (dict): The node's input data.
         """
+        if self._working:
+            self._next_data = (data,)
+            return
         self.current_data = data
         self._code_cache.clear()
         self._sys_cache.clear()
         self._ds = Dataset(data, self.parent_window) if data else None
-        if self._ds is not None and len(self._ds):
-            threading.Thread(target=lambda ds=self._ds: ds.df, daemon=True).start()
+        self._reading = None
+        if self._ds is not None and len(self._ds) > MANY_PARTICLES:
+            self._reading = threading.Thread(target=self._read_particles, args=(self._ds,), daemon=True)
+            self._reading.start()
+            QTimer.singleShot(60, lambda thread=self._reading: self._particles_read(thread))
         self._update_sug(data)
-        if data:
+        if data and self._history:
             dt = data.get('type', '')
             n = len(data.get('particle_data', []) or [])
             if dt == 'sample_data':
                 self._add_ai(f"**Data loaded:** {data.get('sample_name', '?')} — {n:,} particles.")
             elif dt == 'multiple_sample_data':
                 self._add_ai(f"**Multi-sample:** {len(data.get('sample_names', []))} samples, {n:,} particles total.")
+
+    @staticmethod
+    def _read_particles(ds):
+        """Make the particle table. Runs in a thread."""
+        try:
+            ds.df
+        except Exception:
+            _itk_log.exception("Could not read the particles")
+
+    def _particles_read(self, thread):
+        """Offer questions about the data once the particle table is there."""
+        if not shiboken6.isValid(self) or self._reading is not thread:
+            return
+        if thread.is_alive():
+            QTimer.singleShot(60, lambda: self._particles_read(thread))
+            return
+        self._reading = None
+        self._update_sug(self.current_data)
 
     def _update_sug(self, data):
         """Rebuild the suggestion chips for the current data and enable Explore."""
@@ -1000,23 +1093,49 @@ class AIChatDialog(QDialog):
         ready = bool(b) and not (b == 'ollama' and not self._cfg.get('model'))
         has_data = bool(data) and self._ds is not None and len(self._ds) > 0
         self._explore_btn.setEnabled(ready and has_data)
-        if not ready:
-            self._sug.setVisible(False)
+        self._show_cfg()
+        if has_data and self._reading is not None and self._reading.is_alive():
+            self._start.show_data(f"{len(self._ds):,} particles  ·  reading them…", [], ready, local=runs_here(self._cfg))
+            self._ready = ready
+            self._show_start()
             return
         try:
             items = suggest_questions(self._ds) if has_data else [("What can you do?", "What can you do?")]
         except Exception:
             _itk_log.exception("Could not build suggestions")
             items = [("Element table", "Element frequency and size table")]
+        self._start.show_data(self._about_data() if has_data else "Connect a sample to this node to begin.", items, ready,
+                              local=runs_here(self._cfg))
+        self._ready = ready
+        if not ready:
+            self._show_start()
+            return
+        items = items[:CHIPS]
         for label, question in items:
             btn = QPushButton(label)
             btn.setToolTip(question)
             self._style_sug_btn(btn)
             btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.clicked.connect(lambda _, t=question: (self._input.setText(t), self._send()))
+            btn.clicked.connect(lambda _, t=question: self._ask(t))
             self._sug_lo.addWidget(btn)
         self._sug_lo.addStretch()
-        self._sug.setVisible(True)
+        self._show_start()
+
+    def _about_data(self):
+        """str: What is connected, in a line."""
+        samples, elements = len(self._ds.samples), len(self._ds.elements)
+        return (f"{samples} sample{'s' if samples != 1 else ''}  ·  {len(self._ds):,} particles  ·  "
+                f"{elements} isotope{'s' if elements != 1 else ''}")
+
+    def _show_start(self):
+        """Show the start page while the conversation has no messages, else the messages and the chips."""
+        empty = not self._widgets
+        self._middle.setCurrentWidget(self._start if empty else self._chat_stack)
+        self._sug.setVisible(self._ready and not empty)
+
+    def _ask(self, question):
+        """Send a question that was clicked. What is written in the box stays there."""
+        self._submit(Waiting(question))
 
     def _export_report(self):
         """Save the conversation on screen as an HTML report."""
@@ -1194,7 +1313,14 @@ class AIChatDialog(QDialog):
         cp.setSpacing(0)
         self._chat_stack = QStackedWidget()
         self._chat_stack.addWidget(self._conversations[0].scroll)
-        cp.addWidget(self._chat_stack, stretch=1)
+        self._start = StartPage()
+        self._start.asked.connect(self._ask)
+        self._start.model_wanted.connect(self._open_settings)
+        self._middle = QStackedWidget()
+        self._middle.addWidget(self._chat_stack)
+        self._middle.addWidget(self._start)
+        self._ready = False
+        cp.addWidget(self._middle, stretch=1)
         self._think = QFrame()
         self._think.setObjectName('aiThink')
         self._think.setVisible(False)
@@ -1206,7 +1332,7 @@ class AIChatDialog(QDialog):
         tl.addWidget(self._tlbl)
         prog = QProgressBar()
         prog.setRange(0, 0)
-        prog.setMaximumHeight(3)
+        prog.setFixedHeight(3)
         prog.setTextVisible(False)
         tl.addWidget(prog)
         cp.addWidget(self._think)
@@ -1245,11 +1371,18 @@ class AIChatDialog(QDialog):
         bottom.setSpacing(8)
         self._attach_btn = QToolButton()
         self._attach_btn.setObjectName('aiAttach')
+        self._model_pick = ModelButton(self._finder)
+        self._model_pick.chosen.connect(self._pick_model)
+        self._model_pick.settings_wanted.connect(self._open_settings)
+        self._effort_pick = EffortButton()
+        self._effort_pick.chosen.connect(self._pick_effort)
         self._attach_btn.setToolTip("Attach an image, PDF or text file")
         self._attach_btn.setCursor(QCursor(Qt.PointingHandCursor))
         self._attach_btn.clicked.connect(self._attach_file)
         self._icon_buttons.append((self._attach_btn, 'fa6s.plus', False))
         bottom.addWidget(self._attach_btn)
+        bottom.addWidget(self._model_pick)
+        bottom.addWidget(self._effort_pick)
         bottom.addStretch()
         self._counter = QLabel(self.COMPOSER_HINT)
         self._counter.setObjectName('aiHint')
@@ -1271,6 +1404,10 @@ class AIChatDialog(QDialog):
         self._icon_buttons.append((self._sendb, 'fa6s.arrow-up', True))
         bottom.addWidget(self._sendb)
         comp_l.addLayout(bottom)
+        self._queue = QueuePanel()
+        self._queue.edited.connect(self._edit_waiting)
+        self._queue.resumed.connect(self._next_question)
+        outer_l.addWidget(self._queue)
         outer_l.addWidget(self._composer)
         main.addWidget(outer)
         self._inp_frame = outer
@@ -1297,16 +1434,13 @@ class AIChatDialog(QDialog):
         QShortcut(QKeySequence("Ctrl+N"), self).activated.connect(
             lambda: self._new_conversation(switch_to=True))
         QShortcut(QKeySequence("Escape"), self).activated.connect(
-            lambda: self._do_stop() if (self._worker or self._code_worker) else None)
+            lambda: self._do_stop() if self._working else None)
 
         self._add_conv_list_item(self._conversations[0], is_current=True)
 
         self._restore_sidebar_state()
         self._apply_theme()
         global_theme.themeChanged.connect(self._on_global_theme_change)
-        self._add_ai(
-            "**AI Data Assistant — runs on your own computer.**\n\n"
-            "Start Ollama or an MLX server, or click **Model** to choose one.")
         self._update_sug(None)
 
     _SIDEBAR_VISIBLE_KEY = "ui/ai_sidebar_visible"
@@ -1320,7 +1454,6 @@ class AIChatDialog(QDialog):
 
     def _save_sidebar_state(self):
         """Remember whether the conversation list is shown and how wide it is."""
-        from PySide6.QtCore import QSettings
         settings = QSettings("IsotopeTrack", "IsotopeTrack")
         settings.setValue(self._SIDEBAR_VISIBLE_KEY, self._sidebar_btn.isChecked())
         if self._sidebar.isVisible() and self._sidebar.width() > 0:
@@ -1328,7 +1461,6 @@ class AIChatDialog(QDialog):
 
     def _restore_sidebar_state(self):
         """Apply the conversation list width and visibility chosen last time."""
-        from PySide6.QtCore import QSettings
         settings = QSettings("IsotopeTrack", "IsotopeTrack")
         try:
             width = int(settings.value(self._SIDEBAR_WIDTH_KEY, 220))
@@ -1429,31 +1561,10 @@ class AIChatDialog(QDialog):
             elif w.objectName() == 'fbSep' and menu.actions():
                 menu.addSeparator()
 
-    def _open_settings(self):
-        """Open the backend settings and apply the chosen model."""
-        d = BackendDialog(self._cfg, self)
-        result = d.exec()
-        release_window(d)
-        if result == QDialog.Accepted:
-            self._cfg = d.get_config()
-            b = self._cfg['backend']
-            if b == 'ollama' and self._cfg.get('model'):
-                self._set_dot('success_dot')
-                self._status.setText(f"Ollama: {self._cfg['model']}")
-                self._add_ai(f"**Connected — Ollama** `{self._cfg['model']}`")
-            elif b == 'mlx':
-                self._set_dot('success_dot')
-                self._status.setText(f"MLX: {self._cfg.get('mlx_host','')}")
-                self._add_ai(f"**Connected — MLX** `{self._cfg.get('mlx_host','')}`")
-            elif b == 'custom' and self._cfg.get('custom_base_url'):
-                self._set_dot('success_dot')
-                mdl = self._cfg.get('custom_model','')
-                self._status.setText(f"Custom API: {mdl or self._cfg.get('custom_base_url','')}")
-                self._add_ai(f"**Connected — Custom API** `{mdl}`")
-            else:
-                self._set_dot('error_dot')
-                self._status.setText("Not connected")
-            self._update_sug(self.current_data)
+    def _tell(self, text):
+        """Write a remark into the conversation; an empty one keeps its start page."""
+        if self._widgets:
+            self._add_ai(text)
 
     def _open_customize(self):
         """Open the appearance settings."""
@@ -1495,7 +1606,7 @@ class AIChatDialog(QDialog):
 
     def _new_conversation(self, switch_to=True):
         """Create a new conversation, add it to the stack and sidebar."""
-        if self._worker:
+        if self._working:
             return   
         existing_titles = {c.title for c in self._conversations}
         if "New chat" not in existing_titles:
@@ -1511,14 +1622,11 @@ class AIChatDialog(QDialog):
         self._add_conv_list_item(conv, is_current=False)
         if switch_to:
             self._switch_conversation(conv.id)
-            self._add_ai(
-                "**New conversation.** Ask me anything about your data — "
-                "I'll keep this thread separate from the others.")
 
     def _switch_conversation(self, conv_id):
         """Switch to the conversation with the given id. Saves the current draft
         (composer text + attachments) and restores the target's draft."""
-        if self._worker:
+        if self._working:
             return  
         target_idx = None
         for i, c in enumerate(self._conversations):
@@ -1554,7 +1662,7 @@ class AIChatDialog(QDialog):
     def _delete_conversation(self, conv_id):
         """Delete a conversation. If it's the current one, switch to a neighbour.
         If it's the last conversation, replace it with a fresh empty one."""
-        if self._worker:
+        if self._working:
             return
         idx = None
         for i, c in enumerate(self._conversations):
@@ -1724,6 +1832,15 @@ class AIChatDialog(QDialog):
             "Tokens reported by the model server for the last message, and the "
             "running total for this session.")
 
+    def _on_thought(self, characters):
+        """Show that the model is thinking, and how much it thought.
+
+        Args:
+            characters (int): Length of its thoughts so far.
+        """
+        if not self._user_stopped:
+            self._tlbl.setText(f"Thinking… {characters // 5:,} words")
+
     def _on_stats(self, n, el):
         """Show the generation speed.
 
@@ -1738,8 +1855,8 @@ class AIChatDialog(QDialog):
 
     def _enable(self):
         """Re-enable the composer and the sidebar."""
-        self._input.setEnabled(True); self._sendb.setVisible(True)
-        self._stop.setVisible(False); self._attach_btn.setEnabled(True)
+        self._stop.setVisible(False)
+        self._input.setPlaceholderText("Ask about your data…")
         self._set_sidebar_enabled(True)
         self._input.setFocus()
 
@@ -1802,6 +1919,22 @@ class AIChatDialog(QDialog):
             background: transparent; border: 1px solid {p.border}; border-radius: 15px;
             min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; padding: 0;
         }}
+        QFrame#aiThink QProgressBar {{ background: {p.border_subtle}; border: none; border-radius: 1px;
+            min-height: 3px; max-height: 3px; }}
+        QFrame#aiThink QProgressBar::chunk {{ background: {p.accent}; border-radius: 1px; }}
+        QToolButton#aiPick {{
+            background: transparent; border: none; border-radius: 6px; color: {p.text_secondary};
+            font-size: {fs(-2)}px; padding: 5px 8px;
+        }}
+        QToolButton#aiPick:hover {{ background: {p.bg_hover}; color: {p.text_primary}; }}
+        QToolButton#aiPick::menu-indicator {{ image: none; width: 0; }}
+        QFrame#aiQueue {{ background: {p.bg_secondary}; border: 1px solid {p.border_subtle}; border-radius: 12px; }}
+        QLabel#aiWaiting {{ color: {p.text_primary}; font-size: {fs(-1)}px; background: transparent; }}
+        QToolButton#aiRowTool {{
+            background: transparent; border: none; border-radius: 5px; color: {p.text_secondary};
+            font-size: {fs(-3)}px; padding: 3px 7px;
+        }}
+        QToolButton#aiRowTool:hover {{ background: {p.bg_hover}; color: {p.text_primary}; }}
         QToolButton#aiAttach:hover {{ background: {p.accent_soft}; border-color: {p.accent}; }}
         QPushButton#aiSend, QPushButton#aiStopRound {{
             border: none; border-radius: 17px; padding: 0;
@@ -1834,6 +1967,13 @@ class AIChatDialog(QDialog):
         }}
         QPushButton#aiStop:hover {{ background: {p.danger_border}; }}
         QPushButton#fbPrimary:disabled {{ background: {p.disabled}; }}
+        QFrame#fbPreview {{ background: {p.bg_secondary}; }}
+        QLabel#aiHello {{ color: {p.text_primary}; font-size: {fs(7)}px; font-weight: 600; background: transparent; }}
+        QLabel#aiAbout {{ color: {p.text_secondary}; font-size: {size}px; background: transparent; }}
+        QFrame#aiQuestion {{ background: {p.bg_primary}; border: 1px solid {p.border_subtle}; border-radius: 10px; }}
+        QFrame#aiQuestion:hover, QFrame#aiQuestion:focus {{ background: {p.accent_soft}; border-color: {p.accent}; }}
+        QFrame#aiQuestion QLabel {{ background: transparent; }}
+        QFrame#aiQuestion[off="true"] QLabel {{ color: {p.text_muted}; }}
         QFrame#aiRow {{ background: transparent; border: none; }}
         QFrame#aiCard QHeaderView {{ background: {p.bg_tertiary}; border: none; }}
         QFrame#aiCard QTableWidget, QFrame#aiCard QTableView {{ border-radius: 4px; }}
@@ -1893,7 +2033,7 @@ class AIChatDialog(QDialog):
                 pass
         self._set_dot(getattr(self, '_dot_kind', 'text_tertiary'))
         for conv in self._conversations:
-            conv.cw.setStyleSheet(f"QWidget#chatContent{{background:{p.bg_tertiary};}}")
+            conv.cw.setStyleSheet(f"QWidget#chatContent{{background:{p.bg_secondary};}}")
             for w in conv.widgets:
                 if hasattr(w, 'apply_theme'):
                     w.apply_theme()
@@ -1901,6 +2041,8 @@ class AIChatDialog(QDialog):
             it.apply_theme()
         for prev in getattr(self, '_previews', []):
             prev.apply_theme()
+        if hasattr(self, '_start'):
+            self._start.show_icon(_icon('fa6s.wand-magic-sparkles', p.accent))
         if hasattr(self, '_resize_handle'):
             self._resize_handle.apply_theme()
             self._resize_handle.update()
@@ -1912,6 +2054,7 @@ class AIChatDialog(QDialog):
             t (str): Message text.
         """
         b = TextBubble(t, True); self._widgets.append(b)
+        self._show_start()
         self._cl.insertWidget(self._cl.count()-1, b); self._scrollb(force=True)
 
     def _add_ai(self, t):
@@ -1921,6 +2064,7 @@ class AIChatDialog(QDialog):
             t (str): Markdown text.
         """
         b = TextBubble(t, False); self._widgets.append(b)
+        self._show_start()
         self._cl.insertWidget(self._cl.count()-1, b); self._scrollb()
 
     def _scrollb(self, force=False):
@@ -1932,93 +2076,6 @@ class AIChatDialog(QDialog):
         conv = self._cur
         QTimer.singleShot(50, lambda c=conv, f=force: c.scroll_to_end(f))
 
-    def _start_autodetect(self):
-        """Probe loopback for a running model server and self-configure, so the
-        user can start chatting without opening settings."""
-        if self._probe is not None and self._probe.isRunning():
-            return
-        try:
-            self._probe = ProbeWorker(self._cfg.get('mlx_host', MLX_BASE))
-            self._probe.ready.connect(self._on_autodetect)
-            self._probe.info.connect(self._on_autodetect_info)
-            self._probe.start()
-        except Exception:
-            _itk_log.exception("Handled exception in _start_autodetect")
-
-    def _on_autodetect(self, backend, model, label):
-        """Apply a detected backend unless the user already picked one."""
-        if self._autoconfigured or self._cfg.get('model'):
-            return
-        self._autoconfigured = True
-        self._cfg['backend'] = backend
-        self._cfg['model'] = model
-        _itk_log.info("Auto-detected model server: %s", label)
-        self._set_connected_status(label)
-        self._add_ai(f"✓ Connected to {label} — ask a question about your data, "
-                     "or click Explore.")
-        self._update_sug(self.current_data)
-
-    def _on_autodetect_info(self, msg):
-        """Show a hint from the server probe.
-
-        Args:
-            msg (str): The hint.
-        """
-        if not self._autoconfigured:
-            self._add_ai(f"ℹ {msg}")
-
-    def _eject_model(self):
-        """Free the memory held by the model currently loaded.
-
-        Ollama is asked to evict the model. For MLX the server itself holds the
-        weights, so a server this app started is stopped outright, and one the
-        user started is only stopped after they confirm.
-        """
-        backend = self._cfg.get('backend', '')
-        model = self._cfg.get('model', '')
-        if backend == 'ollama':
-            if unload_ollama_model(model):
-                self._add_ai(f"✓ Ejected `{model}` — Ollama released its memory.")
-            else:
-                self._add_ai("⚠ Could not eject the model — is Ollama still running?")
-            return
-
-        if backend != 'mlx':
-            self._add_ai("ℹ Nothing to eject — a remote API holds no local memory.")
-            return
-
-        if shutdown_launched_servers():
-            self._add_ai("✓ Ejected — the MLX server this app started was stopped.")
-            self._set_disconnected_status()
-            return
-
-        host = self._cfg.get('mlx_host', MLX_BASE)
-        pids = pids_listening_on(port_of(host))
-        if not pids:
-            self._add_ai("ℹ No MLX server found on " + host)
-            return
-        answer = QMessageBox.question(
-            self, "Eject model",
-            f"An MLX server this app did not start is running on {host} "
-            f"(pid {', '.join(str(p) for p in pids)}).\n\n"
-            "Stop it and free its memory?",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if answer != QMessageBox.Yes:
-            return
-        terminate_pids(pids)
-        self._add_ai("✓ Ejected — the MLX server was stopped and its memory freed.")
-        self._set_disconnected_status()
-
-    def _set_disconnected_status(self):
-        """Reset the header indicator after a model has been unloaded."""
-        try:
-            self._set_dot('error_dot')
-            self._status.setText("Not connected")
-            self._autoconfigured = False
-            self._cfg['model'] = ''
-        except Exception:
-            _itk_log.exception("Handled exception in _set_disconnected_status")
-
     def shutdown(self, release=False):
         """Stop background work, and optionally free the model's memory.
 
@@ -2026,7 +2083,9 @@ class AIChatDialog(QDialog):
             release (bool): Also unload the models used and stop servers the
                 app started. The application does this when it quits.
         """
-        if self._worker is not None or self._code_worker is not None:
+        self._queue.clear()
+        self._next_cfg = self._next_data = None
+        if self._working:
             try:
                 self._do_stop()
             except Exception:
@@ -2052,54 +2111,3 @@ class AIChatDialog(QDialog):
             _itk_log.exception("Handled exception in closeEvent")
         super().closeEvent(event)
 
-    def _set_connected_status(self, label):
-        """Turn the header indicator green and show the active backend label.
-
-        Args:
-            label (str): Human-readable backend description, e.g. ``Ollama · x``.
-        """
-        try:
-            self._set_dot('success_dot')
-            self._status.setText(label)
-        except Exception:
-            _itk_log.exception("Handled exception in _set_connected_status")
-
-    def _ensure_backend_ready(self):
-        """Detect a local server on demand when nothing is configured yet.
-
-        Called before sending so a server the user started after opening the
-        assistant is picked up instead of bouncing them into settings.
-
-        Returns:
-            bool: True when a usable backend is configured.
-        """
-        backend = self._cfg.get('backend', '')
-        if backend == 'mlx':
-            return True
-        if backend == 'custom' and self._cfg.get('custom_base_url'):
-            return True
-        if backend == 'ollama' and self._cfg.get('model'):
-            return True
-
-        models, _, _ = fetch_ollama_models(timeout=3)
-        if models:
-            self._cfg['backend'] = 'ollama'
-            self._cfg['model'] = models[0]
-            self._autoconfigured = True
-            self._set_connected_status(f"Ollama: {models[0]}")
-            self._add_ai(f"✓ Connected to Ollama · `{models[0]}`")
-            self._update_sug(self.current_data)
-            return True
-
-        host = self._cfg.get('mlx_host', MLX_BASE)
-        ids, reachable, _ = fetch_openai_models(host, timeout=3)
-        if reachable:
-            self._cfg['backend'] = 'mlx'
-            self._cfg['model'] = ids[0] if ids else ''
-            self._autoconfigured = True
-            label = ids[0].split('/')[-1] if ids else 'loaded model'
-            self._set_connected_status(f"MLX: {label}")
-            self._add_ai(f"✓ Connected to MLX · `{label}`")
-            self._update_sug(self.current_data)
-            return True
-        return False

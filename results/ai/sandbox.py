@@ -519,6 +519,10 @@ def build_namespace(ds, collector, tables, findings):
             raise RuntimeError("Per-sample results are not available for this data")
         return ds.acquisition.summary()
 
+    def data_quality():
+        """What the checks of the app found: particles above the detector limit, and backgrounds that change."""
+        return ds.quality()
+
     plt = PyplotShim(collector)
     ns = {
         '__builtins__': SAFE_BUILTINS,
@@ -531,7 +535,7 @@ def build_namespace(ds, collector, tables, findings):
         'show_table': show_table, 'record_finding': record_finding,
         'lod': lod, 'col': col, 'element': ds.resolve_element, 'symbol': element_symbol,
         'new_figure': collector.new_figure, 'plt': plt,
-        'signal': signal, 'sample_summary': sample_summary, 'lab_style': lab_style,
+        'signal': signal, 'sample_summary': sample_summary, 'data_quality': data_quality, 'lab_style': lab_style,
         'SAMPLE_COLORS': lab_colors(ds.samples),
     }
     ns.update(FIGURE_NAMESPACE)

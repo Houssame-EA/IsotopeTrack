@@ -421,6 +421,24 @@ class Dataset:
             self._acquisition_done = True
         return self._acquisition
 
+    def quality(self):
+        """What the checks of the app found about the signals.
+
+        Returns:
+            pandas.DataFrame: See :data:`results.ai.acquisition.QUALITY_COLUMNS`; empty when nothing was checked.
+        """
+        from results.ai.acquisition import quality_frame
+        given = self.data_context.get('quality')
+        if given is not None:
+            return quality_frame(given)
+        if self.acquisition is None:
+            return quality_frame([])
+        try:
+            return self.acquisition.quality()
+        except Exception:
+            _itk_log.exception("Could not read what the checks found")
+            return quality_frame([])
+
     def set_limits(self, limits):
         """Replace the detection limits, mainly for tests and the benchmark.
 

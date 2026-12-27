@@ -82,7 +82,7 @@ from results.ai.prompts import (
 from results.ai.sandbox import execute, floats_in_text, result_digest
 from results.ai.synthetic import (
     DENSITY, LOD_MASS_FG, SENSITIVITY, Truth, _diameter_nm, _events, _merge, _particle, make_dataset,
-    planted_defaults,
+    planted_defaults, planted_quality,
 )
 from results.ai.theme import CODE_RE, cut_after_code, strip_thinking
 
@@ -92,7 +92,7 @@ QUALITY_WARNINGS = ('is empty', 'overlap', 'has no x-axis label', 'has no y-axis
 MAX_FIX_ATTEMPTS = 3
 MAX_FIGURE_FIXES = 1
 EXEC_TIMEOUT_S = 300
-CATEGORIES = ['count', 'stats', 'reasoning', 'figure', 'custom', 'table', 'edit', 'explore']
+CATEGORIES = ['count', 'stats', 'reasoning', 'figure', 'custom', 'table', 'edit', 'explore', 'quality']
 
 DATASETS = {
     'rivers': {'split': 'dev', 'seed': 11, 'builtin': True},
@@ -146,7 +146,8 @@ def build_variant(spec):
     truth = Truth(samples=list(spec['samples']), span_s=60.0,
                   ti_median_nm=dict(spec['ti_median_nm']), burst=tuple(spec['burst']),
                   alloy_sample=spec['alloy_sample'], lod_mass_fg=dict(LOD_MASS_FG),
-                  cela_shift_sample=spec.get('cela_shift_sample', shift), pb_sample=spec.get('pb_sample', pb))
+                  cela_shift_sample=spec.get('cela_shift_sample', shift), pb_sample=spec.get('pb_sample', pb),
+                  saturated=tuple(spec.get('saturated', ())), drifting=tuple(spec.get('drifting', ())))
     scale = float(spec.get('scale', 1.0))
     particles = []
     for sample in truth.samples:
@@ -157,7 +158,8 @@ def build_variant(spec):
     dc = {'type': 'multiple_sample_data', 'sample_names': list(truth.samples),
           'particle_data': particles,
           'concentration_meta': {s: {'volume_ml': 0.5, 'dilution_factor': 10.0,
-                                     'te_available': True} for s in truth.samples}}
+                                     'te_available': True} for s in truth.samples},
+          'quality': planted_quality(truth, particles)}
     limits = {}
     for el, lod in truth.lod_mass_fg.items():
         limits[el] = {'mass_fg': {s: lod for s in truth.samples},
@@ -489,6 +491,7 @@ def build_questions(name, dc, truth):
 
     _add_custom(add, S, n_s, s0, tf)
     _add_tables(add, S, tf)
+    _add_quality(add, truth)
     _add_edits(add, S, n_s, burst_sample, b0, b1, span, cela, tf)
     _add_explore(add, S, s0, largest_ti, burst_sample, b0, b1, truth)
     return q
@@ -579,6 +582,29 @@ def _add_custom(add, S, n_s, s0, tf):
                   "ax.set_xscale('log'); ax.set_yscale('log')\n"
                   "ax.set_xlabel('Ce mass (fg)'); ax.set_ylabel('La mass (fg)')\n"
                   "ax.legend(loc='center left', bbox_to_anchor=(1.02, 0.5))")
+
+
+def _add_quality(add, truth):
+    """Questions about what the checks of the app found, and what that means for a result."""
+    (high, high_in), (moves, moves_in) = truth.saturated, truth.drifting
+    high, moves = (re.sub(r'^\d+', '', label) for label in (high, moves))
+    show = "show_table(data_quality())"
+
+    def both(symbol, sample):
+        """An answer that names an element and a sample, in any order."""
+        return rf"(?s)(?=.*(?:{ELEMENT_PATTERNS[symbol]}))(?=.*{re.escape(sample)})"
+
+    add('quality_saturated', "Are some particles too high for the detector? Which element, and in which sample?", 'text',
+        both(high, high_in), 'quality', reference=show,
+        reference_answer=f"{high} in {high_in}: some of its particles are above the detector limit, so they look too small.")
+    add('quality_mean', f"Can I trust the mean mass of {high} in {high_in}?", 'text',
+        r"(?s)(?=.*(?:too (?:low|small)|under-?estimat|lower than|biased low))(?=.*median)", 'quality',
+        reference=f"q = data_quality()\nshow_table(q[(q['element'] == element('{high}')) & (q['sample'] == '{high_in}')])\n"
+                  f"show_table(compare_samples('{high}'))",
+        reference_answer=f"No. Some {high} particles in {high_in} are above the detector limit, so the mean is too low; "
+                         "use the median.")
+    add('quality_drift', "Does the background of any element change during a run?", 'text', both(moves, moves_in), 'quality',
+        reference=show, reference_answer=f"Yes, the background of {moves} falls during {moves_in}.")
 
 
 def _add_tables(add, S, tf):

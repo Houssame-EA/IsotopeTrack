@@ -232,7 +232,7 @@ class TextBubble(QFrame):
         if is_user:
             row.addStretch(); row.addWidget(self._b)
         else:
-            row.addWidget(self._b); row.addStretch()
+            row.addWidget(self._b, stretch=1)
 
         root.addLayout(row)
         self.apply_theme()
@@ -289,7 +289,7 @@ class StreamBubble(QFrame):
         self._l.setTextInteractionFlags(
             Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse)
         self._l.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        bl.addWidget(self._l); w.addWidget(self._b); w.addStretch(); lo.addLayout(w)
+        bl.addWidget(self._l); w.addWidget(self._b, stretch=1); lo.addLayout(w)
         self._t = QTimer(self); self._t.setInterval(STREAM_RENDER_INTERVAL)
         self._t.timeout.connect(self._flush); self.apply_theme()
 
@@ -326,6 +326,15 @@ class StreamBubble(QFrame):
     def get_text(self):
         """Return the raw text received."""
         return self._raw
+
+    def text(self):
+        """str: What was received so far, without the thinking of the model."""
+        return strip_thinking(self._raw + ''.join(self._pend)).strip()
+
+    @property
+    def has_text(self):
+        """bool: Whether something of it can be read, beside code."""
+        return bool(CODE_RE.sub('', self.text()).strip())
 
     def apply_theme(self):
         """Restyle for the current theme."""
@@ -1402,6 +1411,7 @@ class ConversationListItem(QFrame):
         super().__init__()
         self.conv_id  = conv_id
         self._is_cur  = is_current
+        self._x_shown = False
         self.setFixedHeight(34)
         self.setCursor(QCursor(Qt.PointingHandCursor))
 
@@ -1409,7 +1419,9 @@ class ConversationListItem(QFrame):
         self._title_lbl = QLabel(title)
         self._title_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self._title_lbl.setToolTip(title)
+        self._title_lbl.setMinimumWidth(0)
         lo.addWidget(self._title_lbl, stretch=1)
+        self.set_title(title)
 
         self._x = QPushButton("✕"); self._x.setFixedSize(18, 18)
         self._x.setCursor(QCursor(Qt.PointingHandCursor))
@@ -1426,8 +1438,20 @@ class ConversationListItem(QFrame):
         Args:
             t (str): New title.
         """
-        self._title_lbl.setText(t)
+        self._title = t
         self._title_lbl.setToolTip(t)
+        self._cut_title()
+
+    def _cut_title(self):
+        """End a title that is too long with three points."""
+        width = self.width() - 22 - (24 if self._x_shown else 0)
+        self._title_lbl.setText(self._title_lbl.fontMetrics().elidedText(
+            self._title, Qt.TextElideMode.ElideRight, max(width, 40)))
+
+    def resizeEvent(self, event):
+        """Cut the title to the new width."""
+        super().resizeEvent(event)
+        self._cut_title()
 
     def set_current(self, is_current):
         """Mark the entry as the conversation on screen, or not.
@@ -1441,11 +1465,15 @@ class ConversationListItem(QFrame):
     def enterEvent(self, event):
         """Reveal the delete button on hover."""
         self._x.setVisible(True)
+        self._x_shown = True
+        self._cut_title()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         """Hide the delete button."""
         self._x.setVisible(False)
+        self._x_shown = False
+        self._cut_title()
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
@@ -1462,15 +1490,14 @@ class ConversationListItem(QFrame):
         """Restyle for the current theme."""
         size = fs(-1)
         fg  = Theme.c('text');           fg2 = Theme.c('text_secondary')
-        bd  = Theme.c('border_light');   ac  = Theme.c('accent')
+        bd  = Theme.c('border_light')
         if self._is_cur:
             bg     = Theme.c('accent_surface')
-            text_c = Theme.c('accent')
             self.setStyleSheet(
-                f"ConversationListItem{{background:{bg};border:2px solid {ac};"
+                f"ConversationListItem{{background:{bg};border:1px solid transparent;"
                 f"border-radius:8px;}}")
             self._title_lbl.setStyleSheet(
-                f"color:{text_c};font-size:{size}px;font-weight:700;"
+                f"color:{fg};font-size:{size}px;font-weight:600;"
                 f"background:transparent;border:none;")
         else:
             self.setStyleSheet(

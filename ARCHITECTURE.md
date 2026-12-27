@@ -238,7 +238,7 @@ and after. When one is done, take it off this list.
 |---|---|---|
 | `loading/csv/dialog.py` | 2,868 | one class of 2,063 lines: the settings of the files, the preview table, the selection of columns and rows |
 | `tools/particle_filter.py` | 2,860 | the node, the window, the filter rules without a window |
-| `results/ai/dialog.py` | 2,105 | one class of 2,028 lines: the chat, running the code, the exploration, the toolbar |
+| `results/ai/dialog.py` | 2,113 | one class: the chat, running the code, the exploration, the toolbar. The model side is in `model_side.py` already, the next ones are the exploration and the toolbar |
 | `widget/periodic_table_widget.py`, `results/results_periodic.py` | 2,006 and 1,309 | two periodic tables: see together what they can share |
 | `results/cluster/live.py` | 1,847 | the data of the view, the workers, the controller |
 | `tools/theme.py` | 1,861 | the colors, and one file for each style sheet |
