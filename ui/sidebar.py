@@ -39,6 +39,7 @@ from tools.theme import (
     theme,
 )
 from ui import icons
+from ui.laser.entry import open_images
 from ui.panels.samples import SampleList
 
 _itk_log = logging.getLogger("IsotopeTrack.ui.sidebar")
@@ -58,6 +59,7 @@ SAMPLES = {
     "Results": ("fa6s.table-list", lambda window: window.show_results()),
     "Export": (icons.EXPORT, lambda window: window.export_data()),
 }
+LASER = {"Laser Images": ("fa6s.bullseye", open_images)}
 """The buttons of the two groups: their icon, and what is called with the window."""
 
 install_window_attributes = forward_attributes("sidebar", {
@@ -134,6 +136,8 @@ class Sidebar(QWidget):
         self.samples = SampleList(window)
         samples.layout().addWidget(self.samples)
         layout.addWidget(samples)
+        self.laser = self._build_group("Laser", LASER, (0, 10, 0, 0))
+        layout.addWidget(self.laser)
         layout.addStretch()
         return body
 
@@ -177,7 +181,7 @@ class Sidebar(QWidget):
             f"QWidget#gripLine {{ background-color: {p.accent}; }}"
             f"QWidget#gripPill {{ background-color: {p.text_muted}; border-radius: 2px; }}")
         self._list_title.setStyleSheet(sidebar_list_label_qss(p))
-        for text, (icon, _start) in {**CALIBRATION, **SAMPLES}.items():
+        for text, (icon, _start) in {**CALIBRATION, **SAMPLES, **LASER}.items():
             self.buttons[text].setIcon(qta.icon(icon, color=p.text_on_sidebar))
         self._color_toggle()
         self.toggle_button.setStyleSheet(sidebar_toggle_button_qss(p))

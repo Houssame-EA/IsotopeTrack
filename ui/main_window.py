@@ -67,6 +67,7 @@ from ui import importing, session
 from ui.busy_lock import when_free
 from ui.dialogs import calibration as calibration_ui
 from ui.isotope_chooser import IsotopeChooser
+from ui.laser import entry as laser
 from ui.menu_bar import MenuBar
 from ui.panels.detection import DetectionPanel
 from ui.panels.detection import (
@@ -114,6 +115,7 @@ class MainWindow(QMainWindow):
     """
 
     isotope_chooser = None
+    laser_window = None
     _isotopes_waiting = None
     _glass_active = False
     _was_shown = False
@@ -145,6 +147,7 @@ class MainWindow(QMainWindow):
         self._autosave.start()
         self._undo_manager = UndoManager(self)
         self._undo_manager.start()
+        laser.listen(self)
         self._update_checker = UpdateChecker(self)
         if hasattr(app, "flush_pending_opens"):
             QTimer.singleShot(0, app.flush_pending_opens)

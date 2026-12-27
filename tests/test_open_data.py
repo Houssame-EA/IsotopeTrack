@@ -65,10 +65,10 @@ def test_what_kind_of_data(window):
 def test_a_folder_with_runs_gives_all_of_them(window, tmp_path, monkeypatch):
     runs = [write_run(tmp_path, name) for name in "AB"]
     monkeypatch.setattr(open_data, "_choose_source", lambda window: "nu")
-    monkeypatch.setattr(open_data, "_choose_folders", lambda window: [str(tmp_path)])
+    monkeypatch.setattr(open_data, "choose_folders", lambda window: [str(tmp_path)])
     assert open_data.choose_paths(window) == runs
     importing.choose_and_import(window)
-    monkeypatch.setattr(open_data, "_choose_folders", lambda window: [])
+    monkeypatch.setattr(open_data, "choose_folders", lambda window: [])
     importing.choose_and_import(window)
     monkeypatch.setattr(open_data, "_choose_source", lambda window: None)
     importing.choose_and_import(window)

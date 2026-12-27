@@ -13,6 +13,7 @@ from tools.bug_report_dialog import ask_crash_consent_once
 from tools.theme import theme
 from tools.update_checker import auto_check_enabled
 from utils.unit import units
+from widget.windows import release_window
 
 _itk_log = logging.getLogger("IsotopeTrack.ui.session")
 
@@ -185,6 +186,10 @@ def end(window):
         if calibration is not None:
             calibration.close()
             setattr(window, name, None)
+    if window.laser_window is not None:
+        window.laser_window.close()
+        release_window(window.laser_window)
+        window.laser_window = None
     window.results_canvas.close()
 
     windows.remove(window)
