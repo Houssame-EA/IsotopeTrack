@@ -39,11 +39,13 @@ WINDOW_ATTRIBUTES = {
     "saturation_remove": "remove",
     "saturation_limit_overrides": "overrides",
     "saturation_sample_limits": "sample_overrides",
+    "saturation_calculated_limits": "calculated",
 }
 """The main window's setting attributes -> :class:`SaturationFilter` fields."""
 
 SOURCE_MEASURED = "measured"
 SOURCE_TYPED = "typed"
+SOURCE_CALCULATED = "calculated"
 SOURCE_NONE = "none"
 
 
@@ -66,6 +68,8 @@ class SaturationFilter:
         overrides (dict): Limits typed for all samples, ``{isotope: counts per point}``.
         sample_overrides (dict): Limits typed for one sample,
             ``{sample: {isotope: counts per point}}``.
+        calculated (dict): Limits from three other isotopes of the sample, see
+            :mod:`app.three_isotopes`, ``{sample: {isotope: counts per point}}``.
         measured (app.linear_limits.LinearLimits): The limits that were found.
     """
 
@@ -81,6 +85,7 @@ class SaturationFilter:
         self.remove = True
         self.overrides = {}
         self.sample_overrides = {}
+        self.calculated = {}
         self.measured = LinearLimits(window)
         self._triggers = {}
         self.load_settings()
@@ -106,7 +111,8 @@ class SaturationFilter:
         """Each isotope's limit in a sample, with where it comes from.
 
         A limit typed for the sample comes first, then one typed for all
-        samples, then the one that the sample shows by itself.
+        samples, then the one that the sample shows by itself, then one that
+        was calculated from three other isotopes.
 
         Args:
             sample_name (str): Sample.
@@ -120,6 +126,7 @@ class SaturationFilter:
         if isotopes is None:
             isotopes = list((self._window.sample_detected_peaks.get(sample_name) or {}).keys())
         here = self.sample_overrides.get(sample_name) or {}
+        calculated = self.calculated.get(sample_name) or {}
         out = {}
         for name in isotopes:
             isotope = Isotope.named(name)
@@ -129,6 +136,8 @@ class SaturationFilter:
                 out[name] = {'limit': float(typed), 'source': SOURCE_TYPED}
             elif found is not None:
                 out[name] = {'limit': found.limit_at(isotope.mass), 'source': SOURCE_MEASURED}
+            elif name in calculated:
+                out[name] = {'limit': float(calculated[name]), 'source': SOURCE_CALCULATED}
             else:
                 out[name] = {'limit': None, 'source': SOURCE_NONE}
         return out
@@ -200,6 +209,20 @@ class SaturationFilter:
         w = self._window
         return [*((w.sample_detected_peaks.get(sample_name) or {}).get(isotope) or ()),
                 *((w.saturation_filtered_peaks.get(sample_name) or {}).get(isotope) or ())]
+
+    def count_of(self, sample_name, isotope):
+        """How many particles of one isotope there are, kept or already removed.
+
+        Args:
+            sample_name (str): Sample.
+            isotope (str): Such as ``"56Fe"``.
+
+        Returns:
+            int: Their number, without looking at them.
+        """
+        w = self._window
+        return sum(len((store.get(sample_name) or {}).get(isotope) or ())
+                   for store in (w.sample_detected_peaks, w.saturation_filtered_peaks))
 
     def forget_events(self, sample_name=None):
         """Look for the particles above the limits again when they are asked for.
@@ -460,7 +483,9 @@ install_window_attributes = forward_attributes(
     "saturation_filter", WINDOW_ATTRIBUTES,
     convert={"saturation_limit_overrides": lambda limits: dict(limits or {}),
              "saturation_sample_limits": lambda limits: {
-                 sample: dict(typed) for sample, typed in (limits or {}).items() if typed}})
+                 sample: dict(typed) for sample, typed in (limits or {}).items() if typed},
+             "saturation_calculated_limits": lambda limits: {
+                 sample: dict(found) for sample, found in (limits or {}).items() if found}})
 """Class decorator: the main window's setting attributes, backed by ``saturation_filter``.
 
 Projects save and load the filter's settings through them.

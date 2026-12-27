@@ -7,7 +7,7 @@ from collections import Counter
 import numpy as np
 
 from app.linear_limits import is_high
-from app.saturation import SOURCE_TYPED
+from app.saturation import SOURCE_CALCULATED, SOURCE_TYPED
 from core.checks.linear_range import counted
 from core.model import Isotope
 from ui.dialogs import saturation as saturation_ui
@@ -33,7 +33,7 @@ def range_sketch(found):
     """
     top = 3.3 * found.limit
     real = np.linspace(0, 1, 60)
-    curve = counted(np.maximum(real, 1e-6) * top, found.end) / top
+    curve = counted(np.maximum(real, 1e-6) * top, found.end, found.sharpness) / top
     level = found.limit / top
     dots = tuple((x / top, y / top) for x, y in zip(found.expected, found.measured) if 0 < x < top and y > 0)
     whole = tuple(real.tolist())
@@ -129,7 +129,7 @@ class SaturationKind(Kind):
         window = self._window()
         linear, sample = window.saturation_filter, window.current_sample
         state = (sample, linear.enabled, linear.remove, str(linear.overrides),
-                 str(linear.sample_overrides.get(sample)))
+                 str(linear.sample_overrides.get(sample)), str(linear.calculated.get(sample)))
         if self._kept is None or self._kept[0] != state:
             self._kept = state, self._look(window, linear, sample)
         return self._kept[1]
@@ -188,6 +188,12 @@ class SaturationKind(Kind):
         if info["source"] == SOURCE_TYPED:
             return self._typed(linear, sample, name, counts, info["limit"], time)
         isotope = Isotope.named(name)
+        if info["source"] == SOURCE_CALCULATED:
+            sketch, ends, _ = self._spikes(linear, sample, name, time, info["limit"])
+            return self._message(
+                linear, sample, name, counts, info["limit"], sketch=sketch, ends=ends,
+                fact=f"above about {info['limit']:,.0f} counts, calculated from three other isotopes",
+                more="Dev new: right-click the filter button to see how.")
         found = linear.measured.known(sample, isotope.element)
         sketch, ends = range_sketch(found)
         return self._message(

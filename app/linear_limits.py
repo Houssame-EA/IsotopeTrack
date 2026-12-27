@@ -52,7 +52,7 @@ def _usable():
     return usable_isotopes(isotope_table(default_elements()))
 
 
-def _measure(signals, project, sample, stored, masses, natural):
+def _measure(signals, project, sample, stored, masses, natural, dwell):
     """Read what is stored in the project file, and look for the limit. Runs in a thread."""
     if stored:
         signals = {**signals, **{mass: np.asarray(signal) for mass, signal in zip(
@@ -60,7 +60,7 @@ def _measure(signals, project, sample, stored, masses, natural):
     own, *others = (signals[mass] for mass in masses)
     if any(len(other) != len(own) for other in others):
         return None
-    return find_linear_range(own, others, masses[0], masses[1:], natural)
+    return find_linear_range(own, others, masses[0], masses[1:], natural, dwell)
 
 
 def _read(project, sample, channels):
@@ -121,7 +121,9 @@ class LinearLimits:
         starts = tuple((mass, len(signal), float(np.nansum(signal[:SAME_POINTS])),
                         int(np.isnan(signal[::max(len(signal) // 1000, 1)]).sum()))
                        for mass, signal in signals.items())
-        return tuple(masses), starts, tuple(files.items()), self._window()._project_filepath if files else None
+        window = self._window()
+        return (tuple(masses), starts, tuple(files.items()), window._project_filepath if files else None,
+                window.sample_dwell_times.get(sample))
 
     def _job(self, sample, symbol):
         """What to do for a limit that is not known.
@@ -139,7 +141,7 @@ class LinearLimits:
             self._known[sample, symbol] = state, None
             return None
         return state, partial(_measure, signals, self._window()._project_filepath, sample, files,
-                              masses, natural)
+                              masses, natural, self._window().sample_dwell_times.get(sample))
 
     def _keep(self, sample, symbol, state, job):
         try:

@@ -326,7 +326,9 @@ class SaturationVisualizer(ExamplePage):
     )
     NOTE = ("The limit is measured in each sample. It needs a second isotope that is at least 1.3 times "
             "rarer, and at least 3 particles above the limit, with an error of 5 % at most. Without them "
-            "it says limit not found, and you can type one.")
+            "it says limit not found, and you can type one. “Three isotopes (Dev new)”, in the menu of the filter "
+            "button, can calculate it from a light, a middle and a heavy isotope of the same sample. "
+            "The number 3.5 is for dwell times up to 0.2 ms; for longer ones the loss begins earlier (2.2 from 0.8 ms).")
     TRY = "Try it on simulated particles"
     ELEMENTS = {"⁵⁶Fe with ⁵⁷Fe": (55.9349, 56.9354, 0.0212 / 0.9175),
                 "⁴⁸Ti with ⁴⁷Ti": (47.9479, 46.9518, 0.0744 / 0.7372),

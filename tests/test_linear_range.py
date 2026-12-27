@@ -9,6 +9,7 @@ from core.checks.linear_range import (
     counted,
     find_linear_range,
     isotopes_to_compare,
+    sharpness_at,
     usable_isotopes,
 )
 
@@ -49,6 +50,25 @@ def test_the_limit_is_where_five_percent_are_lost(end, seed):
     assert found.limit == pytest.approx(right + 2.0, rel=0.06), "with the background of 2 counts"
     assert found.error < 0.05 and found.particles > 50
     assert len(found.expected) == len(found.measured)
+
+
+def test_long_points_lose_counts_earlier():
+    """A point of 2 ms holds a whole particle; the curve of short points gave limits that were 1.5 to 1.9 times too high."""
+    rng, end = np.random.default_rng(1), 3000.0
+    real = np.zeros(90_000)
+    real[10::30] = 30 * (12_000 / 30) ** (rng.random(3000) ** 2.0)
+    run = [rng.poisson(counted(real * part, end, sharpness_at(2.0)) + 2.0).astype(np.float32) for part in (1.0, 0.45)]
+    grid = np.linspace(1, end, 5000)
+    seen = counted(grid, end, sharpness_at(2.0))
+    right = seen[np.argmax(seen < STILL_COUNTED * grid)] + 2.0
+    long, short = (find_linear_range(run[0], run[1:], MASSES[0], [MASSES[1]], dwell=dwell) for dwell in (2.0, 0.2))
+    assert long.limit == pytest.approx(right, rel=0.06)
+    assert short is None or short.limit > 1.3 * right
+
+
+def test_the_curve_depends_on_the_dwell_time_only():
+    assert sharpness_at() == sharpness_at(0.05) == sharpness_at(0.2044) == 3.5
+    assert 2.2 < sharpness_at(0.5) < 2.5 and sharpness_at(2.0) == 2.2
 
 
 @pytest.mark.parametrize("seed", range(8))

@@ -620,6 +620,7 @@ class MainWindow(QMainWindow):
         self.current_sample = None
         self.saturation_limit_overrides = {}
         self.saturation_sample_limits = {}
+        self.saturation_calculated_limits = {}
         self.saturation_filter.measured.forget()
         self.saturation_remove = True
         self.mass_fraction_service.reset()

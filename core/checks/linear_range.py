@@ -6,24 +6,26 @@ In small particles both are counted well. In large ones the abundant isotope
 reaches the end of the linear range first, and its share of the counts goes
 down. Where that begins is the limit of this isotope, in this sample.
 
-Nothing comes from another day, another element or the settings of the run, so it
-works for every instrument whose isotopes are measured at the same time. Only
-the form of the curve is the same for all: see :func:`counted`.
+Nothing comes from another day, another element or another instrument, so it
+works wherever the isotopes are measured at the same time. Only how sharply the
+curve bends is given, and it depends on the dwell time: see :func:`sharpness_at`.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
-SHARPNESS = 3.5
-"""How sharply the curve bends. Measured on 156 runs, 12 elements from Mg to Pb."""
+SHARPNESS = ((0.21, 3.5), (0.4, 2.5), (0.8, 2.2))
+"""How sharply the curve bends at a dwell time in ms. Up to 0.2 ms: 156 Nu runs, 12 elements from Mg to Pb.
+Above: Nu runs with 0.4 and 0.8 ms, and TOFWERK runs with 2 ms, which show the same."""
 
 STILL_COUNTED = 0.95
 """Part of the counts that is still counted at the limit."""
 
-BENDS = 1.5
-"""The curve is fitted up to this many times its end; far above it has no fixed form."""
+BENDS = 2.4
+"""The curve is fitted up to this many times the real counts at the limit; far above it has no fixed form."""
 
 LEAST_COUNTS = 30.0
 """Counts of a point, all isotopes together, from which it is used."""
@@ -78,6 +80,7 @@ class LinearRange:
         expected (tuple[float, ...]): Real counts of the points, in groups.
         measured (tuple[float, ...]): Counts that were measured for them.
         end (float): The most counts that a point can have.
+        sharpness (float): How sharply the curve bends.
     """
 
     mass: float
@@ -87,6 +90,12 @@ class LinearRange:
     expected: tuple
     measured: tuple
     end: float
+    sharpness: float = SHARPNESS[0][1]
+
+    @property
+    def net(self):
+        """float: The limit without the background."""
+        return STILL_COUNTED * _real_at_limit(self.sharpness) * self.end
 
     def limit_at(self, mass):
         """The limit of another isotope of the same element.
@@ -141,25 +150,50 @@ def isotopes_to_compare(isotopes):
     return [first[0], *(one[0] for one in rarer)], sum(one[1] for one in rarer) / first[1]
 
 
-def counted(real, end):
+def sharpness_at(dwell=None):
+    """How sharply the curve bends.
+
+    The detector loses counts in each of its extractions. A short point is a
+    piece of a particle, in which all extractions are about equally high, so
+    they reach the end together. A long point holds the whole particle, its
+    top and its flanks, so the loss begins earlier and grows slowly.
+
+    Args:
+        dwell (float | None): Dwell time in ms; None for a short one.
+
+    Returns:
+        float: See :func:`counted`.
+    """
+    times, values = zip(*SHARPNESS)
+    return float(np.interp(np.log(dwell), np.log(times), values)) if dwell else values[0]
+
+
+def counted(real, end, sharpness=SHARPNESS[0][1]):
     """Counts that the detector gives for real ones.
 
     Args:
         real (np.ndarray): Real counts of a point.
         end (float): The most counts that it can give.
+        sharpness (float): How sharply the curve bends, from :func:`sharpness_at`.
     """
-    return real * _kept(np.asarray(real) / end)
+    return real * _kept(np.asarray(real) / end, sharpness)
 
 
-def _kept(part):
-    return (1.0 + part ** SHARPNESS) ** (-1.0 / SHARPNESS)
+def _kept(part, sharpness):
+    return (1.0 + part ** sharpness) ** (-1.0 / sharpness)
 
 
-_KEPT = _kept(_GRID)
-_LIMIT = STILL_COUNTED * (STILL_COUNTED ** -SHARPNESS - 1.0) ** (1.0 / SHARPNESS)
+@lru_cache(maxsize=16)
+def _table(sharpness):
+    return _kept(_GRID, sharpness)
 
 
-def _share(total, end, ratio, others):
+def _real_at_limit(sharpness):
+    """Real counts at the limit, over the end."""
+    return (STILL_COUNTED ** -sharpness - 1.0) ** (1.0 / sharpness)
+
+
+def _share(total, end, ratio, others, sharpness):
     """Share of the isotope in the counts of a point, for the logarithm of all its counts.
 
     Args:
@@ -168,16 +202,18 @@ def _share(total, end, ratio, others):
         ratio (float): Real counts of the other isotopes together, over its own.
         others (list[tuple[float, float]]): For each other isotope its part of
             them, and its end over that of the isotope.
+        sharpness (float): How sharply the curve bends.
     """
-    own = _GRID * _KEPT
-    rest = sum(_GRID * ratio * part * _kept(_GRID * ratio * part / later) for part, later in others)
+    own = _GRID * _table(sharpness)
+    rest = sum(_GRID * ratio * part * _kept(_GRID * ratio * part / later, sharpness) for part, later in others)
     return np.interp(total - np.log(end), np.log(own + rest), own / (own + rest))
 
 
 class _Groups:
     """Points put together by their counts, and the curve that fits them best."""
 
-    def __init__(self, own, total, noise, others):
+    def __init__(self, own, total, noise, others, sharpness):
+        self.sharpness = sharpness
         place = np.log(total / total.min())
         place = np.minimum((place / max(place.max(), 1e-9) * BINS).astype(int), BINS - 1)
         add = lambda values=None: np.bincount(place, values, minlength=BINS)
@@ -197,7 +233,8 @@ class _Groups:
     def away(self, end, ratio):
         """Distance of each group from a curve, in standard errors."""
         use = self.use
-        return (self.share[use] - _share(np.log(self.height[use]), np.exp(end), np.exp(ratio), self.others)
+        return (self.share[use] - _share(np.log(self.height[use]), np.exp(end), np.exp(ratio), self.others,
+                                         self.sharpness)
                 ) * self.weight[use]
 
     @staticmethod
@@ -264,9 +301,9 @@ class _Groups:
             return np.inf, spread
 
     def keep_below(self, end, ratio):
-        """Use only the groups up to :data:`BENDS` times the end; tell whether enough are left."""
-        own = BENDS * end
-        top = counted(own, end) + sum(counted(own * ratio * part, end * later) for part, later in self.others)
+        """Use only the groups up to :data:`BENDS` times the limit; tell whether enough are left."""
+        own, bend = BENDS * _real_at_limit(self.sharpness) * end, self.sharpness
+        top = counted(own, end, bend) + sum(counted(own * ratio * part, end * later, bend) for part, later in self.others)
         use = self.height <= top
         if use.sum() < LEAST_BINS or (use == self.use).all():
             return False
@@ -275,11 +312,13 @@ class _Groups:
 
 
 def _background(signal):
+    """The counts between the particles, and how much they go up and down."""
     some = signal[::max(len(signal) // 20_000, 1)]
-    return float(np.median(some))
+    level = float(np.median(some))
+    return level, 1.48 * float(np.median(np.abs(some - level)))
 
 
-def find_linear_range(signal, others, mass, other_masses, natural=None):
+def find_linear_range(signal, others, mass, other_masses, natural=None, dwell=None):
     """Measure where the linear range of an isotope ends, from rarer isotopes of its element.
 
     Args:
@@ -290,6 +329,7 @@ def find_linear_range(signal, others, mass, other_masses, natural=None):
         other_masses (list[float]): Masses of the rarer ones.
         natural (float | None): Natural ratio of the rarer ones together over
             the isotope, when it is to be checked.
+        dwell (float | None): Dwell time in ms.
 
     Returns:
         LinearRange | None: None when the sample does not show it: too few
@@ -299,18 +339,20 @@ def find_linear_range(signal, others, mass, other_masses, natural=None):
     known = np.isfinite(sum(signals))
     if not known.all():
         signals = [np.where(known, one, 0.0) for one in signals]
-    levels = [_background(one[known]) if known.any() else 0.0 for one in signals]
+    levels, moves = zip(*(_background(one[known]) if known.any() else (0.0, 0.0) for one in signals))
     level = sum(levels)
+    noise = max(level, max(moves) ** 2)
     total = sum(signals) - level
     if not others or total.size == 0:
         return None
-    places = np.flatnonzero((total >= max(LEAST_COUNTS, 8 * np.sqrt(level))) & known)
+    places = np.flatnonzero((total >= max(LEAST_COUNTS, 8 * np.sqrt(noise))) & known)
     if len(places) < 20:
         return None
     own, rare = signals[0][places] - levels[0], [one[places] - at for one, at in zip(signals[1:], levels[1:])]
     sums = np.maximum([float(one.sum()) for one in rare], 1.0)
     parts = [(float(one / sums.sum()), (heavy / mass) ** ISOTOPE_POWER) for one, heavy in zip(sums, other_masses)]
-    groups = _Groups(own.astype(float), total[places].astype(float), 2 * level, parts)
+    bend = sharpness_at(dwell)
+    groups = _Groups(own.astype(float), total[places].astype(float), 2 * noise, parts, bend)
     if len(groups.height) < LEAST_BINS:
         return None
     ratio, _ = groups.straight()
@@ -326,11 +368,12 @@ def find_linear_range(signal, others, mass, other_masses, natural=None):
     error, spread = groups.error(at, cost)
     gain = (groups.straight()[1] - cost) / spread
     end = float(np.exp(at[0]))
-    limit = _LIMIT * end + levels[0]
+    height = STILL_COUNTED * _real_at_limit(bend) * end
     first = np.concatenate(([0], np.flatnonzero(np.diff(places) > 1) + 1))
-    particles = int((np.maximum.reduceat(own, first) > _LIMIT * end).sum())
+    particles = int((np.maximum.reduceat(own, first) > height).sum())
     if particles < LEAST_PARTICLES or error > MOST_ERROR or gain < LEAST_GAIN:
         return None
     measured = groups.share * groups.height
     expected = (1 - groups.share) * groups.height / np.exp(at[1])
-    return LinearRange(mass, limit, error, particles, tuple(expected.tolist()), tuple(measured.tolist()), end)
+    return LinearRange(mass, height + levels[0], error, particles, tuple(expected.tolist()), tuple(measured.tolist()),
+                       end, bend)

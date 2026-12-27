@@ -72,6 +72,7 @@ _FINGERPRINT_FIELDS = (
     'saturation_remove',
     'saturation_limit_overrides',
     'saturation_sample_limits',
+    'saturation_calculated_limits',
 )
 
 

@@ -27,16 +27,23 @@ from PySide6.QtWidgets import (
 )
 
 from app import detection
-from app.saturation import SOURCE_MEASURED, SOURCE_NONE, SOURCE_TYPED
+from app.saturation import (
+    SOURCE_CALCULATED,
+    SOURCE_MEASURED,
+    SOURCE_NONE,
+    SOURCE_TYPED,
+)
 from core.checks.linear_range import STILL_COUNTED
 from core.model import Isotope
 from tools.theme import theme
 from ui.busy_lock import busy
+from ui.dialogs.three_isotopes import ThreeIsotopesWindow
 from widget.windows import release_window
 
 SOURCE_TEXT = {
     SOURCE_MEASURED: "measured in this sample",
     SOURCE_TYPED: "typed",
+    SOURCE_CALCULATED: "calculated from three isotopes",
     SOURCE_NONE: "not found",
 }
 """How each source of a limit is shown in the dialog."""
@@ -164,6 +171,7 @@ def show_menu(window, pos):
     f = window.saturation_filter
     menu = QMenu(window)
     menu.addAction("Limits and settings…").triggered.connect(lambda: configure(window))
+    menu.addAction("Three isotopes (Dev new)…").triggered.connect(lambda: open_three_isotopes(window))
     highlight_action = menu.addAction("Highlight particles above the limit in the plot")
     highlight_action.setCheckable(True)
     highlight_action.setChecked(f.highlight)
@@ -184,6 +192,30 @@ def show_menu(window, pos):
     menu.addAction(text).setEnabled(False)
     menu.exec(window.saturation_filter_button.mapToGlobal(pos))
     menu.deleteLater()
+
+
+def open_three_isotopes(window):
+    """Open the window that calculates the limits which a sample does not show by itself.
+
+    Args:
+        window: The main window.
+    """
+    if not window.current_sample:
+        window.notify("Open a sample first", "warning")
+        return
+    with busy(window, "Looking for the limits of the detector", delay=0.4):
+        window.saturation_filter.measured.look(
+            list(window.sample_detected_peaks), alive=QApplication.processEvents)
+    dialog = ThreeIsotopesWindow(window)
+    if dialog.exec() == QDialog.DialogCode.Accepted:
+        window.saturation_filter.calculated = dialog.calculated
+        window.saturation_filter.forget_events()
+        window.unsaved_changes = True
+        window.user_action_logger.log_action(
+            'ANALYSIS', 'Limits calculated from three isotopes', {'samples': len(dialog.calculated)})
+        apply_again(window)
+        window.warnings.refresh()
+    release_window(dialog)
 
 
 def _limit_text(limit):
@@ -232,7 +264,8 @@ def _info_text(sample, info):
         f"where {100 * (1 - STILL_COUNTED):.0f} % of the counts are lost.\n\n"
         "It is not found when an element has no other isotope to compare with, or too few large "
         "particles. Nothing is filtered for it then. You can type a limit in the Limit column; "
-        "clear it to go back to the one that is measured.")
+        "clear it to go back to the one that is measured. “Three isotopes (Dev new)” in the menu of the "
+        "filter button calculates the missing ones.")
     if not sample:
         text += "\n\nOpen a sample to see its limits."
     elif not info:
@@ -312,8 +345,10 @@ def configure(window):
     typed = {**f.overrides, **(f.sample_overrides.get(sample) or {})}
     typed_before = dict(typed)
     measured = {name: f.measured.known(sample, Isotope.named(name).element) for name in names}
-    info = {name: {'auto': None if found is None else found.limit_at(Isotope.named(name).mass),
-                   'auto_source': SOURCE_NONE if found is None else SOURCE_MEASURED,
+    calculated = f.calculated.get(sample) or {}
+    info = {name: {'auto': calculated.get(name) if found is None else found.limit_at(Isotope.named(name).mass),
+                   'auto_source': (SOURCE_MEASURED if found is not None
+                                   else SOURCE_CALCULATED if name in calculated else SOURCE_NONE),
                    'error': None if found is None else found.error}
             for name, found in measured.items()}
 

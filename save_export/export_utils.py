@@ -520,7 +520,7 @@ def export_saturation_filter_info(main_window, summary_file, selected_samples):
         summary_file.write(
             f"Particles above the limit,{'Removed' if f.remove else 'Kept (highlighted only)'}\n")
         summary_file.write(
-            "Limits,Measured in each sample from the isotopes of the element (5 % of the counts lost) or typed\n")
+            "Limits,Measured in each sample from the isotopes of the element (5 % of the counts lost), typed, or calculated from three other isotopes\n")
         summary_file.write("Sample,Isotope,Limit (counts/point),Source\n")
         for sample_name in selected_samples:
             try:
