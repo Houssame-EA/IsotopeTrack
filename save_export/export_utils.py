@@ -19,6 +19,7 @@ from tools.theme import theme, dialog_qss
 from utils.unit import ExportUnits, units
 from tools.unit import show_advanced_dialog
 from results.particle_reader import particle_values
+from save_export.concentrations import titled, written
 from save_export.element_values import ElementValues, counts_by_isotope, is_pure_element
 from utils.app_version import __version__ as APP_VERSION
 from utils.numeric_format import as_scalar as _as_scalar, fmt as _fmt
@@ -800,7 +801,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                 background_ppt = main_window.element_limits.get(sample_name, {}).get(name, {}).get(
                     'background_ppt', 0)
                 background_counts_row.append(_fmt(background, ".2f"))
-                background_ppt_row.append(_fmt(background_ppt, ".5f"))
+                background_ppt_row.append(written(background_ppt, ".5f", "ppt"))
 
                 signal_values = signals.get(name)
 
@@ -824,7 +825,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                 mean_signal_counts_row.append(_fmt(mean_signal, ".4f"))
                 signal_sd_counts_row.append(_fmt(signal_sd, ".4f"))
                 signal_rsd_row.append(_fmt(signal_rsd, ".2f"))
-                mean_signal_ppb_row.append(_fmt(mean_signal_ppb, ".5f"))
+                mean_signal_ppb_row.append(written(mean_signal_ppb, ".5f"))
 
                 if name in main_window.sample_parameters.get(sample_name, {}):
                     params = main_window.sample_parameters[sample_name][name]
@@ -891,11 +892,11 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
         (f"Total Moles ({units.moles_label}) per Element", total_moles_data),
         (f"Mean Diameter ({units.diameter_label})", mean_diameter_data),
         ("Ionic background (counts)", background_counts_data),
-        ("Ionic Background (ppt)", background_ppt_data),
+        (titled("Ionic Background (ppt)"), background_ppt_data),
         ("Mean Signal (counts)", mean_signal_counts_data),
         ("Signal Standard Deviation (counts)", signal_sd_counts_data),
         ("Signal RSD (%)", signal_rsd_data),
-        ("Mean Signal (ppb)", mean_signal_ppb_data),
+        (titled("Mean Signal (ppb)"), mean_signal_ppb_data),
     ):
         summary_file.write(f"{title}\n{header}")
         for row in rows:
@@ -1070,8 +1071,9 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
         f.write("\n")
 
         headers = [
-            "Element", "Slope (cps/ppb)", "R²", "BEC (ppb)", "LOD (ppb)",
-            "LOQ (ppb)", "Threshold (counts)", "LOD_MDL (counts)", "Background (ppt)", "Background SD (ppt)",
+            "Element", titled("Slope (cps/ppb)"), "R²", titled("BEC (ppb)"), titled("LOD (ppb)"),
+            titled("LOQ (ppb)"), "Threshold (counts)", "LOD_MDL (counts)",
+            titled("Background (ppt)"), titled("Background SD (ppt)"),
             f"MDL ({units.mass_label})", f"MQL ({units.mass_label})", f"SDL ({units.diameter_label})",
             f"SQL ({units.diameter_label})", "Mass Fraction Used", "Molecular Weight (g/mol)", "Density Used (g/cm³)"
         ]
@@ -1101,15 +1103,15 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
 
             row_data = [
                 name,
-                _fmt(fit.get("slope"), ".2e") if fit else "N/A",
+                written(fit.get("slope"), ".2e", per=True) if fit else "N/A",
                 _fmt(fit.get("r_squared"), ".6f") if fit else "N/A",
-                _fmt(fit.get("bec"), ".2f") if fit else "N/A",
-                _fmt(fit.get("lod"), ".2f") if fit else "N/A",
-                _fmt(fit.get("loq"), ".2f") if fit else "N/A",
+                written(fit.get("bec"), ".2f") if fit else "N/A",
+                written(fit.get("lod"), ".2f") if fit else "N/A",
+                written(fit.get("loq"), ".2f") if fit else "N/A",
                 _fmt(thresholds.get("LOD_counts"), ".2f"),
                 _fmt(thresholds.get("LOD_MDL"), ".2f"),
-                _fmt(limits.get("background_ppt"), ".5f"),
-                _fmt(limits.get("background_sd_ppt"), ".5f")
+                written(limits.get("background_ppt"), ".5f", "ppt"),
+                written(limits.get("background_sd_ppt"), ".5f", "ppt")
             ]
 
             element_mdl = limits.get('MDL', 0)

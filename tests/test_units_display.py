@@ -95,7 +95,7 @@ def test_calibration_info_limits_follow_the_units(qapp, app_units):
     results = {"Ionic Calibration": {"56Fe": {"zero": {"slope": 1.0, "r_squared": 0.999}}}}
     dialog = CalibrationInfoDialog(results, [], {"56Fe": "Force through zero"}, parent=owner)
     row = limits_row(dialog)
-    assert row["MDL (fg)"] == "2e+03"
+    assert row["MDL (fg)"] == "2,000"
     assert row["SDL (nm)"] == "45"
     app_units.set(ExportUnits(mass_unit="pg", diameter_unit="µm"))
     row = limits_row(dialog)

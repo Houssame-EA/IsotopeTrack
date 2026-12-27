@@ -27,7 +27,7 @@ class HistogramSettings(SettingsWindow):
         self._add(FontBox(self._cfg))
         box = self._box("Plot Options")
         self._label_modes(box)
-        self._number(box, "alpha", "Transparency:", 0.1, 1.0, step=0.05, decimals=2)
+        self._number(box, "alpha", "Opacity:", 0.1, 1.0, step=0.05, decimals=2)
         self._color(box, "curve_color", "Curve Color:")
         self._check(box, "show_values", "Values on Bars:")
         self._frame(box)

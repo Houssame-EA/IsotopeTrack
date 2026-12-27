@@ -60,6 +60,22 @@ def kept_looks(monkeypatch):
     return kept
 
 
+@pytest.fixture(autouse=True)
+def folded_panels(monkeypatch):
+    """Run every test with all panels of the main window open, whatever the user has folded.
+
+    Returns:
+        dict: What was kept for the next start of the app.
+    """
+    import types
+
+    from ui.widgets import foldable
+    kept = {}
+    monkeypatch.setattr(foldable, "_settings", lambda: types.SimpleNamespace(
+        value=lambda name, usual, type: kept.get(name, usual), setValue=kept.__setitem__))
+    return kept
+
+
 @pytest.fixture
 def project_window(monkeypatch):
     """A main window with two detected samples, on the iron of the first one.

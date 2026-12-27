@@ -512,12 +512,12 @@ class MainWindow(QMainWindow):
     def show_calibration_info(self):
         """Show the results of every calibration, and use the methods chosen there."""
         if calibration_ui.show_information(self):
-            self._calibration_changed()
+            self.amounts_changed()
 
     def handle_calibration_result(self, method, calibration_data):
         """Use the result of a calibration window (see :func:`app.calibration.take_result`)."""
         take_result(self, method, calibration_data)
-        self._calibration_changed()
+        self.amounts_changed()
 
     def handle_mass_fractions_updated(self, data):
         """Use the compounds of the calculator (see :func:`app.calibration.take_compounds`)."""
@@ -526,9 +526,20 @@ class MainWindow(QMainWindow):
         used_for = "all samples" if data["apply_to_all"] else f"{len(samples)} selected samples"
         self.set_status(
             f"Mass fractions of {len(data['mass_fractions'])} elements updated for {used_for}")
-        self._calibration_changed()
+        self.amounts_changed()
 
-    def _calibration_changed(self):
+    @property
+    def unsaved_changes(self):
+        """bool: Something changed since the project was saved."""
+        return self._unsaved_changes
+
+    @unsaved_changes.setter
+    def unsaved_changes(self, changed):
+        self._unsaved_changes = changed
+        if changed:
+            self._undo_manager.look_soon()
+
+    def amounts_changed(self):
         """Show what depends on the calibration again, and ask to save it."""
         self.summary_panel.refresh()
         self.results_canvas.mark()

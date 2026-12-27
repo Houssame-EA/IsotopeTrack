@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.samples import free_name
+from ui.widgets.amounts import UnitFollower, shown, unit_title
 from calibration_methods.te_common import (
     NumericDelegate,
     action_button,
@@ -45,6 +46,7 @@ from ui.widgets.closed_bands import show_closed
 from ui.widgets.no_wheel import NoWheelComboBox
 from ui.widgets.signal_curves import add_line
 from ui.widgets.tight_table import TightTable
+from utils.unit import units
 from widget.calibration_plot import CalibrationPlotWidget
 from widget.custom_plot_widget import EnhancedPlotWidget
 
@@ -58,7 +60,7 @@ LEFT_OUT = "-1"
 """The concentration of a standard that is not used."""
 
 COMMON = (0.1, 0.5, 1, 2, 5, 10, 20, 50, 100)
-"""Concentrations in the menu of the table, in ppb."""
+"""Concentrations in the menu of the table, in the unit of the Settings."""
 
 
 class IonicStandards(QWidget):
@@ -103,6 +105,7 @@ class IonicStandards(QWidget):
         splitter.setSizes([480, 620])
         QVBoxLayout(self).addWidget(splitter)
         self.layout().setContentsMargins(0, 0, 0, 0)
+        UnitFollower(self, self._draw_fit)
 
     def _build_table(self, layout):
         layout.addWidget(panel_header("Ionic Calibration Setup"))
@@ -207,13 +210,13 @@ class IonicStandards(QWidget):
         table = self.concentration_table
         table.setRowCount(len(self.standards))
         for row, run in enumerate(self.standards.values()):
-            text, unit = typed.get(run.path, (LEFT_OUT, "ppb"))
-            units = NoWheelComboBox()
-            units.addItems(PPB)
-            units.setCurrentText(unit)
+            text, unit = typed.get(run.path, (LEFT_OUT, units.unit("concentration")))
+            choice = NoWheelComboBox()
+            choice.addItems(PPB)
+            choice.setCurrentText(unit)
             table.setItem(row, 0, fixed_item(run.name, run.path))
             table.setItem(row, 1, QTableWidgetItem(text))
-            table.setCellWidget(row, 2, units)
+            table.setCellWidget(row, 2, choice)
 
     def _set_concentration(self, row, text, unit=None):
         """Write a concentration in the table, with its unit when it is known."""
@@ -252,9 +255,9 @@ class IonicStandards(QWidget):
         menu.addAction("Set to -1 (Exclude from Calibration)", lambda: self.set_selected(LEFT_OUT))
         menu.addAction("Set to 0 (Blank)", lambda: self.set_selected(0))
         menu.addSeparator()
-        common = menu.addMenu("Set Concentration")
+        common, unit = menu.addMenu("Set Concentration"), units.unit("concentration")
         for value in COMMON:
-            common.addAction(f"{value} ppb", lambda _checked=False, value=value: self.set_selected(value, "ppb"))
+            common.addAction(f"{value} {unit}", lambda _checked=False, value=value: self.set_selected(value, unit))
         chosen = self._chosen()
         if chosen:
             menu.addSeparator()
@@ -506,13 +509,15 @@ class IonicStandards(QWidget):
         left_out = {number for number, run in enumerate(runs) if run.path in self._points_left_out}
         used = [number not in left_out for number in range(len(runs))]
         method = self.calibration_method_combo.currentText()
+        x = shown(np.asarray(self._fits["x"], dtype=float), "concentration")
+        stats = {key: fit[key] for key in ("slope", "intercept", "r_squared")}
         self.calibration_widget.update_plot(
-            x_data=self._fits["x"], y_data=self._fits["y"], y_std=self._fits["y_std"], method=FITS[method],
+            x_data=x, y_data=self._fits["y"], y_std=self._fits["y_std"], method=FITS[method],
             y_fit=fit["y_fit"], key="Ionic calibration", excluded_indices=left_out,
             folder_names=[run.name for run in runs],
-            fit_stats={key: fit[key] for key in ("slope", "intercept", "r_squared")},
-            outlier_indices=off_the_line(self._fits["x"], self._fits["y"], used), unit_label="ppb")
-        self.calibration_widget.setLabel("bottom", "Concentration [ppb]")
+            fit_stats={**stats, "slope": shown(stats["slope"], "slope")},
+            outlier_indices=off_the_line(self._fits["x"], self._fits["y"], used), unit_label=units.unit("concentration"))
+        self.calibration_widget.setLabel("bottom", unit_title("Concentration [ppb]"))
         self.calibration_widget.setLabel("left", "Signal [cps]")
         self.calibration_widget.setTitle(f"Ionic Calibration Results ({method})")
         self.ionic_exclusion_status_label.setText(

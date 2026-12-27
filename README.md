@@ -94,6 +94,8 @@ The main window is organised around five areas:
 - **Particle peak detection parameters** — one row per isotope: detection method, sigma, manual threshold, min points, alpha, iterative background, window size, integration method, watershed splitting and valley ratio. Above it: the search, sigma, the single-ion distribution and the **coincidence** method. Below it: Batch Edit Parameters, Multi-Signal View, Detect Peaks, and the Linear-range filter.
 - **Results** — the detected peaks of the selected element (Single Element) or the multi-element particles of the selected sample.
 
+A click on the title of the last three hides them, and the plot gets the room.
+
 When something may be wrong with the open sample, a **blue button** and a message appear at the top right — signal drift, saturation, or times that the autoblanker closed — with a suggestion that you can apply and take back:
 
 <img src="images/warning_card.png" width="600">
@@ -128,7 +130,7 @@ Every user action, warning and error of the session is recorded in the **Applica
 
 <br>
 
-**Left-click** an element to select its most abundant low-interference isotope; **right-click** to choose specific isotopes. Elements in white were not measured in the open sample. Common standard solutions are in the preset list, and a selection can be saved in a file.
+**Left-click** an element to select its most abundant low-interference isotope; **right-click** to choose specific isotopes. Elements in white were not measured in the open sample. Radioactive elements without an isotope in nature, such as Tc and Pm, cannot be selected. Common standard solutions are in the preset list, and a selection can be saved in a file.
 
 <img src="images/periodic_table.png" width="750">
 
@@ -164,7 +166,7 @@ Selecting a row in the results table highlights that particle in red:
 
 <br>
 
-**Batch Edit Parameters** changes the settings you tick for any set of isotopes and samples at once:
+**Batch Edit Parameters** gives the ticked settings to any set of isotopes and samples at once. A setting that has different values now starts without a tick, so nothing is lost by accident:
 
 <img src="images/Batch_parameters.png" width="600">
 

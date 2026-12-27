@@ -117,13 +117,15 @@ Sample
 | Use the signal of an isotope | `window.data_by_sample[sample]["56Fe"]`; an isotope that is not in it was not measured. `isotope_at(mass, signals)` (`core/model`) gives the isotope that is measured at a mass, such as one that interferes. An isobaric correction replaces the signal; `measured_signals()` in `app/isobaric.py` gives the one from before |
 | Keep one more thing about each isotope in a project | a dictionary by name. A project file has the names of version 1.15, `"Fe-55.9349"`, and the mass for a signal: `core/io/isotopes.py` changes them when a project is saved or opened, and is the only place that knows them. Add an entry to its `BY_ISOTOPE` or `BY_SAMPLE` only when an older version must read it |
 | Change which measured mass an isotope takes | `MassRules` (`core/model/masses.py`): the largest difference, and the masses that the user chose. Everything that looks for a mass asks `window.mass_rules`: the readers, the reserve of a project, the periodic table, Sensitivity and Transport Rate. `app/isotope_masses.py` lists the isotopes and changes the project; the signals from before stay with the sample (`other_masses`), so that nothing is lost when a run is gone, `ui/dialogs/isotope_masses.py` is the window |
-| Read a mass, an abundance or a density | `element_data()` in `core/model/elements.py`, the periodic table of the app |
+| Read a mass, an abundance or a density | `element_data()` in `core/model/elements.py`, the periodic table of the app. `is_natural(symbol)` says whether an element has an isotope in nature; the others (Tc, Pm, Po, …) cannot be selected |
+| Show an amount in the units of the Settings | `units` (`utils/unit.py`) converts and names the unit. In a table or a box where the user types: `show_amounts()`, `AmountDelegate` and `AmountBox` (`ui/widgets/amounts.py`). The texts and values behind them stay in fg, fmol, nm and ppb, also in a project. In the exported files, `save_export/concentrations.py` |
+| Change what Undo takes back | `_NAMES` in `tools/undo_manager.py`: the settings of the user, by the name that the message shows. What the app works out (thresholds, limits, states) is not in it. A change is seen by itself, because it sets `window.unsaved_changes` |
 | Add a figure to the canvas | a package in `results/figures/`, with one line in `FIGURES` (`results/figures/catalog.py`): the palette, the icon, the menu and the projects follow from it. In the package, `node.py` has the node (`FigureNode`), `data.py` its settings and its numbers, without Qt, `settings.py` the settings window (`SettingsWindow`) and `window.py` the drawing (`PlotWindow` for pyqtgraph, `MatplotlibWindow` for Matplotlib) |
-| Change something in all figures | `results/figures/base/`. One file for each topic: `axes`, `bars`, `bins`, `histograms`, `scatters`, `legends`, `marks` (lines, bands, text boxes), `cuts` (a part left out of the y axis), `color_bars`, `tables`, `pies`, `palette`, `names` (how an isotope is written), `fonts`, `typed_texts` (titles and axis names that the user typed), `boxes` and `settings` (settings windows), `export` |
+| Change something in all figures | `results/figures/base/`. One file for each topic: `axes`, `bars`, `bins`, `histograms`, `scatters`, `legends`, `marks` (lines, bands, text boxes), `cuts` (a part left out of the y axis), `color_bars`, `tables`, `pies`, `palette`, `names` (how an isotope is written), `fonts`, `typed_texts` (titles and axis names that the user typed), `boxes` and `settings` (settings windows), `export`, `grounds` (which ink can be read on a background, also in an export in black or white) |
 | Add a kind of node to the canvas | the node, a `WorkflowNode` (`results/canvas/node.py`), what is drawn of it, a `NodeItem` (`node_item.py`), and a line for each in `NODE_KINDS` and `NODE_ITEMS` (`kinds.py`). What it takes in and gives out is in `IN_AND_OUT` (`rules.py`) |
 | Change the canvas | `results/canvas/`: `scene.py` has the nodes, links and undo, `rules.py` which nodes can be linked, `flow.py` how the data goes over the links and who lets go of it, `link_drag.py` links drawn with the mouse, `view.py` zoom and scrolling, `palette.py` the list on the left, `window.py` the window, `style.py` its colours. Several links change inside `with scene.data_held():`, then `scene.flush_data_flow()` sends the data once |
 | Change how figure windows open, close, show their small picture or are saved | `results/canvas/figure_windows.py`. A setting of a figure keeps its name, as projects are read by older versions too |
-| Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly. A dialog is a `PageWindow` (`widget/page_window.py`), which gives the title, the cards, the note, the buttons and the table their look in both themes |
+| Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly. A panel that a click on its title hides is a `FoldableBox`, or has a `FoldTitle` (`ui/widgets/foldable.py`). A dialog is a `PageWindow` (`widget/page_window.py`), which gives the title, the cards, the note, the buttons and the table their look in both themes |
 | Add a command to a menu, or a button to the sidebar | `MENUS` (`ui/menu_bar.py`); `CALIBRATION` or `SAMPLES` (`ui/sidebar.py`). Each entry has a name, an icon and what is called with the window |
 | Tell the user something | `window.set_status(text)` and `window.set_progress(percent)` for the status bar, `window.notify(text)` for a message that goes away by itself |
 | Change what counts as signal drift | `core/checks/drift.py` finds it in the background of a run, `app/drift.py` goes through a project and lets the detection follow a drift (Window Size). The runs of a calibration are looked at by the same search |
@@ -232,14 +234,14 @@ and after. When one is done, take it off this list.
 | File | Lines | How to split it |
 |---|---|---|
 | `loading/csv/dialog.py` | 2,868 | one class of 2,063 lines: the settings of the files, the preview table, the selection of columns and rows |
-| `tools/particle_filter.py` | 2,850 | the node, the window, the filter rules without a window |
+| `tools/particle_filter.py` | 2,860 | the node, the window, the filter rules without a window |
 | `results/ai/dialog.py` | 2,105 | one class of 2,028 lines: the chat, running the code, the exploration, the toolbar |
-| `widget/periodic_table_widget.py`, `results/results_periodic.py` | 2,005 and 1,309 | two periodic tables: see together what they can share |
+| `widget/periodic_table_widget.py`, `results/results_periodic.py` | 2,006 and 1,309 | two periodic tables: see together what they can share |
 | `results/cluster/live.py` | 1,847 | the data of the view, the workers, the controller |
 | `tools/theme.py` | 1,861 | the colors, and one file for each style sheet |
 | `tools/particle_classifier_simple_dialog.py` | 1,650 | one class of 1,477 lines: a file for each part of the window |
 | `tools/logging_utils.py` | 1,573 | the logging, the log window |
-| `save_export/export_utils.py` | 1,285 | three long functions: the data, the sample file, the summary file |
+| `save_export/export_utils.py` | 1,287 | three long functions: the data, the sample file, the summary file |
 | `save_export/project_manager.py` | 1,167 | saving, loading |
 
 **After the release, with care**
@@ -249,7 +251,7 @@ and after. When one is done, take it off this list.
 | `processing/peak_detection.py` | 2,341 | thresholds, peak finding, compound Poisson, into `core/detection/`. All results depend on it: compare on real runs |
 
 **Can stay**: a little over the limit and about one topic, or mostly text.
-`tools/guide_content.py` (3,918, text), `tools/equations_reference.py` (1,458,
+`tools/guide_content.py` (3,936, text), `tools/equations_reference.py` (1,458,
 text), `results/ai/benchmark.py` (1,823), `results/ai/widgets.py` (1,489),
 `results/ai/analysis.py` (1,139), `results/cluster/live_qt/panel.py` (1,464) and
 `scatter.py` (1,319), `loading/csv/preview_model.py` (1,415),

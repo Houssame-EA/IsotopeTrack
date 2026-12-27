@@ -13,6 +13,7 @@ from calibration_methods.run_warnings import (
     Points,
     RunSignals,
 )
+from ui.widgets.amounts import amount
 from core.calibration.sensitivity import FITS
 from core.calibration.sensitivity_checks import repeat_standard_drift
 from core.calibration.sensitivity_fits import MANUAL
@@ -95,7 +96,7 @@ class StandardDrift(CalibrationDrift):
         lead = shown if shown in drifts else max(drifts, key=lambda isotope: abs(drifts[isotope][0]["max_drift_pct"]))
         drift, levels = drifts[lead]
         others = len(drifts) - 1
-        name = f"{drift['at_x']:g} ppb"
+        name = amount(drift["at_x"], "concentration")
         return [Message(
             key="repeats", isotope=Isotope.named(lead).superscript, place=f"{name}, {drift['repeats']} times",
             value=percent(drift["max_drift_pct"] / 100), sketch=levels_sketch(levels), ends=("first", "last"),
@@ -120,7 +121,7 @@ class StandardsNotLinear(NotLinearKind):
             if fits.chosen.get(isotope) == MANUAL or len(used) < 4:
                 continue
             yield Points(isotope, *zip(*((
-                found["folders"][number], f"{found['x'][number]:g} ppb", found["x"][number], found["y"][number])
+                found["folders"][number], amount(found["x"][number], "concentration"), found["x"][number], found["y"][number])
                 for number in used)))
 
     def shown(self):

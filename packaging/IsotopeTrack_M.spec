@@ -378,6 +378,7 @@ a = Analysis(
         'results.figures.base.editors',
         'results.figures.base.export',
         'results.figures.base.fonts',
+        'results.figures.base.grounds',
         'results.figures.base.histograms',
         'results.figures.base.layouts',
         'results.figures.base.legends',

@@ -14,7 +14,6 @@ from PySide6.QtGui import QBrush, QColor, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -53,6 +52,7 @@ from ui.dialogs.batch_settings import BatchSettingsDialog
 from ui.dialogs import saturation as saturation_ui
 from ui.dialogs.multi_signal import MultiSignalDialog
 from ui.panels.coincidence import CoincidenceChoice
+from ui.widgets.foldable import FoldableBox
 from ui.widgets.no_wheel import NoWheelSpinBox
 from widget.windows import release_window
 from widget.wrap_row import EqualButtonRow, WrapRow
@@ -90,7 +90,7 @@ def _count(jobs):
     return sum(map(len, jobs.values()))
 
 
-class DetectionPanel(QGroupBox):
+class DetectionPanel(FoldableBox):
     """The detection settings of the open sample, and the buttons of the detection."""
 
     def __init__(self, window):
@@ -99,7 +99,7 @@ class DetectionPanel(QGroupBox):
         Args:
             window (MainWindow): Window that the panel is part of; held weakly.
         """
-        super().__init__("Particle peak detection parameters")
+        super().__init__("Particle peak detection parameters", "detection")
         self._window = weakref.ref(window)
         self._together = None
         layout = QVBoxLayout(self)
@@ -115,6 +115,7 @@ class DetectionPanel(QGroupBox):
         self._timer.setInterval(ATTENTION_MS)
         self._timer.timeout.connect(self.update_attention)
         self._timer.start()
+        self.restore_fold()
 
     @staticmethod
     def _group():

@@ -27,6 +27,12 @@ from PySide6.QtWidgets import (
 from scipy import stats
 
 from calibration_methods.result_tiles import ResultTiles, number_text
+from ui.widgets.amounts import (
+    UnitFollower,
+    show_amounts,
+    shown,
+    unit_title,
+)
 from calibration_methods.te_common import (
     action_button,
     fixed_item,
@@ -42,6 +48,7 @@ from calibration_methods.te_runs import arrays_of
 from calibration_methods.te_standards import IonicStandards
 from calibration_methods.te_window import ICONS, ParticleMethod
 from tools.theme import theme
+from utils.unit import units
 from widget.custom_plot_widget import StyledPlotWidget
 
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.TE_mass")
@@ -94,10 +101,15 @@ class MassMethodWidget(ParticleMethod):
         """Use the colours of the theme."""
         super().apply_theme()
         self.ionic.apply_theme()
+        self._draw_again()
+
+    def _draw_again(self):
+        """Show the results again, because the colours or the units changed."""
         if self._regression:
             self._draw_regression()
         if self._sizes:
             self._draw_sizes()
+        self.refresh_efficiency()
 
     def _build_samples(self, layout):
         layout.addWidget(hint_label("Select multiple folders containing particle analysis data. "
@@ -159,8 +171,8 @@ class MassMethodWidget(ParticleMethod):
         layout.addWidget(hint_label("Files with the same diameter are averaged into one point (mean ± SD). "
                                     "Type -1 as the diameter to leave a file out of the calibration."))
         self.file_info_table = QTableWidget(0, 4)
-        self.file_info_table.setHorizontalHeaderLabels(
-            ["File Name", "Diameter (nm)", "Density (g/cm³)", "Avg Total Count"])
+        show_amounts(self.file_info_table, (
+            "File Name", "Diameter (nm)", "Density (g/cm³)", "Avg Total Count"), {1: "diameter"})
         self.file_info_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.file_info_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.file_info_table.setAlternatingRowColors(True)
@@ -172,13 +184,13 @@ class MassMethodWidget(ParticleMethod):
     def _build_analysis(self, layout):
         self.regression_plot = StyledPlotWidget()
         self.regression_plot.setLabel("left", "Average Counts")
-        self.regression_plot.setLabel("bottom", "Particle Mass", units="fg")
+        self.regression_plot.setLabel("bottom", "Particle Mass", units=units.unit("mass"))
         self.regression_plot.setMinimumHeight(320)
         self.regression_plot.legend.anchor((1, 1), (1, 1), offset=(-20, -60))
         self.tiles = ResultTiles()
         self.diameter_distribution_plot = StyledPlotWidget()
         self.diameter_distribution_plot.setLabel("left", "Particles")
-        self.diameter_distribution_plot.setLabel("bottom", "Diameter", units="nm")
+        self.diameter_distribution_plot.setLabel("bottom", "Diameter", units=units.unit("diameter"))
         self.diameter_distribution_plot.setMinimumHeight(320)
         self.diameter_distribution_plot.legend.hide()
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -198,6 +210,7 @@ class MassMethodWidget(ParticleMethod):
             splitter.addWidget(panel)
         layout.addWidget(splitter)
         layout.addWidget(self.tiles)
+        UnitFollower(self, self._draw_again)
 
     def _runs(self):
         return [*self.samples.values(), *self.ionic.standards.values()]
@@ -400,6 +413,7 @@ class MassMethodWidget(ParticleMethod):
         p, plot = theme.palette, self.regression_plot
         points, slope, intercept, r2 = (self._regression[key] for key in ("points", "slope", "intercept", "r2"))
         x, y, sd = (np.array([point[key] for point in points]) for key in ("mass", "mean", "sd"))
+        x, slope = shown(x, "mass"), shown(slope, "mass slope")
         right, top = float(x.max()), float((y + sd).max())
         line = np.array([0.0, right * 1.05])
         plot.clear()
@@ -409,17 +423,18 @@ class MassMethodWidget(ParticleMethod):
                                          pen=pg.mkPen(p.plot_fg, width=1.5)))
         plot.addItem(pg.ScatterPlotItem(x=x, y=y, size=11, brush=pg.mkBrush(p.accent),
                                         pen=pg.mkPen(p.plot_fg, width=1), name="Mean ± SD"))
-        lines = [f"Slope: {slope:.3e} counts/fg"]
+        lines = [unit_title(f"Slope: {slope:.3e} counts/fg")]
         if r2 is not None:
             lines.append(f"R²: {r2:.4f}")
         for point in points:
             spread = f" ± {point['sd']:.1f}" if point["n"] > 1 else ""
-            lines.append(f"{point['diameter']:g} nm (n={point['n']}): {point['mean']:.1f}{spread}")
+            lines.append(unit_title(f"{shown(point['diameter'], 'diameter'):g} nm (n={point['n']}): "
+                               f"{point['mean']:.1f}{spread}"))
         _add_box(plot, lines, 11, right * 0.02, top * 1.08)
         plot.setXRange(-right * 0.05, right * 1.08, padding=0)
         plot.setYRange(-top * 0.05, top * 1.12, padding=0)
         plot.setLabel("left", "Average Counts")
-        plot.setLabel("bottom", "Particle Mass", units="fg")
+        plot.setLabel("bottom", "Particle Mass", units=units.unit("mass"))
         plot.wear_look()
 
     def calculate_transport_rate(self):
@@ -464,8 +479,8 @@ class MassMethodWidget(ParticleMethod):
         self.tiles.show_results([
             ("Transport rate", number_text(self._rate), "µL/s"),
             *([("Efficiency", f"{efficiency:.1f}", "%")] if efficiency is not None else ()),
-            ("Slope of the particles", number_text(particles), "counts/fg"),
-            ("Slope of the standards", number_text(standards), "counts/s per ppb"),
+            ("Slope of the particles", number_text(shown(particles, "mass slope")), unit_title("counts/fg")),
+            ("Slope of the standards", number_text(shown(standards, "slope")), unit_title("counts/s per ppb")),
             ("R² of the standards", f"{r2:.4f}", "")])
 
     def _rate_row(self):
@@ -513,7 +528,10 @@ class MassMethodWidget(ParticleMethod):
         if not self._sizes:
             return
         highest, lines, means = 0, [], {}
-        for number, (label, nominal, diameters) in enumerate(self._sizes):
+        sizes = [(label, shown(nominal, "diameter"), shown(diameters, "diameter"))
+                 for label, nominal, diameters in self._sizes]
+        unit, digits = units.unit("diameter"), 1 if units.unit("diameter") == "nm" else 4
+        for number, (label, nominal, diameters) in enumerate(sizes):
             counts, edges = np.histogram(diameters, bins=30)
             middles = (edges[:-1] + edges[1:]) / 2
             highest = max(highest, int(counts.max()))
@@ -522,20 +540,21 @@ class MassMethodWidget(ParticleMethod):
                 brush=pg.mkBrush(*COLORS[number % len(COLORS)]), pen=pg.mkPen(None)))
             mean = float(np.mean(diameters))
             red, green, blue, _ = COLORS[number % len(COLORS)]
-            lines.append(f"<span style='color: rgb({red},{green},{blue})'>■</span> <b>{label}</b>: {mean:.1f} nm "
-                         f"(median {np.median(diameters):.1f}, n={len(diameters)})")
+            lines.append(f"<span style='color: rgb({red},{green},{blue})'>■</span> <b>{label}</b>: "
+                         f"{mean:.{digits}f} {unit} (median {np.median(diameters):.{digits}f}, n={len(diameters)})")
             if nominal > 0:
                 means.setdefault(nominal, []).append(mean)
-        same = [f"<b>{nominal:g} nm</b> ({len(found)} files): {np.mean(found):.1f} ± {np.std(found, ddof=1):.1f} nm"
+        same = [f"<b>{nominal:g} {unit}</b> ({len(found)} files): {np.mean(found):.{digits}f}"
+                f" ± {np.std(found, ddof=1):.{digits}f} {unit}"
                 for nominal, found in sorted(means.items()) if len(found) > 1]
-        smallest = min(diameters.min() for *_, diameters in self._sizes)
-        largest = max(diameters.max() for *_, diameters in self._sizes)
-        beside = (largest - smallest) * 0.1 or 1.0
+        smallest = min(diameters.min() for *_, diameters in sizes)
+        largest = max(diameters.max() for *_, diameters in sizes)
+        beside = (largest - smallest) * 0.1 or shown(1.0, "diameter")
         _add_box(plot, [*lines, *(["", *same] if same else [])], 10, smallest - beside * 0.9, highest * 1.25)
         plot.setXRange(smallest - beside, largest + beside, padding=0)
         plot.setYRange(0, highest * 1.3, padding=0)
         plot.setLabel("left", "Particles")
-        plot.setLabel("bottom", "Diameter", units="nm")
+        plot.setLabel("bottom", "Diameter", units=unit)
         plot.wear_look()
 
     def attach_project_store(self, project_path, index, ionic_index=None):

@@ -1,6 +1,6 @@
 import os
-from PySide6.QtCore import Qt, Signal, QPropertyAnimation, QEasingCurve, QRect, QPoint, QSettings, QTimer
-from PySide6.QtGui import QColor, QPainter, QLinearGradient, QPen, QPolygon, QPixmap
+from PySide6.QtCore import Qt, Signal, QPropertyAnimation, QEasingCurve, QRect, QRectF, QPoint, QSettings, QTimer
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygon, QPixmap
 from loading.vitesse_loading import acquisition_text
 from PySide6.QtWidgets import (QGridLayout, QPushButton, QVBoxLayout,
                                QLabel, QSizePolicy, QHBoxLayout, QDialog, QApplication,
@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QGridLayout, QPushButton, QVBoxLayout,
 from tools.theme import theme, glass_rgba
 from tools import window_glass
 from widget.colors import CATEGORY_COLORS
-from core.model import Isotope, MassRules, element_data
+from core.model import Isotope, MassRules, element_data, is_natural
 from loading import nu_blanking
 from utils.qt_layouts import remove_widgets
 from widget.modern_controls import marks_qss
@@ -120,6 +120,27 @@ def named_element_lists():
     """Built-in presets and the lists loaded from files, by name."""
     return {**PRESET_LISTS, **loaded_lists()}
 
+def paint_chosen(painter, tile, part):
+    """Show on the tile of an element that it is chosen: a grey level inside its frame, as high as its part.
+
+    Args:
+        painter (QPainter): Painter of the tile.
+        tile (QRect): The tile.
+        part (float): How much of the element the chosen isotopes are, from 0 to 1.
+    """
+    inside = QRectF(tile).adjusted(1, 1, -1, -1)
+    shape = QPainterPath()
+    shape.addRoundedRect(inside, 5, 5)
+    top = inside.bottom() - inside.height() * part
+    gradient = QLinearGradient(0, top, 0, inside.bottom())
+    gradient.setColorAt(0, QColor(153, 153, 153))
+    gradient.setColorAt(1, QColor(153, 153, 153, 0))
+    painter.save()
+    painter.setClipPath(shape)
+    painter.fillRect(QRectF(inside.left(), top, inside.width(), inside.bottom() - top), gradient)
+    painter.restore()
+
+
 class AnimatedButton(QPushButton):
     def __init__(self, parent=None):
         """Initialize the animated button for periodic table elements.
@@ -133,7 +154,6 @@ class AnimatedButton(QPushButton):
         self.highlight_percentage = 0
         self.selected_abundances = []
         self.blank_mark = None
-        self.highlight_color = QColor(153,153,153)
         self.is_selected = False
         self._element_data = None
 
@@ -177,11 +197,7 @@ class AnimatedButton(QPushButton):
                 painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 6, 6)
                 return
             if selected:
-                highlight_height = int(self.height() * (min(self.highlight_percentage, 100) / 100))
-                gradient = QLinearGradient(0, self.height() - highlight_height, 0, self.height())
-                gradient.setColorAt(0, self.highlight_color)
-                gradient.setColorAt(1, QColor(255, 255, 255, 0))
-                painter.fillRect(0, self.height() - highlight_height, self.width(), highlight_height, gradient)
+                paint_chosen(painter, self.rect(), min(self.highlight_percentage, 100) / 100)
             if mark == "blanked":
                 painter.save()
                 painter.setClipRect(self.rect().adjusted(2, 2, -2, -2))
@@ -255,17 +271,11 @@ class AnimatedButton(QPushButton):
             self.is_selected = not self.is_selected
             
             if self.is_selected:
-                preferred_isotope = IsotopeDisplay.PREFERRED_ISOTOPES.get(self._element_data['symbol'])
-                
-                if preferred_isotope and self.isotope_display:
-                    for isotope in self._element_data['isotopes']:
-                        mass = isotope['mass'] if isinstance(isotope, dict) else isotope
-                        abundance = isotope.get('abundance', 0) if isinstance(isotope, dict) else 0
-                        if Isotope(mass, self._element_data['symbol']).name == preferred_isotope:
-                            self.isotope_display.select_preferred_isotope(mass)
-                            periodic_table = self.parent()
-                            periodic_table.isotope_selected.emit(self._element_data['symbol'], mass, abundance)
-                            break
+                symbol = self._element_data['symbol']
+                usual = self.parent().usual_isotope(symbol)
+                if usual is not None:
+                    self.isotope_display.select_preferred_isotope(usual['mass'])
+                    self.parent().isotope_selected.emit(symbol, usual['mass'], usual['abundance'])
             else:
                 self.clear_highlights()
                 if self.isotope_display:
@@ -1409,26 +1419,11 @@ class PeriodicTableWidget(QDialog):
                     if not self._project_available.get(symbol, button.isEnabled()):
                         continue
                         
-                    if button.isotope_display:
-                        element = self.get_element_by_symbol(symbol)
-                        if element:
-                            preferred_isotope = IsotopeDisplay.PREFERRED_ISOTOPES.get(symbol)
-                            if preferred_isotope:
-                                for isotope in element['isotopes']:
-                                    mass = isotope['mass'] if isinstance(isotope, dict) else isotope
-                                    
-                                    if not self._measured(symbol, self.all_masses, mass):
-                                        continue
-                                        
-                                    abundance = isotope.get('abundance', 0) if isinstance(isotope, dict) else 0
-                                    if Isotope(mass, symbol).name == preferred_isotope:
-                                        identifier = (symbol, mass)
-                                        if identifier in button.isotope_display.selected_isotopes:
-                                            button.isotope_display.selected_isotopes.remove(identifier)
-                                            if mass in button.isotope_display.mass_labels:
-                                                button.isotope_display.mass_labels[mass].setSelected(False)
-                                            button.remove_highlight(abundance)
-                                        break
+                    usual = self.usual_isotope(symbol)
+                    if usual is not None and (symbol, usual['mass']) in button.isotope_display.selected_isotopes:
+                        button.isotope_display.selected_isotopes.remove((symbol, usual['mass']))
+                        button.isotope_display.mass_labels[usual['mass']].setSelected(False)
+                        button.remove_highlight(usual['abundance'])
             
         else:
             self.selected_presets.add(preset_name)
@@ -1439,23 +1434,10 @@ class PeriodicTableWidget(QDialog):
                     if not self._project_available.get(symbol, button.isEnabled()):
                         continue
                         
-                    if button.isotope_display:
-                        element = self.get_element_by_symbol(symbol)
-                        if element:
-                            preferred_isotope = IsotopeDisplay.PREFERRED_ISOTOPES.get(symbol)
-                            if preferred_isotope:
-                                for isotope in element['isotopes']:
-                                    mass = isotope['mass'] if isinstance(isotope, dict) else isotope
-                                    
-                                    if not self._measured(symbol, self.all_masses, mass):
-                                        continue
-                                        
-                                    abundance = isotope.get('abundance', 0) if isinstance(isotope, dict) else 0
-                                    if Isotope(mass, symbol).name == preferred_isotope:
-                                        if (symbol, mass) not in button.isotope_display.selected_isotopes:
-                                            button.isotope_display.select_preferred_isotope(mass)
-                                            self.isotope_selected.emit(symbol, mass, abundance)
-                                        break
+                    usual = self.usual_isotope(symbol)
+                    if usual is not None and (symbol, usual['mass']) not in button.isotope_display.selected_isotopes:
+                        button.isotope_display.select_preferred_isotope(usual['mass'])
+                        self.isotope_selected.emit(symbol, usual['mass'], usual['abundance'])
             
             _itk_log.debug(f"Selected preset: {preset_name}")
         
@@ -1796,6 +1778,22 @@ class PeriodicTableWidget(QDialog):
         lbl.setText(" · ".join(parts) if self._sample_masses or acq_line else "")
         lbl.setToolTip(acq_tip)
 
+    def usual_isotope(self, symbol):
+        """The isotope that a click on an element chooses.
+
+        Args:
+            symbol (str): Symbol of the element.
+
+        Returns:
+            dict | None: The abundant one with little interference, or the
+            most abundant when that was not measured; None when none was.
+        """
+        measured = [isotope for isotope in self._elements_by_symbol[symbol]["isotopes"]
+                    if isotope["mass"] in self.buttons[symbol].isotope_display.mass_labels]
+        preferred = IsotopeDisplay.PREFERRED_ISOTOPES.get(symbol)
+        return max(measured, default=None, key=lambda isotope: (
+            Isotope(isotope["mass"], symbol).name == preferred, isotope["abundance"]))
+
     def _measured(self, symbol, masses, only=None):
         """The masses at which the isotopes of an element were measured.
 
@@ -1832,7 +1830,8 @@ class PeriodicTableWidget(QDialog):
         in_open_sample = None if sample_masses is None else np.asarray(sample_masses, dtype=float)
         
         for symbol in self._elements_by_symbol:
-            matches = here = self._measured(symbol, measured)
+            can_be_there = is_natural(symbol) or bool(self.buttons[symbol].isotope_display.selected_isotopes)
+            matches = here = self._measured(symbol, measured) if can_be_there else []
             if in_open_sample is not None:
                 here = self._measured(symbol, in_open_sample)
             element_availability[symbol] = {
@@ -1877,7 +1876,9 @@ class PeriodicTableWidget(QDialog):
                 self._refresh_element_button_labels(btn, enabled=True)
             
             element = self._elements_by_symbol[symbol]
-            if not is_available:
+            if not is_available and not is_natural(symbol):
+                tooltip = f"{element['name']}\nRadioactive: no isotope of it is left in nature, so it cannot be chosen."
+            elif not is_available:
                 tooltip = f"{element['name']} (No matching isotopes)"
             elif not in_sample:
                 tooltip = (f"{element['name']}\nNot measured in {self._sample_name} "

@@ -1126,6 +1126,11 @@ def groupbox_qss(p: Palette) -> str:
             margin-top: 0px;
             padding: 6px;
         }}
+        QGroupBox[folded="true"] {{
+            border: none;
+            padding: 0px;
+            background-color: transparent;
+        }}
         QGroupBox::title {{
             subcontrol-origin: margin;
             subcontrol-position: top left;

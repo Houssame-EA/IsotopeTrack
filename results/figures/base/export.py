@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from results.figures.base.grounds import readable_on
 from widget.windows import release_window
 
 _itk_log = logging.getLogger("IsotopeTrack.results.figures.base.export")
@@ -149,7 +150,7 @@ class ExportDialog(QDialog):
         """Show only what counts for the chosen kind of file."""
         kind = self.format.currentText()
         in_pixels, custom = kind == PNG and not self._by_dpi, self.custom.isChecked()
-        self._picture.parentWidget().setVisible(kind != CSV and (self._by_dpi or kind != SVG))
+        self._picture.parentWidget().setVisible(kind != CSV)
         self._table.parentWidget().setVisible(kind == CSV)
         for field, shown in ((self.dpi, self._by_dpi), (self.custom, in_pixels), (self.scale, in_pixels and not custom),
                              (self.width_px, in_pixels and custom), (self.height_px, in_pixels and custom)):
@@ -225,9 +226,20 @@ def export_plots(canvas, parent, name, table=None, plot=None):
         table (pandas.DataFrame | None): The numbers of the figure, for a CSV file.
         plot (pg.PlotItem | None): The only plot to save.
     """
-    what = plot or canvas.scene()
+    place = canvas.plots().index(plot) if plot is not None else None
 
     def save(chosen, path):
+        with readable_on(parent, chosen.background):
+            if place is None:
+                write(canvas.scene(), chosen, path)
+                return
+            alone = canvas.plots()[place]
+            with alone.getAxis("left").complete(), alone.getAxis("bottom").complete():
+                canvas.even_out()
+                write(alone, chosen, path)
+            canvas.even_out()
+
+    def write(what, chosen, path):
         background = chosen.background or canvas.backgroundBrush().color()
         if chosen.kind in (SVG, PDF):
             _VectorExporter(what).export(path, background, chosen.kind)
@@ -249,20 +261,26 @@ def export_figure(figure, parent, name, table=None, config=None):
     edges of others are cut off.
 
     Args:
-        figure (matplotlib.figure.Figure): The figure.
+        figure (matplotlib.figure.Figure | callable): The figure, or what
+            draws it with the settings of its window as they are then.
         parent (QWidget): The window of the figure.
         name (str): Name of the file at first, without its ending.
         table (pandas.DataFrame | None): The numbers of the figure, for a CSV file.
         config (dict | None): The settings of the figure.
     """
     whole = (config or {}).get("use_custom_figsize", False)
+    dialog = ExportDialog(name, _formats((PNG, SVG, PDF, EPS), table), True, config, parent)
+    if not hasattr(parent, "_view"):
+        dialog.background.removeItem(dialog.background.findText(BLACK))
 
     def save(chosen, path):
         background = chosen.background
-        figure.savefig(path, dpi=chosen.dpi, edgecolor="none", bbox_inches=None if whole else "tight",
-                       facecolor=background.getRgbF() if background else figure.get_facecolor())
+        with readable_on(parent, background):
+            drawn = figure() if callable(figure) else figure
+            drawn.savefig(path, dpi=chosen.dpi, edgecolor="none", bbox_inches=None if whole else "tight",
+                          facecolor=background.getRgbF() if background else drawn.get_facecolor())
 
-    _export(ExportDialog(name, _formats((PNG, SVG, PDF, EPS), table), True, config, parent), save, table)
+    _export(dialog, save, table)
 
 
 def copy_figure_to_clipboard(widget):

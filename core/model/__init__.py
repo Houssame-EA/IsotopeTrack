@@ -5,7 +5,7 @@ Samples are in a :class:`SampleStore`, their particles in a
 :class:`Calibration`.
 """
 from core.model.calibration import Calibration
-from core.model.elements import element_data
+from core.model.elements import element_data, is_natural
 from core.model.grouping import Group, grouped
 from core.model.isotope import SAME_MASS, Isotope, isotope_at, isotopes_by_name, isotopes_of
 from core.model.masses import MassRules
@@ -52,6 +52,7 @@ __all__ = [
     "element_data",
     "grouped",
     "install_legacy_attributes",
+    "is_natural",
     "isotope_at",
     "isotopes_by_name",
     "isotopes_of",

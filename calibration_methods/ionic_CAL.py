@@ -37,6 +37,7 @@ from calibration_methods.ionic_results import ResultsTab, separator
 from calibration_methods.ionic_runs import add_standards
 from calibration_methods.ionic_table import LEFT_OUT, ConcentrationTable
 from calibration_methods.ionic_warnings import SensitivityWarnings
+from ui.widgets.amounts import UnitChoice, UnitFollower
 from calibration_methods.te_common import (
     action_button,
     base_stylesheet,
@@ -149,6 +150,7 @@ class IonicCalibrationWindow(QMainWindow):
         self.setCentralWidget(page)
         self.warnings = SensitivityWarnings(self, toolbar, lambda button: toolbar.layout().insertWidget(
             toolbar.layout().count() - 1, button))
+        UnitFollower(self, self.warnings.refresh)
         self.statusBar().showMessage("Ready")
         self.resize(1280, 900)
         for keys, step in (("Ctrl+Tab", 1), ("Ctrl+Shift+Tab", -1)):
@@ -196,8 +198,7 @@ class IonicCalibrationWindow(QMainWindow):
             for widget in group:
                 bar.addWidget(widget)
             bar.addWidget(separator())
-        self.unit_combo = QComboBox()
-        self.unit_combo.addItem("ppb")
+        self.unit_combo = UnitChoice()
         bar.addSpacing(6)
         bar.addWidget(QLabel("Unit"))
         bar.addWidget(self.unit_combo)

@@ -64,12 +64,29 @@ ROWS = (
 """Name, text, field and tip of each setting."""
 
 
+MANUAL, WATERSHED, WHOLE = "Manual", "1D Watershed", "No Splitting"
+
+ONLY_WITH = {
+    "manual_threshold": ("method", lambda method: method == MANUAL),
+    "alpha": ("method", lambda method: method != MANUAL),
+    "iterative": ("method", lambda method: method != MANUAL),
+    "window_size": ("use_window_size", bool),
+    "valley_ratio": ("split_method", lambda split: split == WATERSHED),
+    "share_split_counts": ("split_method", lambda split: split != WHOLE),
+}
+"""Settings that only count with some values of another one, so that a manual and
+an automatic threshold are never chosen together."""
+
+
 class BatchSettingsDialog(PageWindow):
-    """Shows what the chosen isotopes have now, and changes only what the user ticks.
+    """Shows what the chosen isotopes have now, and gives all of them the ticked settings.
+
+    A setting is ticked at first when all chosen isotopes have the same value.
+    Where they differ the tick is off, so that nothing is lost by accident.
 
     Attributes:
         fields (dict[str, QWidget]): The field of each setting, by its name.
-        ticks (dict[str, QCheckBox]): Whether each setting is changed.
+        ticks (dict[str, QCheckBox]): Whether all isotopes get this setting.
     """
 
     def __init__(self, parent, isotopes, samples, settings, sample=None, isotope=None):
@@ -83,15 +100,16 @@ class BatchSettingsDialog(PageWindow):
             sample (str | None): The open sample, chosen first.
             isotope (str | None): Name of the open isotope, chosen first.
         """
-        super().__init__("Batch Parameters", "Choose samples and isotopes. Only the settings with a tick are "
-                         "changed, the others stay as they are.", parent)
+        super().__init__("Batch Parameters", "All chosen isotopes get the settings with a tick. Where they have "
+                         "different values now the tick is off, so that nothing is lost.", parent)
         self.resize(940, 640)
         self._settings, self._names = settings, {isotope.superscript: isotope.name for isotope in isotopes}
         self.samples = ChoiceList("Samples", "Search samples…", colored=False)
         self.isotopes = ChoiceList("Isotopes", "Search isotopes…", colored=False)
         self.samples.fill((name, "#000000", name == sample) for name in samples)
         self.isotopes.fill((name, "#000000", plain == isotope) for name, plain in self._names.items())
-        self.fields, self.ticks, self._now, self._filling = {}, {}, {}, False
+        self.fields, self.ticks, self._now, self._titles, self._filling = {}, {}, {}, {}, False
+        self._typed, self._clicked, self._held = set(), set(), []
         row = QHBoxLayout()
         row.setSpacing(10)
         row.addWidget(self.samples, 3)
@@ -122,16 +140,16 @@ class BatchSettingsDialog(PageWindow):
         for row, (name, text, make, tip) in enumerate(ROWS, 1):
             field, tick, now = make(), QCheckBox(), label("", "cardNote")
             field.setFixedWidth(176)
-            tick.setToolTip("Change this setting")
+            tick.setToolTip("Give all chosen isotopes this value")
             title = QLabel(text)
             for widget in (field, title):
                 widget.setToolTip(tip)
             changed = field.currentTextChanged if isinstance(field, QComboBox) else field.valueChanged
             changed.connect(lambda _value, name=name: self._edited(name))
-            tick.toggled.connect(self._say_what_happens)
+            tick.toggled.connect(lambda _on, name=name: self._ticked(name))
             for column, widget in enumerate((tick, title, field, now)):
                 grid.addWidget(widget, row, column)
-            self.fields[name], self.ticks[name], self._now[name] = field, tick, now
+            self.fields[name], self.ticks[name], self._now[name], self._titles[name] = field, tick, now, title
         return grid
 
     # ── What the chosen isotopes have ──────────────────────────────────
@@ -149,53 +167,86 @@ class BatchSettingsDialog(PageWindow):
         """Show the settings that the chosen isotopes have now, except where the user typed another one."""
         samples, isotopes = self.chosen()
         usual = {**OFTEN_MISSING, **default_settings()}
-        held = [{**usual, **self._settings.get(sample, {}).get(isotope, {})}
-                for sample in samples for isotope in isotopes] or [usual]
-        automatic = [settings["method"] == AUTOMATIC and not settings["alpha_user_set"] for settings in held]
+        self._held = [{**usual, **self._settings.get(sample, {}).get(isotope, {})}
+                      for sample in samples for isotope in isotopes] or [usual]
+        self._typed = {name for name in self._typed if self.ticks[name].isChecked()}
         self._filling = True
         for name, field in self.fields.items():
-            values = {settings[name] for settings in held}
-            if not self.ticks[name].isChecked():
-                _show(field, held[0][name])
-            self._now[name].setText(
-                "chosen by the app" if name == "alpha" and all(automatic) and self._method() == AUTOMATIC
-                else f"{len(values)} different values now" if len(values) > 1 else "")
+            if name not in self._typed:
+                _show(field, self._held[0][name])
+        self._follow()
+
+    def _follow(self):
+        """Tick what all chosen isotopes have in common, and turn off what does not count with the other settings."""
+        self._filling = True
+        for name, _text, *_ in ROWS:
+            values = {settings[name] for settings in self._held}
+            by_app = name == "alpha" and name not in self._typed and self._alpha_is_automatic()
+            typed_before = name != "alpha" or all(settings["alpha_user_set"] for settings in self._held)
+            counts = self._counts(name)
+            if name not in self._clicked:
+                self.ticks[name].setChecked(counts and (name in self._typed or len(values) == 1 and typed_before))
+            for widget in (self.ticks[name], self.fields[name], self._titles[name]):
+                widget.setEnabled(counts)
+            self._now[name].setText("" if not counts else "chosen by the app" if by_app
+                                    else f"{len(values)} different values now" if len(values) > 1 else "")
         self._filling = False
         self._say_what_happens()
 
-    def _method(self):
-        return self.fields["method"].currentText()
+    def _counts(self, name):
+        """Whether a setting is used with the values that the chosen isotopes will have."""
+        other, fits = ONLY_WITH.get(name, (None, None))
+        if other is None:
+            return True
+        if self.ticks[other].isChecked():
+            return fits(_value(self.fields[other]))
+        return any(fits(settings[other]) for settings in self._held)
+
+    def _alpha_is_automatic(self):
+        """Whether the app chooses the alpha of all chosen isotopes."""
+        method = self.fields["method"].currentText()
+        return method == AUTOMATIC and not any(settings["alpha_user_set"] for settings in self._held)
 
     def _edited(self, name):
         """Tick a setting that the user changed."""
-        if not self._filling:
-            self.ticks[name].setChecked(True)
-            if name == "method":
-                self._show_values()
-            self._say_what_happens()
+        if self._filling:
+            return
+        self._typed.add(name)
+        self._clicked.discard(name)
+        self._follow()
 
-    def _say_what_happens(self, *_):
+    def _ticked(self, name):
+        """Remember a tick that the user set or took away."""
+        if self._filling:
+            return
+        self._clicked.add(name)
+        self._follow()
+
+    def _say_what_happens(self):
         samples, isotopes = self.chosen()
         texts = {name: text for name, text, *_ in ROWS}
-        wanted = [texts[name] for name, tick in self.ticks.items() if tick.isChecked()]
+        wanted = [texts[name] for name in self.values() if name in texts]
         ready = bool(samples and isotopes and wanted)
         self.apply_button.setEnabled(ready)
         self.note.setText(
             f"Changes <b>{', '.join(wanted)}</b> of {_some(len(isotopes), 'isotope')} in "
             f"{_some(len(samples), 'sample')}. Detect the peaks again after that." if ready
             else "Choose at least one sample and one isotope." if not (samples and isotopes)
-            else "Change a setting, or tick one to give all chosen isotopes the value that is shown.")
+            else "The chosen isotopes have these settings already. Change a setting.")
 
     def values(self):
-        """The settings that the user wants to change.
+        """The ticked settings that are new for at least one chosen isotope.
 
         Returns:
             dict: New values by name, as :func:`app.detection.change_settings` takes them.
         """
-        values = {name: _value(self.fields[name]) for name, tick in self.ticks.items() if tick.isChecked()}
+        values = {name: _value(self.fields[name]) for name, tick in self.ticks.items()
+                  if tick.isChecked() and self._counts(name)}
         if "alpha" in values:
             values["alpha_user_set"] = True
-        return values
+        new = {name: value for name, value in values.items()
+               if any(settings[name] != value for settings in self._held)}
+        return {**new, "alpha": values["alpha"]} if "alpha_user_set" in new else new
 
 
 def _some(count, word):

@@ -187,6 +187,11 @@ SECTION_MAIN_WINDOW = dict(
                     and key statistics of the particle signals (with masses and
                     concentrations when calibration is applied). Select an element
                     to display its statistics.</p>
+                    <p>A click on a title with an arrow (<b>Particle summary
+                    statistics</b>, <b>Particle peak detection parameters</b>
+                    or <b>Results</b>) hides that part, and the plot gets its
+                    room. Click again to show it. The app keeps it for the
+                    next start.</p>
                     """),
                 dict(
                     id="search_box",
@@ -339,6 +344,8 @@ SECTION_MAIN_WINDOW = dict(
                     (<b>Multi-Element Particles</b>) in the selected sample. Each
                     tab shows its count; the right side names the element and
                     sample shown.</p>
+                    <p>A click on the title <b>Results</b> hides the
+                    tables.</p>
                     """),
                 dict(
                     id="status_bar",
@@ -829,10 +836,11 @@ SECTION_MENUS = dict(
                     title="Undo (⌘Z)",
                     rect=(0.000, 0.000, 1.000, 0.500),
                     body="""
-                    <p>Takes back the last change of your settings: isotopes,
-                    detection parameters, calibrations, dilution, mass
-                    fractions, the coincidence method and the linear-range
-                    filter with its limits.</p>
+                    <p>Takes back the last change of your settings: the chosen
+                    isotopes, detection parameters, sigma, time that was left
+                    out, calibrations, dilution, mass fractions, the
+                    coincidence method and the linear-range filter. A short
+                    message says what was undone.</p>
                     <p>The filter and the coincidence method change the
                     results at once. After the others, click <b>Detect
                     Peaks</b> again. It is gray when there is nothing to undo;
@@ -1082,9 +1090,10 @@ SECTION_MENUS = dict(
                     <b>Diameter</b> (nm or µm) and <b>Mass concentration</b>
                     (ppt, ppb, ppm, ng/L, µg/L or mg/L), each with its number
                     of decimals.</p>
-                    <p>Results, figures, Insights, clusters, the AI assistant
-                    and exported files all use them. The data itself stays in
-                    fg, fmol, nm and ppb, so only what you see changes.</p>
+                    <p>Results, figures, Insights, clusters, the AI assistant,
+                    the calibration windows, the Particle Filter and exported
+                    files all use them. The data itself stays in fg, fmol, nm
+                    and ppb, so only what you see changes.</p>
                     """),
                 dict(
                     id="card1",
@@ -1268,14 +1277,17 @@ SECTION_ELEMENTS_SIGNALS = dict(
                     rect=(0.002, 0.004, 0.996, 0.931),
                     body="""
                     <p><b>Left-click</b> an element to select its most
-                    abundant isotope with little interference; click again to
-                    take it away. <b>Right-click</b> shows its isotopes, to
-                    choose them one by one. The colours belong to the groups
-                    of elements, and the filled part of a button is the share
-                    of the element that the selected isotopes have. Elements
-                    in white were not measured in the open sample: they cannot
-                    be clicked. Each button shows the atomic number and
-                    mass.</p>
+                    abundant isotope with little interference, among those
+                    that were measured; click again to take it away.
+                    <b>Right-click</b> shows its isotopes, to choose them one
+                    by one. The colours belong to the groups of elements, and
+                    the filled part of a button is the share of the element
+                    that the selected isotopes have. Elements in white were
+                    not measured in the open sample: they cannot be clicked.
+                    Each button shows the atomic number and mass.</p>
+                    <p>Tc, Pm, Po and other radioactive elements without an
+                    isotope in nature are always white and cannot be selected:
+                    a signal at their mass belongs to another element.</p>
                     """),
                 dict(
                     id="legend",
@@ -1794,29 +1806,33 @@ SECTION_DETECTION = dict(
                     title="Settings",
                     rect=(0.481, 0.108, 0.504, 0.750),
                     body="""
-                    <p>Tick each setting that you want to change and give its
-                    value. <b>A setting without a tick stays as it is</b> in
-                    every sample. A small text on the right, such as <i>2
-                    different values now</i>, says when the chosen isotopes do
-                    not have the same value yet. The meaning of each setting
-                    is in the Detection Parameters Table of the main
-                    window.</p>
+                    <p>All chosen isotopes get the settings with a tick. A
+                    setting that has the same value in all of them is ticked
+                    when the window opens. Where they have different values
+                    the tick is off, with a small text such as <i>2 different
+                    values now</i>, so that nothing is lost by accident. A
+                    setting without a tick stays as it is.</p>
+                    <p>Settings that do not work together are gray:
+                    <b>Manual</b> has a threshold that you type, and all other
+                    methods have an <b>alpha</b> and an <b>iterative</b>
+                    threshold. The meaning of each setting is in the Detection
+                    Parameters Table of the main window.</p>
                     """),
                 dict(
                     id="note",
                     title="What Apply will do",
                     rect=(0.016, 0.864, 0.969, 0.061),
                     body="""
-                    <p>The settings, isotopes and samples that will change,
-                    before you click.</p>
+                    <p>What will really change, with the number of isotopes
+                    and samples, before you click.</p>
                     """),
                 dict(
                     id="ok",
                     title="Cancel / Apply",
                     rect=(0.809, 0.931, 0.175, 0.052),
                     body="""
-                    <p><b>Apply</b> writes the ticked settings. Then click
-                    <b>Detect Peaks</b> again.</p>
+                    <p><b>Apply</b> writes the settings. Then click <b>Detect
+                    Peaks</b> again.</p>
                     """),
             ],
         ),
@@ -2228,7 +2244,9 @@ SECTION_CALIBRATION = dict(
                     title="Unit",
                     rect=(0.624, 0.011, 0.059, 0.037),
                     body="""
-                    <p>The unit of the concentrations.</p>
+                    <p>The unit of the concentrations, the slopes and the
+                    limits. It is the same as in Settings → Units &amp;
+                    Format. The project always keeps ppb.</p>
                     """),
                 dict(
                     id="warnings",
@@ -3607,8 +3625,8 @@ SECTION_RESULTS = dict(
                     body="""
                     <p><b>Isotope Label</b> is how isotopes are written:
                     <i>Symbol</i> (Fe), <i>Mass + Symbol</i> (56Fe) or
-                    <i>Atomic Notation</i> (⁵⁶Fe). Then how transparent the
-                    bars are, the colour of the curve, values on the bars, the
+                    <i>Atomic Notation</i> (⁵⁶Fe). Then the opacity of the
+                    bars, the colour of the curve, values on the bars, the
                     frame, and whether the ticks are inside.</p>
                     """),
                 dict(

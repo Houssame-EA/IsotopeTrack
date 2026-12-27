@@ -8,6 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor
 
 from results.figures.base.fonts import font_of
+from results.figures.base.grounds import behind_text
 from results.figures.base.marks import LINE_STYLES
 from widget.plot_text import style_legend
 
@@ -50,7 +51,7 @@ def add_legend(plot, config, entries, on_click=None):
         FigureLegend: The legend.
     """
     legend = plot.legend = FigureLegend(offset=(-10, 10), pen=pg.mkPen("#CBD5E1"),
-                                        brush=pg.mkBrush(255, 255, 255, 235), verSpacing=-2, horSpacing=8)
+                                        brush=pg.mkBrush(behind_text(config, 235)), verSpacing=-2, horSpacing=8)
     legend.layout.setContentsMargins(8, 4, 10, 4)
     legend.setParentItem(plot.getViewBox())
     legend.add_entries(entries, config, on_click)

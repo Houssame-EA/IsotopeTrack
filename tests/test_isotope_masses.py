@@ -18,7 +18,7 @@ from ui import importing
 from ui.dialogs import isotope_masses as masses_window
 from ui.dialogs import open_data
 
-MASSES = (18.9984, 19.0178, 47.9474, 47.9520, 55.9344, 98.9054)
+MASSES = (18.9984, 19.0178, 26.9200, 47.9474, 47.9520, 55.9344)
 FE, TI, FLUORINE = {"Fe": [55.93494]}, {"Ti": [47.94795]}, {"F": [18.998403]}
 OTHER_TI = MassRules(chosen={"48Ti": 47.9520})
 
@@ -30,8 +30,8 @@ def row_of(name, masses=MASSES):
 def test_the_closest_mass_unless_another_is_chosen():
     rules = MassRules()
     assert rules.measured("48Ti", 47.94795, MASSES) == 47.9474
-    assert rules.measured("99Tc", 99.0, MASSES) == 98.9054
-    assert MassRules(0.05).measured("99Tc", 99.0, MASSES) is None
+    assert rules.measured("27Al", 26.98154, MASSES) == 26.9200
+    assert MassRules(0.05).measured("27Al", 26.98154, MASSES) is None
     assert OTHER_TI.measured("48Ti", 47.94795, MASSES) == 47.9520
     assert OTHER_TI.measured("48Ti", 47.94795, (47.9535,)) == 47.9535
     assert OTHER_TI.measured("48Ti", 47.94795, (47.9,)) is None
@@ -48,7 +48,7 @@ def test_the_rules_in_a_project():
 
 def test_the_rows():
     names = [row.isotope.name for row in isotope_masses.rows(MASSES)]
-    assert names[:1] == ["19F"] and {"48Ti", "48Ca", "56Fe", "99Tc", "99Ru"} <= set(names)
+    assert names[:1] == ["19F"] and {"48Ti", "48Ca", "56Fe", "27Al"} <= set(names)
     assert row_of("48Ti").near == (47.9474, 47.9520)
     assert [row.isotope.name for row in isotope_masses.rows(None)] == []
     assert row_of("56Fe", (55.9344, 55.9345, 55.9346)).near == (55.9344,)
@@ -58,8 +58,8 @@ def test_what_is_said_about_an_isotope():
     rules = MassRules()
     assert isotope_masses.about(row_of("48Ti"), rules) == ("", "")
     assert isotope_masses.about(row_of("48Ti"), rules, ["⁴⁸Ca"]) == ("same signal as ⁴⁸Ca", "")
-    assert isotope_masses.about(row_of("99Tc"), rules) == ("far away", "check")
-    assert isotope_masses.about(row_of("99Tc"), MassRules(0.05))[1] == "none"
+    assert isotope_masses.about(row_of("27Al"), rules) == ("far away", "check")
+    assert isotope_masses.about(row_of("27Al"), MassRules(0.05))[1] == "none"
     assert isotope_masses.about(row_of("19F", (19.0178,)), rules) == ("far away, can be H₃O⁺", "check")
     assert isotope_masses.about(row_of("48Ti"), OTHER_TI) == ("changed by you", "changed")
     assert isotope_masses.about(row_of("48Ti"), MassRules(chosen={"48Ti": None}))[0].startswith("no signal")
@@ -248,7 +248,7 @@ def test_the_window(window, monkeypatch):
     assert dialog.which.currentText() == "Chosen isotopes (2)" and dialog._shown.rowCount() == 2
     assert not dialog.apply_button.isEnabled() and dialog.note.isHidden()
     dialog.which.setCurrentIndex(1)
-    assert [dialog._shown.index(place, 0).data() for place in range(dialog._shown.rowCount())] == ["⁹⁹Tc"]
+    assert [dialog._shown.index(place, 0).data() for place in range(dialog._shown.rowCount())] == ["²⁷Al"]
     dialog.which.setCurrentIndex(3)
     dialog.search.setText("ti")
     assert dialog._shown.rowCount() == 1 and dialog._shown.index(0, 4).data() == "47.9474"
@@ -285,9 +285,9 @@ def test_apply_from_the_periodic_table(window, monkeypatch):
 
 def test_the_periodic_table_offers_what_has_a_signal(window):
     table = window.isotope_chooser.prepare()
-    assert table._measured("Tc", window.all_masses)
+    assert table._measured("Al", window.all_masses)
     importing.change_masses(window, MassRules(0.05))
-    assert table.mass_rules == MassRules(0.05) and not table._measured("Tc", window.all_masses)
+    assert table.mass_rules == MassRules(0.05) and not table._measured("Al", window.all_masses)
     assert table._measured("Ti", window.all_masses)
 
 

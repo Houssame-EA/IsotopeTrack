@@ -4,7 +4,6 @@ from __future__ import annotations
 from PySide6.QtCore import QSignalBlocker, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
-    QDoubleSpinBox,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -15,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.widgets.amounts import AmountBox, show_amounts, shown, unit_title
 from calibration_methods.te_common import action_button, fixed_item, save_csv
 from core.calibration.sensitivity_fits import SMALLEST_SLOPE
 from core.model.elements import density_of
@@ -58,11 +58,10 @@ class ManualTab(QWidget):
             layout.addWidget(group)
 
     def _build_global(self, layout):
-        self.global_manual_slope_input = QDoubleSpinBox()
+        self.global_manual_slope_input = AmountBox("slope", " cps/ppb")
         self.global_manual_slope_input.setRange(0.01, 1e15)
         self.global_manual_slope_input.setDecimals(2)
         self.global_manual_slope_input.setValue(10.0)
-        self.global_manual_slope_input.setSuffix(" cps/ppb")
         row = QHBoxLayout()
         row.addWidget(QLabel("Global Manual Slope:"))
         row.addWidget(self.global_manual_slope_input)
@@ -75,7 +74,7 @@ class ManualTab(QWidget):
 
     def _build_table(self, layout):
         table = self.sensitivity_table = QTableWidget(0, len(TITLES))
-        table.setHorizontalHeaderLabels(TITLES)
+        show_amounts(table, TITLES, {})
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         table.setAlternatingRowColors(True)
         table.setMinimumHeight(300)
@@ -107,12 +106,11 @@ class ManualTab(QWidget):
             box = QCheckBox()
             box.setToolTip("Use the manual slope for this isotope instead of a fitted one")
             box.toggled.connect(lambda checked, name=isotope.name: self._override(name, checked))
-            slope = QDoubleSpinBox()
+            slope = AmountBox("slope", " cps/ppb")
             slope.setRange(SMALLEST_SLOPE, 1e15)
             slope.setDecimals(6)
             slope.setGroupSeparatorShown(True)
             slope.setKeyboardTracking(False)
-            slope.setSuffix(" cps/ppb")
             slope.valueChanged.connect(lambda value, name=isotope.name: self._type(name, value))
             density = density_of(isotope.element)
             table.setItem(row, 0, fixed_item(isotope.name))
@@ -159,13 +157,13 @@ class ManualTab(QWidget):
     def apply_global_slope_to_all(self):
         """Give every isotope the slope for all of them."""
         slope = self._type_for(self._rows)
-        self.told.emit(f"Manual slope {slope:.4g} applied to {len(self._rows)} isotopes", 3000)
+        self.told.emit(f"Manual slope {shown(slope, 'slope'):.4g} applied to {len(self._rows)} isotopes", 3000)
 
     def apply_global_slope_to_checked(self):
         """Give the slope for all of them to the isotopes whose slope is typed by hand."""
         names = [name for name in self._rows if name in self._fits.typed]
         slope = self._type_for(names)
-        self.told.emit(f"Manual slope {slope:.4g} applied to {len(names)} overridden isotopes", 3000)
+        self.told.emit(f"Manual slope {shown(slope, 'slope'):.4g} applied to {len(names)} overridden isotopes", 3000)
 
     def export_slopes(self):
         """Write the table to a CSV file."""
@@ -173,7 +171,7 @@ class ManualTab(QWidget):
             QMessageBox.warning(self, "No Data", "No sensitivity settings to export.")
             return
         save_csv(self, "Export Sensitivity Settings", [
-            ["Isotope", "Override Enabled", "Manual Slope (cps/ppb)", "Density (g/cm³)"],
-            *([name, "Yes" if box.isChecked() else "No", f"{slope.value():.6e}",
+            ["Isotope", "Override Enabled", unit_title("Manual Slope (cps/ppb)"), "Density (g/cm³)"],
+            *([name, "Yes" if box.isChecked() else "No", f"{shown(slope.value(), 'slope'):.6e}",
                self.sensitivity_table.item(row, 3).text()]
               for row, (name, (box, slope)) in enumerate(self._rows.items()))])

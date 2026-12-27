@@ -28,6 +28,7 @@ from tools.theme import (
     results_title_qss,
     theme,
 )
+from ui.widgets.foldable import FoldTitle, fit_when_folded
 from widget.results_table_view import ResultsTableView
 
 PEAK_HEADERS = ["Peak Start (s)", "Peak End (s)", "Total Counts", "Peak Height (counts)",
@@ -58,9 +59,9 @@ class ResultsPanel(QWidget):
         self.peaks_table.set_table(PEAK_HEADERS, [])
         self.peaks_table.resizeColumnsToContents()
         self.particles_table = self._build_table(self._particle_chosen)
-        self.particles_table.hide()
         layout.addWidget(self.peaks_table)
         layout.addWidget(self.particles_table)
+        self._show_table()
 
     def _build_tabs(self):
         self._bar = QWidget()
@@ -68,7 +69,8 @@ class ResultsPanel(QWidget):
         row = QHBoxLayout(self._bar)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
-        self._title = QLabel("Results")
+        self._title = FoldTitle("Results", "results")
+        self._title.toggled.connect(lambda _folded: self._show_table())
         row.addWidget(self._title)
         row.addSpacing(14)
 
@@ -131,14 +133,22 @@ class ResultsPanel(QWidget):
         self._window().plot_widget.show_particle(
             table.cell_value(row, 1), table.cell_value(row, 2), counts)
 
+    def _show_table(self):
+        """Show the table of the chosen tab, or none while the panel is folded."""
+        folded, peaks = self._title.folded, self.peaks_tab.isChecked()
+        for tab in (self.peaks_tab, self.particles_tab):
+            tab.setHidden(folded)
+        self.peaks_table.setHidden(folded or not peaks)
+        self.particles_table.setHidden(folded or peaks)
+        fit_when_folded(self, folded)
+
     def _tab_changed(self, peaks):
         """Show the other table.
 
         Args:
             peaks (bool): The one with the peaks of the open isotope.
         """
-        self.peaks_table.setVisible(peaks)
-        self.particles_table.setVisible(not peaks)
+        self._show_table()
         if peaks:
             self._window().plot_widget.leave_particle()
             self.show_peaks()

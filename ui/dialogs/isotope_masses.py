@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import isotope_masses
-from core.model import SAME_MASS, Isotope, MassRules
+from core.model import SAME_MASS, Isotope, MassRules, is_natural
 from tools.theme import theme
 from widget.page_window import PageWindow, button, label, set_up_table
 from widget.windows import release_window
@@ -210,7 +210,9 @@ class IsotopeMassesDialog(PageWindow):
         self.setMinimumSize(700, 420)
         self._window, self.rules = window, window.mass_rules
         chosen = {isotope.name for isotope in window.isotopes} | _marked(window)
-        self._model = _Masses(isotope_masses.rows(window.all_masses), self.rules, chosen, self)
+        rows = [row for row in isotope_masses.rows(window.all_masses)
+                if is_natural(row.isotope.element) or row.isotope.name in chosen]
+        self._model = _Masses(rows, self.rules, chosen, self)
         self._shown = _Shown(self._model, self)
 
         self.note = label("", "pageNote", wrap=True)

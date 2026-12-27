@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from results import trend_selection
 from results.figures.base import axes, marks
 from results.figures.base.fonts import font_of
+from results.figures.base.grounds import behind_text
 from results.figures.base.layouts import ONE_ROW, OVERLAID, layout_of
 from results.figures.base.legends import DOT, Entry
 from results.figures.base.names import Renderer, isotope_name
@@ -321,7 +322,7 @@ class CorrelationWindow(PlotWindow):
 
     def _write(self, plot, text, x, y, color):
         """Write a text at the end of a line."""
-        item = pg.TextItem(text, color=color, anchor=(1, 1), fill=pg.mkBrush(255, 255, 255, 190))
+        item = pg.TextItem(text, color=color, anchor=(1, 1), fill=pg.mkBrush(behind_text(self.node.config, 190)))
         font = font_of(self.node.config).font()
         font.setPointSizeF(max(7.0, 0.72 * font.pointSizeF()))
         item.setFont(font)

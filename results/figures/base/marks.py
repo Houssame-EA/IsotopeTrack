@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
 from results.figures.base.fonts import font_of
+from results.figures.base.grounds import behind_text
 from utils.unit import units
 
 LINE_STYLES = {"solid": Qt.PenStyle.SolidLine, "dash": Qt.PenStyle.DashLine, "dot": Qt.PenStyle.DotLine}
@@ -78,7 +79,7 @@ def add_line(plot, place, text, config, pen, height=0.9, across=False):
     sides = [(1, 1), (1, 1)] if across else [(0, 0.5), (1, 0.5)]
     line = pg.InfiniteLine(pos=place, angle=0 if across else 90, pen=pen,
                            label=text.replace("{", "{{").replace("}", "}}") or None, labelOpts={
-        "color": pen.color(), "movable": False, "position": height, "anchors": sides, "fill": (255, 255, 255, 190)})
+        "color": pen.color(), "movable": False, "position": height, "anchors": sides, "fill": behind_text(config, 190)})
     if text:
         font = font_of(config).font()
         font.setPointSizeF(max(7.0, 0.72 * font.pointSizeF()))
@@ -220,7 +221,7 @@ def add_text_box(plot, lines, config):
         config (dict): The settings of the figure, for the font.
     """
     box = pg.TextItem(html="<br>".join(lines), anchor=(0, 0), border=pg.mkPen("#CBD5E1"),
-                      fill=pg.mkBrush(255, 255, 255, 225))
+                      fill=pg.mkBrush(behind_text(config, 225)))
     box.setColor(font_of(config).color)
     font = font_of(config).font()
     font.setPointSizeF(max(7.0, 0.75 * font.pointSizeF()))

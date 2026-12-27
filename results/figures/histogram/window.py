@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 from results.canvas.node import deep_copy_config
 from results.figures.base import axes, marks
 from results.figures.base.bins import shared_edges
+from results.figures.base.grounds import ink_on
 from results.figures.base.histograms import add_bars, add_curve
 from results.figures.base.layouts import ONE_ROW, OVERLAID, layout_of
 from results.figures.base.legends import LINE, Entry
@@ -162,7 +163,8 @@ class HistogramWindow(PlotWindow):
         entries = [Entry(one.name, one.color, one.key, hidden=one.hidden)
                    for one in self._isotope_series(next(iter(found)), dict.fromkeys(names, ()))]
         if any(len(limits) > MOST_LABELS for limits in self._limits.values()):
-            entries.append(Entry("Detection limit", ALL_SAMPLES, shape=LINE, style="dash"))
+            ink = ink_on(self.node.config, ALL_SAMPLES).name()
+            entries.append(Entry("Detection limit", ink, shape=LINE, style="dash"))
         self._add_legend(entries, lambda name: self._hide_or_show(ISOTOPES, name))
 
     def _write_info(self, found):
@@ -290,7 +292,8 @@ class HistogramWindow(PlotWindow):
             if not together and (one is None or one.hidden):
                 continue
             name = isotope_name(isotope, config, Renderer.HTML)
-            pen = pg.mkPen(ALL_SAMPLES if together else one.color, width=2, style=Qt.PenStyle.DashLine)
+            ink = ink_on(self.node.config, ALL_SAMPLES) if together else one.color
+            pen = pg.mkPen(ink, width=2, style=Qt.PenStyle.DashLine)
             text = f"DL {name} · {limit:.3g} {unit}" if with_text else ""
             line = marks.add_line(plot, marks.on_axis(limit, log), text, config, pen, 0.76 - step * len(drawn))
             line.setZValue(50 - len(drawn))

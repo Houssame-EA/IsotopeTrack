@@ -4,10 +4,11 @@ from __future__ import annotations
 import weakref
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QGroupBox, QLabel, QScrollArea, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QLabel, QScrollArea, QVBoxLayout
 
 from app.results import summary_of
 from tools.theme import groupbox_qss, html_table_css, summary_label_qss, theme
+from ui.widgets.foldable import FoldableBox
 from utils.unit import units
 
 NO_SAMPLES = "No samples loaded. Please import data to begin analysis."
@@ -15,7 +16,7 @@ NO_ISOTOPE = "Select an element to view summary statistics"
 NOT_DETECTED = "{} is not detected in this sample yet. Click Detect Peaks."
 
 
-class SummaryPanel(QGroupBox):
+class SummaryPanel(FoldableBox):
     """The numbers of the open isotope in the open sample."""
 
     def __init__(self, window):
@@ -24,7 +25,7 @@ class SummaryPanel(QGroupBox):
         Args:
             window (MainWindow): Window that the panel is part of; held weakly.
         """
-        super().__init__("Particle summary statistics")
+        super().__init__("Particle summary statistics", "summary")
         self._window = weakref.ref(window)
         self.label = QLabel(NO_SAMPLES)
         self.label.setTextFormat(Qt.TextFormat.RichText)
@@ -43,6 +44,7 @@ class SummaryPanel(QGroupBox):
         self._scroll.setWidget(self.label)
         QVBoxLayout(self).addWidget(self._scroll)
         self._fit_height()
+        self.restore_fold()
 
     def _fit_height(self):
         """Fit the panel to its table, which scrolls sideways by itself in a narrow window."""

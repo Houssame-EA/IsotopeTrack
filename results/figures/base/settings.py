@@ -459,7 +459,7 @@ class SettingsWindow(QDialog):
             largest (int): The largest size.
         """
         self._number(form, "marker_size", "Marker Size:", 1, largest)
-        self._number(form, "marker_alpha", "Marker Transparency:", 0.1, 1.0, step=0.1, decimals=1)
+        self._number(form, "marker_alpha", "Marker Opacity:", 0.1, 1.0, step=0.1, decimals=1)
 
     def _limit(self, kind=None):
         """Add the box with the line at a detection limit that the user types.

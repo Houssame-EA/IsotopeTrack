@@ -38,7 +38,7 @@ class NetworkSettings(SettingsWindow):
         self._color(box, "negative_color", "Negative (r<0):")
         self._color(box, "node_color", "Node Color:")
         box = self._box("Display")
-        self._number(box, "edge_alpha", "Edge Transparency:", 0.1, 1.0, step=0.1, decimals=1)
+        self._number(box, "edge_alpha", "Edge Opacity:", 0.1, 1.0, step=0.1, decimals=1)
         self._number(box, "edge_width_factor", "Edge Width Factor:", 0.5, 10.0, step=0.5, decimals=1)
         self._number(box, "node_radius", "Node Radius:", 0.02, 0.15, step=0.005, decimals=3)
         self._number(box, "layout_radius_factor", "Layout Radius:", 0.15, 0.48, step=0.01, decimals=2)

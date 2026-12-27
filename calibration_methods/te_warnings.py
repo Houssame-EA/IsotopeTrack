@@ -10,6 +10,7 @@ from calibration_methods.run_warnings import (
     Points,
     RunSignals,
 )
+from ui.widgets.amounts import amount
 from calibration_methods.te_parameters import WINDOW_POINTS
 from ui.warnings.drift import moving_window
 
@@ -114,11 +115,11 @@ class MassNotLinear(NotLinearKind):
         name = method.isotope.name
         used = ionic.used_points()
         if len(used) > 3:
-            yield Points(name, *zip(*(((STANDARD, run.path), f"{x:g} ppb", x, y) for run, x, y in used)))
+            yield Points(name, *zip(*(((STANDARD, run.path), amount(x, "concentration"), x, y) for run, x, y in used)))
         sizes = method.used_sizes()
         if len(sizes) > 2:
             yield Points(name, *zip((None, "0", 0.0, 0.0), *(
-                ((SIZE, size["diameter"], size.get("density")), f"{size['diameter']:g} nm", size["mass"], size["mean"])
+                ((SIZE, size["diameter"], size.get("density")), amount(size["diameter"], "diameter"), size["mass"], size["mean"])
                 for size in sizes)))
 
     def place_of(self, key):

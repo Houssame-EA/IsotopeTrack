@@ -57,7 +57,9 @@ from results.particle_reader import (
 )
 from results.results_periodic import IsotopeChipSelector
 from tools.theme import theme as _app_theme
+from ui.widgets.amounts import AmountBox, shown, typed
 from utils.dilution import combined_meta
+from utils.unit import units
 from widget.modern_controls import check_icon
 from widget.windows import release_window
 
@@ -85,6 +87,12 @@ def _ual():
         return None
 
 
+def _shown_limits(key, field):
+    """The limits of a Particle Data criterion, a mass in the units of the Settings."""
+    return {name: shown(value, 'mass') if key == 'mass' and name in ('min', 'max') and value is not None else value
+            for name, value in field.items()}
+
+
 def _num_text(v):
     """Format a numeric filter value for a QLineEdit without trailing zeros.
 
@@ -96,7 +104,7 @@ def _num_text(v):
     """
     if v == int(v):
         return str(int(v))
-    return f"{v:g}"
+    return f"{v:.12g}"
 
 
 def _empty_conc_meta():
@@ -246,8 +254,8 @@ def summarize_config(config):
     pd = config.get('particle_data') or {}
     if pd.get('enabled') and particle_data_valid(pd):
         bits = []
-        for key, unit in (('mass', 'fg'), ('counts', 'cts')):
-            f = pd.get(key) or {}
+        for key, unit in (('mass', units.unit('mass')), ('counts', 'cts')):
+            f = _shown_limits(key, pd.get(key) or {})
             if not f.get('enabled'):
                 continue
             expr = f.get('expr', 'at_least')
@@ -1283,8 +1291,8 @@ class ParticleFilterDialog(QDialog):
         unit_row = QHBoxLayout()
         unit_row.addWidget(QLabel("Threshold unit:"))
         self.cmb_unit = QComboBox()
-        self.cmb_unit.addItem("Counts  (elements)", "elements")
-        self.cmb_unit.addItem("Mass, fg  (element_mass_fg)", "element_mass_fg")
+        self.cmb_unit.addItem("Counts", "elements")
+        self.cmb_unit.addItem(f"Mass ({units.unit('mass')})", "element_mass_fg")
         self.cmb_unit.currentIndexChanged.connect(self._on_unit_changed)
         unit_row.addWidget(self.cmb_unit, 1)
         tv.addLayout(unit_row)
@@ -1331,7 +1339,7 @@ class ParticleFilterDialog(QDialog):
         pdv = QVBoxLayout(self.grp_pd)
         pdv.setSpacing(8)
         self._pd_fields = {}
-        for key, title, unit in (('mass', 'Mass', 'fg'),
+        for key, title, unit in (('mass', 'Mass', units.unit('mass')),
                                  ('counts', 'Counts', 'cts')):
             self._pd_fields[key] = self._build_particle_data_field(
                 pdv, key, title, unit)
@@ -1614,7 +1622,7 @@ class ParticleFilterDialog(QDialog):
         self.grp_pd.setChecked(pd.get('enabled', False))
         for key in ('mass', 'counts'):
             f = self._pd_fields[key]
-            field_cfg = pd.get(key) or _default_particle_data_field()
+            field_cfg = _shown_limits(key, pd.get(key) or _default_particle_data_field())
             f['box'].setChecked(field_cfg.get('enabled', False))
             f['cmb_expr'].setCurrentIndex(max(0, f['cmb_expr'].findData(
                 field_cfg.get('expr', 'at_least'))))
@@ -1642,7 +1650,7 @@ class ParticleFilterDialog(QDialog):
             if not txt:
                 return None
             try:
-                return float(txt)
+                return typed(float(txt), 'mass') if key == 'mass' else float(txt)
             except ValueError:
                 return None
 
@@ -1863,10 +1871,11 @@ class ParticleFilterDialog(QDialog):
         self._schedule_preview()
 
     def _on_unit_changed(self):
-        """Relabel the threshold spinboxes for the newly selected unit."""
-        suffix = "  cts" if self.cmb_unit.currentData() == 'elements' else "  fg"
-        for spin in self._thr_spins.values():
-            spin.setSuffix(suffix)
+        """Show the thresholds in boxes for counts, or for a mass."""
+        if self._loading:
+            return
+        self._sync_thr_values()
+        self._rebuild_thr_rows()
         self._schedule_preview()
 
     def _schedule_preview(self, *_):
@@ -1905,7 +1914,7 @@ class ParticleFilterDialog(QDialog):
                 item.widget().deleteLater()
         self._thr_spins = {}
         p = _app_theme.palette
-        suffix = "  cts" if self.cmb_unit.currentData() == 'elements' else "  fg"
+        counts = self.cmb_unit.currentData() == 'elements'
 
         labels = [iso['label'] for iso in self._selected_isotopes()]
         if not labels and not self._stale_thr:
@@ -1919,17 +1928,18 @@ class ParticleFilterDialog(QDialog):
             return
 
         for lbl in labels:
-            spin = QDoubleSpinBox()
+            spin = QDoubleSpinBox() if counts else AmountBox('mass', "  fg")
             spin.setRange(0.0, 1e12)
             spin.setDecimals(3)
-            spin.setSuffix(suffix)
+            if counts:
+                spin.setSuffix("  cts")
             spin.setValue(float(self._thr_values.get(lbl, 0.0)))
             spin.valueChanged.connect(self._schedule_preview)
             self._thr_spins[lbl] = spin
             self._thr_form.addRow(f"{lbl}  ≥", spin)
 
         for lbl, v in self._stale_thr.items():
-            ghost = QLabel(f"{lbl}  ≥ {v:g} — no longer in this sample")
+            ghost = QLabel(f"{lbl}  ≥ {v if counts else shown(v, 'mass'):g} — no longer in this sample")
             ghost.setStyleSheet(
                 f"color:{p.text_muted}; font-style:italic;"
                 f" font-size:11px; font-weight:400;")

@@ -119,6 +119,18 @@ class MatplotlibWindow(FigureWindow):
     def _set_mouse_mode(self, mode):
         self.canvas.set_mouse_mode(mode)
 
+    def _view(self):
+        """Where each plot is and what it shows, after the user moved it."""
+        return [(axes.get_position(), axes.get_xlim(), axes.get_ylim()) for axes in self.figure.axes]
+
+    def _show_view(self, view):
+        """Go back to a view, see :meth:`_view`."""
+        if len(self.figure.axes) == len(view):
+            for axes, (place, x, y) in zip(self.figure.axes, view):
+                axes.set_position(place)
+                axes.set(xlim=x, ylim=y)
+            self.canvas.draw()
+
     def _export_figure(self):
         export_figure(self.figure, self, self.EXPORT_NAME, config=self.node.config)
 

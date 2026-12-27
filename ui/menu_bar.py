@@ -92,6 +92,8 @@ class MenuBar(QMenuBar):
         for title, (icon, entries) in MENUS.items():
             menu = self.addMenu(title)
             self._icons.append((menu, icon))
+            if title == "Edit":
+                menu.aboutToShow.connect(self._look_for_a_step)
             for entry in entries:
                 if entry is None:
                     menu.addSeparator()
@@ -99,6 +101,10 @@ class MenuBar(QMenuBar):
                     menu.addAction(self._command(*entry))
         self.commands["Settings…"].setMenuRole(QAction.MenuRole.PreferencesRole)
         self.allow_undo(False, False)
+
+    def _look_for_a_step(self):
+        """See whether something changed a moment ago, which can be undone too."""
+        self._window()._undo_manager.look_now()
 
     def _command(self, name, icon, shortcut, start):
         action = QAction(name, self)

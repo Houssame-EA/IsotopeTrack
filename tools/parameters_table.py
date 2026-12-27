@@ -113,7 +113,7 @@ class ParametersModel(QAbstractTableModel):
         if not index.isValid():
             return Qt.NoItemFlags
         base = Qt.ItemIsEnabled | Qt.ItemIsSelectable
-        if index.column() == COL_ELEMENT:
+        if index.column() == COL_ELEMENT or _is_cell_disabled(self._rows[index.row()], index.column()):
             return base
         return base | Qt.ItemIsEditable
 
@@ -125,6 +125,8 @@ class ParametersModel(QAbstractTableModel):
 
         if role == Qt.DisplayRole:
             return _display(d, c)
+        if role == Qt.ToolTipRole:
+            return _NOT_USED[c] if _is_cell_disabled(d, c) else None
         if role == Qt.EditRole:
             return _edit_value(d, c)
         if role == Qt.CheckStateRole:
@@ -422,7 +424,7 @@ class ParametersDelegate(QStyledItemDelegate):
         col = index.column()
 
         if col in (COL_INCLUDE, COL_ITERATIVE, COL_SHARE):
-            if event.type() == QEvent.MouseButtonRelease:
+            if event.type() == QEvent.MouseButtonRelease and index.flags() & Qt.ItemIsEditable:
                 cur = index.data(Qt.CheckStateRole)
                 new = Qt.Unchecked if cur == Qt.Checked else Qt.Checked
                 model.setData(index, new, Qt.CheckStateRole)
@@ -555,9 +557,22 @@ class ParametersDelegate(QStyledItemDelegate):
             super().updateEditorGeometry(editor, option, index)
 
 
+_NOT_USED = {
+    COL_THRESHOLD: "Only used with the method Manual.",
+    COL_ALPHA: "Not used with the method Manual.",
+    COL_ITERATIVE: "Not used with the method Manual.",
+    COL_VALLEY: "Only used with 1D Watershed.",
+    COL_SHARE: "Only used when particles are split.",
+}
+"""Why a cell is grey, by its column."""
+
+
 def _is_cell_disabled(d, col):
+    """Whether a setting is not used with the others, such as an alpha beside a manual threshold."""
     if col == COL_THRESHOLD:
         return d.get('method', '') != 'Manual'
+    if col in (COL_ALPHA, COL_ITERATIVE):
+        return d.get('method', '') == 'Manual'
     if col == COL_VALLEY:
         return d.get('split_method', '') != '1D Watershed'
     if col == COL_SHARE:

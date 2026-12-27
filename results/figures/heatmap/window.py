@@ -70,16 +70,20 @@ class HeatmapWindow(TableWindow):
 
     def _export_panel(self, panel):
         """Save the heatmap of one sample in a file."""
-        figure = Figure(figsize=self.figure.get_size_inches(), dpi=self.DPI)
-        FigureCanvasAgg(figure)
-        table = draw_heatmap(figure, figure.add_subplot(), panel, self.node.config)
-        if table is not None:
-            table.reset_names(self._value("x_rotation"))
-            figure.tight_layout()
-            if table.fit_names():
+
+        def draw():
+            figure = Figure(figsize=self.figure.get_size_inches(), dpi=self.DPI)
+            FigureCanvasAgg(figure)
+            table = draw_heatmap(figure, figure.add_subplot(), panel, self.node.config)
+            if table is not None:
+                table.reset_names(self._value("x_rotation"))
                 figure.tight_layout()
-            table.draw_underlines()
-        export_figure(figure, self, f"{self.EXPORT_NAME}_{file_name(panel.title)}", config=self.node.config)
+                if table.fit_names():
+                    figure.tight_layout()
+                table.draw_underlines()
+            return figure
+
+        export_figure(draw, self, f"{self.EXPORT_NAME}_{file_name(panel.title)}", config=self.node.config)
 
     # ── Underlined rows ────────────────────────────────────────────────
 

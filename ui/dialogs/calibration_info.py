@@ -31,6 +31,7 @@ from calibration_methods import calibration_registry
 from core.calibration.sensitivity import fit_in_use
 from core.model import Isotope
 from tools.theme import theme
+from ui.widgets.amounts import shown, unit_title
 from utils.unit import units
 from widget.page_window import PageWindow, button, label, set_up_table
 
@@ -53,8 +54,8 @@ class _Column:
         width (int): In pixels.
         form (str): How its numbers are written, such as ``".3g"``.
         tip (str): What it is.
-        kind (str | None): ``"mass"`` or ``"diameter"`` for a value in the
-            units that the user chose.
+        kind (str | None): What an amount in the units that the user chose is,
+            see :func:`ui.widgets.amounts.factor_of`.
     """
 
     title: str
@@ -71,7 +72,8 @@ class _Column:
             return "–"
         if isinstance(value, str):
             return value
-        return f"{value:,.0f}" if self.form == ".4g" and abs(value) >= 1000 else format(value, self.form)
+        whole = abs(value) >= 1000 and (self.form == ".4g" or self.form == ".3g" and abs(value) < 1e7)
+        return f"{value:,.0f}" if whole else format(value, self.form)
 
     def number(self, value):
         """A value in the units that the user chose, None when there is none."""
@@ -79,7 +81,7 @@ class _Column:
             return None if value in ("", "N/A") else value
         if value is None or value != value:
             return None
-        return units.convert(float(value), self.kind) if self.kind else float(value)
+        return shown(float(value), self.kind) if self.kind else float(value)
 
 
 COLUMNS = (
@@ -87,10 +89,10 @@ COLUMNS = (
     _Column("Fit", "fit", 130, tip="The fit that is used, chosen in the Sensitivity window"),
     _Column("R²", "r_squared", 66, ".4f", "How well the standards are on the line"),
     _Column("Quality", "quality", 96, tip="Good from 0.99, Acceptable from 0.95, Fair from 0.8"),
-    _Column("Slope (cps/ppb)", "slope", 106, ".4g", "Counts per second for 1 ppb"),
-    _Column("BEC (ppb)", "bec", 74, tip="Background as a concentration"),
-    _Column("LOD (ppb)", "lod", 74, tip="Limit of detection of the calibration"),
-    _Column("LOQ (ppb)", "loq", 74, tip="Limit of quantification of the calibration"),
+    _Column("Slope (cps/ppb)", "slope", 132, ".4g", "Counts per second for 1 ppb", "slope"),
+    _Column("BEC (ppb)", "bec", 74, tip="Background as a concentration", kind="concentration"),
+    _Column("LOD (ppb)", "lod", 74, tip="Limit of detection of the calibration", kind="concentration"),
+    _Column("LOQ (ppb)", "loq", 74, tip="Limit of quantification of the calibration", kind="concentration"),
     _Column("Density (g/cm³)", "density", 100, ".4g", "From the Mass Fractions window"),
     _Column("Threshold (counts)", "LOD_counts", 120, ".2f", "Detection threshold in the open sample"),
     _Column("LOD_MDL (counts)", "LOD_MDL", 116, ".2f", "Smallest particle that can be detected in the open sample"),
@@ -142,9 +144,9 @@ class _Sensitivities(QAbstractTableModel):
         if orientation != Qt.Orientation.Horizontal:
             return None
         if role == Qt.ItemDataRole.DisplayRole:
-            return units.relabel(COLUMNS[section].title)
+            return unit_title(COLUMNS[section].title)
         if role == Qt.ItemDataRole.ToolTipRole:
-            return COLUMNS[section].tip or None
+            return units.relabel(COLUMNS[section].tip) or None
         if role == Qt.ItemDataRole.TextAlignmentRole:
             return _side(COLUMNS[section])
         return None
@@ -446,7 +448,7 @@ class CalibrationInfoDialog(PageWindow):
                 writer.writerow([f"Transport Efficiency: {flow[1]}"])
             writer.writerow([])
             writer.writerow(["IONIC CALIBRATION"])
-            writer.writerow([units.relabel(column.title) for column in COLUMNS])
+            writer.writerow([unit_title(column.title) for column in COLUMNS])
             for number in range(self.shown.rowCount()):
                 row = self.model.rows[self.shown.mapToSource(self.shown.index(number, 0)).row()]
                 writer.writerow([row["name"], *(self._plain(column, row.get(column.key)) for column in COLUMNS[1:])])

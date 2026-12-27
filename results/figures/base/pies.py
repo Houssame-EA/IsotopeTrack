@@ -12,6 +12,7 @@ from matplotlib.text import Text
 
 from results.figures.base.export import export_figure
 from results.figures.base.fonts import font_of, font_properties
+from results.figures.base.grounds import ground_of
 from results.figures.base.matplotlib_window import MatplotlibWindow
 from results.figures.base.window import file_name
 
@@ -183,7 +184,7 @@ class PieDrawing:
         line = {"arrowstyle": "-", "color": config.get("connection_line_color", "#888888"), "linewidth": 0.8,
                 "linestyle": config.get("connection_line_style", "-"), "shrinkA": 0, "shrinkB": 0,
                 "connectionstyle": _Bend(angle), "relpos": (0 if right else 1, 0.5)}
-        box = {"boxstyle": "round,pad=0.25", "facecolor": "white", "alpha": 0.75, "edgecolor": "none"}
+        box = {"boxstyle": "round,pad=0.25", "facecolor": ground_of(config), "alpha": 0.75, "edgecolor": "none"}
         label = axes.annotate(
             part.name, xy=tip, xytext=tip, ha="center", va="center", fontproperties=self._font, color=self._ink,
             zorder=10, annotation_clip=False, bbox=box if config.get("label_bbox", True) else None,
@@ -490,7 +491,11 @@ class PieWindow(MatplotlibWindow):
     def _export_pie(self, pie):
         """Save one pie in a file."""
         width, height = self.figure.get_size_inches()
-        figure = Figure(figsize=(min(width, 1.6 * height), height), dpi=self.DPI)
-        FigureCanvasAgg(figure)
-        PieDrawing(figure, [pie], self.node.config).lay_out()
-        export_figure(figure, self, f"{self.EXPORT_NAME}_{file_name(pie.title)}", config=self.node.config)
+
+        def draw():
+            figure = Figure(figsize=(min(width, 1.6 * height), height), dpi=self.DPI)
+            FigureCanvasAgg(figure)
+            PieDrawing(figure, [pie], self.node.config).lay_out()
+            return figure
+
+        export_figure(draw, self, f"{self.EXPORT_NAME}_{file_name(pie.title)}", config=self.node.config)

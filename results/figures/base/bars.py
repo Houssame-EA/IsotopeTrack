@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFontMetricsF
 
 from results.figures.base.axes import Html, draw_text, power_of_ten
 from results.figures.base.fonts import font_of
+from results.figures.base.grounds import ink_on
 from results.figures.base.palette import give_color
 
 STRENGTH = 0.85
@@ -84,13 +85,13 @@ class BarNumbers(pg.GraphicsObject):
         config (dict): The settings of the figure, for the font.
     """
 
-    COLOR = QColor("#374151")
+    COLOR = "#374151"
 
     def __init__(self, places, tops, texts, width, config):
         super().__init__()
         self._places, self._tops, self._texts = places, tops, texts
         self._widths = np.broadcast_to(width, places.shape)
-        self._font = font_of(config).font()
+        self._color, self._font = ink_on(config, self.COLOR), font_of(config).font()
         self._font.setPointSizeF(max(7.0, 0.72 * self._font.pointSizeF()))
         metrics = QFontMetricsF(self._font)
         self._high = metrics.height()
@@ -127,7 +128,7 @@ class BarNumbers(pg.GraphicsObject):
         painter.resetTransform()
         painter.setRenderHint(painter.RenderHint.TextAntialiasing)
         painter.setFont(self._font)
-        painter.setPen(self.COLOR)
+        painter.setPen(self._color)
         lowest, highest = self.getViewBox().viewRange()[1]
         for place, top, text, room in zip(self._places, self._tops, self._texts, self._rooms()):
             turned = self._wide > room

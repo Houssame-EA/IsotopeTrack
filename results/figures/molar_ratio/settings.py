@@ -21,7 +21,7 @@ class MolarRatioSettings(SettingsWindow):
         self._add(FontBox(self._cfg))
 
         box = self._box("Plot Options")
-        self._number(box, "alpha", "Transparency:", 0.1, 1.0, step=0.1, decimals=1)
+        self._number(box, "alpha", "Opacity:", 0.1, 1.0, step=0.1, decimals=1)
         self._check(box, "bin_borders", "Bin Borders:")
         self._frame(box)
         self._grid()

@@ -253,6 +253,48 @@ def test_batch_edit_says_what_differs(window, monkeypatch):
     assert asked.can_apply and not Dialog(monkeypatch, window, [], look).can_apply
 
 
+def test_batch_edit_ticks_what_the_isotopes_have_in_common(window, monkeypatch):
+    first = window.samples.names()[0]
+    detection.change_settings(window, first, "48Ti", {"valley_ratio": 0.3})
+    ticked = []
+
+    def look(dialog):
+        ticked.append({name for name, tick in dialog.ticks.items() if tick.isChecked()})
+
+    asked = Dialog(monkeypatch, window, ["48Ti", "56Fe"], look)
+    assert ticked[0] == {"include", "method", "min_continuous", "iterative", "use_window_size",
+                         "integration_method", "split_method", "share_split_counts"}
+    assert not asked.can_apply and "already" in asked.note
+
+
+def test_batch_edit_never_has_a_manual_and_an_automatic_threshold(window, monkeypatch):
+    """Both could be ticked, and only one of them was used."""
+    seen = []
+
+    def look(dialog):
+        def state():
+            return {name: (dialog.ticks[name].isChecked(), dialog.fields[name].isEnabled())
+                    for name in ("manual_threshold", "alpha", "iterative")}
+
+        dialog.fields["alpha"].setValue(1e-3)
+        seen.append(state())
+        dialog.fields["method"].setCurrentText("Manual")
+        dialog.fields["manual_threshold"].setValue(80)
+        seen.append(state())
+        seen.append(dialog.values())
+        dialog.fields["split_method"].setCurrentText("No Splitting")
+        assert not dialog.fields["valley_ratio"].isEnabled() and not dialog.ticks["share_split_counts"].isChecked()
+
+    Dialog(monkeypatch, window, ["56Fe"], look)
+    assert seen[0] == {"manual_threshold": (False, False), "alpha": (True, True), "iterative": (True, True)}
+    assert seen[1] == {"manual_threshold": (True, True), "alpha": (False, False), "iterative": (False, False)}
+    assert seen[2] == {"method": "Manual", "manual_threshold": 80.0}
+    for sample in window.samples.names():
+        settings = window.sample_parameters[sample]["56Fe"]
+        assert settings["method"] == "Manual" and settings["split_method"] == "No Splitting"
+        assert not settings.get("alpha_user_set")
+
+
 def test_after_batch_edit_the_plot_follows_the_detection(window, monkeypatch):
     """The open isotope stays open, so its new peaks are shown."""
     window.open_isotope_named("56Fe")
@@ -404,3 +446,19 @@ def test_the_row_of_choices_wraps_when_one_of_them_grows(window):
     assert row._lines == [1, 1]
     page.close()
     page.deleteLater()
+
+
+def test_what_the_method_does_not_use_cannot_be_edited(window):
+    """An alpha and the iterative threshold could be changed beside a manual threshold, without any effect."""
+    from tools.parameters_table import COL_ALPHA, COL_ITERATIVE, COL_METHOD, COL_THRESHOLD
+    model = window.parameters_table.model()
+    row = window.parameters_table.row_of("56Fe")
+
+    def usable():
+        return [bool(model.index(row, column).flags() & Qt.ItemFlag.ItemIsEditable)
+                for column in (COL_THRESHOLD, COL_ALPHA, COL_ITERATIVE)]
+
+    assert usable() == [False, True, True]
+    edit(window, "56Fe", COL_METHOD, "Manual")
+    assert usable() == [True, False, False]
+    assert "Manual" in model.index(row, COL_ALPHA).data(Qt.ItemDataRole.ToolTipRole)

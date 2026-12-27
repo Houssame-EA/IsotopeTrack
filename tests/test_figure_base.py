@@ -165,3 +165,47 @@ def test_a_plot_is_saved_as_a_drawing(app, tmp_path, kind, start):
     window, path = open_figure("isotopic_ratio_plot"), tmp_path / "figure"
     export._VectorExporter(window.pw.scene()).export(str(path), pg.mkColor("w"), kind)
     assert path.read_bytes().startswith(start) and path.stat().st_size > 5000
+
+
+def picture_of(window, monkeypatch, tmp_path, background):
+    """Save a figure as the user does, and give its pixels as red, green, blue and opacity."""
+    from PIL import Image
+    path = tmp_path / f"{background}.png"
+    collect = export.ExportDialog.collect
+
+    def choose(dialog):
+        dialog.format.setCurrentText(export.PNG)
+        dialog.background.setCurrentText(background)
+        return collect(dialog)
+
+    monkeypatch.setattr(export.ExportDialog, "exec", lambda dialog: dialog.DialogCode.Accepted)
+    monkeypatch.setattr(export.ExportDialog, "collect", choose)
+    monkeypatch.setattr(export.QFileDialog, "getSaveFileName", lambda *a: (str(path), ""))
+    monkeypatch.setattr(export.QMessageBox, "information", lambda *a: None)
+    window._export_figure()
+    monkeypatch.setattr(export.ExportDialog, "collect", collect)
+    return np.asarray(Image.open(path).convert("RGBA")).astype(int)
+
+
+@pytest.mark.parametrize("kind", ["isotopic_ratio_plot", "pie_chart_plot"])
+def test_the_background_of_a_saved_figure(app, monkeypatch, tmp_path, kind):
+    """On black, the black texts could not be seen. The figure on the screen stays as it was."""
+    window = open_figure(kind)
+    before = dict(window.node.config), window._view()
+    light = {}
+    for background in (export.CLEAR, export.WHITE, export.BLACK):
+        pixels = picture_of(window, monkeypatch, tmp_path, background)
+        light[background] = (pixels[..., :3].min(axis=-1) > 190).mean()
+        assert (pixels[..., 3] == 0).mean() > 0.5 if background == export.CLEAR else (pixels[..., 3] == 255).all()
+    assert 0.002 < light[export.BLACK] < 0.3 and light[export.WHITE] > 0.5
+    assert dict(window.node.config) == before[0]
+    assert np.allclose([place[-1] for place in window._view()], [place[-1] for place in before[1]])
+
+
+def test_boxes_behind_texts_have_the_colour_of_the_figure():
+    """They were always white, so that the white texts of a dark figure could not be read in them."""
+    from results.figures.base.grounds import behind_text, contrast, ink_on
+    dark, light = {"bg_color": "#101010"}, {}
+    assert behind_text(dark, 190).getRgb() == (16, 16, 16, 190) and behind_text(light, 235).getRgb() == (255, 255, 255, 235)
+    assert ink_on(light, "#1F2937").name() == "#1f2937"
+    assert contrast(ink_on(dark, "#1F2937"), "#101010") > 3 and round(contrast("#000000", "#ffffff")) == 21

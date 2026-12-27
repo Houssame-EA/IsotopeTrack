@@ -291,7 +291,7 @@ class Dressed:
         for _, label in legend.items:
             label.setText(label.text, **style.for_label())
         legend.updateSize()
-        back.setAlpha(150)
+        back.setAlpha(215)
         legend.setBrush(pg.mkBrush(back))
         edge = QColor(style.color)
         edge.setAlpha(120)

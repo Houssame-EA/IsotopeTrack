@@ -1,24 +1,38 @@
+import logging
 import sys
-from PySide6.QtWidgets import (
-    QApplication, QDialog, QVBoxLayout, QHBoxLayout, QPushButton,
-    QComboBox, QLabel, QWidget, QScrollArea, QFrame, QLineEdit
-)
-from PySide6.QtCore import Qt, Signal, QTimer
-from PySide6.QtGui import QDoubleValidator
-import qtawesome as qta
 
-from calibration_methods.TE_input import InputMethodCalibration
-from calibration_methods.TE_number import NumberMethodWidget
-from calibration_methods.TE_mass import MassMethodWidget
-from calibration_methods.te_common import (
-    base_stylesheet, return_button_style, return_button_icon_color,
+import qtawesome as qta
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QDoubleValidator
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
 )
+
+from calibration_methods import calibration_registry
+from ui.widgets.amounts import UnitFollower
+from calibration_methods.te_common import (
+    base_stylesheet,
+    return_button_icon_color,
+    return_button_style,
+)
+from calibration_methods.TE_input import InputMethodCalibration
+from calibration_methods.TE_mass import MassMethodWidget
+from calibration_methods.TE_number import NumberMethodWidget
 from calibration_methods.te_warnings import TransportWarnings
 from calibration_methods.te_window import ParticleMethod
 from tools.theme import theme
 from utils.qt_layouts import remove_widgets
-from calibration_methods import calibration_registry
-import logging
+
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.TE")
 
 # ── user-action logging ──────────────────────────────────────────────────────
@@ -191,6 +205,7 @@ class TransportRateCalibrationWindow(QDialog):
             scroll (QScrollArea): What fills the window.
         """
         self.warnings = TransportWarnings(self, self._toolbar, self._toolbar.layout().addWidget, scroll)
+        UnitFollower(self, self.warnings.refresh)
         bars = [scroll.verticalScrollBar()]
         for method in self._method_widgets.values():
             if isinstance(method, ParticleMethod):

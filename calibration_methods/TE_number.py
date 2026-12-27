@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from calibration_methods.result_tiles import ResultTiles, number_text
+from ui.widgets.amounts import show_amounts
 from calibration_methods.te_common import (
     action_button,
     add_row,
@@ -115,21 +116,21 @@ class NumberMethodWidget(ParticleMethod):
         layout.setContentsMargins(8, 0, 0, 0)
         layout.setSpacing(6)
         layout.addWidget(panel_header("Transport Rate Calibration"))
-        layout.addWidget(hint_label("Default values: 100 nm diameter, 400 ng/L. "
-                                    "Modify as needed for your calibration standards."))
+        layout.addWidget(hint_label("Type the diameter and the concentration of your particle standards. "
+                                    "The table starts with an example."))
         self.calibration_data_table = QTableWidget(0, 7)
-        self.calibration_data_table.setHorizontalHeaderLabels([
+        show_amounts(self.calibration_data_table, (
             "Sample Name", "Particles", "Diameter (nm)", "Conc. (ng/L)", "Acq. Time (s)",
-            "Density (g/cm³)", "Use"])
+            "Density (g/cm³)", "Use"), {2: "diameter", 3: "standard"})
         self._show_whole_titles(self.calibration_data_table)
         layout.addWidget(self.calibration_data_table)
         layout.addLayout(row_of(
             action_button("Calculate Transport Rates", self.calculate_transport_rates, main=True, height=36),
             action_button("Auto-fill from Detection", self.fill_calibration_table, height=36)))
         self.calibration_results_table = QTableWidget(0, 6)
-        self.calibration_results_table.setHorizontalHeaderLabels([
+        show_amounts(self.calibration_results_table, (
             "Sample Name", "Transport Rate (µL/s)", "Particles/mL", "Particle Mass (fg)",
-            "Particle Volume (nm³)", "Status"])
+            "Particle Volume (nm³)", "Status"), {3: "mass", 4: "volume"})
         self._show_whole_titles(self.calibration_results_table)
         layout.addWidget(self.calibration_results_table)
         self.tiles = ResultTiles()

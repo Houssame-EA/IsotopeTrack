@@ -8,6 +8,10 @@ from __future__ import annotations
 from functools import lru_cache
 
 
+NOT_NATURAL = frozenset({43, 61, *range(84, 90), 91})
+"""Atomic numbers before uranium of which no isotope is left in nature: Tc, Pm, Po to Ac, and Pa."""
+
+
 def element_data():
     """Every element of the periodic table.
 
@@ -556,6 +560,24 @@ def abundance_of(symbol, name):
     """
     isotopes = _by_symbol().get(symbol, {}).get("isotopes", ())
     return next((isotope["abundance"] for isotope in isotopes if isotope["label"] == name), None)
+
+
+def is_natural(symbol):
+    """Whether an element is found in nature, so that a sample can have it.
+
+    Technetium, promethium and the short-lived elements after bismuth have only
+    radioactive isotopes that are gone. What is measured at their masses is
+    another element, such as neodymium at the mass of promethium. Thorium and
+    uranium are radioactive too, but they are everywhere.
+
+    Args:
+        symbol (str): Such as ``"Fe"``.
+
+    Returns:
+        bool: False for these, and for what is no element.
+    """
+    number = _by_symbol().get(symbol, {}).get("atomic_number", 0)
+    return 0 < number <= 92 and number not in NOT_NATURAL
 
 
 def category_of(symbol):

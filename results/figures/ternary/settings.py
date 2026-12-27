@@ -97,10 +97,10 @@ class TernarySettings(SettingsWindow):
         if data.in_cells(self._input_data, self._cfg):
             self._number(box, "tribin_side_pct", "Triangle Side:", 1.0, 25.0, step=0.5, decimals=1, suffix=" %", hint=(
                 "Side of the small triangles, in percent of the side of the large one"))
-            self._number(box, "tribin_alpha", "Triangle Transparency:", 0.1, 1.0, step=0.1, decimals=2)
+            self._number(box, "tribin_alpha", "Triangle Opacity:", 0.1, 1.0, step=0.1, decimals=2)
         else:
             self._number(box, "marker_size", "Marker Size:", 1, 100)
-            self._number(box, "marker_alpha", "Marker Transparency:", 0.1, 1.0, step=0.1, decimals=2)
+            self._number(box, "marker_alpha", "Marker Opacity:", 0.1, 1.0, step=0.1, decimals=2)
         self._choice(box, "colormap", "Color Map:", COLORMAPS)
         self._check(box, "show_colorbar", "Show Color Bar:")
         self._check(box, "show_grid", "Show Grid:")

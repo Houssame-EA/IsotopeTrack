@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ui.widgets.amounts import amount, shown, unit_title
 from calibration_methods.te_common import action_button, base_stylesheet
 from core.calibration.sensitivity import FITS
 from core.calibration.sensitivity_checks import (
@@ -21,8 +22,8 @@ from core.calibration.sensitivity_checks import (
     HISTORY_LIMIT_PCT,
     LINEARITY_LIMIT_PCT,
 )
-from widget.windows import release_window
 from tools.theme import theme
+from widget.windows import release_window
 
 TITLES = ("Isotope", "Method", "Slope ± 95% CI (cps/ppb)", "vs abundance", "Top standard",
           "Repeated standards", "LOD noise from", "vs last day")
@@ -45,10 +46,10 @@ TIPS = (
 
 def _cells(row):
     """The text of each check of an isotope, and whether it is a warning."""
-    slope = f"{row['slope']:.4g}"
+    slope = f"{shown(row['slope'], 'slope'):.4g}"
     if np.isfinite(row["ci95"]):
         relative = row["ci95"] / row["slope"] * 100 if row["slope"] else float("nan")
-        slope += f" ± {row['ci95']:.2g} ({relative:.1f}%)"
+        slope += f" ± {shown(row['ci95'], 'slope'):.2g} ({relative:.1f}%)"
     abundance, line, drift, blank, history = (
         row[key] for key in ("abundance", "linearity", "drift", "blank", "history"))
     return (
@@ -56,11 +57,11 @@ def _cells(row):
         (next((name for name, key in FITS.items() if key == row["method"]), row["method"]), False),
         (slope, False),
         (f"{abundance['deviation_pct']:+.1f}%", abundance["flag"]) if abundance else ("—", False),
-        (f"{line['top_deviation_pct']:+.1f}% at {line['top_x']:g} ppb; "
+        (f"{line['top_deviation_pct']:+.1f}% at {amount(line['top_x'], 'concentration')}; "
          f"slope {line['slope_change_pct']:+.1f}% with it", line["flag"]) if line else ("—", False),
-        (f"{drift['max_drift_pct']:+.1f}% at {drift['at_x']:g} ppb ({drift['repeats']}×)"
+        (f"{drift['max_drift_pct']:+.1f}% at {amount(drift['at_x'], 'concentration')} ({drift['repeats']}×)"
          + (" · corrected" if drift.get("corrected") else ""), drift["flag"]) if drift else ("none repeated", False),
-        ("blank (0)" if blank["is_blank"] else f"lowest standard ({blank['x']:g} ppb)",
+        ("blank (0)" if blank["is_blank"] else f"lowest standard ({amount(blank['x'], 'concentration')})",
          not blank["is_blank"]) if blank else ("—", False),
         (f"{history['change_pct']:+.1f}% vs {history['day']}", history["flag"]) if history
         else ("no earlier day", False))
@@ -85,7 +86,7 @@ def show_checks(window, rows):
     hint.setWordWrap(True)
     layout.addWidget(hint)
     table = QTableWidget(len(rows), len(TITLES))
-    table.setHorizontalHeaderLabels(TITLES)
+    table.setHorizontalHeaderLabels([unit_title(text) for text in TITLES])
     table.verticalHeader().setVisible(False)
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     for number, row in enumerate(rows):

@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QPainterPath, QPolygonF
 from PySide6.QtWidgets import QGraphicsPathItem
 from scipy.stats import gaussian_kde
 
+from results.figures.base.grounds import ink_on
 from results.figures.base.palette import give_color
 
 BOX = "Box Plot (Traditional)"
@@ -67,13 +68,14 @@ class Marks:
     since each can get another colour.
     """
 
-    def __init__(self, plot):
+    def __init__(self, plot, config=None):
         """Start without any mark.
 
         Args:
             plot (pg.PlotItem): The plot that :meth:`flush` adds the marks to.
+            config (dict | None): The settings of the figure, for its background.
         """
-        self._plot = plot
+        self._plot, self._ink = plot, ink_on(config, INK).name()
         self._bodies, self._lines, self._points = [], {}, {}
 
     def add_body(self, points, shape, strength, width=1.2):
@@ -97,17 +99,16 @@ class Marks:
             give_color(body, *shape.key)
         self._bodies.append(body)
 
-    def add_line(self, x, y, width=1.5, color=INK):
+    def add_line(self, x, y, width=1.5):
         """Add a straight line; one with an end that is not a number is left out.
 
         Args:
             x (tuple[float, float]): Where it begins and ends on the x axis.
             y (tuple[float, float]): The same on the y axis.
             width (float): Its width, in pixels.
-            color (str): Its colour.
         """
         if np.isfinite(x).all() and np.isfinite(y).all():
-            xs, ys = self._lines.setdefault((color, width), ([], []))
+            xs, ys = self._lines.setdefault((self._ink, width), ([], []))
             xs.extend(x)
             ys.extend(y)
 
@@ -305,7 +306,7 @@ def draw_shapes(plot, shapes, config):
             ``violin_bandwidth`` and ``strip_jitter``.
     """
     draw = SHAPES.get(config.get("plot_shape"), _draw_box)
-    marks = Marks(plot)
+    marks = Marks(plot, config)
     for shape in shapes:
         draw(marks, shape, config)
     marks.flush()

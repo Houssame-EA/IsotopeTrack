@@ -31,7 +31,7 @@ class BoxPlotSettings(SettingsWindow):
         box = self._box("Shape")
         shape = self._choice(box, "plot_shape", "Shape:", SHAPES.keys())
         self._number(box, "plot_width", "Width:", 0.1, 2.0, step=0.1, decimals=1)
-        self._number(box, "alpha", "Transparency:", 0.1, 1.0, step=0.1, decimals=1)
+        self._number(box, "alpha", "Opacity:", 0.1, 1.0, step=0.1, decimals=1)
         smooth = self._number(box, "violin_bandwidth", "Violin Bandwidth:", 0.01, 2.0, step=0.05, decimals=2)
         self._only_with(shape, smooth, lambda chosen: chosen in (VIOLIN, BOX_ON_VIOLIN, HALVES), "For violins")
         jitter = self._number(box, "strip_jitter", "Strip Jitter:", 0.0, 0.5, step=0.05, decimals=2)

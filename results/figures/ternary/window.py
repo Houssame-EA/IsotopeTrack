@@ -270,7 +270,7 @@ class TernaryWindow(MatplotlibWindow):
                  f"{count:,} of {among:,} particles", self._which_particles(Renderer.HTML)]
         if self._value("show_composition_coverage") and count:
             coverage = np.concatenate([points.coverage for points in shown.values()])
-            basis = str(self._value("data_type_display")).removesuffix(" (%)").lower()
+            basis = str(self._value("data_type_display")).removesuffix(" (%)").split(" (")[0].lower()
             parts.append(f"together {_spread(coverage)} % of their {basis}")
         if self._least != data.WHOLE:
             parts.append("zoomed in: " + ", ".join(

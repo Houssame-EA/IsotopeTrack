@@ -382,6 +382,17 @@ class PlotWindow(FigureWindow):
                 self.node.config[key] = True
         self._refresh()
 
+    def _view(self):
+        """What the user sees of each plot, after moving it with the mouse."""
+        return [plot.getViewBox().viewRange() for plot in self.pw.plots()]
+
+    def _show_view(self, view):
+        """Go back to a view, see :meth:`_view`."""
+        plots = self.pw.plots()
+        if len(plots) == len(view):
+            for plot, (x, y) in zip(plots, view):
+                plot.setRange(xRange=x, yRange=y, padding=0)
+
     def _export_figure(self):
         export_plots(self.pw, self, self.EXPORT_NAME, self._export_table())
 
@@ -400,7 +411,4 @@ class PlotWindow(FigureWindow):
             plot (pg.PlotItem): The plot.
             name (str): Name that the file gets at first.
         """
-        with plot.getAxis("left").complete(), plot.getAxis("bottom").complete():
-            self.pw.even_out()
-            export_plots(self.pw, self, name, plot=plot)
-        self.pw.even_out()
+        export_plots(self.pw, self, name, plot=plot)
