@@ -145,8 +145,8 @@ def raw_source_kind(folder_path):
     if not path.exists():
         return None
     try:
-        from loading.data_thread import DataProcessThread
-        kind = DataProcessThread.detect_data_format(str(path))
+        from loading.sample_reader import SampleReader
+        kind = SampleReader.detect_data_format(str(path))
     except Exception:
         _itk_log.exception("Could not detect raw data format for %s", folder_path)
         return None
@@ -339,7 +339,8 @@ class ReserveSource:
             self._zf = None
 
 
-def write_sample_reserve(zf, sample_name, selected_masses, folder_path, source, kept=None):
+def write_sample_reserve(zf, sample_name, selected_masses, folder_path, source, kept=None,
+                         max_diff=MAX_MASS_DIFF):
     """Write the reserve of one sample into a project archive being saved.
 
     Channels deselected during the session (*kept*) are written too, so an
@@ -349,17 +350,21 @@ def write_sample_reserve(zf, sample_name, selected_masses, folder_path, source, 
     Args:
         zf (zipfile.ZipFile): Destination archive opened for writing.
         sample_name (str): Sample name.
-        selected_masses (iterable): Isotope masses currently selected for the sample.
+        selected_masses (iterable): Masses of the isotopes selected for the sample,
+            at which they were measured when that is known.
         folder_path (str | Path | None): Raw data source of the sample.
         source (ReserveSource): Reserve of the currently open project.
         kept (dict | None): ``{mass: signal}`` deselected in this session.
+        max_diff (float): How far the channel of a selected mass may be, in u.
+            With measured masses this is next to nothing: the peak beside
+            a selected one, such as N₂⁺ beside 28Si, is not selected.
 
     Returns:
         tuple[list[float], str]: Masses written and where they came from
         (``'project'``, ``'raw'``, ``'session'`` or ``'none'``).
     """
     selected_masses = [float(m) for m in selected_masses]
-    written, origin = _write_stored_reserve(zf, sample_name, selected_masses, folder_path, source)
+    written, origin = _write_stored_reserve(zf, sample_name, selected_masses, folder_path, source, max_diff)
     extra = {float(m): v for m, v in (kept or {}).items()}
     taken = closest_channel_indices(list(extra), selected_masses + [float(m) for m in written],
                                     max_diff=0.001)
@@ -373,11 +378,11 @@ def write_sample_reserve(zf, sample_name, selected_masses, folder_path, source, 
     return written, origin
 
 
-def _write_stored_reserve(zf, sample_name, selected_masses, folder_path, source):
+def _write_stored_reserve(zf, sample_name, selected_masses, folder_path, source, max_diff):
     """Write the reserve kept in the open project, or else read from the raw data."""
     stored = source.masses_for(sample_name, folder_path)
     if stored:
-        used = closest_channel_indices(stored, selected_masses)
+        used = closest_channel_indices(stored, selected_masses, max_diff)
         written = []
         for idx, mass in enumerate(stored):
             if idx in used:
@@ -390,7 +395,7 @@ def _write_stored_reserve(zf, sample_name, selected_masses, folder_path, source)
         return [], SOURCE_NONE
 
     channels = list(iter_raw_channels(folder_path))
-    used = closest_channel_indices([m for m, _ in channels], selected_masses)
+    used = closest_channel_indices([m for m, _ in channels], selected_masses, max_diff)
     written = []
     for idx, (mass, signal) in enumerate(channels):
         if idx in used:

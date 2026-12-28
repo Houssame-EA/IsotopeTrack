@@ -40,6 +40,21 @@ class TestEffectiveAcquisitionTime:
         )
         assert du.effective_acquisition_time(w, "S1") == 5.0
 
+    def test_time_left_out_is_subtracted_once(self):
+        """Two regions of the sample that overlap, one of iron, and a window of the filter."""
+        w = make_window(
+            time_array_by_sample={"S1": np.arange(0.0, 11.0)},
+            _exclusion_regions_by_sample={"S1": [
+                {"bounds": (1.0, 3.0), "scope": "sample", "element_key": None},
+                {"bounds": (2.0, 4.0), "scope": "sample", "element_key": None},
+                {"bounds": (6.0, 7.0), "scope": "element", "element_key": "56Fe"}]},
+            saturation_filter_enabled=True,
+            saturation_windows={"S1": [(3.5, 4.5), (9.0, 20.0)]},
+        )
+        assert du.effective_acquisition_time(w, "S1") == 5.5
+        assert du.effective_acquisition_time(w, "S1", "197Au") == 5.5
+        assert du.effective_acquisition_time(w, "S1", "56Fe") == 4.5
+
     def test_too_short_array_is_zero(self):
         w = make_window(time_array_by_sample={"S1": np.array([0.0])})
         assert du.effective_acquisition_time(w, "S1") == 0.0

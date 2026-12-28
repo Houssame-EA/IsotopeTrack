@@ -36,6 +36,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
 
+from core.model import isotopes_by_name
+from ui.dialogs import saturation as saturation_ui
+
 PROJECT = HERE / "old_project_v2.itproj"
 EXPECTED = HERE / "old_project_v2_expected.pkl"
 
@@ -47,12 +50,12 @@ DWELL_S = 1e-4
 STATE_ATTRIBUTES = (
     "data_by_sample", "time_array_by_sample", "sample_particle_data",
     "sample_to_folder_map", "sample_parameters", "sample_detected_peaks",
-    "sample_dwell_times", "sample_results_data", "sample_analysis_dates",
+    "sample_dwell_times", "sample_analysis_dates",
     "element_thresholds", "element_limits", "sample_dilutions",
     "sample_run_info", "sample_method_info", "sample_tuning_info",
     "sample_status", "detection_states", "_exclusion_regions_by_sample",
     "saturation_filter_enabled", "saturation_filtered_peaks",
-    "saturation_filtered_multi", "saturation_windows",
+    "saturation_windows",
     "saturation_excluded_time_s", "needs_initial_detection",
     "selected_isotopes", "current_sample",
 )
@@ -92,11 +95,11 @@ def _method(k):
 
 def _signals(rng):
     data = {}
-    for masses in ISOTOPES.values():
+    for isotope in isotopes_by_name(ISOTOPES):
         s = rng.poisson(0.3, N_POINTS).astype(np.float32)
         idx = rng.choice(N_POINTS, 60, replace=False)
         s[idx] += rng.lognormal(4.0, 0.6, 60).astype(np.float32)
-        data[masses[0]] = s
+        data[isotope] = s
     return data
 
 
@@ -108,6 +111,8 @@ def build(w, run_root):
         run_root (Path): Folder for the samples' run folders.
     """
     from PySide6.QtWidgets import QApplication
+
+    from app import samples
     app = QApplication.instance()
     rng = np.random.default_rng(20261202)
     w.selected_isotopes = {el: list(m) for el, m in ISOTOPES.items()}
@@ -122,9 +127,9 @@ def build(w, run_root):
                                      "AcquisitionTriggerDelayNs": 0}],
                     "NumAccumulations1": 10, "NumAccumulations2": 1,
                     "AnalysisDateTime": stamp}
-        w.handle_thread_finished(_signals(rng), run_info,
-                                 np.arange(N_POINTS) * DWELL_S, name, stamp)
-    w.update_sample_table()
+        samples.fill(w, name, _signals(rng), run_info, np.arange(N_POINTS) * DWELL_S, stamp)
+        w.needs_initial_detection.add(name)
+    w.sample_table.refresh()
     for k, name in enumerate(SAMPLES):
         w.set_sample_dilution(name, 10.0 * (k + 1))
     for k, name in enumerate(SAMPLES):
@@ -135,7 +140,7 @@ def build(w, run_root):
         w.plot_widget.add_exclusion_region(0.05 + k / 100, 0.08 + k / 100, scope="sample")
         w.plot_widget.add_exclusion_region(1.20, 1.25, scope="element")
         app.processEvents()
-    w.on_saturation_filter_toggled(True)
+    saturation_ui.on_toggled(w, True)
     app.processEvents()
     w.on_sample_selected(w.sample_table.item(0, 0))
     app.processEvents()
@@ -154,6 +159,8 @@ def snapshot(w):
     def plain(v):
         if isinstance(v, np.ndarray):
             return np.array(v, copy=True)
+        if hasattr(v, "to_dicts"):
+            return v.to_dicts()
         if isinstance(v, dict) or (hasattr(v, "items") and hasattr(v, "keys")):
             return {k: plain(x) for k, x in v.items()}
         if isinstance(v, tuple):
@@ -169,7 +176,7 @@ def snapshot(w):
 def main():
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     from save_export import fast_project_io as fio
 
     with tempfile.TemporaryDirectory(prefix="itk_old_project_") as tmp:

@@ -7,6 +7,9 @@ import numpy.lib.recfunctions as rfn
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.loading.tofwerk_loading")
 
+READ_BLOCK_BYTES = 16 * 1024 * 1024
+"""Signals read from a file at a time."""
+
 
 def is_tofwerk_file(path: Path) -> bool:
     """
@@ -105,6 +108,24 @@ def factor_extraction_to_acquisition(h5: h5py._hl.files.File) -> float:
         * h5.attrs["NbrMemories"][0]
         * h5.attrs["NbrCubes"][0]
     )
+
+
+def tofwerk_analysis_time(path) -> str | None:
+    """Start of the acquisition of a TOFWERK file.
+
+    Args:
+        path (str | Path): TOFWERK .h5 file.
+
+    Returns:
+        str | None: ISO text with the time zone, or None when it is not in the file.
+    """
+    from loading.tofwerk_tuning import analysis_time
+    try:
+        with h5py.File(path, "r") as h5:
+            return analysis_time(h5)
+    except OSError:
+        _itk_log.exception("Could not read the analysis time of %s", path)
+        return None
 
 
 def tofwerk_acquisition_summary(path) -> dict | None:
@@ -214,6 +235,67 @@ def integrate_tof_data(
     return peaks * scale_factor
 
 
+def read_tofwerk_masses(path: Path | str) -> np.ndarray:
+    """Masses of the peaks in a TOFWERK file, without reading its signals.
+
+    Args:
+        path (Path | str): TOFWERK .h5 file.
+
+    Returns:
+        np.ndarray: One mass per peak, in the order of the PeakTable.
+
+    Raises:
+        ValueError: The file gives no mass, and a peak's label is no number.
+    """
+    with h5py.File(path, "r") as h5:
+        return peak_masses(h5["PeakData"]["PeakTable"][:])
+
+
+def peak_masses(table: np.ndarray) -> np.ndarray:
+    """Masses in a PeakTable, from the labels in files that have no mass column.
+
+    Args:
+        table (np.ndarray): Rows of the PeakTable.
+
+    Returns:
+        np.ndarray: One mass per row.
+    """
+    if "mass" in table.dtype.names:
+        return table["mass"]
+    return np.array([float(label.decode() if isinstance(label, bytes) else label)
+                     for label in table["label"]])
+
+
+def _read_peak_data(peaks, idx: np.ndarray, progress_callback=None) -> np.ndarray:
+    """Read some peaks of the PeakData block by block.
+
+    HDF5 answers one reader at a time, so a single large read makes every
+    other one wait, even a small one of the window.
+
+    Args:
+        peaks (h5py.Dataset): Data with the peaks along the last axis.
+        idx (np.ndarray): Peaks to keep.
+        progress_callback (callable | None): Called with a 0..1 fraction
+            after each block.
+
+    Returns:
+        np.ndarray: The data of these peaks.
+    """
+    rows = peaks.shape[0]
+    chunk = peaks.chunks[0] if peaks.chunks else 1
+    row_bytes = max(1, int(np.prod(peaks.shape[1:])) * peaks.dtype.itemsize)
+    step = chunk * max(1, READ_BLOCK_BYTES // (row_bytes * chunk))
+    whole = np.array_equal(idx, np.arange(peaks.shape[-1]))
+    data = np.empty((*peaks.shape[:-1], len(idx)), dtype=peaks.dtype)
+    for start in range(0, rows, step):
+        end = min(start + step, rows)
+        block = peaks[start:end]
+        data[start:end] = block if whole else block[..., idx]
+        if progress_callback is not None:
+            progress_callback(end / rows)
+    return data
+
+
 def read_tofwerk_file(
     path: Path | str, idx: np.ndarray | None = None, progress_callback=None
 ) -> tuple[np.ndarray, np.ndarray, float]:
@@ -224,8 +306,7 @@ def read_tofwerk_file(
         path (Path | str): Path to .hdf archive
         idx (np.ndarray | None): Limit extraction to these idx, or None for all
         progress_callback (callable | None): Called with a 0..1 fraction as the
-            data is read. When the file stores precomputed PeakData the read is
-            a single fast slice, so the callback only reports completion.
+            data is read.
 
     Returns:
         tuple: (data, info, dwell_time) where:
@@ -241,7 +322,7 @@ def read_tofwerk_file(
         idx = np.asarray(idx)
 
         if "PeakData" in h5["PeakData"]:
-            data = h5["PeakData"]["PeakData"][..., idx]
+            data = _read_peak_data(h5["PeakData"]["PeakData"], idx, progress_callback)
         else:
             data = integrate_tof_data(h5, idx=idx, progress_callback=progress_callback)
 

@@ -18,13 +18,14 @@ from save_export import fast_project_io as fio
 @pytest.fixture
 def mw():
     QApplication.instance() or QApplication([])
-    from mainwindow import MainWindow
+    from ui.main_window import MainWindow
     w = MainWindow()
+    w.selected_isotopes = {"Ag": [106.905], "Au": [196.967]}
     rng = np.random.default_rng(1)
     for name in ("S1", "S2"):
         w.data_by_sample[name] = {
-            106.905: rng.poisson(1.0, 50_000).astype(np.float32),
-            196.967: rng.poisson(0.5, 50_000).astype(np.float32),
+            "107Ag": rng.poisson(1.0, 50_000).astype(np.float32),
+            "197Au": rng.poisson(0.5, 50_000).astype(np.float32),
         }
         w.time_array_by_sample[name] = np.arange(50_000, dtype=np.float64) * 1e-4
         w.sample_to_folder_map[name] = f"/data/{name}"
@@ -54,7 +55,7 @@ def test_unchanged_samples_are_copied_and_changed_ones_rewritten(mw, tmp_path, c
     fps = _manifest(first)["array_fingerprints"]
     assert set(fps) == {"S1", "S2"}
 
-    mw.data_by_sample["S2"][106.905] = mw.data_by_sample["S2"][106.905] + 1
+    mw.data_by_sample["S2"]["107Ag"] = mw.data_by_sample["S2"]["107Ag"] + 1
     with caplog.at_level("INFO", logger="IsotopeTrack.save_export.fast_project_io"):
         _save(mw, second)
     assert "1 unchanged sample(s) kept as stored, 1 compressed" in caplog.text
@@ -64,13 +65,14 @@ def test_unchanged_samples_are_copied_and_changed_ones_rewritten(mw, tmp_path, c
     fps2 = _manifest(second)["array_fingerprints"]
     assert fps2["S1"] == fps["S1"] and fps2["S2"] != fps["S2"]
 
-    expected = {s: {m: v.copy() for m, v in d.items()} for s, d in mw.data_by_sample.items()}
+    expected = {s: {name: v.copy() for name, v in d.items()} for s, d in mw.data_by_sample.items()}
     mw.data_by_sample.clear()
     mw.time_array_by_sample.clear()
     fio.load_project_v2(second, mw)
-    for s, chans in expected.items():
-        for m, v in chans.items():
-            assert np.array_equal(mw.data_by_sample[s][m], v)
+    for s, signals in expected.items():
+        assert list(mw.data_by_sample[s]) == list(signals)
+        for name, v in signals.items():
+            assert np.array_equal(mw.data_by_sample[s][name], v)
 
 
 def test_first_save_of_a_new_project_compresses_everything(mw, tmp_path, caplog):

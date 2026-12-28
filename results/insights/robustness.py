@@ -25,6 +25,12 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy import stats as _stats
 
+from results.insights.searches.company import (
+    COOCCURRENCE_AVOID_RATIO,
+    COOCCURRENCE_MIN_LIFT,
+)
+from results.insights.searches.isotope_values import natural_ratio, ratio_values
+from results.insights.searches.ratio_split import RATIO_SPLIT_MIN_FOLD
 from results.particle_reader import particle_values
 
 MIN_REPLICATE_PARTICLES = 25
@@ -237,7 +243,6 @@ def _lift(ctx, rows, a, b) -> tuple[float, float, int] | None:
 
 def _cooccurrence(ctx, s, units, labels, mask) -> Evidence:
     """How much more, or less, often the two elements share particles in each replicate."""
-    from results.insights import discovery as disc
     a, b = s.elements[0], s.elements[1]
     together = s.explain_key == "cooccurrence_with"
     pooled = _lift(ctx, mask, a, b)
@@ -252,7 +257,7 @@ def _cooccurrence(ctx, s, units, labels, mask) -> Evidence:
             if found is None:
                 continue
             lift = found[0]
-            ok = lift >= disc.COOCCURRENCE_MIN_LIFT if together else lift <= 2 * disc.COOCCURRENCE_AVOID_RATIO
+            ok = lift >= COOCCURRENCE_MIN_LIFT if together else lift <= 2 * COOCCURRENCE_AVOID_RATIO
             ev.replicates.append(ReplicateCheck(labels[m], ok, f"{lift:.1f}×"))
     return ev
 
@@ -342,14 +347,13 @@ def _signature(ctx, s, units, labels, mask) -> Evidence:
 
 def _isotope(ctx, s, units, labels, mask) -> Evidence:
     """Median isotope ratio in each replicate, against the pooled one."""
-    from results.insights import discovery as disc
     num, den = s.elements[0], s.elements[1]
-    use, _ratios = disc.ratio_values(ctx, num, den)
+    use, _ratios = ratio_values(ctx, num, den)
     rows = use & mask
     if rows.sum() < MIN_REPLICATE_PARTICLES:
         return Evidence()
     pooled = float(np.median(ctx.matrix[num][rows] / ctx.matrix[den][rows]))
-    natural = disc._natural_ratio(num, den)
+    natural = natural_ratio(num, den)
     tail = f" (natural {natural:.4g})" if natural else ""
     ev = Evidence(effect=f"{pooled:.4g}{tail}")
     medians = []
@@ -369,9 +373,8 @@ def _isotope(ctx, s, units, labels, mask) -> Evidence:
 
 def _isotope_groups(ctx, s, units, labels, mask) -> Evidence:
     """Median isotope ratio in each replicate, checked for a clean gap between the groups."""
-    from results.insights import discovery as disc
     num, den = s.elements[0], s.elements[1]
-    use, _ratios = disc.ratio_values(ctx, num, den)
+    use, _ratios = ratio_values(ctx, num, den)
     groups, labels = _group_labels(ctx, s)
     index = {name: i for i, name in enumerate(ctx.sample_names)}
     values = {}
@@ -393,7 +396,6 @@ def _isotope_groups(ctx, s, units, labels, mask) -> Evidence:
 
 def _ratio_split(ctx, s, units, labels, mask) -> Evidence:
     """The two populations' ratios in each replicate, checked for the same split."""
-    from results.insights import discovery as disc
     a, b, c = s.elements[0], s.elements[1], s.elements[2]
     co = ctx.det_mask[a] & ctx.det_mask[b]
     lr = np.full(ctx.n, np.nan)
@@ -418,7 +420,7 @@ def _ratio_split(ctx, s, units, labels, mask) -> Evidence:
                 continue
             w, wo = found
             fold = max(w, wo) / max(min(w, wo), 1e-12)
-            ok = (wo > w) == (r_wo > r_w) and fold >= disc.RATIO_SPLIT_MIN_FOLD
+            ok = (wo > w) == (r_wo > r_w) and fold >= RATIO_SPLIT_MIN_FOLD
             ev.replicates.append(ReplicateCheck(labels[m], ok, f"{wo:.3g}/{w:.3g}"))
     return ev
 
@@ -509,7 +511,7 @@ def assess(ctx, s) -> Evidence | None:
 
     Args:
         ctx: Context over the whole scope.
-        s: The finding (:class:`~results.insights.engine.Suggestion`).
+        s: The finding (:class:`~results.insights.suggestion.Suggestion`).
 
     Returns:
         The finding's :class:`Evidence`, or ``None`` for kinds of finding this

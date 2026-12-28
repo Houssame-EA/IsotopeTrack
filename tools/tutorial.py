@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 import re
 
 from tools.theme import theme
+from ui.lazy_page import LazyPage
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.tutorial")
 
@@ -97,11 +98,9 @@ class UserGuideDialog(QDialog):
         self._tabs.setUsesScrollButtons(True)
         self._tabs.addTab(self._tab_overview(), "Overview")
         self._tabs.addTab(self._tab_workflow(), "Workflow")
-        for section in self._interactive_sections():
-            self._tabs.addTab(section["widget"], section["title"])
+        self._add_interactive_sections()
 
         layout.addWidget(self._tabs)
-        self._search_index = self._build_search_index()
 
         btn = QPushButton("Close")
         btn.setFixedWidth(90)
@@ -258,32 +257,33 @@ class UserGuideDialog(QDialog):
         """
         return _scroll_tab(
             _section("""
-            <h2>IsotopeTrack v1.15.0</h2>
+            <h2>IsotopeTrack v1.16.0</h2>
             <p>Software application for analyzing single particle
             ICP-ToF-MS (Inductively Coupled Plasma Time-of-Flight Mass Spectrometry) data.</p>
 
             <h3>Key Features</h3>
             <ul>
-              <li>Multi-isotope particle detection</li>
-              <li>Transport rate &amp; ionic calibration</li>
-              <li>Support for NU Instruments folders(<code>run.info</code>), TOFWERK files (.h5) and CSV formats</li>
-              <li>Interactive visualization and data exploration</li>
-              <li>Batch processing capabilities</li>
-              <li>Comprehensive export options</li>
+              <li>Nu Vitesse folders (<code>run.info</code>), TOFWERK files (.h5), CSV, text and Excel files</li>
+              <li>Particle detection for every isotope, with an automatic method</li>
+              <li>Particles with several elements, with two ways to put their peaks together</li>
+              <li>Warnings about signal drift, saturation and closed masses, with a suggestion</li>
+              <li>Ionic calibration and three methods for the transport rate</li>
+              <li>Results canvas with figures, clustering, Insights and a Figure Builder</li>
+              <li>Export of all data, statistics and figures</li>
             </ul>
 
             <h3>System Requirements</h3>
             <table cellspacing="6">
               <tr>
                 <td><b>macOS</b></td>
-                <td>macOS 11.0 (Big Sur) or later &nbsp;·&nbsp;
+                <td>macOS 14.0 (Sonoma) or later &nbsp;·&nbsp;
                     Apple Silicon (M1/M2/M3/M4/M5) recommended &nbsp;·&nbsp;
-                    4 GB RAM (8 GB recommended) &nbsp;·&nbsp</td>
+                    4 GB RAM (8 GB recommended)</td>
               </tr>
               <tr>
                 <td><b>Windows</b></td>
                 <td>Windows 10 (64-bit) or later &nbsp;·&nbsp;
-                    4 GB RAM (8 GB recommended) &nbsp;·&nbsp;</td>
+                    4 GB RAM (8 GB recommended)</td>
               </tr>
             </table>
 
@@ -302,44 +302,33 @@ class UserGuideDialog(QDialog):
     # ------------------------------------------------------------------ #
     # Guide-wide search                                                    #
     # ------------------------------------------------------------------ #
-    def _build_search_index(self):
-        """Index every hotspot of every interactive page for search.
+    def _add_interactive_sections(self):
+        """Add a tab per section of guide_content, and index them for search.
 
-        Returns:
-            list[dict]: Entries with display path, navigation targets and
-            lowercase searchable text.
+        A section is built when its tab is first shown. The search index comes
+        from the content itself: display path, tab positions, region id and
+        lowercase searchable text of every region.
         """
         try:
-            from tools.interactive_guide import InteractiveImagePage
+            from tools.interactive_guide import build_section_widget
+            from tools.guide_content import SECTIONS
         except Exception:
-            _itk_log.exception("Could not import guide pages for search")
-            return []
-        index = []
-        for top in range(self._tabs.count()):
-            section_widget = self._tabs.widget(top)
-            section_title = self._tabs.tabText(top)
-            if isinstance(section_widget, InteractiveImagePage):
-                pages = [(-1, section_widget)]
-            elif isinstance(section_widget, QTabWidget):
-                pages = [(i, section_widget.widget(i))
-                         for i in range(section_widget.count())]
-            else:
-                continue
-            for inner, page_widget in pages:
-                if not isinstance(page_widget, InteractiveImagePage):
-                    continue
-                page = page_widget._page
+            _itk_log.exception("Could not load the interactive guide sections")
+            return
+        for section in SECTIONS:
+            title, pages = section["title"], section["pages"]
+            top = self._tabs.addTab(
+                LazyPage(lambda section=section: build_section_widget(section)), title.replace("&", "&&"))
+            for inner, page in enumerate(pages):
                 for spot in page["hotspots"]:
                     text = " ".join((
-                        section_title, page["title"], spot["title"],
+                        title, page["title"], spot["title"],
                         re.sub(r"<[^>]+>", " ", spot["body"]))).lower()
-                    index.append(dict(
-                        display=(f"{section_title}  ›  {page['title']}"
+                    self._search_index.append(dict(
+                        display=(f"{title}  ›  {page['title']}"
                                  f"  ›  {spot['title']}"),
-                        top=top, inner=inner, spot_id=spot["id"],
-                        page_widget=page_widget,
-                        section_widget=section_widget, text=text))
-        return index
+                        top=top, inner=inner if len(pages) > 1 else -1,
+                        spot_id=spot["id"], text=text))
 
     def _on_search_changed(self, text):
         """Filter the search index and show matching regions.
@@ -375,37 +364,12 @@ class UserGuideDialog(QDialog):
         if not entry:
             return
         self._tabs.setCurrentIndex(entry["top"])
+        page = self._tabs.widget(entry["top"]).content()
         if entry["inner"] >= 0:
-            entry["section_widget"].setCurrentIndex(entry["inner"])
-        entry["page_widget"].show_hotspot(entry["spot_id"])
+            page.setCurrentIndex(entry["inner"])
+            page = page.widget(entry["inner"]).content()
+        page.show_hotspot(entry["spot_id"])
         self._search_results.setVisible(False)
-
-    # ------------------------------------------------------------------ #
-    # Interactive sections (clickable screenshots)                         #
-    # ------------------------------------------------------------------ #
-    def _interactive_sections(self):
-        """Build the interactive guide sections from guide_content.
-
-        Returns:
-            list[dict]: Dicts with 'title' and 'widget' for each section.
-        """
-        try:
-            from tools.interactive_guide import build_section_widget
-            from tools.guide_content import SECTIONS
-        except Exception:
-            _itk_log.exception("Could not build interactive guide sections")
-            return []
-        built = []
-        for section in SECTIONS:
-            try:
-                built.append(dict(
-                    title=section["title"],
-                    widget=build_section_widget(section, self)))
-            except Exception:
-                _itk_log.exception(
-                    "Could not build guide section %s",
-                    section.get("title"))
-        return built
 
     # ------------------------------------------------------------------ #
     # Tab: Workflow                                                         #
@@ -421,43 +385,46 @@ class UserGuideDialog(QDialog):
             _section("""
             <h2>Recommended Workflow</h2>
 
-            <h3>1 · Load Sample Data</h3>
-            <p>Click <b>Import Data</b> in the <i>File</i> menu or sidebar.
-            Load all samples you plan to analyze in a single session to ensure
-            consistent processing parameters.</p>
+            <h3>1 · Load the samples</h3>
+            <p>Click <b>Import Data</b> in the sidebar or in the <i>File</i> menu.
+            Load all samples that belong together at once, so that they have the
+            same parameters.</p>
 
-            <h3>2 · Choose Isotopes</h3>
-            <p>Use the periodic table interface to select the isotopes of interest.
-            Selected isotopes in the main window are carried automatically into
-            the calibration panels.</p>
+            <h3>2 · Choose the isotopes</h3>
+            <p>Click <b>Add/Edit Elements</b> and select them in the periodic table.
+            The calibration windows get them too.</p>
 
-            <h3>3 · Ionic Calibration (Sensitivity)</h3>
-            <p>Configure ionic calibration to convert raw counts to mass.
-            Use <code>-1</code> to exclude samples from specific calibration sets.
-            IsotopeTrack tests three calibration models and selects the best R².</p>
+            <h3>3 · Look at the warnings</h3>
+            <p>A small blue button at the top right says when a signal drifts, when
+            particles are too high for the detector, or when a mass was closed for
+            some time. Click it to read the message and its suggestion. Nothing is changed by itself.</p>
 
-            <h3>4 · Transport Rate Calibration</h3>
-            <p>Calibrate aerosol transport efficiency using one of three methods:
-            mass-based, number-based, or weighted liquid.
-            Average multiple measurements or select the most reliable single value.</p>
+            <h3>4 · Ionic calibration (Sensitivity)</h3>
+            <p>Load the standards and type their concentrations. The app fits three
+            kinds of lines and uses the one through zero until you choose another
+            one, or <b>Auto (Best R²)</b>. <code>-1</code> leaves a standard out.</p>
 
-            <h3>5 · Mass Fraction &amp; Density</h3>
-            <p>For each sample, specify the mass fraction of the target element
-            and the particle density (from the built-in materials database).</p>
+            <h3>5 · Transport rate</h3>
+            <p>Use one of three methods: liquid weight, mass based or number based.
+            <b>Show Calibration Info</b> sets which ones are used; the app takes
+            their average.</p>
 
-            <h3>6 · Set Detection Parameters</h3>
-            <p>Configure detection method, confidence level, minimum peak points,
-            and optional smoothing for each element individually or via
-            <b>Batch Edit Parameters</b>.</p>
+            <h3>6 · Mass fraction, density and dilution</h3>
+            <p>In the <i>Tools</i> menu, say which compound each element belongs to,
+            and how much each sample was diluted.</p>
 
-            <h3>7 · Review Results in Canvas</h3>
-            <p>Use the results canvas to visualize and validate the analysis.
-            Adjust parameters as needed based on visual inspection.</p>
+            <h3>7 · Detect the particles</h3>
+            <p>Start with the <b>Automatic</b> method. Change parameters in the table,
+            or for many samples and elements with <b>Batch Edit Parameters</b>. Then
+            click <b>Detect Peaks</b>, zoom in on the plot and check some particles.</p>
 
-            <h3>8 · Export Data</h3>
-            <p>Export a <b>summary file</b> (all samples and elements, statistics,
-            concentrations, calibration info) and/or a <b>details file</b>
-            (individual particle data per sample).</p>
+            <h3>8 · Look at the results</h3>
+            <p>Click <b>Results</b> and connect samples to figures on the canvas, or
+            let <b>Insights</b> look for what stands out.</p>
+
+            <h3>9 · Export</h3>
+            <p>Write a <b>summary file</b> (all samples and elements, statistics,
+            concentrations, calibration) and/or <b>sample files</b> (every particle).</p>
             """),
         )
 

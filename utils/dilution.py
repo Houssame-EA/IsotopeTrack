@@ -8,6 +8,9 @@ can be unit-tested without a GUI.
 import re
 import logging
 from collections.abc import Mapping, MutableMapping
+
+from core.detection.exclusions import excluded_time, regions_of
+
 _itk_log = logging.getLogger("IsotopeTrack.utils.dilution")
 
 
@@ -167,17 +170,15 @@ def effective_acquisition_time(window, sample_name, element_key=None):
     """
     Return the analyzed acquisition time in seconds for a sample.
 
-    Excluded time regions visible for the sample are subtracted from the full
-    acquisition span. Sample scope exclusions always apply; element scope
-    exclusions apply only when element_key matches the stored region. When the
-    detector non-linearity filter is enabled, its flagged time windows are
-    also subtracted; any portion of a window already inside a manual
-    exclusion region is not subtracted twice.
+    The exclusion regions that count for the isotope and, when the detector
+    non-linearity filter is on, the time windows it removed are subtracted
+    from the full acquisition span. Time that is in several of them is
+    subtracted once.
 
     Args:
         window (Any): Owning window exposing time arrays and exclusion regions.
         sample_name (str): Sample identifier.
-        element_key (str): Optional element key for element scope exclusions.
+        element_key (str): Optional isotope, such as ``"56Fe"``, for element scope exclusions.
 
     Returns:
         float: Effective acquisition time in seconds, never negative.
@@ -192,29 +193,12 @@ def effective_acquisition_time(window, sample_name, element_key=None):
         return 0.0
     t_min = float(time_array[0])
     t_max = float(time_array[-1])
-    total_time = t_max - t_min
-    exclusion_bounds = []
-    if hasattr(window, '_visible_exclusion_entries_for'):
-        for entry in window._visible_exclusion_entries_for(sample_name, element_key):
-            bounds = entry.get('bounds')
-            if not bounds:
-                continue
-            x0 = max(float(bounds[0]), t_min)
-            x1 = min(float(bounds[1]), t_max)
-            if x1 > x0:
-                total_time -= (x1 - x0)
-                exclusion_bounds.append((x0, x1))
+    regions = regions_of(
+        getattr(window, '_exclusion_regions_by_sample', {}).get(sample_name), element_key)
     if getattr(window, 'saturation_filter_enabled', False):
-        for w0, w1 in getattr(window, 'saturation_windows', {}).get(sample_name, []):
-            w0 = max(float(w0), t_min)
-            w1 = min(float(w1), t_max)
-            if w1 <= w0:
-                continue
-            overlap = 0.0
-            for x0, x1 in exclusion_bounds:
-                overlap += max(0.0, min(w1, x1) - max(w0, x0))
-            total_time -= max(0.0, (w1 - w0) - overlap)
-    return max(total_time, 0.0)
+        regions += [{'bounds': bounds} for bounds
+                    in getattr(window, 'saturation_windows', {}).get(sample_name, [])]
+    return max(t_max - t_min - excluded_time(regions, t_min, t_max), 0.0)
 
 
 def effective_volume_ml(window, sample_name, element_key=None):
@@ -227,7 +211,7 @@ def effective_volume_ml(window, sample_name, element_key=None):
     Args:
         window (Any): Owning window exposing the transport rate.
         sample_name (str): Sample identifier.
-        element_key (str): Optional element key for element scope exclusions.
+        element_key (str): Optional isotope, such as ``"56Fe"``, for element scope exclusions.
 
     Returns:
         float: Effective analyzed volume in millilitres, 0.0 when no transport
@@ -249,7 +233,7 @@ def particles_per_ml(window, sample_name, particle_count, element_key=None,
         window (Any): Owning window exposing volume and dilution helpers.
         sample_name (str): Sample identifier.
         particle_count (int): Number of particles for the quantity of interest.
-        element_key (str): Optional element key for element scope exclusions.
+        element_key (str): Optional isotope, such as ``"56Fe"``, for element scope exclusions.
         apply_dilution (bool): Multiply by the sample dilution factor when True.
 
     Returns:

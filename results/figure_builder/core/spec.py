@@ -21,7 +21,6 @@ import uuid
 
 from results.figure_builder.core.styles import PALETTES, TEMPLATES
 
-
 PALETTE = PALETTES['IsotopeTrack']
 """The default categorical palette."""
 
@@ -63,8 +62,14 @@ PANEL_KINDS = {
     'text': 'Text / annotation',
     'code': 'Python code',
     'spectrum': 'Mass spectrum (from an Insights card)',
+    'image': 'Image (pasted)',
+    'drawn': 'AI assistant figure',
 }
 """Panel kinds and their display names."""
+
+
+KINDS_TO_ADD = {kind: name for kind, name in PANEL_KINDS.items() if kind not in ('image', 'drawn')}
+"""The kinds in the menus. An image is only there once it was pasted, and a figure of the assistant once it was sent."""
 
 
 GROUP_MODES = {
@@ -97,6 +102,8 @@ FIGURE_DEFAULTS = {
     'ink': '',
     'sketchy': False,
     'palette': 'IsotopeTrack',
+    'short_names': True,
+    'sample_names': {},
     'text_styles': {},
 }
 
@@ -382,6 +389,12 @@ PANEL_DEFAULTS = {
     'spec_marks': [],
     'spec_units': '',
     'spec_normalise': False,
+    'image': {},
+    'drawn': {},
+    'parts': [],
+    'smooth': False,
+    'scale_bar': '',
+    'no_axes': False,
     'caption': False,
     'omap_order': '',
     'omap_merge': True,

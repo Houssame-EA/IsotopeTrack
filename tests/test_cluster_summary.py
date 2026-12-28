@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from results.cluster.dialog import ClusteringDisplayDialog
-from results.isotope_values import IsotopeValues
+from results.cluster.fitter import Fitter
+from results.particle_reader import isotope_values
 
 ELEMENTS = [f"{i}X" for i in range(9)] + ["absent"]
 
@@ -29,14 +29,9 @@ def make_particles(count, seed=0):
 
 def summary(particles, labels, indices=None, samples=None):
     """Run the summary on its own, without a window."""
-    dlg = SimpleNamespace(
-        final_results={"K-Means": {"labels": labels}},
-        node=SimpleNamespace(config={}, input_data={"particle_data": particles}),
-        _particle_indices=indices, _particle_samples=samples,
-        _describe_clusters=ClusteringDisplayDialog._describe_clusters,
-        _rebuild_display_labels=lambda: None)
-    ClusteringDisplayDialog._characterise(dlg, ELEMENTS, None)
-    return dlg.characterisation["K-Means"]
+    fitter = Fitter(SimpleNamespace(config={}, input_data={"particle_data": particles}))
+    fitter.rows, fitter.samples = indices, samples
+    return fitter.describe({"K-Means": {"labels": labels}}, ELEMENTS)["K-Means"]
 
 
 def test_numbers_match_the_direct_calculation():
@@ -88,6 +83,6 @@ def test_cluster_without_signal():
 @pytest.mark.parametrize("label", ["1X", "absent"])
 def test_isotope_values_column(label):
     particles = make_particles(50)
-    values = IsotopeValues((p["elements"] for p in particles), ELEMENTS)
+    values = isotope_values(particles, "elements", ELEMENTS)
     assert values.count == 50
     assert values.column(label).tolist() == [p["elements"].get(label, 0) for p in particles]

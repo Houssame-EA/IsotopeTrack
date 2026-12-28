@@ -23,7 +23,7 @@ Connectivity (design §2):
 Invalid link attempts must be hard-blocked at the canvas level (the link
 cannot be drawn) with an explicit error dialog — see
 ``validate_classifier_link`` and its wiring into
-``EnhancedCanvasScene.add_link`` in ``widget/canvas_widgets.py``.
+``results/canvas/rules.py``.
 
 ---
 
@@ -101,4 +101,3 @@ passes upstream data through unmodified.
 | `is_allowed_downstream` | `(node_type: str, viz_node_types) → bool` | Whether a node type may receive data from a Particle Classifier node. |
 | `new_definition_id` | `()` | Generate a fresh, stable identity for a classifier definition. |
 | `maybe_show_classifier_onboarding` | `(parent_window)` | Show the one-time onboarding modal the first time this node type is |
-| `build_particle_classifier_node_item` | `()` | Create the ParticleClassifierNodeItem class bound to canvas widgets. |

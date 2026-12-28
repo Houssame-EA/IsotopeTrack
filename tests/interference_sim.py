@@ -34,7 +34,7 @@ MUST_FLAG = 30
 
 def abundances():
     """``{symbol: {mass number: fraction}}`` of the elements tested, from the app's table."""
-    from results.insights.discovery import isotope_abundances
+    from results.insights.searches.interference import isotope_abundances
     out = {s: dict(a) for s, a in isotope_abundances().items() if s not in SKIP and a}
     return {s: a for s, a in out.items() if min(a) >= 19 and max(a) <= 240}
 

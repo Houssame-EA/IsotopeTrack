@@ -1,0 +1,225 @@
+"""Quality checks on an ionic calibration.
+
+Pure numpy/scipy, no Qt, so every check can be unit-tested on its own. The
+Ionic Calibration window runs them after each calculation and lists the
+results in its Checks window.
+
+Checks
+------
+* :func:`core.calibration.regression.slope_uncertainty` – standard error and
+  95 % interval of a slope
+* :func:`core.checks.linearity.find_off_line` – is a standard not on the line?
+* :func:`abundance_check` – do isotopes of one element scale with abundance?
+* :func:`repeat_standard_drift` – do repeated standards agree over the run?
+* :func:`blank_source` – which standard the LOD/LOQ noise comes from
+* :class:`SensitivityHistory` – slopes saved per day, compared with the last day
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+from collections import defaultdict
+
+import numpy as np
+
+from core.io.isotopes import saved_name
+
+ABUNDANCE_LIMIT_PCT = 10.0
+DRIFT_LIMIT_PCT = 5.0
+HISTORY_LIMIT_PCT = 20.0
+
+
+def abundance_check(isotopes, limit_pct=ABUNDANCE_LIMIT_PCT):
+    """
+    Compare the isotopes of each element with their natural abundance.
+
+    Without interference, slope/abundance is the same for every isotope of
+    an element (up to the small mass bias between neighbouring masses). An
+    isotope well above the element's median suggests an oxide or isobaric
+    overlap adding signal; well below, a wrong abundance or a loss.
+
+    Args:
+        isotopes: {isotope_key: (element, slope, abundance_percent)}.
+        limit_pct: Deviation from the element's median that is flagged.
+
+    Returns:
+        {isotope_key: {'deviation_pct', 'flag'}} for elements with at least
+        two isotopes with a positive slope and abundance.
+    """
+    by_element = defaultdict(list)
+    for key, (element, slope, abundance) in isotopes.items():
+        if slope and abundance and slope > 0 and abundance > 0:
+            by_element[element].append((key, slope / abundance))
+    out = {}
+    for members in by_element.values():
+        if len(members) < 2:
+            continue
+        ref = float(np.median([v for _, v in members]))
+        for key, value in members:
+            dev = (value / ref - 1.0) * 100.0
+            out[key] = {'deviation_pct': float(dev), 'flag': bool(abs(dev) > limit_pct)}
+    return out
+
+
+def repeat_standard_drift(x, y, limit_pct=DRIFT_LIMIT_PCT):
+    """
+    Compare standards measured more than once during the run.
+
+    Points are taken in acquisition order. For every non-zero concentration
+    measured at least twice, the change from its first to its last
+    measurement is reported; the largest change decides the flag.
+
+    Args:
+        x, y: Concentrations and mean signals, in acquisition order.
+        limit_pct: Change between repeats that is flagged.
+
+    Returns:
+        dict with ``max_drift_pct``, ``at_x``, ``repeats`` and ``flag``, or
+        None when no standard was repeated.
+    """
+    groups = defaultdict(list)
+    for xi, yi in zip(np.asarray(x, float), np.asarray(y, float)):
+        if xi > 0:
+            groups[round(float(xi), 9)].append(float(yi))
+    worst = None
+    for conc, ys in groups.items():
+        if len(ys) < 2 or ys[0] <= 0:
+            continue
+        drift = (ys[-1] - ys[0]) / ys[0] * 100.0
+        if worst is None or abs(drift) > abs(worst[0]):
+            worst = (drift, conc, len(ys))
+    if worst is None:
+        return None
+    return {'max_drift_pct': worst[0], 'at_x': worst[1], 'repeats': worst[2],
+            'flag': bool(abs(worst[0]) > limit_pct)}
+
+
+def blank_source(x):
+    """
+    Describe which standard the LOD/LOQ noise comes from.
+
+    The figures of merit use the noise of the lowest included standard; that
+    is a true blank only when a 0-concentration standard is included.
+
+    Returns:
+        dict with ``x`` and ``is_blank``, or None without standards.
+    """
+    x = np.asarray(x, float)
+    if not len(x):
+        return None
+    low = float(np.min(x))
+    return {'x': low, 'is_blank': low == 0.0}
+
+
+class SensitivityHistory:
+    """
+    Slopes kept per day in a small JSON file, to follow the instrument.
+
+    One entry per isotope and day: saving again on the same day replaces
+    that day's value. :meth:`previous` returns the latest earlier day.
+
+    The file is shared by every version of the app on the computer, so the
+    isotopes have their name of project files in it (``"Fe-55.9349"``).
+    """
+
+    def __init__(self, path=None):
+        if path is None:
+            try:
+                from platformdirs import user_data_dir
+                base = user_data_dir('IsotopeTrack', appauthor=False)
+            except Exception:
+                base = os.path.join(os.path.expanduser('~'), '.isotopetrack')
+            path = os.path.join(base, 'sensitivity_history.json')
+        self.path = path
+        self.data = self._load()
+
+    def _load(self):
+        try:
+            with open(self.path, encoding='utf-8') as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def record(self, slopes, day=None):
+        """Store {isotope: slope} for *day* (today by default) and save."""
+        day = day or _dt.date.today().isoformat()
+        for key, slope in slopes.items():
+            if slope and np.isfinite(slope) and slope > 0:
+                self.data.setdefault(saved_name(key), {})[day] = float(slope)
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(self.path, 'w', encoding='utf-8') as fh:
+                json.dump(self.data, fh, indent=1, sort_keys=True)
+        except OSError:
+            pass
+
+    def previous(self, key, day=None):
+        """(day, slope) of the latest entry before *day*, or None."""
+        day = day or _dt.date.today().isoformat()
+        slopes = self.data.get(saved_name(key), {})
+        earlier = sorted(d for d in slopes if d < day)
+        return (earlier[-1], slopes[earlier[-1]]) if earlier else None
+
+    def compare(self, key, slope, day=None, limit_pct=HISTORY_LIMIT_PCT):
+        """
+        Change of *slope* against the latest earlier day.
+
+        Returns:
+            dict with ``day``, ``previous``, ``change_pct`` and ``flag``, or None.
+        """
+        prev = self.previous(key, day)
+        if prev is None or not slope or prev[1] <= 0:
+            return None
+        change = (slope - prev[1]) / prev[1] * 100.0
+        return {'day': prev[0], 'previous': prev[1], 'change_pct': float(change),
+                'flag': bool(abs(change) > limit_pct)}
+
+
+def drift_monitor(x, y, included=None):
+    """
+    The standard that shows the drift: the one that was measured most often.
+
+    With a tie it is the one with the highest concentration.
+
+    Args:
+        x, y: Concentrations and mean signals, in acquisition order.
+        included: Optional bool mask; only included points count.
+
+    Returns:
+        list of the positions of its measurements, or None when no standard
+        was repeated.
+    """
+    mask = np.ones(len(x), bool) if included is None else np.asarray(included, bool)
+    groups = defaultdict(list)
+    for i, (xi, yi) in enumerate(zip(np.asarray(x, float), np.asarray(y, float))):
+        if mask[i] and xi > 0 and yi > 0:
+            groups[round(float(xi), 9)].append(i)
+    repeated = [(len(idx), conc, idx) for conc, idx in groups.items() if len(idx) >= 2]
+    return max(repeated)[2] if repeated else None
+
+
+def drift_factors(x, y, included=None):
+    """
+    Relative sensitivity at each standard, from standards measured more than once.
+
+    Points are taken in acquisition order (their position in the list). The
+    first measurement of the :func:`drift_monitor` defines a factor of 1, each
+    later repeat gives the factor ``y_repeat / y_first`` at its position, and
+    every other standard gets the factor interpolated linearly between the
+    bracketing repeats (held constant before the first and after the last).
+
+    Args:
+        x, y: Concentrations and mean signals, in acquisition order.
+        included: Optional bool mask; only included points act as monitors.
+
+    Returns:
+        numpy array of factors (divide signals by it to correct), or None
+        when no standard was repeated.
+    """
+    idx = drift_monitor(x, y, included)
+    if idx is None:
+        return None
+    y = np.asarray(y, float)
+    return np.interp(np.arange(len(y), dtype=float), np.array(idx, float), y[idx] / y[idx[0]])

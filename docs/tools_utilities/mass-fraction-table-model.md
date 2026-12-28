@@ -1,6 +1,6 @@
 # `mass_fraction_table_model.py`
 
-Model and calculation state for the mass-fraction table.
+The compounds of the elements, for the table of the mass fraction calculator.
 
 ---
 
@@ -8,43 +8,53 @@ Model and calculation state for the mass-fraction table.
 
 | Name | Value |
 |------|-------|
-| `HEADERS` | `('Element', 'Compound Formula', 'Mass Fraction', 'Molecul…` |
+| `HEADERS` | `('Element', 'Compound', 'Mass fraction', 'Molar mass (g/m…` |
+| `NUMBERS` | `(MassFractionColumn.MASS_FRACTION, MassFractionColumn.MOL…` |
 
 ## Classes
 
 ### `MassFractionColumn` *(extends `IntEnum`)*
 
-Enum of the columns in the mass fraction with their index.
+The columns of the table.
 
 ### `MassFractionRow`
 
-Dataclass that contains the data related to one row of the mass
-fraction table.
+The compound that an element is in.
+
+Attributes:
+    element (str): Symbol of the element.
+    formula (str): The compound; empty when a project tells the values but
+        not the formula that they are from.
+    mass_fraction (float): Part of the mass of the compound that is the element.
+    molecular_weight (float): Molar mass of the compound, in g/mol.
+    element_density (float): Density of the pure element, in g/cm³.
+    compound_density (float): Density of the compound; 0 when it is not known.
+    compound (Compound): What the database tells about it.
+    differs (bool): Other samples that are chosen have another compound.
+    kept (bool): The values are those of the project and were not touched.
 
 ### `MassFractionTableModel` *(extends `QAbstractTableModel`)*
 
-Owns editable mass-fraction data, validation, and derived values.
+The compounds, and what follows from them.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, selected_isotopes: dict, periodic_table_info: PeriodicTableInfo` |  |
-| `_initial_rows` | `(self, selected_isotopes: dict) → list[MassFractionRow]` |  |
-| `rowCount` | `(self, parent: QModelIndex \| QPersistentModelIndex=QModelIndex())` |  |
-| `columnCount` | `(self, parent: QModelIndex \| QPersistentModelIndex=QModelIndex())` |  |
-| `headerData` | `(self, section: int, orientation: Qt.Orientation, role: int=Qt.ItemDat` |  |
-| `data` | `(self, index: QModelIndex \| QPersistentModelIndex, role: int=Qt.ItemDa` |  |
-| `flags` | `(self, index: QModelIndex \| QPersistentModelIndex)` |  |
-| `setData` | `(self, index: QModelIndex \| QPersistentModelIndex, value: Any, role: i` |  |
-| `set_compound` | `(self, row_number: int, compound: Compound) → None` | Sets compound for a certain row and updates all |
-| `reset_to_pure_elements` | `(self) → None` | Resets the model to the pure element state. |
-| `recalculate_all` | `(self) → None` | Recalculate all mass fractions and molecular weights. |
-| `export_values` | `(self) → dict` | Data for the `MassFractionService`. |
-| `save_state` | `(self) → dict` | Saves the state of the model by returning a `dict` |
-| `restore_state` | `(self, state: dict) → None` | Restores the previous state of the model by formulas and densities. |
-| `_mass_fraction` | `(self, target_element: str, formula: str) → float` |  |
-| `_molecular_weight` | `(self, fallback_element: str, formula: str) → float` |  |
-| `_formula_tooltip` | `(self, formula: str, base_element: str) → str` |  |
-| `_emit_row_changed` | `(self, row: int) → None` |  |
-| `_emit_all_changed` | `(self) → None` |  |
-| `_formula_has_unknown_elements` | `(self, formula)` |  |
-| `_formula_has_base_element` | `(self, formula, element)` |  |
+| `__init__` | `(self, elements, periodic_table_info, parent=None)` | List the elements as pure ones. |
+| `_pure` | `(self, element)` |  |
+| `rowCount` | `(self, parent=QModelIndex())` | Number of elements. |
+| `columnCount` | `(self, parent=QModelIndex())` | Number of columns. |
+| `headerData` | `(self, section, orientation, role=Qt.ItemDataRole.DisplayRole)` | The titles, on the side of what is below them. |
+| `data` | `(self, index, role=Qt.ItemDataRole.DisplayRole)` | What a cell shows and how it looks; the compound of the row as ``UserRole``. |
+| `flags` | `(self, index)` | The compound and its density can be changed. |
+| `remark` | `(self, row)` | What the user should know about a compound. |
+| `problems` | `(self)` | list[str]: The elements whose compound cannot be used. |
+| `setData` | `(self, index, value, role=Qt.ItemDataRole.EditRole)` | Change the density of a compound. |
+| `set_compound` | `(self, number, compound)` | Give an element another compound. |
+| `use` | `(self, values)` | Show the compounds that a project has. |
+| `reset_to_pure_elements` | `(self)` | Make every element a pure one. |
+| `export_values` | `(self)` | What the rest of the app uses. |
+| `_calculate` | `(self, row, compound)` |  |
+| `_mass_fraction` | `(self, target, formula)` | Part of the mass of a compound that is an element; 1 when that cannot be calculated. |
+| `_molecular_weight` | `(self, element, formula)` | Molar mass of a compound, that of the element when the formula has an unknown one. |
+| `_changed` | `(self, number)` |  |
+| `_all_changed` | `(self)` |  |

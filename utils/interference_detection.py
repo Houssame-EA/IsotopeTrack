@@ -2,7 +2,7 @@
 Blind interference detection for spICP-ToF-MS spectra.
 
 Pure logic: numpy only, no GUI. Element data (isotope masses and abundances)
-is passed in as the same list of element dicts PeriodicTableWidget provides.
+is passed in as the list of :func:`core.model.elements.element_data`.
 
 The sample composition is not needed. It is found from the spectrum itself:
 
@@ -36,6 +36,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
+
+from core.model import element_data
 
 _itk_log = logging.getLogger("IsotopeTrack.utils.interference_detection")
 
@@ -521,8 +523,7 @@ def default_elements() -> list[dict]:
     """Element data of the app's periodic table, read once."""
     global _ELEMENTS
     if _ELEMENTS is None:
-        from widget.periodic_table_widget import PeriodicTableWidget
-        _ELEMENTS = PeriodicTableWidget.create_elements_data()
+        _ELEMENTS = element_data()
     return _ELEMENTS
 
 

@@ -8,6 +8,9 @@ from typing import BinaryIO, Generator
 import numpy as np
 import numpy.lib.recfunctions as rfn
 from scipy.special import gammainc
+
+from loading.nu_autoblank import closed_windows
+
 _itk_log = logging.getLogger("IsotopeTrack.loading.vitesse_loading")
 
 logger = logging.getLogger(__name__)
@@ -97,6 +100,25 @@ def expand_nu_run_folders(selected_paths) -> list[str]:
     return expanded
 
 
+def read_run_info(folder) -> dict | None:
+    """Read the ``run.info`` file of a Nu run folder.
+
+    Args:
+        folder (str | Path): Nu run folder.
+
+    Returns:
+        dict | None: The run information, None when it cannot be read.
+    """
+    path = Path(folder) / "run.info"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fp:
+            info = json.load(fp)
+    except (OSError, ValueError) as exc:
+        _itk_log.warning("Could not read %s: %s", path, exc)
+        return None
+    return info if isinstance(info, dict) else None
+
+
 def acquisition_summary(run_info: dict | None) -> dict | None:
     """Dwell time, accumulations, cycles and length of a run, from its run info.
 
@@ -135,6 +157,24 @@ def acquisition_summary(run_info: dict | None) -> dict | None:
         "cycles": int(cycles) if cycles else None,
         "duration_s": float(points) * dwell_s if points else None,
     }
+
+
+def run_attenuation(run_info: dict | None) -> list[float]:
+    """How many times the ion beam was weakened during a run.
+
+    The attenuator of the Vitesse lets the whole beam through (1) or weakens
+    it 35 or 1000 times. The counts of two runs can only be compared when
+    this value is the same.
+
+    Args:
+        run_info (dict | None): Content of ``run.info``.
+
+    Returns:
+        list[float]: One value per segment, empty when the run does not say.
+    """
+    segments = (run_info or {}).get("SegmentInfo") or []
+    values = [segment.get("Attenuation") for segment in segments]
+    return [float(v) for v in values if isinstance(v, (int, float)) and v > 0]
 
 
 def acquisition_text(summary: dict | None) -> tuple[str, str]:
@@ -178,47 +218,36 @@ def blank_nu_signal_data(
     num_acc: int,
     start_coef: tuple[float, float],
     end_coef: tuple[float, float],
+    lengths: dict[int, int],
 ) -> np.ndarray:
     """
-    Apply auto-blanking to the integrated data.
+    Take out the points of the masses that the autoblanker closed.
 
-    There must be one cycle/segment and no missing acquisitions/data.
+    They are no numbers (NaN) afterwards, so that they do not count as a time
+    without particles, see :func:`core.detection.exclusions.closed_ranges`.
 
     Args:
         autob_events (list[np.ndarray]): List of events from read_nu_autob_binary
-        signals (np.ndarray): Concatenated data from read_nu_integ_data_binary
+        signals (np.ndarray): Signals from get_signals_from_nu_data, changed in place
         masses (np.ndarray): 1D array of masses from get_masses_from_nu_data
         num_acc (int): Number of accumulations per acquisition
-        start_coef (tuple[float, float]): Blanker open coefficients 'BlMassCalStartCoef'
-        end_coef (tuple[float, float]): Blanker close coefficients 'BlMassCalEndCoef'
+        start_coef (tuple[float, float]): 'BlMassCalStartCoef'
+        end_coef (tuple[float, float]): 'BlMassCalEndCoef'
+        lengths (dict[int, int]): Points of each cycle, from get_cycle_lengths
 
     Returns:
-        np.ndarray: Blanked data
+        np.ndarray: The signals
     """
-    start_event = None
-    for event in autob_events:
-        if event["type"] == 0 and start_event is None:
-            start_event = event
-        elif event["type"] == 1 and start_event is not None:
-            start_masses = (
-                start_coef[0] + start_coef[1] * start_event["edges"][0][::2] * 1.25
-            ) ** 2
-            end_masses = (
-                end_coef[0] + end_coef[1] * start_event["edges"][0][1::2] * 1.25
-            ) ** 2
-            mass_idx = np.searchsorted(masses, (start_masses, end_masses))
-            mass_idx = mass_idx[:, mass_idx[0] != mass_idx[1]]
-
-            acq_start, acq_end = (
-                int(start_event["acq_number"][0] // num_acc) - 1,
-                int(event["acq_number"][0] // num_acc) - 1,
-            )
-
-            for s, e in mass_idx.T:
-                signals[acq_start:acq_end, s:e] = np.nan
-
-            start_event = None
-
+    starts, start = {}, 0
+    for cycle, length in lengths.items():
+        starts[cycle] = start
+        start += length
+    for closed in closed_windows(autob_events, num_acc, start_coef, end_coef, lengths):
+        if closed.cycle not in starts:
+            continue
+        begin, length = starts[closed.cycle], lengths[closed.cycle]
+        low, high = np.searchsorted(masses, closed.low), np.searchsorted(masses, closed.high, "right")
+        signals[begin + closed.first:begin + min(closed.end, length), low:high] = np.nan
     return signals
 
 
@@ -331,6 +360,25 @@ def get_dwelltime_from_info(info: dict) -> float:
     return np.around(acqtime * accumulations, 9)
 
 
+def get_cycle_lengths(integs: list[np.ndarray], num_acc: int) -> dict[int, int]:
+    """
+    Points of each cycle of a run.
+
+    Args:
+        integs (list[np.ndarray]): List of data from read_integ_binary
+        num_acc (int): Number of accumulations per acquisition
+
+    Returns:
+        dict[int, int]: Number of points by number of the cycle, in order
+    """
+    last = {}
+    for integ in integs:
+        for cycle in np.unique(integ["cyc_number"]):
+            highest = int(integ["acq_number"][integ["cyc_number"] == cycle].max())
+            last[int(cycle)] = max(last.get(int(cycle), 0), highest)
+    return {cycle: last[cycle] // num_acc for cycle in sorted(last)}
+
+
 def get_signals_from_nu_data(integs: list[np.ndarray], num_acc: int) -> np.ndarray:
     """
     Convert signals from integ data to counts.
@@ -345,29 +393,12 @@ def get_signals_from_nu_data(integs: list[np.ndarray], num_acc: int) -> np.ndarr
     Returns:
         np.ndarray: Signals in counts
     """
-    all_cycles = set()
-    for integ in integs:
-        if integ.size > 0:
-            all_cycles.update(np.unique(integ["cyc_number"]))
-    all_cycles = sorted(all_cycles)
+    lengths = get_cycle_lengths(integs, num_acc)
+    cycle_offsets, signal_length = {}, 0
+    for cycle, length in lengths.items():
+        cycle_offsets[cycle] = signal_length
+        signal_length += length
 
-    max_acq_per_cycle = {}
-    for cycle in all_cycles:
-        cycle_max = 0
-        for integ in integs:
-            if integ.size > 0:
-                mask = integ["cyc_number"] == cycle
-                if np.any(mask):
-                    cycle_max = max(cycle_max, np.max(integ["acq_number"][mask]))
-        max_acq_per_cycle[cycle] = cycle_max
-
-    cycle_offsets = {}
-    current_offset = 0
-    for cycle in all_cycles:
-        cycle_offsets[cycle] = current_offset
-        current_offset += max_acq_per_cycle[cycle] // num_acc
-
-    signal_length = current_offset
     signal_width = integs[0]["result"]["signal"].shape[1] if integs[0].size > 0 else 0
     signals = np.full((signal_length, signal_width), np.nan, dtype=np.float32)
 
@@ -378,10 +409,8 @@ def get_signals_from_nu_data(integs: list[np.ndarray], num_acc: int) -> np.ndarr
         acq_indices = (integ["acq_number"] // num_acc).astype(np.int64) - 1
 
         offsets = np.empty(len(integ), dtype=np.int64)
-        for cycle in all_cycles:
-            mask = integ["cyc_number"] == cycle
-            if np.any(mask):
-                offsets[mask] = cycle_offsets[cycle]
+        for cycle, offset in cycle_offsets.items():
+            offsets[integ["cyc_number"] == cycle] = offset
 
         target_indices = acq_indices + offsets
 
@@ -625,6 +654,7 @@ def read_nu_directory(
         integs[0], run_info["MassCalCoefficients"], segment_delays
     )[0]
     signals = get_signals_from_nu_data(integs, accumulations)
+    lengths = get_cycle_lengths(integs, accumulations)
     del integs
     if progress_callback is not None:
         try:
@@ -646,6 +676,7 @@ def read_nu_directory(
             accumulations,
             run_info["BlMassCalStartCoef"],
             run_info["BlMassCalEndCoef"],
+            lengths,
         )
 
     if progress_callback is not None:

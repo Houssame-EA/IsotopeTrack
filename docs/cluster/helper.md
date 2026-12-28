@@ -8,7 +8,7 @@ process can be ended instantly: the process is killed, its memory is freed at
 once, and the app carries on exactly as before the run started.
 
 The helper runs the app's own fitting code
-(:meth:`results.cluster.dialog.ClusteringDisplayDialog._fit_one` and
+(:meth:`results.cluster.fits.Fits.fit_one` and
 :func:`results.cluster.prep.apply_reduction`) with the same settings and data,
 so results are the same as fitting in the app. Each fit sends back the labels
 and the fitted model, which the ③ Clusters tab reads.
@@ -58,7 +58,7 @@ One helper process and the app's end of its pipe.
 | `metric` | `(self, key, data, labels, stop_event=None, drop_noise=False)` | Compute one validity index in the helper. |
 | `reduce` | `(self, method, matrix, params, stop_event=None, **kw)` | Run t-SNE, UMAP or PCA in the helper. |
 | `som` | `(self, k, data, cfg, stop_event=None)` | Train the app's SOM and cluster its neurons in the helper. |
-| `sweep_fit` | `(self, algo, params, data, stop_event=None, cfg=None, capture=None)` | Fit one sweep pipeline with :func:`results.cluster.tools.run_algorithm`. |
+| `sweep_fit` | `(self, algo, params, data, stop_event=None, cfg=None, capture=None)` | Fit one sweep pipeline with :func:`results.cluster.sweep.fit.run_algorithm`. |
 | `embed` | `(self, xs, projection, n_dims, params, stop_event=None)` | Compute a ③ Clusters display projection with :func:`results.cluster.live._embed`. |
 | `alive` | `(self)` | Whether the process is still running. |
 | `_receive` | `(self, stop_event, timeout=None)` | Wait for the helper's next message, ending it if Stop is pressed. |

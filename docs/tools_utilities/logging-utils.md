@@ -103,6 +103,7 @@ Key features
 | `apply_theme` | `(self, palette=None) → None` | Apply the app palette to every part of the window. |
 | `_receive_entry` | `(self, entry: dict) → None` | Buffer incoming entries; actual rendering is done by rate-limiter. |
 | `_flush_pending` | `(self) → None` | Batch-render all buffered entries at most every _GUI_REFRESH_MS. |
+| `_show_newest` | `(self) → None` | Scroll down to the newest entry without moving sideways. |
 | `_render_entry` | `(self, entry: dict, cursor: QTextCursor) → None` | Append one formatted entry at *cursor*. |
 | `_full_render` | `(self) → None` | Re-render the visible entries from scratch. |
 | `_update_module_filter` | `(self, entry: dict) → None` |  |

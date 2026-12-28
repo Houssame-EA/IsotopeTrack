@@ -24,7 +24,7 @@ not touch Qt widgets.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `ionic_entry` | `(index)` | Return the zip entry path of one calibration standard. |
-| `ionic_fingerprint` | `(data, folders)` | Return a cheap identity of the standards held in memory. |
+| `ionic_fingerprint` | `(standards)` | Return a cheap identity of the standards held in memory. |
 | `refresh_calibration_snapshot` | `(mw)` | Capture the sensitivity calibration state on the GUI thread. |
 | `snapshot_state` | `(mw)` | Return the captured sensitivity calibration state, or None. |
 | `te_snapshot_state` | `(mw)` | Return the captured transport efficiency state, or None. |

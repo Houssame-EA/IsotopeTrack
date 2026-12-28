@@ -17,7 +17,7 @@ def particle_matrix(particles, data_type, data_key, elements):
     """One row per particle and one column per element.
 
     Args:
-        particles (list[dict] | ParticleTable): The particles.
+        particles (ParticleTable): The particles.
         data_type (str): Quantity as shown to the user, such as ``Counts`` or
             ``Element Mass %``.
         data_key (str): Particle key holding that quantity per isotope.

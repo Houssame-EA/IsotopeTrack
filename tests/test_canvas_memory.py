@@ -26,19 +26,20 @@ def particles(n, name, seed):
 def canvas():
     """A canvas with a multi-sample selector over two loaded samples."""
     app = QApplication.instance() or QApplication([])
-    from widget.canvas_widgets import CanvasResultsDialog, _NODE_FACTORIES
+    from results.canvas.kinds import NODE_KINDS
+    from results.canvas.window import CanvasResultsDialog
     owner = QMainWindow()
     owner.sample_particle_data = {"A": particles(300, "A", 1), "B": particles(300, "B", 2)}
     owner.selected_isotopes = {}
     dlg = CanvasResultsDialog(owner)
     sc = dlg.canvas.scene
-    multi = _NODE_FACTORIES["multiple_sample_selector"](owner)
+    multi = NODE_KINDS["multiple_sample_selector"](owner)
     multi.selected_samples = ["A", "B"]
     multi.selected_isotopes = [{"label": lab, "symbol": lab[2:], "mass": float(lab[:2]), "key": lab}
                                for lab in LABELS]
     sc.add_node(multi, QPointF(0, 0))
     app.processEvents()
-    yield app, sc, multi, owner, _NODE_FACTORIES
+    yield app, sc, multi, owner, NODE_KINDS
     dlg.done(0)
 
 
@@ -59,7 +60,7 @@ def test_deleted_node_lets_go_of_its_particles(canvas):
     sc.delete_node(sc.node_items[plot])
     app.processEvents()
     assert plot.input_data is None
-    assert any(entry[0] == "delete_node" and entry[1]["wf_node"] is plot for entry in sc._undo_stack)
+    assert any(entry[0] == "delete_node" and entry[1]["node"] is plot for entry in sc._done)
 
 
 def test_undo_brings_the_node_back_with_its_data_and_links(canvas):
@@ -94,10 +95,10 @@ def test_undo_of_a_middle_node_feeds_what_it_fed_again(canvas):
 def test_selector_fed_by_a_batch_drops_the_batch_when_deleted(canvas):
     """A selector's copy of the batch it was fed goes with it."""
     app, sc, multi, owner, factories = canvas
-    from widget.canvas_widgets import EnhancedCanvasScene
+    from results.canvas.flow import let_go
     multi.batch_particle_data = [{"elements": {"56Fe": 1.0}}]
     multi.batch_samples = ["A"]
-    EnhancedCanvasScene._release_node_data(multi)
+    let_go(multi)
     assert multi.batch_particle_data is None and multi.batch_samples is None
     assert multi.selected_samples == ["A", "B"]
 
@@ -105,31 +106,38 @@ def test_selector_fed_by_a_batch_drops_the_batch_when_deleted(canvas):
 def test_deleting_a_plot_keeps_the_insights_caches(canvas):
     """A plot feeds nothing Insights reads, so its findings are not searched again."""
     app, sc, multi, owner, factories = canvas
-    from results.insights import engine
+    from results.insights.scope import _split_batch
     plot = plot_on(sc, multi, factories, owner)
     app.processEvents()
     batch = particles(50, "A", 3)
-    split = engine._split_batch(batch)
+    split = _split_batch(batch)
     sc.delete_node(sc.node_items[plot])
     app.processEvents()
-    assert engine._split_batch(batch) is split
+    assert _split_batch(batch) is split
 
 
 def test_deleting_a_batch_selector_empties_the_insights_caches(canvas):
     """A selector holding batch particles changes what Insights searches."""
     app, sc, multi, owner, factories = canvas
-    from results.insights import engine
-    from widget.canvas_widgets import EnhancedCanvasScene
+    from results.canvas.flow import let_go
+    from results.insights.scope import _split_batch
     batch = particles(50, "A", 4)
-    split = engine._split_batch(batch)
+    split = _split_batch(batch)
     multi.batch_particle_data = batch
-    EnhancedCanvasScene._release_node_data(multi)
-    assert engine._split_batch(batch) is not split
+    let_go(multi)
+    assert _split_batch(batch) is not split
+
+
+def show(node, owner):
+    """Show the one window of a node, as the canvas does for a node with only one."""
+    from results.canvas.figure_windows import show_only_window
+    from results.figures.catalog import FIGURES
+    return show_only_window(node, lambda: FIGURES[node.node_type].window(node, owner))
 
 
 def open_and_close(app, node, owner):
     """Open a node's figure window, let it draw, and close it as the user would."""
-    dlg = node.configure(owner)
+    dlg = show(node, owner)
     for _ in range(20):
         app.processEvents()
     dlg.close()
@@ -151,6 +159,7 @@ def flush(app):
 def test_deleted_nodes_do_not_pile_up_figure_windows(canvas, kind):
     """Open, close and delete a plot again and again: its windows are destroyed, not kept."""
     import gc
+
     import shiboken6
     app, sc, multi, owner, factories = canvas
     nodes = []
@@ -165,7 +174,8 @@ def test_deleted_nodes_do_not_pile_up_figure_windows(canvas, kind):
         nodes.append(plot)
     gc.collect()
     assert all(n._figure_dialog is None for n in nodes)
-    windows = [o for o in gc.get_objects() if type(o).__name__.endswith("DisplayDialog")]
+    from results.figures.base.window import FigureWindow
+    windows = [o for o in gc.get_objects() if isinstance(o, FigureWindow)]
     assert not any(shiboken6.isValid(w) for w in windows)
     assert len(windows) <= 1
 
@@ -178,7 +188,7 @@ def test_closing_a_figure_window_keeps_it_for_reopening(canvas):
     dlg = open_and_close(app, plot, owner)
     flush(app)
     assert plot._figure_dialog is dlg
-    assert plot.configure(owner) is dlg
+    assert show(plot, owner) is dlg
 
 
 def test_undone_node_builds_a_new_figure_window(canvas):
@@ -191,7 +201,7 @@ def test_undone_node_builds_a_new_figure_window(canvas):
     flush(app)
     sc.undo()
     app.processEvents()
-    new = plot.configure(owner)
+    new = show(plot, owner)
     app.processEvents()
     assert new is not None and new is not old and new.isVisible()
     new.close()
@@ -215,28 +225,18 @@ def test_plot_menus_without_a_parent_are_freed_with_the_window(canvas):
     assert len(option_menus()) == before
 
 
-def test_thumbnail_refresh_is_disconnected_from_a_destroyed_window(canvas):
+def test_no_picture_is_taken_of_a_destroyed_window(canvas):
     """The node's signal no longer reaches a window that is gone."""
     app, sc, multi, owner, factories = canvas
     plot = plot_on(sc, multi, factories, owner)
     app.processEvents()
-    dlg = open_and_close(app, plot, owner)
-    node, _slot = dlg._thumb_refresh_slot
-    assert node is plot
-    import results.shared_plot_utils as spu
+    open_and_close(app, plot, owner)
     sc.delete_node(sc.node_items[plot])
     flush(app)
-    assert dlg._thumb_refresh_slot is None
-    calls = []
-    original = spu.capture_figure_thumbnail
-    spu.capture_figure_thumbnail = lambda *a, **k: calls.append(a)
-    try:
-        plot.configuration_changed.emit()
-        flush(app)
-    finally:
-        spu.capture_figure_thumbnail = original
-    assert calls == []
-
+    plot._figure_thumbnail = None
+    plot.configuration_changed.emit()
+    flush(app)
+    assert plot._figure_thumbnail is None
 
 
 def open_canvas_figure(app, sc, node):
@@ -250,7 +250,6 @@ def open_canvas_figure(app, sc, node):
 def test_deleting_a_figure_from_the_hover_fan_frees_its_window(canvas):
     """A figure removed from the fan is destroyed and no longer redraws or refreshes."""
     import shiboken6
-    from results.shared_plot_utils import close_node_figure
     app, sc, multi, owner, factories = canvas
     plot = plot_on(sc, multi, factories, owner)
     app.processEvents()
@@ -259,8 +258,7 @@ def test_deleting_a_figure_from_the_hover_fan_frees_its_window(canvas):
     dlg.close()
     app.processEvents()
     assert shiboken6.isValid(dlg) and not dlg.isVisible()
-    assert dlg._thumb_refresh_slot is not None
-    close_node_figure(view)
+    view.close()
     flush(app)
     assert not shiboken6.isValid(dlg)
     assert view not in plot._figures and view.dialog is None
@@ -292,9 +290,9 @@ def test_clearing_the_canvas_frees_nodes_and_their_windows(canvas):
     dlg = view.dialog
     dlg.close()
     app.processEvents()
-    assert plot.input_data and sc._undo_stack
+    assert plot.input_data and sc._done
     sc.clear_workflow()
     flush(app)
     assert not shiboken6.isValid(dlg)
     assert plot.input_data is None
-    assert not sc._undo_stack and not sc.workflow_nodes and not sc.node_items
+    assert not sc._done and not sc.workflow_nodes and not sc.node_items

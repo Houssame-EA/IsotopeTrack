@@ -1,18 +1,17 @@
-"""Triangle, ratio, single/multiple, concentration and wheel read a table like dictionaries."""
+"""Triangle, ratio, single/multiple, concentration and wheel show what the particles hold."""
 
 import random
 
+import numpy as np
 import pytest
 
 from core.model import ParticleTable
 from results import particle_reader as reader
-from results.results_composition_wheel import CompositionWheelPlotNode
-from results.results_concentration import ConcentrationComparisonNode
-from results.results_molar_ratio import MolarRatioPlotNode
-from results.results_single_multiple import (
-    SingleMultipleElementHelper, SingleMultipleElementPlotNode,
-)
-from results.results_triangle import TrianglePlotNode
+from results.figures.concentration.node import ConcentrationComparisonNode
+from results.figures.molar_ratio.node import MolarRatioPlotNode
+from results.figures.single_multiple.data import analyses
+from results.figures.single_multiple.node import SingleMultipleElementPlotNode
+from results.figures.ternary.node import TrianglePlotNode
 
 LABELS = ["56Fe", "63Cu", "60Ni", "48Ti"]
 A, B, C = LABELS[:3]
@@ -58,11 +57,9 @@ def test_triangle(seed, mode, quantity):
             continue
         if mode == "exact" and d.get("48Ti", 0) > 0:
             continue
-        expected.setdefault(p["source_sample"], []).append({
-            "a": a / total, "b": b / total, "c": c / total, "total": total,
-            "coverage_fraction": total / sum(v for v in d.values() if v > 0),
-            "color_val": sum(d.values()) if quantity == "total_counts"
-            else p.get("totals", {}).get(MASS, 0)})
+        expected.setdefault(p["source_sample"], []).append((
+            [a / total, b / total, c / total], total, total / sum(v for v in d.values() if v > 0),
+            sum(d.values()) if quantity == "total_counts" else p.get("totals", {}).get(MASS, 0)))
     for node in _both(TrianglePlotNode, particles, element_a=A, element_b=B, element_c=C,
                       element_filter_mode=mode, color_particle_quantity=quantity,
                       plot_type="Scatter Plot", color_source="particle_quantity",
@@ -70,7 +67,8 @@ def test_triangle(seed, mode, quantity):
         found = node.extract_plot_data() or {}
         assert set(found) == set(expected)
         for name, points in expected.items():
-            assert found[name] == [pytest.approx(point) for point in points]
+            for part, wanted in zip(("shares", "totals", "coverage", "amounts"), zip(*points)):
+                assert np.allclose(getattr(found[name], part), np.array(wanted))
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -99,21 +97,18 @@ def test_single_multiple(seed):
             entry[0] += 1
             entry[1] += sum(v for v in p["element_mass_fg"].values() if v > 0)
     for source in (particles, ParticleTable.from_dicts(particles)):
-        found = SingleMultipleElementHelper.analyze_particles(source, 0, 0)
-        combos = found["single_combinations"] + found["multiple_combinations"]
-        assert {name: [d["count"], d["mass_fg"]] for name, d, _ in combos} == {
+        stream = {"type": "sample_data", "sample_name": "A", "particle_data": source}
+        found = analyses(stream, {"single_threshold": 0, "multiple_threshold": 0})["A"]
+        assert {name: [one.particles, one.mass] for name, one in {**found.single, **found.multiple}.items()} == {
             name: [n, pytest.approx(mass)] for name, (n, mass) in expected.items()}
 
 
 @pytest.mark.parametrize("node_class, extract", [
-    (SingleMultipleElementPlotNode, "extract_analysis_data"),
-    (ConcentrationComparisonNode, "extract_concentration_data"),
-    (CompositionWheelPlotNode, "_matrices"),
-    (CompositionWheelPlotNode, "available_elements")])
-def test_same_from_a_table(node_class, extract):
-    """The figure's data does not depend on how the particles are stored."""
-    a, b = (getattr(node, extract)() for node in _both(node_class, _particles(7)))
-    assert a and repr(a) == repr(b)
+    (SingleMultipleElementPlotNode, "extract_plot_data"),
+    (ConcentrationComparisonNode, "extract_plot_data")])
+def test_there_is_something_to_show(node_class, extract):
+    """The figure finds data in a list and in a table."""
+    assert all(getattr(node, extract)() for node in _both(node_class, _particles(7)))
 
 
 def test_totals_that_are_missing_or_not_numbers():

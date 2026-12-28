@@ -1018,7 +1018,8 @@ def cluster_particles(ds, elements=None, k=3, algorithm='K-Means', scaling='CLR'
         particles left out or marked as noise.
     """
     from results.cluster import live_engine as le
-    from results.cluster.tools import ALGO_PARAM_SPECS, run_algorithm
+    from results.cluster.sweep.fit import run_algorithm
+    from results.cluster.sweep.options import ALGO_PARAM_SPECS
     if algorithm not in ALGO_PARAM_SPECS or algorithm == 'SOM':
         names = ', '.join(a for a in ALGO_PARAM_SPECS if a != 'SOM')
         raise ValueError(f"Unknown algorithm '{algorithm}'. Use one of: {names}")

@@ -2,7 +2,7 @@
 
 :func:`render` draws a spec (see :mod:`results.figure_builder.core.spec`)
 onto a :class:`matplotlib.figure.Figure` and returns a
-:class:`~results.figure_builder.core.common.RenderReport` with statistics,
+:class:`~results.figure_builder.core.report.RenderReport` with statistics,
 per-panel errors and the artists drawn, so a broken expression in one panel
 never blanks the rest of the figure and the window can map clicks back to
 panels and labels.
@@ -16,26 +16,53 @@ import logging
 
 from results.figure_builder.charts import DRAWERS
 from results.figure_builder.core import massbias
+from results.figure_builder.core.axes import raise_isotopes, tidy_log_ticks
+from results.figure_builder.core.colorbars import CBAR_LOCATIONS, place_colorbar
+from results.figure_builder.core.drawing import Drawing
+from results.figure_builder.core.fit import fit_decorations
+from results.figure_builder.core.groups import Group, candidate_groups, resolve_groups
 from results.figure_builder.core.isotopes import counts_for_isotope_ratios
-from results.figure_builder.core.common import (
-    CBAR_LOCATIONS, Group, RenderReport, annotate, candidate_groups, draw_shapes, fit_decorations,
-    fit_outside_legend, merge_legend, place_colorbar, raise_isotopes, resolve_groups,
-    tidy_log_ticks)
+from results.figure_builder.core.legends import fit_outside_legend, merge_legend
+from results.figure_builder.core.marks import annotate, draw_shapes
+from results.figure_builder.core.report import RenderReport
 
 SHAPE_KINDS = {'scatter', 'line', 'density', 'hexbin', 'contour', 'histogram', 'box', 'violin',
                'strip', 'bar', 'combinations', 'composition', 'ridgeline', 'code', 'ecdf',
-               'lollipop', 'timeline', 'pca', 'estimate'}
+               'lollipop', 'timeline', 'pca', 'estimate', 'image', 'drawn'}
 """Panel kinds that can carry grey areas and reference lines."""
+from results.figure_builder.core import textstyle
 from results.figure_builder.core.expressions import ExpressionError, ParticleTable
 from results.figure_builder.core.spec import (
-    CODE_EXAMPLE, FIGURE_DEFAULTS, GROUP_MODES, OTHER_COLOR, PALETTE, PANEL_DEFAULTS,
-    PANEL_KINDS, apply_template, default_spec, make_panel, new_panel_id, normalise_spec,
-    panel_letter, strip_spec)
+    CODE_EXAMPLE,
+    FIGURE_DEFAULTS,
+    GROUP_MODES,
+    KINDS_TO_ADD,
+    OTHER_COLOR,
+    PALETTE,
+    PANEL_DEFAULTS,
+    PANEL_KINDS,
+    apply_template,
+    default_spec,
+    make_panel,
+    new_panel_id,
+    normalise_spec,
+    panel_letter,
+    strip_spec,
+)
 from results.figure_builder.core.stats import (
-    CORRECTIONS, PAIRWISE_TESTS, STAT_TESTS, correct, p_text, run_tests)
+    CORRECTIONS,
+    PAIRWISE_TESTS,
+    STAT_TESTS,
+    correct,
+    p_text,
+    run_tests,
+)
 from results.figure_builder.core.styles import (
-    PALETTES, STYLE_PRESETS, TEMPLATES, apply_style_preset, font_stack, palette_colors)
-from results.figure_builder.core import textstyle
+    PALETTES,
+    STYLE_PRESETS,
+    TEMPLATES,
+    apply_style_preset,
+)
 
 __all__ = [
     'CBAR_LOCATIONS',
@@ -44,6 +71,7 @@ __all__ = [
     'DRAWERS',
     'FIGURE_DEFAULTS',
     'GROUP_MODES',
+    'KINDS_TO_ADD',
     'OTHER_COLOR',
     'PAIRWISE_TESTS',
     'PALETTE',
@@ -80,10 +108,14 @@ def _inner_rect(rect, fig_w, fig_h, panel):
     kind = panel.get('kind', 'scatter')
     has_title = bool(panel.get('title'))
     has_y2 = kind == 'scatter' and bool((panel.get('y2') or '').strip())
-    has_cbar = kind in ('density', 'hexbin') or (kind in ('scatter', 'ternary')
+    one_image = (kind == 'image' and len((panel.get('image') or {}).get('layers') or ()) == 1
+                 or kind == 'drawn' and bool(((panel.get('drawn') or {}).get('scale') or {}).get('bar')))
+    has_cbar = kind in ('density', 'hexbin') or one_image or (kind in ('scatter', 'ternary')
                                                   and bool((panel.get('color_by') or '').strip()))
     x, y, w, h = rect
-    if kind == 'pie':
+    if (panel.get('image') or {}).get('picture'):
+        ml, mr, mb, mt = 0.05, 0.05, 0.05, 0.35 if has_title else 0.05
+    elif kind == 'pie':
         ml, mr, mb, mt = 0.15, 0.15, 0.6, 0.35 if has_title else 0.15
     elif kind == 'treemap':
         ml, mr, mb, mt = 0.1, 0.1, 0.55 if panel.get('legend') else 0.1, 0.35 if has_title else 0.1
@@ -94,7 +126,7 @@ def _inner_rect(rect, fig_w, fig_h, panel):
     elif kind == 'radar':
         ml, mr, mb, mt = 0.6, 0.6, 0.45, 0.75 if has_title else 0.5
     else:
-        ml, mb = 0.75, 0.62
+        ml, mb = (0.2, 0.2) if kind in ('image', 'drawn') and panel.get('no_axes') else (0.75, 0.62)
         mr = 0.75 if has_y2 else 0.2
         cbar_loc = panel.get('cbar_loc') or 'right'
         mt = 0.4 if has_title else 0.18
@@ -182,6 +214,16 @@ def release_font_memory() -> None:
             "matplotlib font memory was not released", exc_info=True)
 
 
+def drawing(fig) -> Drawing:
+    """A figure that can be drawn again after a change, only where it changed.
+
+    Args:
+        fig: A :class:`matplotlib.figure.Figure`.
+    """
+    ensure_ternary_projection()
+    return Drawing(fig, _draw_panel)
+
+
 def render(fig, spec: dict, table: ParticleTable) -> RenderReport:
     """Draw ``spec`` onto ``fig`` (which is cleared first).
 
@@ -194,94 +236,21 @@ def render(fig, spec: dict, table: ParticleTable) -> RenderReport:
     Returns:
         RenderReport: statistics lines, per-panel errors and counts.
     """
-    import matplotlib
-    from matplotlib.patches import Rectangle
     release_font_memory()
-    spec = normalise_spec(spec)
-    figcfg = spec['figure']
-    report = RenderReport()
-    report.variable_errors = table.set_variables(spec.get('variables'))
-    fig.clear()
-    fw, fh = float(figcfg['width']), float(figcfg['height'])
-    fig.set_size_inches(fw, fh, forward=False)
-    bg = figcfg.get('background') or '#ffffff'
-    fig.set_facecolor(bg)
-    style = figcfg.get('label_style', 'isotope')
-    pal = palette_colors(figcfg.get('palette'))
-    ensure_ternary_projection()
-    fs = float(figcfg.get('font_size') or 12)
-    fonts, math_set = font_stack(figcfg.get('font_family'))
-    lw = float(figcfg.get('axes_linewidth') or 0.8)
-    rc = {
-        'font.family': fonts,
-        'mathtext.fontset': math_set,
-        'font.size': fs,
-        'axes.titlesize': float(figcfg.get('title_size') or fs * 1.05),
-        'axes.labelsize': float(figcfg.get('label_size') or fs),
-        'xtick.labelsize': float(figcfg.get('tick_size') or fs * 0.9),
-        'ytick.labelsize': float(figcfg.get('tick_size') or fs * 0.9),
-        'mathtext.default': 'regular',
-        'axes.titleweight': 'bold',
-        'axes.linewidth': lw,
-        'xtick.major.width': lw,
-        'ytick.major.width': lw,
-        'xtick.minor.width': lw * 0.7,
-        'ytick.minor.width': lw * 0.7,
-        'legend.frameon': False,
-        'xtick.major.size': 4.5,
-        'ytick.major.size': 4.5,
-        'xtick.minor.size': 2.5,
-        'ytick.minor.size': 2.5,
-        'xtick.major.pad': 4,
-        'ytick.major.pad': 4,
-        'axes.labelpad': 6,
-        'axes.titlepad': 8,
-        'savefig.facecolor': bg,
-        'lines.solid_capstyle': 'round',
-    }
-    ink = figcfg.get('ink') or ''
-    if ink:
-        rc.update({'text.color': ink, 'axes.labelcolor': ink, 'xtick.color': ink, 'ytick.color': ink,
-                   'axes.edgecolor': ink, 'axes.titlecolor': ink, 'legend.labelcolor': ink})
-    if figcfg.get('sketchy'):
-        rc['path.sketch'] = (1.1, 90.0, 2.0)
-    font_log = logging.getLogger('matplotlib.font_manager')
-    previous = font_log.level
-    font_log.setLevel(logging.ERROR)
-    try:
-        with matplotlib.rc_context(rc):
-            if figcfg.get('title'):
-                sup = fig.suptitle(figcfg['title'], fontweight='bold')
-                sup._fb_element = ('', 'figure_title')
-                textstyle.apply(sup, textstyle.resolve(figcfg, None, 'figure_title'))
-            for index, panel in enumerate(spec['panels']):
-                panel['_palette'] = pal
-                if panel.get('facet', 'none') == 'groups' and panel.get('kind') not in NO_FACET:
-                    _render_facets(fig, index, panel, spec, table, report, style, fw, fh, bg, Rectangle)
-                else:
-                    _render_panel(fig, index, panel, spec, table, report, style, fw, fh, bg, Rectangle)
-            _show_units(fig)
-    finally:
-        font_log.setLevel(previous)
-    return report
+    return drawing(fig).update(spec, table)
 
 
-def _show_units(fig) -> None:
-    """Name the app's chosen units in every axis and colour bar title.
-
-    The particles reach the figure in those units, so a title written with a
-    base unit, such as ``Particle mass (fg)``, is shown as ``Particle mass (pg)``.
-    """
-    from utils.unit import units
-    for ax in fig.axes:
-        for get, put in ((ax.get_xlabel, ax.set_xlabel), (ax.get_ylabel, ax.set_ylabel)):
-            text = get()
-            shown = units.relabel(text)
-            if shown != text:
-                put(shown)
+def _draw_panel(fig, index, panel, spec, table, report) -> None:
+    """Draw one panel, or a small copy of it for each group when the user wants that."""
+    from matplotlib.patches import Rectangle
+    settings = spec['figure']
+    several = panel.get('facet', 'none') == 'groups' and panel.get('kind') not in NO_FACET
+    (_render_facets if several else _render_panel)(
+        fig, index, panel, spec, table, report, settings.get('label_style', 'isotope'),
+        float(settings['width']), float(settings['height']), settings.get('background') or '#ffffff', Rectangle)
 
 
-NO_FACET = {'text', 'code', 'pairs', 'spectrum', 'ordered_map', 'cluster_tree'}
+NO_FACET = {'text', 'code', 'image', 'drawn', 'pairs', 'spectrum', 'ordered_map', 'cluster_tree'}
 """Panel kinds that cannot be split into one small plot per group."""
 
 SHARED_LIMIT_KINDS = {'scatter', 'line', 'density', 'hexbin', 'contour', 'histogram', 'box', 'violin',
@@ -439,7 +408,7 @@ def _render_panel(fig, index, panel, spec, table, report, style, fw, fh, bg, Rec
     report.artists[panel['id']] = {'ax': ax}
     ptable = table.view(panel.get('data_type'))
     try:
-        if len(table) == 0 and kind not in ('text', 'code', 'spectrum'):
+        if len(table) == 0 and kind not in ('text', 'code', 'spectrum', 'image', 'drawn'):
             raise ExpressionError('No particles: connect a sample or filter node')
         panel = counts_for_isotope_ratios(panel, ptable)
         panel = massbias.prepare(panel, ptable, report)
@@ -451,7 +420,7 @@ def _render_panel(fig, index, panel, spec, table, report, style, fw, fh, bg, Rec
         if kind not in ('text', 'code'):
             tidy_log_ticks(ax)
             if (panel.get('label_style') or style) == 'isotope':
-                raise_isotopes(ax, ptable.labels)
+                raise_isotopes(ax, [*ptable.labels, *((panel.get('image') or {}).get('isotopes') or ())])
         textstyle.apply_panel(report.artists[panel['id']], panel, figcfg)
         hd = report.artists[panel['id']]
         if hd.get('cbar') is not None:

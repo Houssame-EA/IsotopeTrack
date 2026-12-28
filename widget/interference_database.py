@@ -22,6 +22,8 @@ References:
 
 from typing import Dict, Optional, Set
 
+from core.model import Isotope
+
 
 # ---------------------------------------------------------------------------
 # Plasma species — always present regardless of sample composition
@@ -651,7 +653,7 @@ def get_best_isotope(element_data: dict,
 
         mass = iso.get('mass', 0)
         abundance = iso.get('abundance', 0)
-        label = iso.get('label', f'{round(mass)}{symbol}')
+        label = Isotope(mass, symbol).name
 
         if abundance <= 0:
             continue
@@ -736,7 +738,7 @@ def get_isotope_interference_summary(element_data: dict,
 
         mass = iso.get('mass', 0)
         abundance = iso.get('abundance', 0)
-        label = iso.get('label', f'{round(mass)}{symbol}')
+        label = Isotope(mass, symbol).name
 
         if abundance <= 0:
             continue

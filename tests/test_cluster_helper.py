@@ -9,8 +9,11 @@ import types
 import numpy as np
 import pytest
 
-from results.cluster import dialog as D
 from results.cluster import helper as fit_helper
+from results.cluster.fits import Fits
+from results.cluster.metrics import CVI_FUNCS
+from results.cluster.sweep.fit import make_host_som_runner, run_algorithm
+from results.cluster.sweep.options import build_param_grid
 
 ALGOS = ["K-Means", "MiniBatch K-Means", "Hierarchical", "DBSCAN", "HDBSCAN", "OPTICS",
          "Gaussian Mixture", "Birch", "Mean Shift", "Spectral"]
@@ -33,11 +36,7 @@ def data():
 
 def in_app(name, k, x):
     """Fit in this process with the app's own code and empty settings."""
-    host = types.SimpleNamespace(node=types.SimpleNamespace(config={}),
-                                 _fit_estimators={}, _last_gmm=None)
-    for m in ("_keep_fit", "_fit_one", "_run_som"):
-        setattr(host, m, types.MethodType(getattr(D.ClusteringDisplayDialog, m), host))
-    return host._fit_one(name, k, x)
+    return Fits(types.SimpleNamespace(config={})).fit_one(name, k, x)
 
 
 @pytest.mark.parametrize("name", ALGOS)
@@ -89,7 +88,7 @@ def test_a_dead_helper_is_reported():
 def test_helper_scores_match_the_app(helper, data, key):
     """A validity index computed in the helper equals the one computed in the app."""
     labels = in_app("K-Means", 3, data)
-    assert helper.metric(key, data, labels) == pytest.approx(D.CVI_FUNCS[key](data, labels))
+    assert helper.metric(key, data, labels) == pytest.approx(CVI_FUNCS[key](data, labels))
 
 
 def test_same_matrix_is_sent_once(helper, data):
@@ -105,28 +104,21 @@ def test_helper_som_matches_the_app(helper, data):
     """SOM in the helper: same labels, same neuron labels, same trained map."""
     cfg = {"som_rows": 4, "som_cols": 4, "som_n_iter": 500}
     labels, som, neuron_labels = helper.som(3, data, cfg)
-    host = types.SimpleNamespace(node=types.SimpleNamespace(config=cfg),
-                                 _fit_estimators={}, _last_gmm=None,
-                                 _som_obj=None, _som_neuron_labels=None)
-    host._run_som = types.MethodType(D.ClusteringDisplayDialog._run_som, host)
-    expected = host._run_som(3, data, cfg)
+    host = Fits(types.SimpleNamespace(config=cfg))
+    expected = host.run_som(3, data, cfg)
     assert np.array_equal(labels, expected)
-    assert np.array_equal(neuron_labels, host._som_neuron_labels)
-    assert np.allclose(som.get_weights(), host._som_obj.get_weights())
+    assert np.array_equal(neuron_labels, host.som_labels)
+    assert np.allclose(som.get_weights(), host.som.get_weights())
 
 
 def test_sweep_som_in_the_helper_matches_the_app(helper, data):
     """A sweep SOM fit with the window's settings gives the same labels in the helper."""
-    from results.cluster import tools
     cfg = {"som_rows": 4, "som_cols": 4, "som_n_iter": 500}
-    host = types.SimpleNamespace(node=types.SimpleNamespace(config=dict(cfg)),
-                                 _fit_estimators={}, _last_gmm=None,
-                                 _som_obj=None, _som_neuron_labels=None)
-    host._run_som = types.MethodType(D.ClusteringDisplayDialog._run_som, host)
-    params = tools.build_param_grid("SOM", {})[0]
+    host = Fits(types.SimpleNamespace(config=dict(cfg)))
+    params = build_param_grid("SOM", {})[0]
     in_app, in_helper = {}, {}
-    expected = tools.run_algorithm("SOM", params, data,
-                                   som_runner=tools.make_host_som_runner(host),
+    expected = run_algorithm("SOM", params, data,
+                                   som_runner=make_host_som_runner(host),
                                    capture=in_app)
     got = helper.sweep_fit("SOM", params, data, cfg=cfg, capture=in_helper)
     assert expected is not None

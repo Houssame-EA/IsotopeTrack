@@ -31,4 +31,5 @@ A small animated on/off switch, drawn with the theme colours.
 |----------|-----------|-------------|
 | `mix_colors` | `(a: str, b: str, t: float) → QColor` | Return the colour *t* of the way from hex colour *a* to hex colour *b*. |
 | `chevron_icon` | `(color: str, up: bool) → str` | Write a small chevron SVG in *color* and return its path for a style sheet. |
+| `marks_qss` | `(palette, inside='', boxes=False) → str` | Style sheet with the marks that Qt leaves out of lists, number boxes and checkboxes. |
 | `check_icon` | `(color: str) → str` | Write a small check-mark SVG in *color* and return its path for a style sheet. |

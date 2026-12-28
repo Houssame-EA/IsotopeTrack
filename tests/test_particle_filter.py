@@ -8,7 +8,25 @@ module imports Qt only for the dialog it also defines.
 """
 import pytest
 
+from core.model import ParticleTable
+from results import filter_rules as rules
 from tools import particle_filter as pf
+
+
+def _detected(particle, unit, limits):
+    """Isotopes detected in one particle; a list and a table must agree."""
+    found = [set(rules.detected_above(source, unit, limits).labels)
+             for source in ([particle], ParticleTable.from_dicts([particle]))]
+    assert found[0] == found[1]
+    return found[0]
+
+
+def _passes(particle, *criteria):
+    """Whether one particle passes; a list and a table must agree."""
+    found = [rules.passing(source, *criteria).tolist()
+             for source in ([particle], ParticleTable.from_dicts([particle]))]
+    assert found[0] == found[1]
+    return found[0][0]
 
 
 # --------------------------------------------------------------------------- #
@@ -101,17 +119,17 @@ class TestReferencedAndStale:
 
 
 # --------------------------------------------------------------------------- #
-# detected_labels
+# detected_above
 # --------------------------------------------------------------------------- #
 class TestDetectedLabels:
     def test_positive_signals_only(self):
         particle = {"elements": {"Fe": 10.0, "Cr": 0.0, "Cu": 5.0}}
-        assert pf.detected_labels(particle, "elements", {}) == {"Fe", "Cu"}
+        assert _detected(particle, "elements", {}) == {"Fe", "Cu"}
 
     def test_threshold_in_elements_unit(self):
         particle = {"elements": {"Fe": 10.0, "Cu": 5.0}}
         # Fe must reach 20 to count; it doesn't, so only Cu (no threshold) passes.
-        out = pf.detected_labels(particle, "elements", {"Fe": 20.0})
+        out = _detected(particle, "elements", {"Fe": 20.0})
         assert out == {"Cu"}
 
     def test_threshold_in_mass_unit(self):
@@ -119,15 +137,15 @@ class TestDetectedLabels:
             "elements": {"Fe": 10.0},
             "element_mass_fg": {"Fe": 2.5},
         }
-        assert pf.detected_labels(particle, "element_mass_fg", {"Fe": 2.0}) == {"Fe"}
-        assert pf.detected_labels(particle, "element_mass_fg", {"Fe": 9.0}) == set()
+        assert _detected(particle, "element_mass_fg", {"Fe": 2.0}) == {"Fe"}
+        assert _detected(particle, "element_mass_fg", {"Fe": 9.0}) == set()
 
     def test_empty_particle(self):
-        assert pf.detected_labels({}, "elements", {}) == set()
+        assert _detected({}, "elements", {}) == set()
 
 
 # --------------------------------------------------------------------------- #
-# particle_passes  (the core AND/OR/EXACT + count logic)
+# passing  (the core AND/OR/EXACT + count logic)
 # --------------------------------------------------------------------------- #
 class TestParticlePasses:
     def _particle(self, **elements):
@@ -135,22 +153,22 @@ class TestParticlePasses:
 
     def test_no_filters_passes_everything(self):
         p = self._particle(Fe=1.0)
-        assert pf.particle_passes(p, set(), "AND", None, "elements", {}) is True
+        assert _passes(p, set(), "AND", None, "elements", {}) is True
 
     def test_and_requires_all_present(self):
         p = self._particle(Fe=1.0, Cr=1.0)
-        assert pf.particle_passes(p, {"Fe", "Cr"}, "AND", None, "elements", {}) is True
-        assert pf.particle_passes(p, {"Fe", "Cr", "Ni"}, "AND", None, "elements", {}) is False
+        assert _passes(p, {"Fe", "Cr"}, "AND", None, "elements", {}) is True
+        assert _passes(p, {"Fe", "Cr", "Ni"}, "AND", None, "elements", {}) is False
 
     def test_or_requires_any_present(self):
         p = self._particle(Fe=1.0)
-        assert pf.particle_passes(p, {"Fe", "Ni"}, "OR", None, "elements", {}) is True
-        assert pf.particle_passes(p, {"Ni", "Co"}, "OR", None, "elements", {}) is False
+        assert _passes(p, {"Fe", "Ni"}, "OR", None, "elements", {}) is True
+        assert _passes(p, {"Ni", "Co"}, "OR", None, "elements", {}) is False
 
     def test_exact_requires_identical_set(self):
         p = self._particle(Fe=1.0, Cr=1.0)
-        assert pf.particle_passes(p, {"Fe", "Cr"}, "EXACT", None, "elements", {}) is True
-        assert pf.particle_passes(p, {"Fe"}, "EXACT", None, "elements", {}) is False
+        assert _passes(p, {"Fe", "Cr"}, "EXACT", None, "elements", {}) is True
+        assert _passes(p, {"Fe"}, "EXACT", None, "elements", {}) is False
 
     @pytest.mark.parametrize("op,value,expected", [
         ("min", 2, True),    # 2 elements present, >= 2
@@ -162,7 +180,7 @@ class TestParticlePasses:
     ])
     def test_count_operators(self, op, value, expected):
         p = self._particle(Fe=1.0, Cr=1.0)
-        result = pf.particle_passes(
+        result = _passes(
             p, set(), "AND", {"op": op, "value": value}, "elements", {})
         assert result is expected
 

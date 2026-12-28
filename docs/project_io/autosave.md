@@ -55,17 +55,17 @@ Owns the autosave timer and the recovery files for one MainWindow.
 | `_heavy_path` | `(self) → Path` | Path of this window's heavy recovery file (raw arrays). |
 | `_light_path` | `(self) → Path` | Path of this window's light recovery file (metadata + particles). |
 | `_has_data` | `(self) → bool` |  |
-| `_sample_sig` | `(self)` | Signature of the loaded sample set; a change forces a heavy rewrite. |
-| `_flush_parameters` | `(self)` | Commit any pending parameters-table edit into ``sample_parameters``. |
+| `_signals_sig` | `(self)` | Signature of the loaded signals; a change forces a heavy rewrite. |
 | `_fingerprint` | `(self) → bytes` | Cheap signature of the editable inputs and result counts. |
 | `_poll` | `(self)` | Decide, on each tick, whether enough has changed and settled to save. |
-| `_write` | `(self, fp)` | Write a heavy snapshot if the sample set changed, else a light one. |
+| `_write` | `(self, fp)` | Write a heavy snapshot if the signals changed, else a light one. |
 | `_write_heavy` | `(self, sig)` | Write the full ``.itproj`` (raw arrays included) on a background thread. |
 | `_on_heavy_ok` | `(self, sig)` | Finalize a heavy write, then write the matching light file. |
 | `_on_heavy_fail` | `(self, message)` | Record a failed heavy write so the next poll can retry. |
 | `_write_light` | `(self) → bool` | Atomically write the small light snapshot (metadata + particle data). |
 | `_toast` | `(self)` | Show the brief 'Autosaved' confirmation if the window supports it. |
 | `clear` | `(self)` | Delete this window's recovery files (on a clean save or clean exit). |
+| `take_over` | `(self, heavy_path)` | Keep the copy of a session that was recovered in this window as its own. |
 | `apply_light_overlay` | `(mw: MainWindow, heavy_path)` | Overlay the newer light snapshot onto a just-loaded heavy recovery file. |
 | `find_recovery_files` | `()` | Heavy recovery files from crashed (not currently-running) sessions. |
 | `discard_recovery_files` | `(paths)` | Delete the given heavy recovery files and their light companions. |

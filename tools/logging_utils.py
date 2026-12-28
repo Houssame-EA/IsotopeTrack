@@ -948,8 +948,7 @@ class EnhancedLogWindow(QDialog):
                     self._render_entry(entry, cursor)
                     self._shown.append(entry)
             if self._auto_scroll:
-                self._log_text.setTextCursor(cursor)
-                self._log_text.ensureCursorVisible()
+                self._show_newest()
 
         self._update_subtitle()
         errors = sum(1 for e in batch if e["level"] in ("ERROR", "CRITICAL"))
@@ -958,6 +957,21 @@ class EnhancedLogWindow(QDialog):
             self.setWindowTitle(
                 f"IsotopeTrack — Log  [{self._unread_errors} new error(s)]"
             )
+
+    def _show_newest(self) -> None:
+        """Scroll down to the newest entry without moving sideways.
+
+        The cursor goes to the start of the line: at its end, a long message
+        would pull the view to the right and hide the beginning of every line.
+        """
+        sideways = self._log_text.horizontalScrollBar().value()
+        cursor = self._log_text.textCursor()
+        cursor.movePosition(QTextCursor.End)
+        cursor.movePosition(QTextCursor.StartOfBlock)
+        self._log_text.setTextCursor(cursor)
+        down = self._log_text.verticalScrollBar()
+        down.setValue(down.maximum())
+        self._log_text.horizontalScrollBar().setValue(sideways)
 
     # ------------------------------------------------------------------
     #  Rendering
@@ -1064,9 +1078,7 @@ class EnhancedLogWindow(QDialog):
         self._log_text.blockSignals(False)
 
         if self._auto_scroll:
-            cursor.movePosition(QTextCursor.End)
-            self._log_text.setTextCursor(cursor)
-            self._log_text.ensureCursorVisible()
+            self._show_newest()
 
     # ------------------------------------------------------------------
     #  Details panel — cursor click
@@ -1102,9 +1114,7 @@ class EnhancedLogWindow(QDialog):
     def _on_autoscroll_toggled(self, checked: bool) -> None:
         self._auto_scroll = checked
         if checked:
-            cursor = self._log_text.textCursor()
-            cursor.movePosition(QTextCursor.End)
-            self._log_text.setTextCursor(cursor)
+            self._show_newest()
 
     def _on_wrap_toggled(self, checked: bool) -> None:
         self._log_text.setLineWrapMode(

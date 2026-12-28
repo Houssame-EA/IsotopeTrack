@@ -19,9 +19,14 @@ from tools import particle_classifier_relabel as pcr
 from tools.particle_classifier_node import ParticleClassifierNode, new_definition_id
 
 
+def _relabeled(*args, **kwargs):
+    """What the classifier gives, as one dictionary per particle."""
+    return pcr.relabel_particles(*args, **kwargs).to_dicts()
+
+
 def _particle(elements, sample='SampleA'):
     """A particle with every composition dict this module touches populated,
-    mirroring mainwindow.py's real per-particle calculation output."""
+    mirroring the app's real per-particle calculation output."""
     return {
         'elements': dict(elements),
         'element_mass_fg': {k: v * 0.1 for k, v in elements.items()},
@@ -125,7 +130,7 @@ class TestCountMatchesPerDefinition:
         d = _def('60Ni', group='Nickel')
         counts = pcr.count_matches_per_definition(
             particles, [d], 'double_count')
-        relabeled = pcr.relabel_particles(
+        relabeled = _relabeled(
             particles, [d], {'Nickel': '#000'}, 'double_count',
             'discard', '#9CA3AF')
         downstream = sum(1 for p in relabeled
@@ -140,7 +145,7 @@ class TestAggregationPolicy:
     def test_single_definition_group_keeps_everything(self):
         p = _particle({'60Ni': 10, '107Ag': 5})
         d = _def('60Ni+107Ag', group='Contamination')
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [p], [d], {'Contamination': '#3B82F6'}, 'double_count',
             'unclassified', '#9CA3AF')[0]
         assert out['elements'] == {'Contamination': 15}
@@ -153,7 +158,7 @@ class TestAggregationPolicy:
     def test_multi_definition_group_drops_mfc_keys_by_default(self):
         p1, p2 = _particle({'60Ni': 10}), _particle({'197Au': 3})
         defs = [_def('60Ni', group='Mix'), _def('197Au', group='Mix')]
-        out = pcr.relabel_particles(
+        out = _relabeled(
             p := [p1, p2], defs, {'Mix': '#EF4444'}, 'double_count',
             'unclassified', '#9CA3AF')
         for r in out:
@@ -167,7 +172,7 @@ class TestAggregationPolicy:
     def test_multi_definition_group_keeps_additive_keys_always(self):
         p1, p2 = _particle({'60Ni': 10}), _particle({'197Au': 3})
         defs = [_def('60Ni', group='Mix'), _def('197Au', group='Mix')]
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [p1, p2], defs, {'Mix': '#EF4444'}, 'double_count',
             'unclassified', '#9CA3AF')
         for r in out:
@@ -178,7 +183,7 @@ class TestAggregationPolicy:
     def test_multi_definition_group_keeps_mfc_keys_when_policy_is_keep(self):
         p1, p2 = _particle({'60Ni': 10}), _particle({'197Au': 3})
         defs = [_def('60Ni', group='Mix'), _def('197Au', group='Mix')]
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [p1, p2], defs, {'Mix': '#EF4444'}, 'double_count',
             'unclassified', '#9CA3AF', group_pooling_policies={'Mix': 'keep'})
         for r in out:
@@ -188,7 +193,7 @@ class TestAggregationPolicy:
         """Standing project-wide constraint: never read/write diameter."""
         p = _particle({'60Ni': 10, '107Ag': 5})
         d = _def('60Ni+107Ag')
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [p], [d], {}, 'double_count', 'unclassified', '#9CA3AF')[0]
         assert out['element_diameter_nm'] == p['element_diameter_nm']
         assert out['particle_diameter_nm'] == p['particle_diameter_nm']
@@ -203,20 +208,20 @@ class TestUnmatchedModes:
 
     def test_unclassified_bucket(self):
         p, d = self._setup()
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [p], [d], {}, 'double_count', 'unclassified', '#9CA3AF')
         assert len(out) == 1
         assert out[0]['elements'] == {'Unclassified': 1}
 
     def test_discard(self):
         p, d = self._setup()
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [p], [d], {}, 'double_count', 'discard', '#9CA3AF')
         assert out == []
 
     def test_passthrough_keeps_original_composition(self):
         p, d = self._setup()
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [p], [d], {}, 'double_count', 'passthrough', '#9CA3AF')
         assert len(out) == 1
         assert out[0]['elements'] == {'208Pb': 1}
@@ -224,7 +229,7 @@ class TestUnmatchedModes:
     def test_mixed_matched_and_passthrough_in_one_sample(self):
         matched = _particle({'60Ni': 10})
         unmatched = _particle({'208Pb': 1})
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [matched, unmatched], [_def('60Ni', group='Contamination')], {},
             'double_count', 'passthrough', '#9CA3AF')
         assert len(out) == 2
@@ -280,7 +285,7 @@ class TestNodeOutputWiring:
         node.definitions = [_def('60Ni')]
         node.input_data = self._single_sample_upstream([_particle({'60Ni': 10})])
         out = node.get_output_data()
-        assert out['particle_data'][0]['elements'] == {'60Ni': 10}
+        assert out['particle_data'].to_dicts()[0]['elements'] == {'60Ni': 10}
         assert out['filtered_particles'] == 1
 
     def test_no_upstream_returns_none(self):
@@ -334,7 +339,7 @@ class TestNodeOutputWiring:
             'parent_window': None,
         }
         out = node.get_output_data()
-        labels = {frozenset(p['elements']) for p in out['particle_data']}
+        labels = {frozenset(p['elements']) for p in out['particle_data'].to_dicts()}
         assert labels == {frozenset(['Recycling'])}
         assert out['label_colors']['Recycling'] == '#111111'
 
@@ -360,13 +365,13 @@ class TestRelabelEdgeCases:
     def test_none_elements_particle_does_not_crash(self):
         """A degenerate particle with elements=None must not raise -- it
         simply matches nothing and is handled by the unmatched mode."""
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [{'elements': None}], [_def('60Ni')], {},
             'double_count', 'passthrough', '#999')
         assert len(out) == 1  # passthrough keeps it, no exception
 
     def test_empty_elements_particle_matches_nothing(self):
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [{'elements': {}}], [_def('60Ni')], {},
             'double_count', 'discard', '#999')
         assert out == []  # matched nothing -> discarded
@@ -379,7 +384,7 @@ class TestRelabelEdgeCases:
         with double_count's 'once per matching definition' rule, but a
         gotcha worth locking so any future change is intentional."""
         defs = [_def('60Ni', group='M'), _def('107Ag', group='M')]
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [_particle({'60Ni': 10, '107Ag': 5})], defs, {'M': '#111'},
             'double_count', 'discard', '#999')
         labels = [set((p.get('elements') or {}).keys()) for p in out]
@@ -389,7 +394,7 @@ class TestRelabelEdgeCases:
         """The priority-mode counterpart: the same particle is claimed only
         by the highest-priority definition, so it appears once."""
         defs = [_def('60Ni', group='M'), _def('107Ag', group='M')]
-        out = pcr.relabel_particles(
+        out = _relabeled(
             [_particle({'60Ni': 10, '107Ag': 5})], defs, {'M': '#111'},
             'priority', 'discard', '#999')
         labels = [set((p.get('elements') or {}).keys()) for p in out]

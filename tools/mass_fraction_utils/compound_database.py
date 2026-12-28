@@ -17,7 +17,7 @@ from tools.mass_fraction_utils.formula_utils import (
     elements_with_count_from_formula
 )
 from tools.mass_fraction_utils.compound import Compound
-from widget.periodic_table_widget import PeriodicTableWidget
+from core.model import element_data
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,7 @@ class CompoundDatabase:
     def _elements_as_compound_df() -> pd.DataFrame:
         """Returns a `DataFrame` with elements of the periodic table."""
         elements_list = []
-        elements_data = PeriodicTableWidget.create_elements_data()
+        elements_data = element_data()
         for element in elements_data:
             element_formula = element["symbol"]
             element_density = element["density"]

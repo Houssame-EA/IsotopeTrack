@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import math
-import random
 import zlib
 
 import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from results.figure_builder.core.expressions import ParticleTable
-from results.insights import engine as rr
 from results.insights import evidence as ev
-from results.insights import figures as F
+from results.insights.figures.build import figure_for
+from results.insights.figures.context import FigureContext, context_from
+from results.insights.figures.layout import arrange
+from results.insights.suggestion import Suggestion
 from tests.figure_checks import render_problems
 
 
@@ -122,16 +121,16 @@ def context(pooled, key, elements, bias=None):
     """A figure context over the pooled table."""
     pool, _units, table = pooled
     parts = [p for v in pool.values() for p in v]
-    return F.context_from(parts, list(elements), {}, multi_sample=True, groups=2, table=table,
-                          mass_bias=bias)
+    return context_from(parts, list(elements), {}, multi_sample=True, groups=2, table=table,
+                        mass_bias=bias)
 
 
 def test_isotope_figure_measures_and_checks(app, pooled):
     """The legend quotes measured numbers and closes with passed or failed checks."""
-    s = rr.Suggestion("207Pb/206Pb", "r", "isotope", 0.8, "x", elements=("207Pb", "206Pb"),
-                      explain_key="isotope_groups", facts={"ratio_cut": ("206Pb", 50.0)})
+    s = Suggestion("207Pb/206Pb", "r", "isotope", 0.8, "x", elements=("207Pb", "206Pb"),
+                   explain_key="isotope_groups", facts={"ratio_cut": ("206Pb", 50.0)})
     ctx = context(pooled, "isotope_groups", s.elements)
-    spec = F.figure_for(s, ctx)
+    spec = figure_for(s, ctx)
     legend = spec["panels"][-1]["text"]
     assert "Checks:" in legend and "used; ratios not corrected for mass bias" in legend
     assert "replicate medians" in legend and "excess scatter" in legend
@@ -143,9 +142,9 @@ def test_isotope_figure_measures_and_checks(app, pooled):
 def test_mass_bias_correction_reaches_the_ratio_panels(app, pooled):
     """With an exponential-law reference, ratio panels plot the corrected ratio."""
     bias = {"ref_num": "205Tl", "ref_den": "203Tl", "certified": 2.3871, "measured": 2.31}
-    s = rr.Suggestion("207Pb/206Pb", "r", "isotope", 0.8, "x", elements=("207Pb", "206Pb"),
-                      explain_key="isotope", facts={"ratio_cut": ("206Pb", 50.0)})
-    spec = F.figure_for(s, context(pooled, "isotope", s.elements, bias))
+    s = Suggestion("207Pb/206Pb", "r", "isotope", 0.8, "x", elements=("207Pb", "206Pb"),
+                   explain_key="isotope", facts={"ratio_cut": ("206Pb", 50.0)})
+    spec = figure_for(s, context(pooled, "isotope", s.elements, bias))
     ratio_panels = [p for p in spec["panels"] if "206Pb" in str(p.get("value") or p.get("y"))]
     assert any(str(p.get("value") or p.get("y")).startswith("(207Pb / 206Pb) * ") for p in ratio_panels)
     assert "ratios corrected for mass bias" in spec["panels"][-1]["text"]
@@ -155,9 +154,9 @@ def test_mass_bias_correction_reaches_the_ratio_panels(app, pooled):
 
 def test_without_a_table_the_legend_has_no_checks(app, pooled):
     """No particle table, no measured numbers: the legend stays descriptive."""
-    s = rr.Suggestion("Fe", "r", "comparison", 0.8, "x", elements=("56Fe",), explain_key="comparison")
-    ctx = F.FigureContext(quantities={"counts", "mass"}, multi_sample=True, groups=2)
-    legend = F.figure_for(s, ctx)["panels"][-1]["text"]
+    s = Suggestion("Fe", "r", "comparison", 0.8, "x", elements=("56Fe",), explain_key="comparison")
+    ctx = FigureContext(quantities={"counts", "mass"}, multi_sample=True, groups=2)
+    legend = figure_for(s, ctx)["panels"][-1]["text"]
     assert "Checks:" not in legend and "Measured" not in legend
 
 
@@ -168,8 +167,8 @@ def test_without_a_table_the_legend_has_no_checks(app, pooled):
 ])
 def test_stories_draw_with_their_checks(app, pooled, key, elements):
     """Each story draws from the pooled table, with legends placed under the plots."""
-    s = rr.Suggestion("t", "r", key.split("_")[0], 0.8, "x", elements=elements, explain_key=key)
-    spec = F.figure_for(s, context(pooled, key, elements))
+    s = Suggestion("t", "r", key.split("_")[0], 0.8, "x", elements=elements, explain_key=key)
+    spec = figure_for(s, context(pooled, key, elements))
     _pool, _units, table = pooled
     assert render_problems(spec, table) == []
     plots = [p for p in spec["panels"] if p["kind"] != "text"]
@@ -181,13 +180,14 @@ def test_legends_never_cover_the_plot(app, pooled):
     """Every legend of an explained figure sits outside its plot area."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
+
     from results.figure_builder.core.engine import render
     _pool, _units, table = pooled
     for key, elements in (("isotope_groups", ("207Pb", "206Pb")), ("comparison", ("56Fe",)),
                           ("correlation", ("56Fe", "206Pb"))):
-        s = rr.Suggestion("t", "r", "isotope", 0.8, "x", elements=elements, explain_key=key,
-                          facts={"ratio_cut": ("206Pb", 50.0)})
-        spec = F.figure_for(s, context(pooled, key, elements))
+        s = Suggestion("t", "r", "isotope", 0.8, "x", elements=elements, explain_key=key,
+                       facts={"ratio_cut": ("206Pb", 50.0)})
+        spec = figure_for(s, context(pooled, key, elements))
         fig = Figure(figsize=(spec["figure"]["width"], spec["figure"]["height"]))
         FigureCanvasAgg(fig)
         report = render(fig, spec, table)
@@ -206,8 +206,13 @@ def test_replicate_medians_drawn_and_tested(app, pooled):
     """A box panel marks replicate medians and tests on them when asked."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
+
     from results.figure_builder.core.engine import render
-    from results.figure_builder.core.spec import default_spec, make_panel, normalise_spec
+    from results.figure_builder.core.spec import (
+        default_spec,
+        make_panel,
+        normalise_spec,
+    )
     _pool, _units, table = pooled
     spec = default_spec()
     spec["panels"] = [make_panel(kind="box", value="207Pb / 206Pb", group_by="sample",
@@ -228,8 +233,13 @@ def test_size_grouping_and_marks_in_legend(app, pooled):
     """Size thirds group a panel; the detection-limit line is named in the legend."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
+
     from results.figure_builder.core.engine import render
-    from results.figure_builder.core.spec import default_spec, make_panel, normalise_spec
+    from results.figure_builder.core.spec import (
+        default_spec,
+        make_panel,
+        normalise_spec,
+    )
     _pool, _units, table = pooled
     spec = default_spec()
     spec["panels"] = [make_panel(kind="histogram", value="mass:56Fe", log_x=True, group_by="size",
@@ -250,8 +260,13 @@ def test_isotope_sources_drawn_on_a_three_isotope_plot(app, pooled):
     """Source points join the legend of a ratio-against-ratio plot."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
+
     from results.figure_builder.core.engine import render
-    from results.figure_builder.core.spec import default_spec, make_panel, normalise_spec
+    from results.figure_builder.core.spec import (
+        default_spec,
+        make_panel,
+        normalise_spec,
+    )
     _pool, _units, table = pooled
     spec = default_spec()
     spec["panels"] = [make_panel(kind="scatter", x="207Pb / 206Pb", y="208Pb / 206Pb",
@@ -267,7 +282,8 @@ def test_isotope_sources_drawn_on_a_three_isotope_plot(app, pooled):
 def test_mass_bias_reference_read_from_an_isotopic_ratio_node():
     """The first exponential-law node with a complete reference is used; others are skipped."""
     from types import SimpleNamespace
-    from results.insights.panel import EXPONENTIAL_LAW, mass_bias_reference
+
+    from results.figure_builder.core.massbias import EXPONENTIAL_LAW, node_reference
     off = SimpleNamespace(node_type="isotopic_ratio_plot", config={"correction_method": "None"})
     half = SimpleNamespace(node_type="isotopic_ratio_plot",
                            config={"correction_method": EXPONENTIAL_LAW, "ref_isotope_num": "205Tl",
@@ -278,17 +294,17 @@ def test_mass_bias_reference_read_from_an_isotopic_ratio_node():
                                    "ref_isotope_den": "203Tl", "ref_certified_ratio": 2.3871,
                                    "ref_measured_ratio": 2.31})
     other = SimpleNamespace(node_type="histogram_plot", config={})
-    assert mass_bias_reference(SimpleNamespace(workflow_nodes=[other, off, half])) is None
-    ref = mass_bias_reference(SimpleNamespace(workflow_nodes=[off, half, full]))
+    assert node_reference(SimpleNamespace(workflow_nodes=[other, off, half])) is None
+    ref = node_reference(SimpleNamespace(workflow_nodes=[off, half, full]))
     assert ref == {"ref_num": "205Tl", "ref_den": "203Tl", "certified": 2.3871, "measured": 2.31}
 
 
 
 def test_groups_are_compared_side_by_side_or_in_colour(app, pooled):
     """With two groups, X–Y views get one panel per group on shared axes; distributions colour them."""
-    s = rr.Suggestion("Fe and Pb", "r", "correlation", 0.8, "x", elements=("56Fe", "206Pb"),
-                      explain_key="correlation")
-    spec = F.figure_for(s, context(pooled, "correlation", s.elements))
+    s = Suggestion("Fe and Pb", "r", "correlation", 0.8, "x", elements=("56Fe", "206Pb"),
+                   explain_key="correlation")
+    spec = figure_for(s, context(pooled, "correlation", s.elements))
     plots = [p for p in spec["panels"] if p["kind"] != "text"]
     pairs = [p for p in plots if 'sample == "' in (p.get("filter") or "")]
     assert len(pairs) >= 4 and len(pairs) % 2 == 0
@@ -311,9 +327,9 @@ def test_groups_are_compared_side_by_side_or_in_colour(app, pooled):
 
 def test_isotope_groups_differ_and_distributions_are_coloured(app, pooled):
     """Groups A and B differ in 207Pb/206Pb; the histogram colours them and the check says so."""
-    s = rr.Suggestion("207Pb/206Pb", "r", "isotope", 0.8, "x", elements=("207Pb", "206Pb"),
-                      explain_key="isotope", facts={"ratio_cut": ("206Pb", 50.0)})
-    spec = F.figure_for(s, context(pooled, "isotope", s.elements))
+    s = Suggestion("207Pb/206Pb", "r", "isotope", 0.8, "x", elements=("207Pb", "206Pb"),
+                   explain_key="isotope", facts={"ratio_cut": ("206Pb", 50.0)})
+    spec = figure_for(s, context(pooled, "isotope", s.elements))
     hist = next(p for p in spec["panels"] if p["kind"] == "histogram")
     assert hist["group_by"] == "sample"
     legend = spec["panels"][-1]["text"]
@@ -325,10 +341,10 @@ def test_one_group_keeps_the_usual_layout(app, pooled):
     pool, _units, _table = pooled
     table = ev.table_from([("A", ("A_1", "A_2", "A_3"))], pool)
     parts = [p for k in ("A_1", "A_2", "A_3") for p in pool[k]]
-    ctx = F.context_from(parts, ["56Fe", "206Pb"], {}, table=table)
-    s = rr.Suggestion("t", "r", "correlation", 0.8, "x", elements=("56Fe", "206Pb"),
-                      explain_key="correlation")
-    spec = F.figure_for(s, ctx)
+    ctx = context_from(parts, ["56Fe", "206Pb"], {}, table=table)
+    s = Suggestion("t", "r", "correlation", 0.8, "x", elements=("56Fe", "206Pb"),
+                   explain_key="correlation")
+    spec = figure_for(s, ctx)
     assert not any('sample == "' in (p.get("filter") or "") for p in spec["panels"])
 
 
@@ -339,11 +355,11 @@ def test_arrangement_follows_the_finding():
     b = [{"kind": "scatter", "title": f"v{k} — B"} for k in range(2)]
     rows = [([{"kind": "histogram"}], "overlay", "wide"),
             ([a[0], b[0]], "view 0", "split"), ([a[1], b[1]], "view 1", "split")]
-    same, mode = F.arrange(rows, ["A", "B"], between=True)
+    same, mode = arrange(rows, ["A", "B"], between=True)
     assert mode == "views" and same == rows
-    grouped, mode = F.arrange(rows, ["A", "B"], between=False)
+    grouped, mode = arrange(rows, ["A", "B"], between=False)
     assert mode == "groups"
     assert [k for _p, _c, k in grouped] == ["wide", "group", "group"]
     assert grouped[1][0] == a and grouped[2][0] == b
-    single, mode = F.arrange(rows[:2], ["A", "B"], between=False)
+    single, mode = arrange(rows[:2], ["A", "B"], between=False)
     assert mode == "views"

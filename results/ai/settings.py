@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from results.ai.effort import EFFORTS, effort_of
 from results.ai.memory import (
     fit, fmt_gb, folder_is_quantized, folder_weight_bytes, memory_line, mlx_model_folder, recommend,
     system_memory,
@@ -44,6 +45,7 @@ class BackendDialog(QDialog):
         self._cfg = dict(current_cfg)
         self._ctx = None
         self._ctx_note = None
+        self._model_ctx = int(current_cfg.get('model_ctx') or 0)
         self._model = None
         self._mlx_model_combo = None
         self._sizes = {}
@@ -210,14 +212,17 @@ class BackendDialog(QDialog):
         self._figfix_chk = QCheckBox("Ask the model to fix empty or unlabelled figures")
         self._figfix_chk.setChecked(bool(current_cfg.get('fix_figures', True)))
         lo.addWidget(self._figfix_chk)
-        self._think_chk = QCheckBox("Thinking mode (slower)")
-        self._think_chk.setToolTip(
-            "Lets models that can reason (for example Qwen) think before they answer.\n"
-            "It can help on hard questions, but every answer takes much longer,\n"
-            "often several times longer. Leave it off for everyday use.\n"
-            "Ollama and MLX only; models without thinking ignore it.")
-        self._think_chk.setChecked(bool(current_cfg.get('thinking', False)))
-        lo.addWidget(self._think_chk)
+        tl = QHBoxLayout()
+        tl.addWidget(QLabel("Effort:"))
+        self._effort = style_combo_popup(QComboBox())
+        for name, level in EFFORTS.items():
+            self._effort.addItem(f"{name} — {level.about}", name)
+        self._effort.setCurrentIndex(list(EFFORTS).index(effort_of(current_cfg).name))
+        self._effort.setToolTip(
+            "From High on, models that can reason (for example Qwen) think before they answer.\n"
+            "It helps on hard questions, but every answer takes much longer and needs more memory.\n"
+            "Models that cannot think ignore it.")
+        tl.addWidget(self._effort); tl.addStretch(); lo.addLayout(tl)
 
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         btns.accepted.connect(self._accept_if_fits); btns.rejected.connect(self.reject)
@@ -514,13 +519,14 @@ class BackendDialog(QDialog):
         if not model:
             return
         length = fetch_ollama_model_context(model, timeout=3)
+        self._model_ctx = length
         if not length:
             self._ctx_note.setText("")
             return
-        if self._ctx.findText(str(length)) < 0:
-            self._ctx.addItem(str(length))
-        self._ctx.setCurrentText(str(length))
-        self._ctx_note.setText(f"Context window detected for {model}.")
+        if self._ctx_value() > length:
+            self._ctx.setCurrentText(str(length))
+        self._ctx_note.setText(f"{model} can take up to {length:,} tokens. 8,192 to 32,768 is enough here; "
+                               "a larger window needs much more memory and is slower.")
 
     def _selected_ollama_model(self):
         """Return the Ollama model name highlighted in the list.
@@ -597,7 +603,8 @@ class BackendDialog(QDialog):
             'interpret_results': self._interpret_chk.isChecked(),
             'verify_numbers': self._verify_chk.isChecked(),
             'fix_figures': self._figfix_chk.isChecked(),
-            'thinking': self._think_chk.isChecked(),
+            'effort': self._effort.currentData(),
+            'model_ctx': self._model_ctx if idx == 0 else 0,
             'idle_unload_min': int(self._idle.currentData() or 0),
             'unload_on_close': self._close_chk.isChecked(),
             'mlx_host': self._mlx_host.text().strip(),

@@ -54,3 +54,17 @@ element_colors = {
             14: ('#FF6B35', '#FFEEE6', 'Red Orange'),     
             15: ('#1B263B', '#F8F8FF', 'Dark Blue')       
         }
+
+CATEGORY_COLORS = {
+    'alkali': ('#FF7043', '#FF5722'),
+    'alkaline': ('#BA68C8', '#9C27B0'),
+    'transition': ('#5C6BC0', '#424B82'),
+    'post-transition': ('#66BB6A', '#4CAF50'),
+    'metalloid': ('#FFA726', '#FF9800'),
+    'other': ('#757575', '#4A4A4A'),
+    'halogen': ('#42A5F5', '#2196F3'),
+    'noble': ('#8D6E63', '#795548'),
+    'lanthanide': ('#26C6DA', '#00BCD4'),
+    'actinide': ('#79055c', '#79055c'),
+}
+"""Lighter and darker colour of each kind of element in the periodic table."""

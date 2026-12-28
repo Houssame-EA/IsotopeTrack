@@ -77,7 +77,8 @@ silent=False -> always reports the result (for a "Check for Updates" menu)
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent_window)` |  |
-| `check` | `(self, silent=True)` |  |
+| `check_later` | `(self, delay_ms)` | Check quietly after a while, unless the window is closed before that. |
+| `check` | `(self, silent=True)` | Ask GitHub for the latest release in the background. |
 | `_on_failed` | `(self, message)` |  |
 | `_on_result` | `(self, info)` |  |
 | `_prompt` | `(self, info)` |  |

@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from widget.canvas_widgets import suggest_group_name
+from results.canvas.samples import suggest_group_name
 
 NAMES = [
     "B7_10X_1 [W2 (B7-8)]", "B7_10X_2 [W2 (B7-8)]", "B7_10X_3 [W2 (B7-8)]",
@@ -25,9 +25,7 @@ def test_suggested_name_for_batch_replicates():
 
 
 def test_auto_group_groups_batch_replicates_per_window(app):
-    from widget import canvas_widgets as cw
-    cls = next(c for c in vars(cw).values()
-               if isinstance(c, type) and hasattr(c, "_auto_group"))
+    from results.canvas.samples_dialog import MultipleSampleSelectorDialog as cls
     dlg = cls.__new__(cls)
     rows = {}
 

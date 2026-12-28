@@ -6,11 +6,8 @@
 
 | Name | Value |
 |------|-------|
-| `MAX_LOAD_WORKERS` | `8` |
 | `FORMAT_V2_MAGIC` | `b'ITPROJ_V2\n'` |
 | `FORMAT_V1_GZIP_MAGIC` | `b'\x1f\x8b'` |
-| `_ELEMENT_DICT_KEYS` | `['elements', 'element_mass_fg', 'element_moles_fmol', 'pa…` |
-| `_SCALAR_KEYS` | `['start_time', 'end_time', 'left_idx', 'right_idx', 'max_…` |
 | `ARRAY_FINGERPRINT_VERSION` | `1` |
 
 ## Classes
@@ -32,19 +29,18 @@ mark. Stages with the same name add up.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `_particles_to_columnar` | `(particles)` | Convert a list of particle dicts to a columnar dict of numpy arrays. |
-| `_columnar_to_particles` | `(col_data)` | Reconstruct list of particle dicts from columnar representation. |
 | `build_metadata` | `(mw: MainWindow)` | Build the light (non-array) project metadata dict for the v2 format. |
 | `_read_spectrum` | `(folder_path)` | Read a sample's resolved spectrum from its run folder, or None when out of reach. |
 | `_array_digest` | `(arr)` | Checksum of one array's dtype, shape and bytes. |
-| `fingerprint_sample_arrays` | `(sample_names, data_by_sample, time_array_by_sample)` | Checksum of everything each sample stores in ``arrays/<sample>.npz``. |
-| `_write_sample_arrays` | `(zf, entry, sample_data, time_arr)` | Compress one sample's time array and signals into ``arrays/<sample>.npz``. |
-| `_read_sample_arrays` | `(stored)` | Decompress one sample's entry written by :func:`_write_sample_arrays`. |
-| `_read_all_arrays` | `(zf, entries)` | Read the raw signals of many samples, several at a time. |
+| `fingerprint_sample_arrays` | `(sample_names, data_by_sample, time_array_by_sample, measured=None)` | Checksum of everything each sample stores in ``arrays/<sample>.npz``. |
+| `_write_sample_arrays` | `(zf, entry, sample_data, time_arr, measured=None)` | Compress one sample's time array and signals into ``arrays/<sample>.npz``. |
 | `_archive_part_sizes` | `(zf)` | Stored size and entry count of each top-level part of an archive. |
 | `_report_sample_memory` | `(mw, reason)` | Log the samples' memory; never lets a measuring error reach the save or load. |
 | `save_project_v2` | `(filepath, mw: MainWindow, progress_callback=None, include_reserve=Tru` | Save project in optimized v2 format. |
+| `_apply_manifest` | `(mw: MainWindow, manifest)` | Give the main window what the table of contents of a project says. |
 | `load_project_v2` | `(filepath, mw: MainWindow, progress_callback=None)` | Load project from v2 format. |
+| `take_signals` | `(mw: MainWindow, name, signals)` | Give a sample the signals that a project has of it. |
+| `particles_as_tables` | `(mw: MainWindow)` | Turn the particles of a project written before the tables into tables. |
 | `_restore_metadata` | `(mw: MainWindow, metadata)` | Restore metadata dict to MainWindow attributes. |
 | `load_project_v1` | `(filepath, mw: MainWindow, progress_callback=None)` | Load project from old v1 gzip+pickle format. |
 | `detect_format` | `(filepath)` | Detect project file format version. |

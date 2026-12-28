@@ -19,6 +19,8 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
 
+from app.calibration import install_window_attributes  # noqa: E402
+from core.model import Calibration, Isotope  # noqa: E402
 from save_export.export_utils import (  # noqa: E402
     export_sample_file_with_mass_fractions,
     export_summary_file_with_mass_fractions,
@@ -26,9 +28,8 @@ from save_export.export_utils import (  # noqa: E402
 from utils.unit import ExportUnits  # noqa: E402
 
 SAMPLE = "测试样品 µ³"
-ELEMENT_KEY = "Ag-106.9051"
-DISPLAY_LABEL = "¹⁰⁷Ag"
-ALL_ELEMENTS = [(ELEMENT_KEY, DISPLAY_LABEL, "Ag", 106.9051, 106.9051)]
+NAME = "107Ag"
+ISOTOPES = [Isotope(106.9051, "Ag")]
 
 
 class _FakeMassFractionService:
@@ -47,17 +48,17 @@ class _FakeMassFractionService:
         self.sample_densities = {SAMPLE: {"Ag": 5.6}}
         self.sample_molecular_weights = {SAMPLE: {"Ag": 187.77}}
 
-    def get_mass_fraction(self, element_key, sample_name=None):
-        """Return the mass fraction for an element key."""
-        return 0.87
+    def get_mass_fraction(self, element, sample_name=None):
+        """Return the mass fraction of an element."""
+        return self.element_mass_fractions[element]
 
-    def get_molecular_weight(self, element_key, sample_name=None):
+    def get_molecular_weight(self, element, sample_name=None):
         """Return the compound molecular weight in g/mol."""
-        return 187.77
+        return self.element_molecular_weights[element]
 
-    def get_element_density(self, element_key, sample_name=None):
+    def get_element_density(self, element, sample_name=None):
         """Return the compound density in g/cm³."""
-        return 5.6
+        return self.element_densities[element]
 
 
 class _FakePeriodicTable:
@@ -72,6 +73,7 @@ class _FakePeriodicTable:
         return 10.49 if element == "Ag" else None
 
 
+@install_window_attributes
 class _FakeMainWindow:
     """Stand-in for MainWindow exposing only what the export writers read.
 
@@ -84,6 +86,7 @@ class _FakeMainWindow:
         self.mass_fraction_service = _FakeMassFractionService()
         self.periodic_table_info = _FakePeriodicTable()
 
+        self.calibration = Calibration()
         self.average_transport_rate = np.array([12.5])
         self.sample_dwell_times = {SAMPLE: np.array([1.0])}
         self.sample_analysis_dates = {SAMPLE: {"date": "2026-06-25",
@@ -91,7 +94,7 @@ class _FakeMainWindow:
 
         self.calibration_results = {
             "Ionic Calibration": {
-                ELEMENT_KEY: {
+                NAME: {
                     "zero": {
                         "slope": np.array([1234.5]),
                         "intercept": 0.0,
@@ -104,11 +107,11 @@ class _FakeMainWindow:
                 }
             }
         }
-        self.isotope_method_preferences = {ELEMENT_KEY: "Force through zero"}
+        self.isotope_method_preferences = {NAME: "Force through zero"}
 
         self.element_thresholds = {
             SAMPLE: {
-                ELEMENT_KEY: {
+                NAME: {
                     "threshold": np.linspace(4.0, 6.0, 64),
                     "background": np.linspace(1.0, 2.0, 64),
                     "LOD_counts": np.array([5.0]),
@@ -118,7 +121,7 @@ class _FakeMainWindow:
         }
         self.element_limits = {
             SAMPLE: {
-                ELEMENT_KEY: {
+                NAME: {
                     "MDL": np.array([0.02]),
                     "MQL": np.array([0.07]),
                     "background_ppt": np.array([0.834]),
@@ -128,26 +131,26 @@ class _FakeMainWindow:
         }
 
         self.sample_parameters = {
-            SAMPLE: {ELEMENT_KEY: {"include": True, "sigma": 0.55,
+            SAMPLE: {NAME: {"include": True, "sigma": 0.55,
                                    "use_window_size": True, "window_size": 5000}}
         }
         self._sigma_mode = "global"
         self._global_sigma = np.array([0.55])
 
         peak = {"total_counts": np.array([420.0]), "left_idx": 0, "right_idx": 3}
-        self.sample_detected_peaks = {SAMPLE: {("Ag", 106.9051): [peak, peak]}}
+        self.sample_detected_peaks = {SAMPLE: {"107Ag": [peak, peak]}}
         self.sample_particle_data = {
             SAMPLE: [
                 {"start_time": np.array([0.0125]),
                  "end_time": np.array([0.0131]),
-                 "elements": {DISPLAY_LABEL: np.array([420.0])}},
+                 "elements": {NAME: np.array([420.0])}},
                 {"start_time": np.array([0.0400]),
                  "end_time": np.array([0.0406]),
-                 "elements": {DISPLAY_LABEL: np.array([610.0])}},
+                 "elements": {NAME: np.array([610.0])}},
             ]
         }
 
-    def effective_volume_ml(self, sample_name):
+    def effective_volume_ml(self, sample_name, isotope):
         """Return the analysed volume in mL."""
         return 0.75
 
@@ -172,8 +175,7 @@ def test_sample_file_exports_with_array_valued_fields(main_window, tmp_path):
     """
     path = tmp_path / "sample_results.csv"
     export_sample_file_with_mass_fractions(
-        main_window, SAMPLE, str(path), ALL_ELEMENTS,
-        main_window.calibration_results["Ionic Calibration"],
+        main_window, SAMPLE, str(path), ISOTOPES,
         main_window.element_thresholds[SAMPLE],
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )
@@ -191,8 +193,7 @@ def test_sample_file_writes_every_particle_row(main_window, tmp_path):
     """
     path = tmp_path / "sample_results.csv"
     export_sample_file_with_mass_fractions(
-        main_window, SAMPLE, str(path), ALL_ELEMENTS,
-        main_window.calibration_results["Ionic Calibration"],
+        main_window, SAMPLE, str(path), ISOTOPES,
         main_window.element_thresholds[SAMPLE],
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )
@@ -210,8 +211,7 @@ def test_calibration_block_renders_array_slopes_as_numbers(main_window, tmp_path
     """Slope, R² and the limits must be real numbers, not the fallback."""
     path = tmp_path / "sample_results.csv"
     export_sample_file_with_mass_fractions(
-        main_window, SAMPLE, str(path), ALL_ELEMENTS,
-        main_window.calibration_results["Ionic Calibration"],
+        main_window, SAMPLE, str(path), ISOTOPES,
         main_window.element_thresholds[SAMPLE],
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )
@@ -232,8 +232,7 @@ def test_window_mode_arrays_collapse_to_their_mean(main_window, tmp_path):
     """
     path = tmp_path / "sample_results.csv"
     export_sample_file_with_mass_fractions(
-        main_window, SAMPLE, str(path), ALL_ELEMENTS,
-        main_window.calibration_results["Ionic Calibration"],
+        main_window, SAMPLE, str(path), ISOTOPES,
         main_window.element_thresholds[SAMPLE],
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )
@@ -248,7 +247,7 @@ def test_summary_file_exports_with_array_valued_fields(main_window, tmp_path):
     path = tmp_path / "summary_results.csv"
     with open(path, "w", encoding="utf-8", newline="") as fh:
         export_summary_file_with_mass_fractions(
-            main_window, fh, [SAMPLE], ALL_ELEMENTS, [DISPLAY_LABEL],
+            main_window, fh, [SAMPLE], ISOTOPES,
             {SAMPLE: 2.0}, "particle", units=ExportUnits(),
         )
     text = path.read_text(encoding="utf-8")
@@ -264,8 +263,7 @@ def test_exported_files_are_utf8_not_the_ansi_code_page(main_window, tmp_path):
     """
     path = tmp_path / "sample_results.csv"
     export_sample_file_with_mass_fractions(
-        main_window, SAMPLE, str(path), ALL_ELEMENTS,
-        main_window.calibration_results["Ionic Calibration"],
+        main_window, SAMPLE, str(path), ISOTOPES,
         main_window.element_thresholds[SAMPLE],
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )
@@ -278,8 +276,7 @@ def test_sample_name_with_chinese_characters_round_trips(main_window, tmp_path):
     """A Simplified Chinese sample name must survive the write."""
     path = tmp_path / "sample_results.csv"
     export_sample_file_with_mass_fractions(
-        main_window, SAMPLE, str(path), ALL_ELEMENTS,
-        main_window.calibration_results["Ionic Calibration"],
+        main_window, SAMPLE, str(path), ISOTOPES,
         main_window.element_thresholds[SAMPLE],
         dilution_factor=2.0, data_type="particle", units=ExportUnits(),
     )

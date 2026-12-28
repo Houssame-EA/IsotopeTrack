@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import io
 import logging
-import pickle
 import zipfile
 
 import numpy as np
 
+from core.model import SAME_MASS
 from save_export.isotope_reserve import RESERVE_COMPRESSION, RESERVE_COMPRESSLEVEL
 
 _itk_log = logging.getLogger("IsotopeTrack.save_export.te_store")
@@ -26,7 +26,6 @@ TE_DIR = "te"
 NUMBER = "number"
 MASS = "mass"
 MASS_IONIC = "mass_ionic"
-TE_MAX_MASS_DIFF = 1.0
 
 
 def _channel_entry(sample_dir, mass):
@@ -56,27 +55,6 @@ def _npy_bytes(arr):
     return buf.getvalue()
 
 
-def picklable_dict(data):
-    """Return a copy of a dict keeping only the values that can be pickled.
-
-    Args:
-        data (dict | None): Source dict.
-
-    Returns:
-        dict | None: Filtered copy.
-    """
-    if data is None:
-        return None
-    kept = {}
-    for key, value in data.items():
-        try:
-            pickle.dumps(value)
-        except Exception:
-            continue
-        kept[key] = value
-    return kept
-
-
 def _next_free_dir(method, used):
     """Return an unused sample folder name for a method.
 
@@ -93,6 +71,22 @@ def _next_free_dir(method, used):
     name = f"{TE_DIR}/{method}/{index:03d}"
     used.add(name)
     return name
+
+
+def _dwell_time(times):
+    """The time between two points.
+
+    Args:
+        times (np.ndarray): Time of each point, in seconds.
+
+    Returns:
+        float: The first step when all are the same, so that opening the project
+        gives exactly the same times, or else the mean one.
+    """
+    if len(times) < 2:
+        return 0.0
+    first = float(times[1] - times[0])
+    return first if np.array_equal(times, np.arange(len(times)) * first) else float(np.mean(np.diff(times)))
 
 
 def write_te_samples(zf, method, folders, memory_arrays, old_source, old_index):
@@ -138,15 +132,14 @@ def write_te_samples(zf, method, folders, memory_arrays, old_source, old_index):
                 zf.writestr(_channel_entry(sample_dir, mass), _npy_bytes(channels[mass]),
                             compress_type=RESERVE_COMPRESSION,
                             compresslevel=RESERVE_COMPRESSLEVEL)
-            n = len(time_array)
-            dwell = float(np.mean(np.diff(time_array))) if n > 1 else 0.0
-            index[folder] = {'dir': sample_dir, 'masses': masses, 'dwell': dwell, 'n': n}
+            index[folder] = {'dir': sample_dir, 'masses': masses, 'dwell': _dwell_time(time_array),
+                             'n': len(time_array)}
         except Exception:
             _itk_log.exception("Could not save TE sample %s", folder)
     return index
 
 
-def read_te_channel(project_path, info, target_mass, max_diff=TE_MAX_MASS_DIFF):
+def read_te_channel(project_path, info, target_mass, max_diff=SAME_MASS):
     """Read the stored mass closest to a target for one TE sample.
 
     Args:

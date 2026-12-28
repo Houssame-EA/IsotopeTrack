@@ -118,10 +118,18 @@ def test_builder_scatter_draws_each_line(app):
     assert stats[0].startswith("All particles: slope =")
 
 
+def _written(window):
+    """The lines of the text boxes in the plots of a window."""
+    import pyqtgraph as pg
+    boxes = [item for plot in window.pw.plots() for item in plot.getViewBox().childItems()
+             if isinstance(item, pg.TextItem)]
+    return [line for box in boxes for line in box.textItem.toPlainText().split("\n") if line]
+
+
 def test_canvas_correlation_plot_draws_each_line(app):
     """The correlation plot draws one line per trend, named with its r and ratio."""
-    import pyqtgraph as pg
-    from results.results_correlation import CorrelationPlotDisplayDialog, CorrelationPlotNode
+    from results.figures.correlation.window import CorrelationWindow
+    from results.figures.correlation.node import CorrelationPlotNode
     rng = np.random.default_rng(4)
     parts = []
     for ratio, n in [(2.0, 600), (0.2, 400)]:
@@ -134,14 +142,12 @@ def test_canvas_correlation_plot_draws_each_line(app):
                        "selected_isotopes": [{"label": "56Fe"}, {"label": "55Mn"}]}
     node.config.update({"x_element": "56Fe", "y_element": "55Mn", "log_x": True, "log_y": True,
                         "trend_lines": "auto"})
-    dlg = CorrelationPlotDisplayDialog(node)
-    plots = [pi for pi in dlg.plot_widget.ci.items if isinstance(pi, pg.PlotItem)]
-    names = [label.text for pi in plots if pi.legend is not None for _s, label in pi.legend.items]
+    dlg = CorrelationWindow(node)
+    names = _written(dlg)
     assert len(names) == 2
     found = [float(n.split("ratio ")[1].split(" ")[0]) for n in names]
     assert found == pytest.approx([2.0, 0.2], rel=0.05)
     node.config["trend_lines"] = "1"
     dlg._refresh()
-    plots = [pi for pi in dlg.plot_widget.ci.items if isinstance(pi, pg.PlotItem)]
-    assert all(pi.legend is None or not pi.legend.items for pi in plots)
+    assert not any("ratio" in line for line in _written(dlg))
     dlg.close()

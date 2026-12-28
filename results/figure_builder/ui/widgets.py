@@ -15,10 +15,20 @@ import re
 from PySide6.QtCore import QStringListModel, Qt, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QCompleter, QDoubleSpinBox,
-    QHBoxLayout, QHeaderView, QLineEdit, QPushButton,
-    QStyledItemDelegate, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget,
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QCompleter,
+    QDoubleSpinBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLineEdit,
+    QPushButton,
+    QStyledItemDelegate,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 from results.figure_builder.core.expressions import validate
@@ -143,7 +153,7 @@ class ColorButton(QPushButton):
 
     def _pick(self):
         try:
-            from results.shared_plot_utils import pick_color_hex
+            from widget.color_picker import pick_color_hex
             picked = pick_color_hex(self._color or '#2a78d6', self, 'Choose colour')
         except Exception:
             from PySide6.QtWidgets import QColorDialog
@@ -177,9 +187,10 @@ class RowTable(QWidget):
         columns: list of ``(key, header, kind, options, width)`` where kind is
             ``text``, ``expr``, ``mask``, ``color``, ``combo``, ``float`` or
             ``check``; options is a dict for combos, a ``(lo, hi, step)``
-            tuple for floats.
-        add_label: Caption of the add button.
+            tuple for floats. A ``label`` is a text that cannot be edited.
+        add_label: Caption of the add button; None when the rows are fixed.
         new_row: Callable returning the dict for a new row.
+        keep: What a row has besides the columns. It stays with its row.
 
     Signals:
         changed(): rows were edited, added, removed or moved.
@@ -187,9 +198,9 @@ class RowTable(QWidget):
 
     changed = Signal()
 
-    def __init__(self, columns, add_label='+ Add', new_row=None, parent=None):
+    def __init__(self, columns, add_label='+ Add', new_row=None, parent=None, keep=()):
         super().__init__(parent)
-        self.columns = columns
+        self.columns, self._keep = columns, keep
         self.new_row = new_row or (lambda i: {})
         self._table_source = None
         self._loading = False
@@ -218,9 +229,10 @@ class RowTable(QWidget):
         lay.addWidget(self.table)
         row = QHBoxLayout()
         row.setSpacing(4)
-        add = QPushButton(add_label)
-        add.clicked.connect(self._add)
-        row.addWidget(add)
+        if add_label is not None:
+            add = QPushButton(add_label)
+            add.clicked.connect(self._add)
+            row.addWidget(add)
         for text, slot, tip in (('▲', lambda: self._move(-1), 'Move up'),
                                 ('▼', lambda: self._move(1), 'Move down'),
                                 ('Remove', self._remove, 'Remove the selected row')):
@@ -247,7 +259,7 @@ class RowTable(QWidget):
         """Return the rows currently shown, as dicts."""
         out = []
         for i in range(self.table.rowCount()):
-            row = {}
+            row = dict(self.table.verticalHeaderItem(i).data(Qt.UserRole)) if self._keep else {}
             for j, (key, _h, kind, _o, *_w) in enumerate(self.columns):
                 if kind == 'color':
                     w = self.table.cellWidget(i, j)
@@ -270,6 +282,10 @@ class RowTable(QWidget):
     def _append(self, data):
         i = self.table.rowCount()
         self.table.insertRow(i)
+        if self._keep:
+            header = QTableWidgetItem()
+            header.setData(Qt.UserRole, {key: data[key] for key in self._keep if key in data})
+            self.table.setVerticalHeaderItem(i, header)
         for j, (key, _h, kind, opts, *_w) in enumerate(self.columns):
             v = data.get(key)
             if kind == 'color':
@@ -305,6 +321,8 @@ class RowTable(QWidget):
                 item = QTableWidgetItem('' if v is None else str(v))
                 if kind in ('expr', 'mask'):
                     item.setFont(mono_font())
+                if kind == 'label':
+                    item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                 self.table.setItem(i, j, item)
 
     def _fit_height(self):

@@ -15,12 +15,11 @@ time rather than poisoning the result.
 
 Pure logic, no Qt dependency, so it can be unit-tested without a GUI.
 """
-import logging
 import re
 
 import numpy as np
 
-_itk_log = logging.getLogger("IsotopeTrack.utils.signal_stats")
+from core.detection.exclusions import kept_points, regions_of
 
 
 def _time_array_for(window, sample_name):
@@ -47,18 +46,14 @@ def analyzed_mask(window, sample_name, element_key, signal):
     """
     Boolean keep-mask over a signal: True where the sample counts.
 
-    A point is dropped when it falls inside a visible exclusion region for
-    this sample/element, or when its value is not finite (NaN from
-    autoblanking, +/-inf).
-
-    Sample-scope exclusions apply to every element; element-scope exclusions
-    apply only when element_key matches the stored region -- the same rule
-    ``_visible_exclusion_entries_for`` uses for drawing the bands.
+    A point is dropped when it falls inside an exclusion region that counts
+    for this isotope, see :func:`core.detection.exclusions.regions_of`, or when
+    its value is not finite (NaN from autoblanking, +/-inf).
 
     Args:
         window (Any): Owning window exposing time arrays and exclusion regions.
         sample_name (str): Sample identifier.
-        element_key (str): Element key such as ``"Ag-106.9051"``, or None.
+        element_key (str): Isotope such as ``"107Ag"``, or None.
         signal (Any): 1D signal array aligned with the sample's time axis.
 
     Returns:
@@ -73,28 +68,9 @@ def analyzed_mask(window, sample_name, element_key, signal):
     if time_array is None or len(time_array) != len(arr):
         return mask
 
-    entries = []
-    if hasattr(window, '_visible_exclusion_entries_for'):
-        try:
-            entries = window._visible_exclusion_entries_for(sample_name, element_key)
-        except Exception:
-            _itk_log.exception("Handled exception in analyzed_mask")
-            entries = []
-
-    for entry in entries or []:
-        bounds = entry.get('bounds') if isinstance(entry, dict) else None
-        if not bounds:
-            continue
-        try:
-            x0, x1 = float(bounds[0]), float(bounds[1])
-        except (TypeError, ValueError):
-            _itk_log.exception("Handled exception in analyzed_mask")
-            continue
-        if x1 < x0:
-            x0, x1 = x1, x0
-        mask &= ~((time_array >= x0) & (time_array <= x1))
-
-    return mask
+    regions = regions_of(
+        getattr(window, '_exclusion_regions_by_sample', {}).get(sample_name), element_key)
+    return mask & kept_points(time_array, regions)
 
 
 def analyzed_signal(window, sample_name, element_key, signal):
@@ -104,7 +80,7 @@ def analyzed_signal(window, sample_name, element_key, signal):
     Args:
         window (Any): Owning window exposing time arrays and exclusion regions.
         sample_name (str): Sample identifier.
-        element_key (str): Element key such as ``"Ag-106.9051"``, or None.
+        element_key (str): Isotope such as ``"107Ag"``, or None.
         signal (Any): 1D signal array aligned with the sample's time axis.
 
     Returns:
@@ -123,7 +99,7 @@ def mean_signal(window, sample_name, element_key, signal, default=0.0):
     Args:
         window (Any): Owning window exposing time arrays and exclusion regions.
         sample_name (str): Sample identifier.
-        element_key (str): Element key such as ``"Ag-106.9051"``, or None.
+        element_key (str): Isotope such as ``"107Ag"``, or None.
         signal (Any): 1D signal array aligned with the sample's time axis.
         default (float): Value returned when nothing is left to average.
 
@@ -142,7 +118,7 @@ def mean_std_signal(window, sample_name, element_key, signal, ddof=0,
     Args:
         window (Any): Owning window exposing time arrays and exclusion regions.
         sample_name (str): Sample identifier.
-        element_key (str): Element key such as ``"Ag-106.9051"``, or None.
+        element_key (str): Isotope such as ``"107Ag"``, or None.
         signal (Any): 1D signal array aligned with the sample's time axis.
         ddof (int): Delta degrees of freedom for the standard deviation.
         default (float): Value returned when nothing is left to average.

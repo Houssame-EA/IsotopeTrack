@@ -24,6 +24,8 @@ composition, or a sample with non-natural Pb isotopes, is listed in
 | `PB_SHIFTED` | `0.93` |
 | `LA_CE_SHIFTED` | `1.0` |
 | `LA_CE_SLOPE_SHIFTED` | `0.7` |
+| `SATURATED_PART` | `0.12` |
+| `BACKGROUND_FALLS` | `-0.35` |
 | `LOD_MASS_FG` | `{'48Ti': 0.12, '56Fe': 0.15, '140Ce': 0.02, '139La': 0.02…` |
 
 ## Classes
@@ -44,11 +46,16 @@ Attributes:
     cela_shift_sample (str): Sample whose Ce-La particles have another
         La/Ce ratio and La growing more slowly than Ce.
     pb_sample (str): Sample whose lead has a non-natural 206Pb/207Pb ratio.
+    saturated (tuple): Element with particles that are too high for the
+        detector, and its sample; iron in the last sample when empty.
+    drifting (tuple): Element whose background changes, and its sample;
+        aluminium in the first sample when empty.
 
 ## Functions
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
+| `planted_quality` | `(truth, particles)` | What the checks of the app would say about a synthetic stream. |
 | `planted_defaults` | `(samples, alloy_sample)` | Which samples get the shifted Ce-La particles and the non-natural lead. |
 | `_mass_fg` | `(d_nm, rho)` | Mass in fg of a sphere of diameter *d_nm* and density *rho*. |
 | `_diameter_nm` | `(mass_fg, rho)` | Diameter in nm of a sphere of mass *mass_fg* and density *rho*. |

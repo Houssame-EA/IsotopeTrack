@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from widget import canvas_widgets as cw
+from results.canvas import batch as batch_module, batch_dialog, samples, selector_items, selectors
 
 
 class _Win:
@@ -29,14 +29,18 @@ def app():
 def windows(monkeypatch):
     w1, w2, w3 = _Win(1, "B4-6", ["B4_1", "B4_2"]), _Win(2, "B7-8", ["B7_1"]), _Win(3, "BF-3", ["BF_1"])
     open_now = [w1, w2]
-    monkeypatch.setattr(cw, "_collect_main_windows", lambda: list(open_now))
-    monkeypatch.setattr(cw, "_sample_concentration_meta", lambda w, s: None)
+    monkeypatch.setattr(samples, "main_windows", lambda: list(open_now))
+    monkeypatch.setattr(batch_module, "main_windows", lambda: list(open_now))
+    monkeypatch.setattr(batch_dialog, "main_windows", lambda: list(open_now))
+    monkeypatch.setattr(selector_items, "main_windows", lambda: list(open_now))
+    monkeypatch.setattr(selectors, "concentration_meta_of", lambda w, s: None)
+    monkeypatch.setattr(batch_module, "concentration_meta_of", lambda w, s: None)
     return w1, w2, w3, open_now
 
 
 def _node(windows):
     w1, w2, _, _ = windows
-    node = cw.BatchSampleSelectorNode()
+    node = batch_module.BatchSampleSelectorNode()
     node.selected_windows = [w1, w2]
     node.get_output_data()
     return node
@@ -81,7 +85,7 @@ def test_saved_snapshot_is_split_per_window():
                               {'source_sample': "B_1 [W2 (Q)]", 'source_window': "W2 (Q)"}],
             'available_isotopes': {'Fe': [55.9349]},
             'mean_signal': {"A_1 [W1 (P)]": {'56Fe': 2.0}}}
-    parts = cw.BatchSampleSelectorNode.split_snapshot(snap)
+    parts = batch_module.BatchSampleSelectorNode.split_snapshot(snap)
     assert sorted(parts) == ["W1 (P)", "W2 (Q)"]
     assert len(parts["W1 (P)"]['particles']) == 1
 
@@ -90,7 +94,7 @@ def test_dialog_lists_kept_windows_and_remove_drops_them(app, windows):
     w1, w2, _, open_now = windows
     node = _node(windows)
     open_now.remove(w2)
-    dlg = cw.BatchSampleSelectorDialog(None, previously_selected=node.selected_windows,
+    dlg = batch_dialog.BatchSampleSelectorDialog(None, previously_selected=node.selected_windows,
                                        kept_parts=node.kept_parts())
     assert dlg.get_selection() == ([w1], ["W2 (B7-8)"])
     assert "3 samples" in dlg.preview_label.text()
@@ -105,7 +109,7 @@ def test_same_project_can_only_be_ticked_once(app, windows):
     open_now.remove(w2)
     w2b = _Win(5, "B7-8", ["B7_1"])
     open_now.append(w2b)
-    dlg = cw.BatchSampleSelectorDialog(None, previously_selected=node.selected_windows,
+    dlg = batch_dialog.BatchSampleSelectorDialog(None, previously_selected=node.selected_windows,
                                        kept_parts=node.kept_parts())
     reopened = next(cb for cb in dlg.window_checkboxes if cb.window_ref is w2b)
     kept = dlg.kept_checkboxes["W2 (B7-8)"]
@@ -131,5 +135,5 @@ def test_open_window_replaces_a_kept_window_of_the_same_project(windows):
 
 
 def test_unsaved_windows_are_never_treated_as_the_same_project():
-    assert cw.BatchSampleSelectorNode.project_key("W1 (Unnamed)") is None
-    assert cw.BatchSampleSelectorNode.project_key("W3 (B7-8)") == "b7-8"
+    assert samples.project_key("W1 (Unnamed)") is None
+    assert samples.project_key("W3 (B7-8)") == "b7-8"

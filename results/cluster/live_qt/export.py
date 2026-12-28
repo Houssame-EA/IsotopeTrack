@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import contextmanager, nullcontext
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QImage, QPainter
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPalette, QRegion
+from PySide6.QtWidgets import QFileDialog, QGraphicsView, QMessageBox, QWidget
 
 from .state import THEME
 
@@ -28,6 +29,31 @@ def export_name(S, what):
     """
     algo = re.sub(r'[^\w+-]+', '-', str(S.algo or 'plot'))
     return 'cluster-lab_%s_%s_%dx.png' % (what, algo, S.exp.scale)
+
+
+@contextmanager
+def _without_ground(widget):
+    """Let what is behind a widget and its plots show for the time of a picture.
+
+    Args:
+        widget (QWidget): The widget.
+    """
+    plots = [part for part in (widget, *widget.findChildren(QGraphicsView))
+             if isinstance(part, QGraphicsView)]
+    before = [(plot, plot.backgroundBrush(), QPalette(plot.viewport().palette())) for plot in plots]
+    nothing = QBrush(Qt.BrushStyle.NoBrush)
+    for plot, _brush, palette in before:
+        clear = QPalette(palette)
+        for role in (QPalette.ColorRole.Base, QPalette.ColorRole.Window):
+            clear.setBrush(role, nothing)
+        plot.setBackgroundBrush(nothing)
+        plot.viewport().setPalette(clear)
+    try:
+        yield
+    finally:
+        for plot, brush, palette in before:
+            plot.setBackgroundBrush(brush)
+            plot.viewport().setPalette(palette)
 
 
 def render_widget(widget, scale, transparent, font_boost=1.0):
@@ -63,7 +89,8 @@ def render_widget(widget, scale, transparent, font_boost=1.0):
         try:
             p.setRenderHint(QPainter.Antialiasing, True)
             p.setRenderHint(QPainter.TextAntialiasing, True)
-            widget.render(p, targetOffset=widget.rect().topLeft())
+            with _without_ground(widget) if transparent else nullcontext():
+                QWidget.render(widget, p, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
         finally:
             p.end()
     finally:

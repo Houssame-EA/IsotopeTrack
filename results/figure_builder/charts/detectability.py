@@ -22,7 +22,7 @@ import re
 
 import numpy as np
 
-from results.figure_builder.core.common import ink
+from results.figure_builder.core.colors import ink
 from results.figure_builder.core.expressions import QUANTITY_PREFIXES, ExpressionError
 
 LINE_COLORS = ['#7c3aed', '#0891b2', '#b45309', '#be123c']

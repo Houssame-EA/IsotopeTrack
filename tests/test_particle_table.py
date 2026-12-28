@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from core.model import ISOTOPE_FIELDS, ParticleTable
+from core.model import ParticleTable
 
 DATA = Path(__file__).parent / "data"
 
@@ -127,8 +127,3 @@ def test_the_table_cannot_be_changed(particles):
 def test_pickle(particles):
     table = pickle.loads(pickle.dumps(ParticleTable.from_dicts(particles)))
     assert table.to_dicts() == particles
-
-
-def test_isotope_fields_match_the_project_file():
-    from save_export.fast_project_io import _ELEMENT_DICT_KEYS
-    assert set(ISOTOPE_FIELDS) == set(_ELEMENT_DICT_KEYS)

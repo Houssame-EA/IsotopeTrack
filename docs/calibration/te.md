@@ -20,6 +20,8 @@ Top-level dialog housing the three calibration method widgets.
 | `closeEvent` | `(self, event)` | Hide the window instead of destroying it on close. |
 | `apply_theme` | `(self, *_)` | Re-apply all stylesheets from the current theme palette. |
 | `_build_ui` | `(self)` | Construct the header, method selector, content area, and scroll wrapper. |
+| `_watch_methods` | `(self, scroll)` | Warn about problems in the signals and the lines of the method that is shown. |
+| `_changed` | `(self, method, then)` | Tell the warnings that a method changed, when it is the one that is shown. |
 | `flow_rate_ul_s` | `(self)` | Sample flow rate entered in the top bar, in µL/s, or None when empty. |
 | `_load_flow_rate` | `(self)` | Fill the top bar from the flow rate stored in the main window (project). |
 | `_on_flow_rate_unit_changed` | `(self, unit)` | Keep the same flow when only the unit changes, by converting the number shown. |

@@ -8,11 +8,13 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDoubleValidator
 
 from calibration_methods.te_common import (
+    action_button,
     create_scrollable_container,
     weight_method_transport_rate,
-    base_stylesheet, preview_styles,
+    base_stylesheet, preview_styles, row_of,
 )
 from tools.theme import theme
+from ui import icons
 from calibration_methods import calibration_registry
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.TE_input")
@@ -67,6 +69,7 @@ class InputMethodCalibration(QMainWindow):
         self._create_intro_section(scroll_layout)
         self._create_measurement_section(scroll_layout)
         self._create_calculation_section(scroll_layout)
+        scroll_layout.addStretch()
 
         self.setWindowTitle("Weight Method Calibration")
         self.setMinimumSize(800, 600)
@@ -78,13 +81,11 @@ class InputMethodCalibration(QMainWindow):
         self.time_unit.currentIndexChanged.connect(self._update_preview)
 
     def _create_intro_section(self, parent_layout):
-        """Add the introductory description group box.
+        """Add the text that explains the method.
 
         Args:
             parent_layout (QVBoxLayout): Layout to append the section to.
         """
-        group = QGroupBox("1. Weight Method Calibration")
-        layout = QVBoxLayout(group)
         desc = QLabel(
             "The weight method determines transport rate by measuring weight "
             "changes in the sample vial and waste collection container during "
@@ -92,8 +93,8 @@ class InputMethodCalibration(QMainWindow):
             "actual sample volume transported to the plasma."
         )
         desc.setWordWrap(True)
-        layout.addWidget(desc)
-        parent_layout.addWidget(group)
+        desc.setObjectName("helpInfo")
+        parent_layout.addWidget(desc)
 
     def _create_measurement_section(self, parent_layout):
         """Add the measurement-input group box (units + four fields).
@@ -101,7 +102,7 @@ class InputMethodCalibration(QMainWindow):
         Args:
             parent_layout (QVBoxLayout): Layout to append the section to.
         """
-        group = QGroupBox("2. Enter Measurements")
+        group = QGroupBox("1. Enter Measurements")
         group_layout = QVBoxLayout(group)
 
         units_row = QHBoxLayout()
@@ -120,6 +121,7 @@ class InputMethodCalibration(QMainWindow):
 
         form = QFormLayout()
         form.setSpacing(15)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         validator = QDoubleValidator(0.0, 100_000.0, 5)
 
         self.initial_weight = self._make_line_edit("Initial mass...", validator)
@@ -143,7 +145,7 @@ class InputMethodCalibration(QMainWindow):
         Args:
             parent_layout (QVBoxLayout): Layout to append the section to.
         """
-        group = QGroupBox("3. Calculate Transport Rate")
+        group = QGroupBox("2. Calculate Transport Rate")
         group_layout = QVBoxLayout(group)
 
         self.result_preview = QLabel(
@@ -155,11 +157,9 @@ class InputMethodCalibration(QMainWindow):
         self._preview_key = "default"
         group_layout.addWidget(self.result_preview)
 
-        self.calc_btn = QPushButton("Calculate Transport Rate")
-        self.calc_btn.setObjectName("fbPrimary")
-        self.calc_btn.setMinimumHeight(40)
-        self.calc_btn.clicked.connect(self._calculate)
-        group_layout.addWidget(self.calc_btn)
+        self.calc_btn = action_button("Calculate Transport Rate", self._calculate, main=True, height=36,
+                                      icon=icons.CALCULATE)
+        group_layout.addLayout(row_of(self.calc_btn))
 
         direct_row = QHBoxLayout()
         self.direct_rate = QLineEdit()
@@ -197,6 +197,7 @@ class InputMethodCalibration(QMainWindow):
         le = QLineEdit()
         le.setPlaceholderText(placeholder)
         le.setValidator(validator)
+        le.setMaximumWidth(320)
         return le
 
     def _read_inputs(self):

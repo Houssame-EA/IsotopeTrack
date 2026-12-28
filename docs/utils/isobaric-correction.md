@@ -35,7 +35,7 @@ Reused from the rest of the app (passed in, never duplicated here):
     get_element_by_symbol(symbol) -> element dict with 'isotopes':
         [{'mass': float, 'abundance': float (percent), 'label': str}, ...]
     get_elements()                -> list of those element dicts
-    find_closest_isotope(mass)    -> nearest available data-channel mass (float)
+    isotope_at(mass)              -> name of the isotope measured at a mass, or None
 
 ---
 
@@ -66,8 +66,8 @@ A plain table term is sign=-1, op="" (i.e. "subtract R x monitor").
 A ratio/product term uses op="/" or "*" with a second channel:
     sign * R * (chanA / chanB)   or   sign * R * (chanA * chanB)
 
-Masses are exact isotope masses (matching the periodic-table data and the
-mass-keyed signal channels). Symbols are element symbols.
+Masses are exact isotope masses (matching the periodic-table data).
+Symbols are element symbols.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -107,14 +107,14 @@ Example:
 | `_walk_expression` | `(expr: str) → tuple[ast.Expression, list[str]]` | Parse an expression and verify every node is whitelisted. |
 | `validate_expression` | `(expr: str, available_nominals: set \| None=None) → tuple[bool, str, li` | Check an equation expression for syntax and channel availability. |
 | `_eval_node` | `(node, env: dict[str, np.ndarray])` | Recursively evaluate a whitelisted AST node against the channel env. |
-| `evaluate_equation` | `(eq: EquationCorrection, sample_data: dict[float, np.ndarray], find_cl` | Evaluate a free-text equation for one sample. |
+| `evaluate_equation` | `(eq: EquationCorrection, sample_data: dict[str, np.ndarray], isotope_a` | Evaluate a free-text equation for one sample. |
 | `expression_from_terms` | `(terms: list[IsobaricCorrection]) → str` | Render a list of term objects as an editable expression string. |
 | `_isotopes` | `(element_data: dict) → list[dict]` | Return the list of isotope dicts for an element, or an empty list if unavailable. |
 | `_abundance_at` | `(element_data: dict, mass: float, tol: float=0.3) → float` | Abundance (percent) of the isotope nearest `mass`, by nominal mass. |
 | `_isotope_dict_at` | `(element_data: dict, mass: float) → dict \| None` | Return the isotope dict whose nominal mass matches *mass*, or None if not found. |
 | `correction_factor` | `(interferent_symbol: str, overlap_mass: float, monitor_mass: float, ge` | R = abundance(interferent @ overlap) / abundance(interferent @ monitor). |
 | `apply_to_signal` | `(analyte_signal: np.ndarray, monitor_signal: np.ndarray, factor: float` | corrected = analyte - factor * monitor, clamped at 0. |
-| `correct_sample_channels` | `(sample_data: dict[float, np.ndarray], corrections: list[IsobaricCorre` | Return corrected copies of the analyte channels for one sample. |
+| `correct_sample_channels` | `(sample_data: dict[str, np.ndarray], corrections: list[IsobaricCorrect` | Return corrected copies of the analyte channels for one sample. |
 | `_find_table_path` | `() → str` | Locate the bundled interference table (read-only app data). |
 | `_user_overrides_path` | `() → str` | Writable location for user-saved overrides (mirrors the log-dir logic). |
 | `load_overrides` | `(path: str=_OVERRIDES_PATH) → dict[str, dict]` | Load persisted user overrides. |

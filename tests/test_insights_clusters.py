@@ -3,9 +3,24 @@
 import numpy as np
 import pytest
 
-from results.cluster.dialog import ClusteringPlotNode
-from results.insights import engine as rr
-from results.insights.panel import describe_scope
+from results.cluster.node import ClusteringPlotNode
+from results.insights.canvas_nodes import (
+    cluster_count,
+    cluster_pool,
+    find_selector,
+    numbered_selectors,
+)
+from results.insights.context import build_context, context_for_stream
+from results.insights.panel.describe import describe_scope
+from results.insights.scope import resolve_scope
+from results.insights.search import (
+    CLUSTER_SKIPPED,
+    DETECTORS,
+    InsightCategory,
+    run_detector,
+)
+from results.insights.searches.clusters import analyse_clusters
+from results.insights.suggestion import Suggestion
 
 
 class Scene:
@@ -58,7 +73,7 @@ def two_sample_node(number=2):
 
 def test_with_two_samples_each_cluster_is_split_by_sample_with_its_replicates():
     node = two_sample_node()
-    scope = rr.resolve_scope(Scene([node]), None, number=2)
+    scope = resolve_scope(Scene([node]), None, number=2)
     names = {g.name: g.members for g in scope.groups}
     assert list(names) == ["Cluster 1 (Fe, Cu) · A", "Cluster 1 (Fe, Cu) · B",
                            "Cluster 2 (Al, Fe) · A", "Cluster 2 (Al, Fe) · B"]
@@ -67,14 +82,14 @@ def test_with_two_samples_each_cluster_is_split_by_sample_with_its_replicates():
     first, _second = describe_scope(scope)
     assert first.startswith("2 clusters and 120 particles from the Clustering node 2, split by "
                             "sample into 4 groups")
-    assert rr.cluster_count(node) == 2
+    assert cluster_count(node) == 2
 
 
 def test_a_single_sample_node_gives_one_group_per_cluster_with_its_replicates():
     node = two_sample_node()
     node.input_data = dict(node.input_data, type="sample_data", sample_name="Summed: A, B")
     node.input_data.pop("sample_names")
-    scope = rr.resolve_scope(Scene([node]), None, number=2)
+    scope = resolve_scope(Scene([node]), None, number=2)
     names = {g.name: g.members for g in scope.groups}
     assert list(names) == ["Cluster 1 (Fe, Cu)", "Cluster 2 (Al, Fe)"]
     assert names["Cluster 1 (Fe, Cu)"] == tuple(f"Cluster 1 (Fe, Cu) · {r}"
@@ -83,31 +98,31 @@ def test_a_single_sample_node_gives_one_group_per_cluster_with_its_replicates():
 
 def test_the_clustering_node_is_numbered_and_listed():
     node = clustered_node()
-    assert rr.numbered_selectors(Scene([node])) == [node]
-    assert rr.find_selector(Scene([node]), 2) is node
+    assert numbered_selectors(Scene([node])) == [node]
+    assert find_selector(Scene([node]), 2) is node
 
 
 def test_each_cluster_is_a_group_of_its_real_samples():
     node = clustered_node()
-    scope = rr.resolve_scope(Scene([node]), None, number=2)
+    scope = resolve_scope(Scene([node]), None, number=2)
     assert scope.clusters and scope.origin == "node"
     names = {g.name: g.members for g in scope.groups}
     assert set(names) == {"Cluster 1 (Fe, Cu)", "Cluster 2 (Al, Fe)", "Unclassified"}
     assert names["Cluster 2 (Al, Fe)"] == tuple(f"Cluster 2 (Al, Fe) · S_{i}" for i in (1, 2, 3))
     assert scope.total_particles == 121
-    again = rr.resolve_scope(Scene([node]), None, number=2)
+    again = resolve_scope(Scene([node]), None, number=2)
     assert again.key == scope.key
 
 
 def test_the_context_reads_the_clusters():
     node = clustered_node()
-    ctx = rr.build_context(Scene([node]), None, rr.resolve_scope(Scene([node]), None, number=2))
+    ctx = build_context(Scene([node]), None, resolve_scope(Scene([node]), None, number=2))
     assert ctx.n == 121
-    assert set(ctx.sample_names) == set(rr.cluster_pool(node))
+    assert set(ctx.sample_names) == set(cluster_pool(node))
 
 
 def test_the_scope_is_described_as_clusters():
-    scope = rr.resolve_scope(Scene([clustered_node()]), None, number=2)
+    scope = resolve_scope(Scene([clustered_node()]), None, number=2)
     first, second = describe_scope(scope)
     assert first.startswith("2 clusters and 121 particles from the Clustering node 2")
     assert "not tested" in second
@@ -116,29 +131,29 @@ def test_the_scope_is_described_as_clusters():
 def test_before_any_clustering_there_is_nothing_to_search():
     node = clustered_node()
     node.saved_cluster_state = None
-    scope = rr.resolve_scope(Scene([node]), None, number=2)
+    scope = resolve_scope(Scene([node]), None, number=2)
     assert scope.clusters and not scope.sample_names
 
 
 def test_data_quality_particle_types_and_composition_tests_are_not_run_on_clusters():
     node = clustered_node()
-    ctx = rr.build_context(Scene([node]), None, rr.resolve_scope(Scene([node]), None, number=2))
+    ctx = build_context(Scene([node]), None, resolve_scope(Scene([node]), None, number=2))
     called = []
 
     def run(_ctx, _progress=None):
         called.append(True)
         return []
 
-    for key in rr.CLUSTER_SKIPPED:
-        a = rr._ANALYSERS[key]
-        fake = rr.InsightCategory(a.key, a.label, a.icon, run, a.kind, a.node_types)
-        assert rr._run_detector(ctx, fake) == []
+    for key in CLUSTER_SKIPPED:
+        a = DETECTORS[key]
+        fake = InsightCategory(a.key, a.label, a.icon, run, a.kind, a.node_types)
+        assert run_detector(ctx, fake) == []
     assert not called
-    kept = rr._ANALYSERS["correlation"]
-    rr._run_detector(ctx, rr.InsightCategory(kept.key, kept.label, kept.icon, run, kept.kind,
-                                             kept.node_types))
+    kept = DETECTORS["correlation"]
+    run_detector(ctx, InsightCategory(kept.key, kept.label, kept.icon, run, kept.kind,
+                                      kept.node_types))
     assert called
-    assert {"quality", "time", "types"} <= rr.CLUSTER_SKIPPED
+    assert {"quality", "time", "types"} <= CLUSTER_SKIPPED
 
 
 def cluster_table():
@@ -159,15 +174,16 @@ def cluster_table():
 
 
 def explained(held_in):
-    from results.insights import figures as fg
+    from results.insights.figures.build import figure_for
+    from results.insights.figures.context import context_from
     table = cluster_table()
-    ctx = fg.context_from([], ["56Fe", "60Ni"], {}, multi_sample=True, groups=4, table=table)
+    ctx = context_from([], ["56Fe", "60Ni"], {}, multi_sample=True, groups=4, table=table)
     ctx.clusters = True
     ctx.focus = held_in
-    s = rr.Suggestion(title="56Fe/60Ni", reasoning="", category="stoichiometry", confidence=0.9,
-                      node_type="figure_builder", config={}, elements=("56Fe", "60Ni"),
-                      explain_key="stoichiometry")
-    spec = fg.figure_for(s, ctx)
+    s = Suggestion(title="56Fe/60Ni", reasoning="", category="stoichiometry", confidence=0.9,
+                   node_type="figure_builder", config={}, elements=("56Fe", "60Ni"),
+                   explain_key="stoichiometry")
+    spec = figure_for(s, ctx)
     return [p for p in spec["panels"] if p["kind"] != "text"]
 
 
@@ -186,27 +202,29 @@ def test_a_finding_in_every_cluster_compares_them_all_and_ends_with_the_boxes():
 
 
 def test_the_legend_of_a_one_cluster_finding_quotes_that_cluster_only():
-    from results.insights import figures as fg
+    from results.insights.figures.build import figure_for
+    from results.insights.figures.context import context_from
     table = cluster_table()
-    ctx = fg.context_from([], ["56Fe", "60Ni"], {}, multi_sample=True, groups=4, table=table)
+    ctx = context_from([], ["56Fe", "60Ni"], {}, multi_sample=True, groups=4, table=table)
     ctx.clusters, ctx.focus = True, ["Cluster 3"]
-    s = rr.Suggestion(title="56Fe/60Ni", reasoning="", category="stoichiometry", confidence=0.9,
-                      node_type="figure_builder", config={}, elements=("56Fe", "60Ni"),
-                      explain_key="stoichiometry")
-    text = next(p["text"] for p in fg.figure_for(s, ctx)["panels"] if p["kind"] == "text")
+    s = Suggestion(title="56Fe/60Ni", reasoning="", category="stoichiometry", confidence=0.9,
+                   node_type="figure_builder", config={}, elements=("56Fe", "60Ni"),
+                   explain_key="stoichiometry")
+    text = next(p["text"] for p in figure_for(s, ctx)["panels"] if p["kind"] == "text")
     assert "over 90 particles" in text and "over 270" not in text
     assert ctx.table is table
 
 
 def test_differences_between_clusters_are_described_not_checked():
-    from results.insights import figures as fg
+    from results.insights.figures.build import figure_for
+    from results.insights.figures.context import context_from
     table = cluster_table()
-    ctx = fg.context_from([], ["56Fe", "60Ni"], {}, multi_sample=True, groups=4, table=table)
+    ctx = context_from([], ["56Fe", "60Ni"], {}, multi_sample=True, groups=4, table=table)
     ctx.clusters, ctx.focus = True, ["Cluster 3"]
-    s = rr.Suggestion(title="56Fe/60Ni", reasoning="", category="stoichiometry", confidence=0.9,
-                      node_type="figure_builder", config={}, elements=("56Fe", "60Ni"),
-                      explain_key="stoichiometry")
-    text = next(p["text"] for p in fg.figure_for(s, ctx)["panels"] if p["kind"] == "text")
+    s = Suggestion(title="56Fe/60Ni", reasoning="", category="stoichiometry", confidence=0.9,
+                   node_type="figure_builder", config={}, elements=("56Fe", "60Ni"),
+                   explain_key="stoichiometry")
+    text = next(p["text"] for p in figure_for(s, ctx)["panels"] if p["kind"] == "text")
     assert "Between groups, median" in text
     assert "differs between groups" not in text
 
@@ -233,8 +251,8 @@ def clustered_with(reduction, algorithm="K-Means", tree=False):
 
 
 def card_for(node):
-    ctx = rr.build_context(Scene([node]), None, rr.resolve_scope(Scene([node]), None, number=2))
-    found = rr._analyse_clusters(ctx)
+    ctx = build_context(Scene([node]), None, resolve_scope(Scene([node]), None, number=2))
+    found = analyse_clusters(ctx)
     return found[0] if found else None
 
 
@@ -262,21 +280,22 @@ def test_without_a_reduction_there_is_no_map_and_nothing_is_projected():
 
 
 def test_the_clusters_card_figure_draws_the_node_map_and_tree():
-    from results.insights import figures as fg
+    from results.insights.figures.build import figure_for
+    from results.insights.figures.context import context_from
     pca = {"method": "PCA", "variance": [0.5, 0.3], "loadings": None, "features": None,
            "components": 2, "inputs": 3}
     s = card_for(clustered_with(pca, algorithm="Hierarchical", tree=True))
-    ctx = fg.context_from([], [], {}, multi_sample=True, groups=3, table=cluster_table())
+    ctx = context_from([], [], {}, multi_sample=True, groups=3, table=cluster_table())
     ctx.clusters = True
-    kinds = [p["kind"] for p in fg.figure_for(s, ctx)["panels"]]
+    kinds = [p["kind"] for p in figure_for(s, ctx)["panels"]]
     assert kinds[:4] == ["pca", "cluster_tree", "composition", "bar"]
 
 
 def test_no_clusters_card_outside_a_clustering_node():
-    ctx = rr.context_for_stream({"particle_data": [{"source_sample": "S",
-                                                    "elements": {"56Fe": float(i + 1)}}
-                                                   for i in range(10)]})
-    assert rr._analyse_clusters(ctx) == []
+    ctx = context_for_stream({"particle_data": [{"source_sample": "S",
+                                                 "elements": {"56Fe": float(i + 1)}}
+                                                for i in range(10)]})
+    assert analyse_clusters(ctx) == []
 
 
 @pytest.fixture

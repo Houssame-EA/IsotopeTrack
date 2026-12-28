@@ -3,15 +3,15 @@
 Particle relabeling logic for the Particle Classifier node (Stage 4).
 
 Pure Python, no Qt: given a node's definitions/groups/overlap-mode/
-unmatched-mode configuration and a list of particle dicts for one sample,
+unmatched-mode configuration and the particles of one sample,
 decide which definition (if any) each particle matches, resolve overlaps,
 and relabel matched particles' composition dicts under their assigned
 group label, as described in the particle classifier design notes §5, §6, §7.
 
 Composition-dict aggregation policy (confirmed against the app's actual
-Mass Fraction Calculator semantics — see ``mainwindow.py``'s
-``get_mass_fraction``/``get_molecular_weight`` and the per-particle
-calculation loop around ``particle['particle_mass_fg'] = ...``):
+Mass Fraction Calculator semantics — see
+``tools/mass_fraction_utils/mass_fraction_service.py`` and the per-particle
+calculation in ``core/calibration/amounts.py``):
 
 - ``elements`` (counts), ``element_mass_fg``, ``element_moles_fmol`` are
   raw, additive, MFC-independent quantities — always safely summed across
@@ -47,11 +47,6 @@ the particle classifier design notes §2).
 
 | Name | Value |
 |------|-------|
-| `_ADDITIVE_KEYS` | `('elements', 'element_mass_fg', 'element_moles_fmol')` |
-| `_PERCENTAGE_KEYS` | `('mass_percentages', 'mole_percentages')` |
-| `_MFC_DEPENDENT_KEYS` | `('particle_mass_fg', 'particle_moles_fmol', 'mass_fg', 'm…` |
-| `_RELABELED_KEYS` | `_ADDITIVE_KEYS + _PERCENTAGE_KEYS + _MFC_DEPENDENT_KEYS` |
-| `RAW_KEY` | `'_classifier_raw'` |
 | `BUCKET_KEY` | `'_classifier_bucket'` |
 | `SRC_INDEX_KEY` | `'_classifier_src_index'` |
 | `MATCH_ISOTOPES_KEY` | `'_classifier_match_isotopes'` |
@@ -60,7 +55,6 @@ the particle classifier design notes §2).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `_raw_composition_snapshot` | `(particle)` | Capture references to a particle's pre-relabel composition dicts. |
 | `group_pooling_status` | `(definitions)` | Classify every group by how many definitions feed into it. |
 | `multi_definition_groups` | `(definitions)` | List group names backed by 2+ definitions (design's ambiguity case). |
 | `_bucket_label_and_color` | `(d, groups)` | Resolve one matched definition's output label and color. |
@@ -68,6 +62,7 @@ the particle classifier design notes §2).
 | `build_bucket_registry` | `(definitions, groups, unmatched_mode, unclassified_color)` | Describe every bucket label this configuration can emit. |
 | `_parse_definitions` | `(definitions)` | Parse every definition's expression exactly once. |
 | `classify_particle` | `(particle, definitions, overlap_mode, parsed=None)` | Decide which definition(s) match one particle. |
+| `matches_per_set` | `(particles, definitions, overlap_mode)` | The definitions matched by each different set of isotopes. |
 | `count_matches_per_definition` | `(particles, definitions, overlap_mode)` | Effective per-definition particle-match counts for one sample. |
-| `_relabel_composition` | `(particle, label, isotopes, keep_mfc_keys)` | Build the relabeled composition dicts for one matched particle. |
+| `_groups_per_set` | `(sets, matches, definitions, groups, unmatched_mode, policies)` | What becomes of the particles with each set of isotopes. |
 | `relabel_particles` | `(particles, definitions, groups, overlap_mode, unmatched_mode, unclass` | Relabel one sample's particles per the node's classifier config. |

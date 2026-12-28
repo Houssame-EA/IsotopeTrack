@@ -7,8 +7,16 @@ import copy
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QDialog, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QPushButton,
-    QVBoxLayout)
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListView,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QVBoxLayout,
+)
 
 from results.figure_builder.core import engine as E
 from results.figure_builder.core.recipes import RECIPES, recipe_panel
@@ -93,7 +101,7 @@ class ChartGallery(QDialog):
         self.items: dict[str, QListWidgetItem] = {}
         order = [f'recipe:{k}' for k in RECIPES]
         order += [k for ks in GALLERY_GROUPS.values() for k in ks if k in E.PANEL_KINDS]
-        order += [k for k in E.PANEL_KINDS if k not in order and k not in ('text', 'code', 'spectrum')]
+        order += [k for k in E.KINDS_TO_ADD if k not in order and k not in ('text', 'code', 'spectrum')]
         for kind in order:
             name = RECIPES[kind[7:]] if kind.startswith('recipe:') else E.PANEL_KINDS[kind]
             item = QListWidgetItem(_placeholder('drawing…'), name.split(' — ')[0])

@@ -11,7 +11,12 @@ from matplotlib.figure import Figure
 
 from results.figure_builder.core import engine as E
 from results.figure_builder.core.expressions import (
-    ExpressionError, ParticleTable, evaluate, pretty, split_list)
+    ExpressionError,
+    ParticleTable,
+    evaluate,
+    pretty,
+    split_list,
+)
 
 
 def make_input(n=600, multi=True, classifier=False, seed=3):
@@ -335,11 +340,12 @@ def test_summary_frame(table):
 def dialog(monkeypatch):
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
-    from results.figure_builder.ui import dialog as D
-    monkeypatch.setattr(D, 'SETTINGS', ('IsotopeTrackTests', 'FigureBuilderTests'))
-    node = D.FigureBuilderNode()
+    from results.figure_builder.node import FigureBuilderNode
+    from results.figure_builder.ui.window.main import FigureBuilderDialog
+    monkeypatch.setattr('results.figure_builder.ui.window.designs.SETTINGS', ('IsotopeTrackTests', 'FigureBuilderTests'))
+    node = FigureBuilderNode()
     node.process_data(make_input(classifier=True))
-    dlg = D.FigureBuilderDialog(node)
+    dlg = FigureBuilderDialog(node)
     dlg.resize(1300, 850)
     dlg.show()
     yield dlg
@@ -499,6 +505,7 @@ def test_hits_find_labels(dialog):
 
 def test_double_click_renames_and_menus(dialog, monkeypatch):
     from PySide6.QtWidgets import QInputDialog
+
     from results.figure_builder.ui import interact
     p0 = dialog.spec['panels'][0]
     dialog._render()
@@ -538,8 +545,9 @@ def test_sidebar_toggle(dialog):
 
 
 def test_node_thumbnail_without_window():
-    from results.figure_builder import FigureBuilderNode
     from PySide6.QtWidgets import QApplication
+
+    from results.figure_builder import FigureBuilderNode
     QApplication.instance() or QApplication([])
     node = FigureBuilderNode()
     node.process_data(make_input())
@@ -960,11 +968,12 @@ def test_dark_and_hand_drawn_presets(table):
 
 def test_gallery_renders_thumbnails(dialog):
     from PySide6.QtCore import Qt
-    from results.figure_builder.ui.dialog import render_to_pixmap
+
     from results.figure_builder.ui.gallery import ChartGallery
+    from results.figure_builder.ui.preview import render_to_pixmap
     g = ChartGallery(dialog.spec, dialog.table, render_to_pixmap, dialog._kind_defaults, True, dialog)
     from results.figure_builder.core.recipes import RECIPES
-    assert set(g.items) == ((set(E.PANEL_KINDS) - {'text', 'code', 'spectrum'})
+    assert set(g.items) == ((set(E.KINDS_TO_ADD) - {'text', 'code', 'spectrum'})
                             | {f'recipe:{k}' for k in RECIPES})
     for kind in ('lollipop', 'treemap', 'ecdf'):
         _pix, report, _fig = render_to_pixmap(g.thumbnail_spec(kind), dialog.table, 40)
@@ -1061,7 +1070,7 @@ def test_histogram_per_ml_bin_width_and_marks():
 
 
 def test_saturation_trim_min_count_and_sort(table):
-    from results.figure_builder.core.common import value_groups
+    from results.figure_builder.core.groups import value_groups
     base = E.make_panel(kind='box', value='Ag', group_by='sample')
     full = {g.label: v.size for g, v in value_groups(base, table)}
     sat = dict(base, saturation=100)
@@ -1304,3 +1313,26 @@ def test_spectrum_panel_without_data_explains_itself():
     data = {"type": "sample_data", "particle_data": [{"elements": {"56Fe": 10.0}}] * 5,
             "sample_name": "S1"}
     assert render_problems(spec, table_for(data, "Counts"))
+
+
+def test_every_kind_of_chart_has_an_icon_and_a_short_name(dialog):
+    """The page, the menu "Add panel" and the list of chart types show them."""
+    from results.figure_builder.core.spec import PANEL_KINDS
+    from results.figure_builder.ui.icons import kind_icon, kind_name
+    assert [kind for kind in PANEL_KINDS if kind_icon(kind, '#374151').isNull()] == []
+    assert kind_name('scatter') == 'Scatter' and kind_name('estimate') == 'Estimate'
+    assert max(len(kind_name(kind)) for kind in PANEL_KINDS) <= 24
+    assert all(not action.icon().isNull() for action in dialog._kind_actions.values())
+    kinds = dialog.editor.widgets['kind'][1]
+    assert all(not kinds.itemIcon(row).isNull() for row in range(kinds.count()))
+
+
+def test_statistics_are_a_table_with_the_groups_in_bold():
+    from types import SimpleNamespace
+
+    from results.figure_builder.ui.window.output import stats_html
+    html = stats_html(['Blank <1>: slope = 1.02, n = 200', '  line 2: y = x', 'Radar shows shares.'],
+                      SimpleNamespace(text_secondary='#111111'))
+    assert '<b>Blank &lt;1&gt;</b>' in html and 'slope = 1.02, n = 200' in html
+    assert html.count('<tr>') == 3 and '<b></b>' in html and 'line 2: y = x' in html
+    assert stats_html([], None) == ''

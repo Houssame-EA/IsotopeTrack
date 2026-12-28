@@ -55,6 +55,10 @@ def correct(pvals: list[float], method: str) -> list[float]:
     return list(adj)
 
 
+MOST_COMPARED = 20
+"""Groups up to which each is compared with each; more make hundreds of brackets."""
+
+
 def run_tests(samples: list[tuple[str, np.ndarray]], panel: dict):
     """Run the panel's statistical test over named samples.
 
@@ -90,6 +94,10 @@ def run_tests(samples: list[tuple[str, np.ndarray]], panel: dict):
         lines.append(f'{label}: {name} = {res.statistic:.3g}, '
                      f'p = {res.pvalue:.3g} — {ns}')
         return [(-1, -1, float(res.pvalue))], lines
+    if panel.get('pairs') != 'first' and len(data) > MOST_COMPARED:
+        lines.append(f'{label}: {len(data)} groups are {len(data) * (len(data) - 1) // 2:,} pairs, too many to '
+                     f'compare each with each. Compare with the first group, or hide some.')
+        return [], lines
     if panel.get('pairs') == 'first':
         combos = [(0, j) for j in range(1, len(data))]
     else:

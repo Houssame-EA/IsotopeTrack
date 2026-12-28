@@ -18,8 +18,11 @@ import os
 import numpy as np
 import pytest
 
-from results.insights import engine as rr
-from results.insights import discovery as disc
+from results.insights.context import build_context, invalidate_context_cache
+from results.insights.search import analysers_for, category_keys
+from results.insights.searches.interference import interference_flags
+from results.insights.searches.interference_cards import analyse_interference
+from results.insights.suggestion import NODE_TYPE_META, Suggestion, shows_in
 from tests import interference_sim as sim
 
 
@@ -43,9 +46,9 @@ class FakeWindow:
 @pytest.fixture(autouse=True)
 def _clear_cache():
     """Isolate each test from contexts cached by its neighbours."""
-    rr.invalidate_context_cache()
+    invalidate_context_cache()
     yield
-    rr.invalidate_context_cache()
+    invalidate_context_cache()
 
 
 @pytest.fixture(scope="module")
@@ -56,8 +59,8 @@ def abund():
 
 def context(particles, name="S_1"):
     """Analysis context over one synthetic sample."""
-    rr.invalidate_context_cache()
-    return rr.build_context(FakeScene(), FakeWindow({name: particles}))
+    invalidate_context_cache()
+    return build_context(FakeScene(), FakeWindow({name: particles}))
 
 
 def judge(situation, flags, children, counts, real_share):
@@ -96,7 +99,7 @@ def test_every_element_and_interference(abund, element, type_name, situation):
     if built is None:
         pytest.skip("no other element at the suspect masses")
     particles, children, counts, real_share = built
-    flags = disc.interference_flags(context(particles))
+    flags = interference_flags(context(particles))
     assert judge(situation, flags, children, counts, real_share) == []
 
 
@@ -109,7 +112,7 @@ def test_oxide_of_every_element(abund, situation):
         if built is None:
             continue
         particles, children, counts, real_share = built
-        problems = judge(situation, disc.interference_flags(context(particles)), children, counts,
+        problems = judge(situation, interference_flags(context(particles)), children, counts,
                          real_share)
         if problems:
             wrong[element] = problems
@@ -128,7 +131,7 @@ def tio2(rng, abund, n=3000, rate=0.026, median=700, extra=None, saturate=None, 
 
 def statuses(particles):
     """``{suspect: status}`` of the check on one sample."""
-    return {f["child"]: f["status"] for f in disc.interference_flags(context(particles))}
+    return {f["child"]: f["status"] for f in interference_flags(context(particles))}
 
 
 def test_tio2_flags_every_ti_oxide(abund):
@@ -136,14 +139,14 @@ def test_tio2_flags_every_ti_oxide(abund):
     parts = tio2(np.random.default_rng(1), abund)
     st = statuses(parts)
     assert {st.get(c) for c in ("63Cu", "64Zn", "65Cu", "66Zn")} == {"interference"}
-    titles = [c.title for c in disc.analyse_interference(context(parts))]
+    titles = [c.title for c in analyse_interference(context(parts))]
     assert "64Zn and 66Zn particles may be Ti interferences" in titles
 
 
 def test_saturating_parent_is_checked_on_a_minor_isotope(abund):
     """When ⁴⁸Ti saturates, the slope is checked on a less abundant Ti isotope."""
     parts = tio2(np.random.default_rng(2), abund, median=900, saturate=4000)
-    flags = {f["child"]: f for f in disc.interference_flags(context(parts))}
+    flags = {f["child"]: f for f in interference_flags(context(parts))}
     assert flags["64Zn"]["status"] == "interference"
 
 
@@ -157,7 +160,7 @@ def test_real_zno_particles_leave_a_partial_flag(abund):
     particles = sim.simulate(rng, abund, parts, labels, run_masses=True)
     st = statuses(particles)
     assert st["64Zn"] == "partial"
-    card = next(c for c in disc.analyse_interference(context(particles)) if "64Zn" in c.title)
+    card = next(c for c in analyse_interference(context(particles)) if "64Zn" in c.title)
     assert "look like real Zn" in card.reasoning
 
 
@@ -173,10 +176,10 @@ def test_parent_read_from_the_run(abund):
     """With no Ti selected, ⁴⁸Ti read from the run still explains ⁶⁴Zn."""
     rng = np.random.default_rng(5)
     parts = tio2(rng, abund, labels={63: "63Cu", 64: "64Zn", 65: "65Cu", 66: "66Zn"})
-    flags = {f["child"]: f for f in disc.interference_flags(context(parts))}
+    flags = {f["child"]: f for f in interference_flags(context(parts))}
     assert flags["64Zn"]["status"] == "interference" and flags["64Zn"]["parent"] == "48Ti"
     assert flags["64Zn"]["from_run"]
-    card = next(c for c in disc.analyse_interference(context(parts)) if "64Zn" in c.title)
+    card = next(c for c in analyse_interference(context(parts)) if "64Zn" in c.title)
     assert "48Ti was not selected" in card.reasoning
 
 
@@ -188,7 +191,7 @@ def test_a_flagged_mass_is_never_a_parent(abund):
     parts = [sim.interfere(p, rules) for p in sim.population(rng, abund, 10000, "Ce", 500)]
     labels = {139: "139La", 140: "140Ce", 141: "141Pr", 142: "142Ce",
               156: "156Gd", 157: "157Gd", 158: "158Gd"}
-    flags = {f["child"]: f for f in disc.interference_flags(context(sim.simulate(rng, abund, parts, labels)))}
+    flags = {f["child"]: f for f in interference_flags(context(sim.simulate(rng, abund, parts, labels)))}
     assert flags["157Gd"]["parent"] == "140Ce"
     assert {flags[c]["status"] for c in ("141Pr", "156Gd", "157Gd", "158Gd")} == {"interference"}
 
@@ -213,18 +216,18 @@ def test_real_elements_are_not_flagged(abund, label):
 def test_too_few_particles_give_no_card(abund):
     """A few small Ti particles are not enough to judge."""
     parts = tio2(np.random.default_rng(8), abund, n=300, median=80)
-    assert disc.analyse_interference(context(parts)) == []
+    assert analyse_interference(context(parts)) == []
 
 
 def test_interference_entry_gathers_the_particle_cards(abund):
     """The list's Interference entry holds the particle interference cards only."""
-    assert rr.NODE_TYPE_META["interference"] == "Interference"
-    assert "spectrum" not in rr.category_keys()
-    particle = disc.analyse_interference(context(tio2(np.random.default_rng(9), abund)))[0]
-    other = rr.Suggestion("t", "r", "correlation", 0.8, "correlation_plot")
-    assert rr.shows_in(particle, "interference")
-    assert not rr.shows_in(other, "interference")
-    assert set(rr.analysers_for({"interference"})) == {"interference"}
+    assert NODE_TYPE_META["interference"] == "Interference"
+    assert "spectrum" not in category_keys()
+    particle = analyse_interference(context(tio2(np.random.default_rng(9), abund)))[0]
+    other = Suggestion("t", "r", "correlation", 0.8, "correlation_plot")
+    assert shows_in(particle, "interference")
+    assert not shows_in(other, "interference")
+    assert set(analysers_for({"interference"})) == {"interference"}
 
 
 def test_ten_shared_particles_are_enough(abund):
@@ -233,7 +236,7 @@ def test_ten_shared_particles_are_enough(abund):
     parts = [{"elements": {"48Ti": float(t), "64Zn": float(rng.poisson(0.027 * t))}}
              for t in rng.lognormal(7.5, 0.3, 12)]
     parts += [{"elements": {"48Ti": float(t)}} for t in rng.lognormal(5.0, 0.8, 600)]
-    flags = {f["child"]: f for f in disc.interference_flags(context(parts))}
+    flags = {f["child"]: f for f in interference_flags(context(parts))}
     assert flags["64Zn"]["stats"]["n"] == 12
     assert flags["64Zn"]["status"] == "interference"
 
@@ -244,4 +247,4 @@ def test_nine_shared_particles_are_not_enough(abund):
     parts = [{"elements": {"48Ti": float(t), "64Zn": float(rng.poisson(0.027 * t))}}
              for t in rng.lognormal(7.5, 0.3, 9)]
     parts += [{"elements": {"48Ti": float(t)}} for t in rng.lognormal(5.0, 0.8, 600)]
-    assert disc.interference_flags(context(parts)) == []
+    assert interference_flags(context(parts)) == []

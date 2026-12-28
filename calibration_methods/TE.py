@@ -1,21 +1,39 @@
-import sys
-from PySide6.QtWidgets import (
-    QApplication, QDialog, QVBoxLayout, QHBoxLayout, QPushButton,
-    QComboBox, QLabel, QWidget, QScrollArea, QFrame, QLineEdit
-)
-from PySide6.QtCore import Qt, Signal, QTimer
-from PySide6.QtGui import QDoubleValidator
-import qtawesome as qta
-
-from calibration_methods.TE_input import InputMethodCalibration
-from calibration_methods.TE_number import NumberMethodWidget
-from calibration_methods.TE_mass import MassMethodWidget
-from calibration_methods.te_common import (
-    base_stylesheet, return_button_style, return_button_icon_color,
-)
-from tools.theme import theme
-from calibration_methods import calibration_registry
 import logging
+import sys
+
+import qtawesome as qta
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QDoubleValidator
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from calibration_methods import calibration_registry
+from ui.widgets.amounts import UnitFollower
+from calibration_methods.te_common import (
+    base_stylesheet,
+    color_icons,
+    return_button_icon_color,
+    return_button_style,
+)
+from calibration_methods.TE_input import InputMethodCalibration
+from calibration_methods.TE_mass import MassMethodWidget
+from calibration_methods.TE_number import NumberMethodWidget
+from calibration_methods.te_warnings import TransportWarnings
+from calibration_methods.te_window import ParticleMethod
+from tools.theme import theme
+from utils.qt_layouts import remove_widgets
+
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.TE")
 
 # ── user-action logging ──────────────────────────────────────────────────────
@@ -80,6 +98,8 @@ class TransportRateCalibrationWindow(QDialog):
             self.return_btn.setStyleSheet(return_button_style(p))
             self.return_btn.setIcon(
                 qta.icon("fa6s.house", color=return_button_icon_color(p)))
+        for part in (self, *self._method_widgets.values()):
+            color_icons(part)
 
     # ── UI construction ──────────────────────────────────────────────────
 
@@ -143,6 +163,7 @@ class TransportRateCalibrationWindow(QDialog):
         header.addWidget(self.efficiency_label)
         header.addStretch()
         main_layout.addWidget(toolbar)
+        self._toolbar = toolbar
 
         self._content_widget = QWidget()
         self._content_layout = QVBoxLayout(self._content_widget)
@@ -155,11 +176,12 @@ class TransportRateCalibrationWindow(QDialog):
         for w in self._method_widgets.values():
             w.calibration_completed.connect(self._on_calibration_completed)
             w.flow_rate_ul_s = self.flow_rate_ul_s
+            self.destroyed.connect(w.deleteLater)
 
+        self.method = None
         if self.selected_methods:
-            self._content_layout.addWidget(
-                self._method_widgets[self.selected_methods[0]]
-            )
+            self.method = self._method_widgets[self.selected_methods[0]]
+            self._content_layout.addWidget(self.method)
 
         main_layout.addWidget(self._content_widget)
 
@@ -171,12 +193,35 @@ class TransportRateCalibrationWindow(QDialog):
         dialog_layout = QVBoxLayout(self)
         dialog_layout.setContentsMargins(0, 0, 0, 0)
         dialog_layout.addWidget(scroll)
+        self._watch_methods(scroll)
 
         self.method_combo.currentIndexChanged.connect(self._show_selected_method)
         self._load_flow_rate()
         self.flow_rate_edit.editingFinished.connect(self._on_flow_rate_changed)
         self.flow_rate_unit.currentTextChanged.connect(self._on_flow_rate_unit_changed)
         self.setMinimumSize(800, 600)
+
+    def _watch_methods(self, scroll):
+        """Warn about problems in the signals and the lines of the method that is shown.
+
+        Args:
+            scroll (QScrollArea): What fills the window.
+        """
+        self.warnings = TransportWarnings(self, self._toolbar, self._toolbar.layout().addWidget, scroll)
+        UnitFollower(self, self.warnings.refresh)
+        bars = [scroll.verticalScrollBar()]
+        for method in self._method_widgets.values():
+            if isinstance(method, ParticleMethod):
+                method.signals_changed.connect(lambda method=method: self._changed(method, self.warnings.look))
+                method.fits_changed.connect(lambda method=method: self._changed(method, self.warnings.refresh))
+                bars.append(method.centralWidget().verticalScrollBar())
+        for bar in bars:
+            bar.valueChanged.connect(self.warnings.board.card.look_behind_soon)
+
+    def _changed(self, method, then):
+        """Tell the warnings that a method changed, when it is the one that is shown."""
+        if method is self.method:
+            then()
 
     # ── Sample flow rate ──────────────────────────────────────────────────
 
@@ -234,8 +279,6 @@ class TransportRateCalibrationWindow(QDialog):
                 if ual:
                     ual.log_action('ANALYSIS', 'Sample flow rate set',
                                    {'flow_rate_uL_s': flow, 'unit': unit})
-                if hasattr(main, 'update_calibration_display'):
-                    main.update_calibration_display()
         self._refresh_efficiency()
         for w in self._method_widgets.values():
             refresh = getattr(w, 'refresh_efficiency', None)
@@ -266,17 +309,15 @@ class TransportRateCalibrationWindow(QDialog):
         if ual:
             ual.log_action('CLICK', f'Transport Rate method switched: {_method_key}',
                            {'method': _method_key, 'index': index})
-        for i in reversed(range(self._content_layout.count())):
-            item = self._content_layout.itemAt(i)
-            if item and item.widget():
-                item.widget().setParent(None)
+        remove_widgets(self._content_layout, delete=False)
 
         if 0 <= index < len(self.selected_methods):
             key = self.selected_methods[index]
         else:
             key = self.method_combo.currentText()
 
-        widget = self._method_widgets.get(key)
+        widget = self.method = self._method_widgets.get(key)
+        self.warnings.look()
         if widget:
             self._content_layout.addWidget(widget)
         else:

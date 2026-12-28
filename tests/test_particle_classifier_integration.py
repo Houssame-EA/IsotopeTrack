@@ -12,8 +12,14 @@ import types
 import sys
 
 import pytest
+from PySide6.QtCore import QPointF
+from PySide6.QtWidgets import QMessageBox
+
+from results.canvas.classifier_item import ParticleClassifierNodeItem
+from results.canvas.kinds import NODE_KINDS
+from results.canvas.scene import CanvasScene
 from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import QObject, Signal, QPointF
+from PySide6.QtCore import QObject, Signal
 
 from tools.particle_classifier_node import (
     ParticleClassifierNode, new_definition_id)
@@ -26,9 +32,7 @@ def qapp():
 
 @pytest.fixture
 def cw(qapp, monkeypatch):
-    import widget.canvas_widgets as cw
-    monkeypatch.setattr(cw.QMessageBox, "warning", lambda *a, **kw: None)
-    return cw
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **kw: None)
 
 
 def _def(expr, target, group=None, mode='partial', color=None):
@@ -114,11 +118,9 @@ class TestSaveLoadRoundTrip:
     def test_node_type_registered_in_deserialize_map(self, qapp, monkeypatch):
         """particle_classifier must be in _deserialize_canvas_state's
         node_type_map, or a saved classifier silently vanishes on load."""
-        import save_export.project_manager as pmmod
         # The map is built inside the method; assert the class is importable
         # and the registry entries exist where load looks them up.
-        import widget.canvas_widgets as cwmod
-        assert cwmod._NODE_FACTORIES.get("particle_classifier") is \
+        assert NODE_KINDS.get("particle_classifier") is \
             ParticleClassifierNode
 
 
@@ -163,12 +165,12 @@ class TestMultiInput:
     scene_ref (via itemChange) so _pull_upstream_all sees every link."""
 
     def _two_source_scene(self, cw):
-        scene = cw.EnhancedCanvasScene(parent_window=None)
+        scene = CanvasScene(parent_window=None)
         a = _StubSource(_multi(['Alpha'], [['60Ni']]))
         b = _StubSource(_multi(['Beta'], [['197Au']]))
         clf = ParticleClassifierNode()
         for n, p in ((a, (0, 0)), (b, (0, 200)), (clf, (300, 100))):
-            scene.add_node(n, cw.QPointF(*p))
+            scene.add_node(n, QPointF(*p))
         assert scene.add_link(a, "output", clf, "input") is not None
         assert scene.add_link(b, "output", clf, "input") is not None
         return scene, clf
@@ -199,7 +201,7 @@ class TestMultiInput:
         out = clf.get_output_data()
         assert out['sample_names'] == ['Alpha', 'Beta']
         by_sample = {}
-        for p in out['particle_data']:
+        for p in out['particle_data'].to_dicts():
             by_sample.setdefault(p.get('source_sample'), set()).update(
                 (p.get('elements') or {}).keys())
         assert by_sample['Alpha'] == {'Ni'}
@@ -208,29 +210,29 @@ class TestMultiInput:
     def test_same_named_inputs_are_disambiguated(self, cw):
         """Two input links carrying the SAME sample name stay separate: the
         second becomes 'S1 (2)' instead of one silently winning."""
-        scene = cw.EnhancedCanvasScene(parent_window=None)
+        scene = CanvasScene(parent_window=None)
         a = _StubSource(_multi(['S1'], [['60Ni']]))
         b = _StubSource(_multi(['S1'], [['197Au']]))
         clf = ParticleClassifierNode()
         for n, p in ((a, (0, 0)), (b, (0, 200)), (clf, (300, 100))):
-            scene.add_node(n, cw.QPointF(*p))
+            scene.add_node(n, QPointF(*p))
         scene.add_link(a, "output", clf, "input")
         scene.add_link(b, "output", clf, "input")
         assert clf._incoming_names == ['S1', 'S1 (2)']
         out = clf.get_output_data()
         assert out['sample_names'] == ['S1', 'S1 (2)']
         # Both instances' particles survive, tagged under distinct names.
-        tags = {p.get('source_sample') for p in out['particle_data']}
+        tags = {p.get('source_sample') for p in out['particle_data'].to_dicts()}
         assert tags == {'S1', 'S1 (2)'}
 
     def test_single_input_keeps_its_own_sample_name(self, cw):
         """A lone input link is passed through unchanged — a single
         Multiple-Sample node keeps its per-sample structure."""
-        scene = cw.EnhancedCanvasScene(parent_window=None)
+        scene = CanvasScene(parent_window=None)
         a = _StubSource(_multi(['Alpha'], [['60Ni']]))
         clf = ParticleClassifierNode()
-        scene.add_node(a, cw.QPointF(0, 0))
-        scene.add_node(clf, cw.QPointF(300, 0))
+        scene.add_node(a, QPointF(0, 0))
+        scene.add_node(clf, QPointF(300, 0))
         scene.add_link(a, "output", clf, "input")
         assert clf._incoming_names == ['Alpha']
         clf.definitions = [_def('60Ni', 'Alpha', group='Ni')]
@@ -242,20 +244,19 @@ class TestMultiInput:
 class TestClassifierColorReachesPieChart:
     """BUG 4 fix: Element Distribution pie charts must adopt a classifier's
     chosen bucket colors, same as the histogram/bar-chart nodes already do
-    -- driven through the real PieChartDisplayDialog, not a mock, so this
-    exercises the exact _refresh() code path a live pie chart uses."""
+    -- worked out from what a real canvas gives the node."""
 
     def test_pie_chart_seeds_classifier_bucket_color(self, cw):
-        from results.results_pie_charts import (
-            PieChartPlotNode, PieChartDisplayDialog)
+        from results.figures.pie_chart.data import slice_colors
+        from results.figures.pie_chart.node import PieChartPlotNode
 
-        scene = cw.EnhancedCanvasScene(parent_window=None)
+        scene = CanvasScene(parent_window=None)
         src = _StubSource(_multi(['S1'], [['60Ni'], ['60Ni', '107Ag']]))
         clf = ParticleClassifierNode()
         pie = PieChartPlotNode()
-        scene.add_node(src, cw.QPointF(0, 0))
-        scene.add_node(clf, cw.QPointF(200, 0))
-        scene.add_node(pie, cw.QPointF(400, 0))
+        scene.add_node(src, QPointF(0, 0))
+        scene.add_node(clf, QPointF(200, 0))
+        scene.add_node(pie, QPointF(400, 0))
         scene.add_link(src, "output", clf, "input")
         clf.definitions = [_def('60Ni', 'S1', group='Nickel')]
         clf.groups = {'Nickel': '#10B981'}
@@ -265,8 +266,8 @@ class TestClassifierColorReachesPieChart:
         assert (pie.input_data.get('label_colors') or {}).get('Nickel') \
             == '#10B981'
 
-        dlg = PieChartDisplayDialog(pie, parent_window=None)
-        assert pie.config['element_colors'].get('Nickel') == '#10B981'
+        colors = slice_colors({'S1': {'Nickel': None}}, pie.input_data, pie.config)
+        assert colors == {'Nickel': '#10B981'}
 
 
 class TestContradictionShowsRealBadge:
@@ -281,13 +282,13 @@ class TestContradictionShowsRealBadge:
             self, cw, monkeypatch):
         from tools.particle_classifier_simple_dialog import SimpleClassifierDialog
 
-        monkeypatch.setattr(cw.QMessageBox, "warning", lambda *a, **kw: None)
+        monkeypatch.setattr(QMessageBox, "warning", lambda *a, **kw: None)
 
-        scene = cw.EnhancedCanvasScene(parent_window=None)
+        scene = CanvasScene(parent_window=None)
         src = _StubSource(_multi(['S1'], [['60Ni']]))
         clf = ParticleClassifierNode()
-        scene.add_node(src, cw.QPointF(0, 0))
-        scene.add_node(clf, cw.QPointF(200, 0))
+        scene.add_node(src, QPointF(0, 0))
+        scene.add_node(clf, QPointF(200, 0))
         scene.add_link(src, "output", clf, "input")
 
         snapshots = clf._pull_upstream_all()
@@ -304,7 +305,7 @@ class TestContradictionShowsRealBadge:
         clf._has_unresolved_issues = dlg.get_has_unresolved_issues()
         assert clf._has_unresolved_issues is True
 
-        item = cw.ParticleClassifierNodeItem(clf)
+        item = ParticleClassifierNodeItem(clf)
         captured = {}
         item.paint_icon_node = lambda painter, colors, icon, title, badge, bc: \
             captured.update(badge=badge, badge_color=bc)

@@ -50,3 +50,26 @@ def test_blanked_elements_stay_selectable_and_are_marked():
     assert ni.blank_mark is None
     assert any(n == "blanked" for n in ni.isotope_display.mass_notes.values())
     table.close()
+
+
+def test_the_table_is_about_the_open_sample_when_it_is_on_screen(tmp_path):
+    """A click on a sample does not wait for a table that nobody sees."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from nu_run import MASSES, write_run
+
+    from ui.main_window import MainWindow
+    window = MainWindow()
+    window.import_samples([write_run(tmp_path, "A"), write_run(tmp_path, "B", masses=MASSES[:3])])
+    table = window.periodic_table_widget
+    assert table.isVisible() and table._sample_name == "A" and table.buttons["Au"].isEnabled()
+    table.hide()
+    window.on_sample_selected(window.sample_table.item(1, 0))
+    assert window.current_sample == "B" and table._sample_name == "A"
+    window.show_periodic_table()
+    assert table._sample_name == "B" and not table.buttons["Au"].isEnabled()
+    window.on_sample_selected(window.sample_table.item(0, 0))
+    assert table._sample_name == "A" and table.buttons["Au"].isEnabled()
+    table.close()
+    window.unsaved_changes = False
+    window.close()

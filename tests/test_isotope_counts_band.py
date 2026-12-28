@@ -5,11 +5,12 @@ from __future__ import annotations
 import types
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from results.figure_builder.core.isotopes import (
     counting_envelope, counts_for_isotope_ratios, is_count_ratio, particle_sigma, same_element)
+from results.figures.isotope_ratio.correction import measured_elsewhere
+from results.figures.isotope_ratio.data import ratios_of
 
 TRUE = 1.15
 SENS = {"206Pb": 30.0, "207Pb": 30.0 / 1.093 * 0.9}
@@ -108,42 +109,21 @@ def test_mass_bias_is_not_applied_to_a_mass_ratio():
     assert any("applies to a ratio of counts" in l for l in report.stats)
 
 
-class _Stub:
-    """Enough of the Isotopic Ratio dialog to run its sample preparation."""
-
-    parent_window = None
-
-    def __init__(self, config):
-        from results import results_isotope as ri
-        self.node = types.SimpleNamespace(config=config)
-        cls = ri.IsotopicRatioDisplayDialog
-        for name in ("_prepare_sample", "_correct_per_replicate", "_compute_replicate_ref_ratio",
-                     "_ratio_from_time_series"):
-            setattr(self, name, types.MethodType(getattr(cls, name), self))
-
-
-def node_table(parts, dk):
-    """The node's per-sample table, built as extract_plot_data builds it."""
-    from results import results_isotope as ri
-    from results.shared_plot_utils import build_element_matrix
-    df = ri.with_counts(build_element_matrix(parts, dk), parts, dk)
-    df["_source_sample"] = [p["source_sample"] for p in parts]
-    df["_original_sample"] = [p["original_sample"] for p in parts]
-    return df
+def table(parts):
+    """The particles as the canvas hands them over."""
+    from core.model import ParticleTable
+    return ParticleTable.from_dicts(parts)
 
 
 def test_node_ratio_is_from_counts_in_mass_mode():
     """With mass on X, the node's ratio is the count ratio and X is the mass."""
     parts = particles()
-    cfg = {"element1": "206Pb", "element2": "207Pb", "data_type_display": "Element Mass (fg)",
-           "correction_method": "None"}
-    res = _Stub(cfg)._prepare_sample(node_table(parts, "element_mass_fg"), cfg)
-    x, ratios, _n, _c, corrected, mean_raw = res
-    assert np.median(ratios) == pytest.approx(TRUE, rel=0.03)
-    assert mean_raw == pytest.approx(np.mean([p["elements"]["206Pb"] / p["elements"]["207Pb"]
-                                              for p in parts]))
-    assert np.median(x) < 50
-    assert np.allclose(res.band["counts"] / SENS["207Pb"], res.band["x"])
+    found = ratios_of(table(parts), {"element1": "206Pb", "element2": "207Pb",
+                                     "data_type_display": "Element Mass (fg)"})
+    assert np.median(found.ratio) == pytest.approx(TRUE, rel=0.03)
+    assert found.mean == pytest.approx(np.mean([p["elements"]["206Pb"] / p["elements"]["207Pb"] for p in parts]))
+    assert np.median(found.x) < 50
+    assert np.allclose(found.counts / SENS["207Pb"], found.x)
 
 
 def test_node_per_replicate_reference_uses_co_detected_counts():
@@ -156,20 +136,29 @@ def test_node_per_replicate_reference_uses_co_detected_counts():
            "correction_method": "Exponential Law (instrumental mass fractionation)",
            "ref_isotope_num": "205Tl", "ref_isotope_den": "203Tl", "ref_certified_ratio": 2.3871,
            "ref_measured_ratio": 2.3}
-    res = _Stub(cfg)._prepare_sample(node_table(parts, "element_mass_fg"), cfg)
-    f = res.band["factor"]
+    found = ratios_of(table(parts), cfg)
     k1 = exponential_factor("206Pb", "207Pb", "205Tl", "203Tl", 2.3871, 2.33)
     k2 = exponential_factor("206Pb", "207Pb", "205Tl", "203Tl", 2.3871, 2.352)
-    assert np.allclose(np.unique(np.round(f, 8)), sorted([round(k1, 8), round(k2, 8)]))
+    assert np.allclose(np.unique(np.round(found.factor, 8)), sorted([round(k1, 8), round(k2, 8)]))
 
 
-def test_node_log_x_keeps_corrected_values_aligned():
-    """With log X, points dropped for x <= 0 are dropped from the corrected values too."""
+def test_node_reference_of_a_dissolved_standard():
+    """Without particles of the reference, the mean signals of the sample give the ratio."""
+    window = types.SimpleNamespace(sample_particle_data={}, data_by_sample={
+        "S": {"205Tl": np.full(4, 7.0), "203Tl": np.full(4, 3.0)}, "T": {"205Tl": np.ones(4)}})
+    assert measured_elsewhere("S", "205Tl", "203Tl", [window]) == pytest.approx(7 / 3)
+    assert measured_elsewhere("S [W1]", "205Tl", "203Tl", [window]) == pytest.approx(7 / 3)
+    assert measured_elsewhere("T", "205Tl", "203Tl", [window]) is None
+
+
+def test_node_log_x_keeps_all_values_aligned():
+    """With log X, particles without a place there are left out of every array."""
     parts = particles(300)
-    df = node_table(parts, "elements")
-    df.loc[df.index[:5], "207Pb"] = 0.0
-    df.loc[df.index[:5], "_counts_207Pb"] = 0.0
-    cfg = {"element1": "206Pb", "element2": "207Pb", "data_type_display": "Counts",
-           "correction_method": "None", "log_x": True}
-    x, ratios, _n, _c, corrected, _m = _Stub(cfg)._prepare_sample(df, cfg)
-    assert len(x) == len(ratios) == len(corrected)
+    for p in parts[:5]:
+        p["elements"]["207Pb"] = 0.0
+    for p in parts[5:9]:
+        p["element_mass_fg"]["207Pb"] = 0.0
+    found = ratios_of(table(parts), {"element1": "206Pb", "element2": "207Pb", "log_x": True,
+                                     "data_type_display": "Element Mass (fg)"})
+    assert len(found.x) == len(found.ratio) == len(found.counts) == len(found.rows) == 291
+    assert found.rows.min() == 9

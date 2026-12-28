@@ -3,9 +3,16 @@
 import numpy as np
 import pytest
 
+from results.cluster.node import ClusteringPlotNode
 from results.cluster.output import (
-    UNCLASSIFIED, cluster_output, cluster_views, matches, reduction_info, tree_info,
+    UNCLASSIFIED,
+    cluster_output,
+    cluster_views,
+    matches,
+    reduction_info,
+    tree_info,
 )
+from results.particle_reader import as_dicts
 
 
 def particle(sample, elements, original=None):
@@ -39,17 +46,17 @@ def state(labels=(0, 1, 0, 1), indices=(0, 1, 2, 4)):
 def test_clusters_become_the_samples_and_left_out_particles_are_unclassified():
     source = data()
     out = cluster_output(source, state(), {})
-    clusters = [p["cluster"] for p in out["particle_data"]]
+    clusters = [p["cluster"] for p in as_dicts(out["particle_data"])]
     assert clusters == ["Cluster 1 (Al, Fe)", "Cluster 2 (Fe, Cu)", "Cluster 1 (Al, Fe)",
                         UNCLASSIFIED, "Cluster 2 (Fe, Cu)"]
-    assert [p["source_sample"] for p in out["particle_data"]] == [
+    assert [p["source_sample"] for p in as_dicts(out["particle_data"])] == [
         "Cluster 1 (Al, Fe) · A", "Cluster 2 (Fe, Cu) · A", "Cluster 1 (Al, Fe) · B",
         "Unclassified · B", "Cluster 2 (Fe, Cu) · B"]
     assert out["sample_names"] == ["Cluster 1 (Al, Fe) · A", "Cluster 1 (Al, Fe) · B",
                                    "Cluster 2 (Fe, Cu) · A", "Cluster 2 (Fe, Cu) · B",
                                    "Unclassified · B"]
-    assert [p["original_sample"] for p in out["particle_data"]] == ["A_1", "A_2", "B", "B", "B"]
-    assert [p["cluster_sample"] for p in out["particle_data"]] == ["A", "A", "B", "B", "B"]
+    assert [p["original_sample"] for p in as_dicts(out["particle_data"])] == ["A_1", "A_2", "B", "B", "B"]
+    assert [p["cluster_sample"] for p in as_dicts(out["particle_data"])] == ["A", "A", "B", "B", "B"]
     assert out["concentration_meta"] == {"Cluster 1 (Al, Fe) · A": {"volume_ml": 1.0},
                                          "Cluster 2 (Fe, Cu) · A": {"volume_ml": 1.0}}
     src = out["cluster_source"]
@@ -65,7 +72,7 @@ def test_clusters_become_the_samples_and_left_out_particles_are_unclassified():
 def test_names_by_number_and_another_algorithm_with_noise():
     out = cluster_output(data(), state(), {"output_algorithm": "Hierarchical",
                                            "output_names": "number"})
-    names = [p["cluster"] for p in out["particle_data"]]
+    names = [p["cluster"] for p in as_dicts(out["particle_data"])]
     assert names == ["Cluster 1", "Cluster 1", "Cluster 1", UNCLASSIFIED, UNCLASSIFIED]
     assert out["sample_names"] == ["Cluster 1 · A", "Cluster 1 · B", "Unclassified · B"]
 
@@ -110,8 +117,8 @@ def one_sample_state():
 def test_one_sample_keeps_the_cluster_names_and_its_concentration():
     out = cluster_output(one_sample(), one_sample_state(), {})
     assert out["sample_names"] == ["Cluster 1 (Al, Fe)", "Cluster 2 (Fe, Cu)", UNCLASSIFIED]
-    assert [p["source_sample"] for p in out["particle_data"]] == [
-        p["cluster"] for p in out["particle_data"]]
+    assert [p["source_sample"] for p in as_dicts(out["particle_data"])] == [
+        p["cluster"] for p in as_dicts(out["particle_data"])]
     assert not out["cluster_source"]["by_sample"]
     assert out["concentration_meta"] == {n: {"volume_ml": 2.0, "dilution_factor": 10.0}
                                          for n in out["sample_names"]}
@@ -151,7 +158,7 @@ def test_split_samples_follow_the_input_order():
 
 def test_per_ml_is_right_for_every_split_sample():
     from results.figure_builder.core.expressions import ParticleTable
-    from results.shared_plot_utils import per_ml_factor
+    from results.figures.base.per_ml import per_ml_factor
     source = data()
     source["concentration_meta"] = {"A": {"volume_ml": 1.0, "dilution_factor": 4.0},
                                     "B": {"volume_ml": 2.0, "dilution_factor": 1.0}}
@@ -164,8 +171,8 @@ def test_per_ml_is_right_for_every_split_sample():
 
 def test_figure_builder_groups_by_cluster_or_by_cluster_and_sample():
     from results.figure_builder.charts.clusters import _cluster_colours
-    from results.figure_builder.core.common import resolve_groups
     from results.figure_builder.core.expressions import ParticleTable
+    from results.figure_builder.core.groups import resolve_groups
     table = ParticleTable.from_input(cluster_output(data(), state(), {}))
     by_cluster = resolve_groups({"group_by": "cluster"}, table)
     assert [g.key for g in by_cluster] == ["Cluster 1 (Al, Fe)", "Cluster 2 (Fe, Cu)",
@@ -191,8 +198,7 @@ class _Node:
 def test_the_node_has_an_output_and_pushes_it_to_connected_nodes(qapp):
     from PySide6.QtWidgets import QGraphicsScene
 
-    from results.cluster.dialog import ClusteringPlotNode
-    from widget.canvas_widgets import ClusteringPlotNodeItem
+    from results.canvas.figure_items import ClusteringPlotNodeItem
 
     class Sink:
         def __init__(self):
@@ -224,20 +230,19 @@ def test_the_node_has_an_output_and_pushes_it_to_connected_nodes(qapp):
 def test_deleting_the_node_frees_its_clustering_and_window(qapp):
     from PySide6.QtWidgets import QDialog
 
-    from results.cluster.dialog import ClusteringPlotNode
-    from widget.canvas_widgets import EnhancedCanvasScene
+    from results.canvas.flow import let_go
 
     node = ClusteringPlotNode()
     node.input_data = data()
     node.saved_cluster_state = state()
     node._insights_pool = (("key",), {"Cluster 1 · A": []})
     window = QDialog()
-    node._active_dialog = window
-    EnhancedCanvasScene._release_node_data(node)
+    node._figure_dialog = window
+    let_go(node)
     assert node.input_data is None
     assert node.saved_cluster_state is None
     assert node._insights_pool is None
-    assert node._active_dialog is None and not window.isVisible()
+    assert node._figure_dialog is None and not window.isVisible()
     assert node.get_output_data() is None
 
 
@@ -301,7 +306,7 @@ def test_the_unclassified_particles_can_be_left_out_and_the_map_follows():
     cfg = {"output_algorithm": "Hierarchical", "output_unclassified": False}
     out = cluster_output(data(), st, cfg)
     assert not any(n.startswith(UNCLASSIFIED) for n in out["sample_names"])
-    assert [p["cluster"] for p in out["particle_data"]] == [out["cluster_source"]["names"][0]] * 3
+    assert [p["cluster"] for p in as_dicts(out["particle_data"])] == [out["cluster_source"]["names"][0]] * 3
     shown = out["cluster_source"]["map"]
     assert list(shown["rows"]) == [0, 1, 2]
     assert np.array_equal(shown["coords"], coords[:3])
@@ -316,7 +321,11 @@ def qapp():
 
 
 def test_insights_compares_every_cluster_in_every_sample():
-    from results.insights.engine import cluster_count, cluster_groups, cluster_pool
+    from results.insights.canvas_nodes import (
+        cluster_count,
+        cluster_groups,
+        cluster_pool,
+    )
     node = _Node(cluster_output(data(), state(), {}))
     pool = cluster_pool(node)
     assert list(pool) == node.out["sample_names"]
@@ -325,7 +334,7 @@ def test_insights_compares_every_cluster_in_every_sample():
 
 
 def test_insights_keeps_replicates_apart_inside_a_group():
-    from results.insights.engine import cluster_groups, cluster_pool
+    from results.insights.canvas_nodes import cluster_groups, cluster_pool
     node = _Node(cluster_output(data(), state(labels=(0, 0, 0, 1)), {}))
     first = node.out["sample_names"][0]
     assert first.endswith(" · A")

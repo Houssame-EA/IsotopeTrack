@@ -26,7 +26,7 @@ without a display server — see ``tests/test_calibration_registry.py``.
 | Name | Value |
 |------|-------|
 | `_TRANSPORT` | `[]` |
-| `IONIC` | `'Ionic Calibration'` |
+| `IONIC` | `SENSITIVITY` |
 | `FLOW_RATE_UNITS` | `{'µL/min': 1.0 / 60.0, 'mL/min': 1000.0 / 60.0, 'µL/s': 1.0}` |
 | `DEFAULT_FLOW_RATE_UNIT` | `'µL/min'` |
 

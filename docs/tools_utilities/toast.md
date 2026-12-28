@@ -44,14 +44,22 @@ A single auto-dismissing notification card.
 
 Owns the stack of toasts for one window and keeps them positioned.
 
+Args:
+    host (QWidget): The window.
+    below (QWidget | None): A widget at the top of it that stays free, such
+        as a toolbar.
+
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, host: QWidget)` |  |
+| `__init__` | `(self, host: QWidget, below: QWidget \| None=None)` |  |
 | `show` | `(self, message, level='info', duration=3500)` |  |
 | `success` | `(self, message, duration=3500)` |  |
 | `info` | `(self, message, duration=3500)` |  |
 | `warning` | `(self, message, duration=4500)` |  |
 | `error` | `(self, message, duration=6000)` |  |
+| `pin` | `(self, card)` | Keep a card at the top, above the messages, until :meth:`unpin`. |
+| `unpin` | `(self, card)` | Take a card away, and let the messages move up. |
+| `arrange` | `(self)` | Put everything in its place, such as after a card got another size. |
 | `_remove` | `(self, toast)` |  |
 | `_target_for` | `(self, index)` |  |
 | `_reflow` | `(self, animate_existing=False, appear=None)` |  |

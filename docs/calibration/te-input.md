@@ -13,7 +13,7 @@ Weight-method calibration widget with live preview and direct-rate entry.
 | `__init__` | `(self, parent=None)` | Initialise the Weight Method Calibration window. |
 | `apply_theme` | `(self, *_)` | Re-apply styling from the current theme palette.  Covers the |
 | `_init_ui` | `(self)` | Build and wire all UI elements. |
-| `_create_intro_section` | `(self, parent_layout)` | Add the introductory description group box. |
+| `_create_intro_section` | `(self, parent_layout)` | Add the text that explains the method. |
 | `_create_measurement_section` | `(self, parent_layout)` | Add the measurement-input group box (units + four fields). |
 | `_create_calculation_section` | `(self, parent_layout)` | Add the calculation group box (preview, calculate, direct entry). |
 | `_make_line_edit` | `(placeholder, validator)` | Create a QLineEdit with placeholder text and a validator. |

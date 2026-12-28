@@ -46,6 +46,7 @@ Read-only, sortable results table backed by :class:`ResultsTableModel`.
 | `header_text` | `(self, col)` | Return the title of column ``col``. |
 | `cell_text` | `(self, row, col)` | Return the displayed text of a cell. |
 | `cell_value` | `(self, row, col)` | Return the raw value of a cell. |
+| `mousePressEvent` | `(self, event)` | Select the row under the mouse, and tell when it was selected already. |
 | `selected_row` | `(self)` | Return the first selected row, or None. |
 
 ## Functions

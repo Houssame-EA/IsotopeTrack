@@ -1,13 +1,9 @@
-"""The histogram's one Detection Limits control: data values with typed overrides."""
-
-import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+"""The histogram's one Detection Limits box: data values with the user's own over them."""
 
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from results import results_bar_charts as rb
+from results.figures.histogram import boxes, limits
 
 
 @pytest.fixture(scope="module")
@@ -15,42 +11,43 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def _dialog(cfg, limits):
-    return rb.HistogramSettingsDialog(
-        dict(rb.HistogramPlotNode.DEFAULT_CONFIG, **cfg), False, ["A"],
-        available_elements=["28Si", "56Fe"], detection_limits=limits)
+@pytest.fixture
+def make(app, monkeypatch):
+    """Makes the box for some settings and the limits that the data have."""
+    def box(config, found):
+        monkeypatch.setattr(boxes, "detection_limits", lambda *_: {"A": found})
+        part = boxes.LimitBox(config, None, ["28Si", "56Fe"])
+        part.widget = part.build()
+        return part
+    return box
 
 
-def _row(dlg, label):
-    return next(r for r in range(dlg._dl_table.rowCount())
-                if dlg._dl_table.item(r, 0).text() == label)
+def _row(part, isotope):
+    return next(row for row in range(part._table.rowCount()) if part._table.item(row, 0).text() == isotope)
 
 
-def test_table_shows_data_values_and_typed_value_is_saved(app):
-    dlg = _dialog({}, {"56Fe": 25.0, "28Si": 15.3})
-    assert dlg._dl_table.item(_row(dlg, "56Fe"), 1).text() == "25 cts"
-    dlg._dl_table.item(_row(dlg, "28Si"), 2).setText("20")
-    out = dlg.collect()
-    assert out['det_limit_overrides'] == {'Counts': {'28Si': 20.0}}
-    assert out['show_det_limit'] is False
-    dlg.deleteLater()
+def test_table_shows_data_values_and_typed_value_is_saved(make):
+    part = make({}, {"56Fe": 25.0, "28Si": 15.3})
+    assert part._table.item(_row(part, "56Fe"), 1).text() == "25 cts"
+    part._table.item(_row(part, "28Si"), 2).setText("20")
+    chosen = part.collect()
+    assert chosen["det_limit_overrides"] == {"Counts": {"28Si": 20.0}}
+    assert chosen["show_det_limit"] is False
 
 
-def test_reset_clears_typed_values(app):
-    dlg = _dialog({'det_limit_overrides': {'Counts': {'56Fe': 40.0}}}, {"56Fe": 25.0})
-    assert dlg._dl_table.item(_row(dlg, "56Fe"), 2).text() == "40"
-    dlg._reset_dl_overrides()
-    assert 'Counts' not in dlg.collect()['det_limit_overrides']
-    dlg.deleteLater()
+def test_reset_clears_typed_values(make):
+    part = make({"det_limit_overrides": {"Counts": {"56Fe": 40.0}}}, {"56Fe": 25.0})
+    assert part._table.item(_row(part, "56Fe"), 2).text() == "40"
+    part._forget()
+    assert "Counts" not in part.collect()["det_limit_overrides"]
 
 
-def test_overrides_of_other_data_types_are_kept(app):
-    dlg = _dialog({'det_limit_overrides': {'Element Mass (fg)': {'56Fe': 0.2}}}, {})
-    assert dlg.collect()['det_limit_overrides'] == {'Element Mass (fg)': {'56Fe': 0.2}}
-    dlg.deleteLater()
+def test_overrides_of_other_data_types_are_kept(make):
+    part = make({"det_limit_overrides": {"Element Mass (fg)": {"56Fe": 0.2}}}, {})
+    assert part.collect()["det_limit_overrides"] == {"Element Mass (fg)": {"56Fe": 0.2}}
 
 
-def test_typed_value_replaces_data_value_when_drawing():
-    disp = rb.HistogramDisplayDialog.__new__(rb.HistogramDisplayDialog)
-    cfg = {'data_type_display': 'Counts', 'det_limit_overrides': {'Counts': {'28Si': 20.0}}}
-    assert disp._with_overrides({'56Fe': 25.0, '28Si': 15.3}, cfg) == {'56Fe': 25.0, '28Si': 20.0}
+def test_only_the_typed_limits_of_the_shown_data_count():
+    config = {"data_type_display": "Counts",
+              "det_limit_overrides": {"Counts": {"28Si": 20.0}, "Element Mass (fg)": {"56Fe": 0.2}}}
+    assert limits.typed_limits(config) == {"28Si": 20.0}

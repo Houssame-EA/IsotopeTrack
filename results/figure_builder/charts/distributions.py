@@ -4,11 +4,26 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_legend, bin_edges, compact, count_label, draw_marks, draw_summary_box, edges_by_width,
-    float_or_none, handles, ink, label_n, style_axes, value_groups)
-from results.figure_builder.core.expressions import ExpressionError, evaluate
+from results.figure_builder.core.axes import style_axes
+from results.figure_builder.core.colors import ink
+from results.figure_builder.core.density import density_on
+from results.figure_builder.core.expressions import (
+    ExpressionError,
+    evaluate,
+    kind_of_values,
+)
+from results.figure_builder.core.groups import value_groups
+from results.figure_builder.core.legends import add_legend, label_n
+from results.figure_builder.core.marks import count_label, draw_marks, draw_summary_box
+from results.figure_builder.core.report import handles
 from results.figure_builder.core.stats import draw_brackets, run_tests
+from results.figure_builder.core.values import (
+    bin_edges,
+    compact,
+    edges_by_width,
+    float_or_none,
+)
+from results.figures.base.names import chosen_number
 
 
 def _with_alpha(color, alpha):
@@ -30,7 +45,6 @@ def draw_histogram(fig, ax, panel, table, report, style):
     With ``hist_percent`` every group's bars add up to 100%, so groups of
     very different size can be compared by shape.
     """
-    from scipy import stats
     triples = [t for t in value_groups(panel, table, with_weights=True) if t[1].size]
     if not triples:
         raise ExpressionError('No finite values to plot')
@@ -83,20 +97,19 @@ def draw_histogram(fig, ax, panel, table, report, style):
         if panel.get('kde') and v.size > 2 and not cumulative:
             t = np.log10(v) if log_x else v
             if np.ptp(t) > 0:
-                kde = stats.gaussian_kde(t)
                 grid = np.linspace(t.min(), t.max(), 256)
                 width = (np.log10(edges[1]) - np.log10(edges[0])) if log_x else (edges[1] - edges[0])
                 scale = 1.0 if density and not log_x else scale_n * width
                 if density and log_x:
                     scale = 1.0 / (np.log(10) * 10 ** grid)
-                yk = kde(grid) * scale
+                yk = density_on(t, grid) * scale
                 ax.plot(10 ** grid if log_x else grid, yk, color=g.color,
                         lw=float(panel.get('line_width') or 1.6), ls=panel.get('line_style') or '-')
         if not cumulative:
             _fit_curve(ax, g, v, edges, log_x, density, panel, report, scale_n)
         labelled = len(groups) == 1 or (bool(panel.get('mark_labels'))
                                          and len(groups) <= LABELLED_GROUPS)
-        _stat_lines(ax, g, v, panel, edges, labelled, gi)
+        _stat_lines(ax, g, v, panel, edges, labelled, gi, kind_of_values(panel['value'], table))
     report.counts[panel['id']] = int(allv.size)
     draw_marks(ax, panel, [v for _g, v in groups], vertical=True)
     _, lines = run_tests([(g.label, v) for g, v in groups], panel)
@@ -110,7 +123,7 @@ def draw_histogram(fig, ax, panel, table, report, style):
     if not panel.get('y_label'):
         ax.set_ylabel(ylabel)
     add_legend(ax, panel)
-    draw_summary_box(ax, panel, [(g.label, v) for g, v in groups])
+    draw_summary_box(ax, panel, [(g.label, v) for g, v in groups], kind_of_values(panel['value'], table))
 
 
 MARKS = {'none': 'Nothing', 'median': 'Median', 'mean': 'Mean', 'mode': 'Mode (tallest bin)',
@@ -144,11 +157,12 @@ LABELLED_GROUPS = 3
 """Most groups whose statistic lines get their value written with ``mark_labels``."""
 
 
-def _stat_lines(ax, g, v, panel, edges=None, label=False, index=0):
+def _stat_lines(ax, g, v, panel, edges=None, label=False, index=0, kind=None):
     """Lines at a group's median, mean and/or mode, each with its value written on top.
 
     With several groups, each group's labels sit one step below the
-    previous group's, in the group's colour, so they do not overlap.
+    previous group's, in the group's colour, so they do not overlap. ``kind``
+    says what the values are, see :func:`kind_of_values`.
     """
     mode = panel.get('mark_stats', 'none')
     if mode == 'none' or v.size == 0:
@@ -172,7 +186,7 @@ def _stat_lines(ax, g, v, panel, edges=None, label=False, index=0):
         ax.axvline(value, color=color, lw=1.4, ls=ls, zorder=5)
         if label:
             step = k + index * len(wanted)
-            t = ax.text(value, top - 0.09 * step, f' {name}: {value:.3g}', transform=trans,
+            t = ax.text(value, top - 0.09 * step, f' {name}: {chosen_number(value, kind, f"{value:.3g}")}', transform=trans,
                         ha='left', va='top', fontsize='x-small', color=color, zorder=8,
                         bbox={'boxstyle': 'round,pad=0.15', 'fc': 'white', 'ec': 'none', 'alpha': 0.75})
             t._fb_cell = True
@@ -369,4 +383,4 @@ def draw_distribution(fig, ax, panel, table, report, style):
         marks['dl_shown'] = dl
     draw_marks(ax, marks, [np.log10(v) if in_log10 else v for v in data], vertical=False)
     draw_brackets(ax, pairs, positions, panel)
-    draw_summary_box(ax, panel, [(g.label, v) for g, v in groups])
+    draw_summary_box(ax, panel, [(g.label, v) for g, v in groups], kind_of_values(panel['value'], table))

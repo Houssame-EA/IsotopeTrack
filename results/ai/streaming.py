@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import QThread, Signal
 
+from results.ai.memory import mlx_model_folder
 from results.ai.servers import (
     MLX_BASE, OLLAMA_BASE, PROBE_ATTEMPTS, PROBE_RETRY_GAP, fetch_ollama_models,
     fetch_openai_models,
@@ -28,6 +29,12 @@ from results.ai.servers import (
 _itk_log = logging.getLogger("IsotopeTrack.results.ai.streaming")
 
 READ_TIMEOUT = 600
+CONNECT_TIMEOUT = 15
+"""A server that is there answers at once; only a model that loads or reads a long prompt takes time."""
+
+
+THOUGHT_STEP = 200
+"""Characters of thinking after which the window is told."""
 
 
 class StreamCancelled(Exception):
@@ -72,7 +79,7 @@ class CancellableStream:
         """
         parts = urlsplit(self.url)
         cls = http.client.HTTPSConnection if parts.scheme == 'https' else http.client.HTTPConnection
-        self._conn = cls(parts.hostname, parts.port, timeout=self._timeout)
+        self._conn = cls(parts.hostname, parts.port, timeout=min(CONNECT_TIMEOUT, self._timeout))
         if self._aborted.is_set():
             raise StreamCancelled()
         path = parts.path or '/'
@@ -84,6 +91,7 @@ class CancellableStream:
         try:
             self._conn.connect()
             self._sock = self._conn.sock
+            self._sock.settimeout(self._timeout)
             if self._aborted.is_set():
                 raise StreamCancelled()
             self._conn.request('POST', path, body=body, headers=headers)
@@ -166,6 +174,7 @@ class StreamWorker(QThread):
     error_occurred = Signal(str)
     stats_update = Signal(int, float)
     usage_update = Signal(int, int)
+    thinking_update = Signal(int)
 
     def __init__(self, backend, msgs, sys_prompt, config, attachments=None):
         """Prepare the request.
@@ -185,6 +194,8 @@ class StreamWorker(QThread):
         self.attachments = attachments or []
         self._cancelled = threading.Event()
         self._stream = None
+        self.thought = 0
+        self.truncated = False
 
     def stop(self):
         """Stop the request immediately, wherever it is."""
@@ -273,7 +284,7 @@ class StreamWorker(QThread):
         host = (self.cfg.get('mlx_host') or MLX_BASE).rstrip('/')
         model = self.cfg.get('model', '')
         ids, reachable, _ = fetch_openai_models(host, timeout=4)
-        if reachable and ids and model not in ids:
+        if reachable and ids and model not in ids and not mlx_model_folder(model):
             _itk_log.info("MLX model %r not served; using %r instead", model, ids[0])
             model = ids[0]
         elif not model and ids:
@@ -375,7 +386,9 @@ class StreamWorker(QThread):
                 continue
             if chunk.get('error'):
                 raise RuntimeError(str(chunk['error']))
-            content = (chunk.get('message') or {}).get('content', '')
+            message = chunk.get('message') or {}
+            self._think(message.get('thinking'))
+            content = message.get('content', '')
             if content:
                 full.append(content)
                 tc += 1
@@ -383,6 +396,7 @@ class StreamWorker(QThread):
                 if tc % 10 == 0:
                     self.stats_update.emit(tc, time.monotonic() - t0)
             if chunk.get('done', False):
+                self.truncated = chunk.get('done_reason') == 'length'
                 self.usage_update.emit(int(chunk.get('prompt_eval_count', 0) or 0),
                                        int(chunk.get('eval_count', 0) or 0))
                 break
@@ -405,12 +419,19 @@ class StreamWorker(QThread):
                 ev = json.loads(data)
             except ValueError:
                 continue
+            if ev.get('error'):
+                error = ev['error']
+                raise RuntimeError(str(error.get('message') or error) if isinstance(error, dict) else str(error))
             usage = ev.get('usage') or {}
             if usage:
                 self.usage_update.emit(int(usage.get('prompt_tokens', 0) or 0),
                                        int(usage.get('completion_tokens', 0) or 0))
             choices = ev.get('choices') or []
-            content = ((choices[0].get('delta') or {}).get('content') or '') if choices else ''
+            delta = (choices[0].get('delta') or {}) if choices else {}
+            self._think(delta.get('reasoning') or delta.get('reasoning_content'))
+            if choices and choices[0].get('finish_reason') == 'length':
+                self.truncated = True
+            content = delta.get('content') or ''
             if content:
                 full.append(content)
                 tc += 1
@@ -418,6 +439,18 @@ class StreamWorker(QThread):
                 if tc % 10 == 0:
                     self.stats_update.emit(tc, time.monotonic() - t0)
         return tc
+
+    def _think(self, text):
+        """Count what the model thinks before it answers, and tell about it now and then."""
+        if text:
+            before, self.thought = self.thought, self.thought + len(text)
+            if before // THOUGHT_STEP != self.thought // THOUGHT_STEP:
+                self.thinking_update.emit(self.thought)
+
+    @property
+    def only_thought(self):
+        """Whether the model used its whole reply to think and wrote no answer."""
+        return bool(self.thought) and self.truncated
 
     def _finish(self, full, tc, t0):
         """Emit the complete reply, or an error when it is empty."""
@@ -427,8 +460,11 @@ class StreamWorker(QThread):
         elif complete:
             self.stats_update.emit(tc, time.monotonic() - t0)
             self.stream_done.emit(complete)
+        elif self.only_thought:
+            self.error_occurred.emit("The model used its whole reply to think and wrote no answer. "
+                                     "Choose a lower effort, or a larger context window in Model.")
         else:
-            self.error_occurred.emit("Empty response.")
+            self.error_occurred.emit("The model sent an empty reply.")
 
 
 class CodeWorker(QThread):
@@ -477,14 +513,17 @@ class ProbeWorker(QThread):
     ready = Signal(str, str, str)
     info  = Signal(str)
 
-    def __init__(self, mlx_host=MLX_BASE, attempts=PROBE_ATTEMPTS):
+    def __init__(self, mlx_host=MLX_BASE, attempts=PROBE_ATTEMPTS, preferred=('', '')):
         """Prepare the probe.
 
         Args:
             mlx_host (str): MLX server base URL.
             attempts (int): How many times to try.
+            preferred (tuple[str, str]): Backend and model that were used last;
+                they are chosen when they are there.
         """
         super().__init__()
+        self._preferred = tuple(preferred)
         self._mlx_host = (mlx_host or MLX_BASE).rstrip('/')
         self._attempts = max(1, int(attempts))
         self._stop = threading.Event()
@@ -499,7 +538,13 @@ class ProbeWorker(QThread):
         for attempt in range(self._attempts):
             if self._stop.is_set():
                 return
+            if self._preferred[0] == 'mlx' and mlx_model_folder(self._preferred[1]):
+                model = self._preferred[1]
+                self.ready.emit('mlx', model, f"MLX · {model.rstrip('/').split('/')[-1]}")
+                return
             models, reachable, _ = fetch_ollama_models()
+            if self._preferred[0] == 'ollama' and self._preferred[1] in models:
+                models = [self._preferred[1]]
             if models:
                 self.ready.emit('ollama', models[0], f"Ollama · {models[0]}")
                 return

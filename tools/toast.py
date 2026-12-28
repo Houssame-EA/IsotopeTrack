@@ -49,6 +49,7 @@ class Toast(QFrame):
         self._on_done = on_done
         self._duration = max(1200, int(duration))
         self._closing = False
+        self._anim = self._slide = self._reflow = None
 
         self.setObjectName("toastCard")
         self.setFixedWidth(_WIDTH)
@@ -126,7 +127,7 @@ class Toast(QFrame):
 
         self._anim = QParallelAnimationGroup(self)
 
-        slide = QPropertyAnimation(self, b"pos")
+        self._slide = slide = QPropertyAnimation(self, b"pos")
         slide.setDuration(240)
         slide.setEasingCurve(QEasingCurve.OutCubic)
         slide.setStartValue(start)
@@ -143,22 +144,34 @@ class Toast(QFrame):
         self._dismiss_timer.start(self._duration)
 
     def move_to(self, target: QPoint):
-        """Animate a reposition (when toasts above are dismissed)."""
-        try:
-            self._reflow = QPropertyAnimation(self, b"pos")
+        """Animate a reposition (when toasts above are dismissed).
+
+        Qt stops an animation when another one starts to move the same widget,
+        together with everything that runs beside it. So a toast that is going
+        away is left alone, or it would never be removed, and one that is still
+        coming in only gets another place to stop.
+        """
+        if self._closing:
+            return
+        if self._anim is not None and self._anim.state() == QParallelAnimationGroup.State.Running:
+            self._slide.setEndValue(target)
+            return
+        if self._reflow is None:
+            self._reflow = QPropertyAnimation(self, b"pos", self)
             self._reflow.setDuration(180)
             self._reflow.setEasingCurve(QEasingCurve.OutCubic)
-            self._reflow.setStartValue(self.pos())
-            self._reflow.setEndValue(target)
-            self._reflow.start()
-        except Exception:
-            self.move(target)
+        self._reflow.stop()
+        self._reflow.setStartValue(self.pos())
+        self._reflow.setEndValue(target)
+        self._reflow.start()
 
     def dismiss(self):
         if self._closing:
             return
         self._closing = True
         self._dismiss_timer.stop()
+        if self._reflow is not None:
+            self._reflow.stop()
         try:
             self._out = QParallelAnimationGroup(self)
             slide = QPropertyAnimation(self, b"pos")
@@ -198,11 +211,18 @@ class Toast(QFrame):
 
 
 class ToastManager(QObject):
-    """Owns the stack of toasts for one window and keeps them positioned."""
+    """Owns the stack of toasts for one window and keeps them positioned.
 
-    def __init__(self, host: QWidget):
+    Args:
+        host (QWidget): The window.
+        below (QWidget | None): A widget at the top of it that stays free, such
+            as a toolbar.
+    """
+
+    def __init__(self, host: QWidget, below: QWidget | None = None):
         super().__init__(host)
         self._host = host
+        self._below = below
         self._toasts = []
         host.installEventFilter(self)
 
@@ -229,6 +249,24 @@ class ToastManager(QObject):
     def error(self, message, duration=6000):
         return self.show(message, "error", duration)
 
+    def pin(self, card):
+        """Keep a card at the top, above the messages, until :meth:`unpin`.
+
+        Args:
+            card (ui.widgets.glass_card.GlassCard): Child of the same window.
+        """
+        self._toasts.insert(0, card)
+        self._reflow(animate_existing=True, appear=card)
+
+    def unpin(self, card):
+        """Take a card away, and let the messages move up."""
+        card.hide()
+        self._remove(card)
+
+    def arrange(self):
+        """Put everything in its place, such as after a card got another size."""
+        self._reflow()
+
     # -- internals -------------------------------------------------------------
 
     def _remove(self, toast):
@@ -237,8 +275,10 @@ class ToastManager(QObject):
         self._reflow()
 
     def _target_for(self, index):
-        x = self._host.width() - _WIDTH - _MARGIN
+        x = self._host.width() - self._toasts[index].width() - _MARGIN
         y = _MARGIN
+        if self._below is not None:
+            y = max(y, self._below.mapTo(self._host, self._below.rect().bottomLeft()).y() + _MARGIN // 2)
         for t in self._toasts[:index]:
             y += t.height() + _GAP
         return QPoint(max(_MARGIN, x), y)

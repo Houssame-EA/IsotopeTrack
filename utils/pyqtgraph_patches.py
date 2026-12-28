@@ -55,7 +55,9 @@ def thin_log_labels(values, strings):
 
 
 def _patch_log_axes():
-    """Readable log axes in every pyqtgraph plot of the app.
+    """Readable axes in every pyqtgraph plot of the app.
+
+    Amounts, such as counts or masses, follow the notation of the Settings.
 
     Tick labels are thinned with :func:`thin_log_labels`, and no SI factor
     such as ``(x1e+12)`` is applied on a log axis, where pyqtgraph scales
@@ -63,7 +65,10 @@ def _patch_log_axes():
     """
     from pyqtgraph import AxisItem
 
+    from utils import notation
+
     original_strings = AxisItem.logTickStrings
+    original_numbers = AxisItem.tickStrings
     original_prefix = AxisItem.updateAutoSIPrefix
 
     def log_tick_strings(self, values, scale, spacing):
@@ -77,6 +82,13 @@ def _patch_log_axes():
             return
         original_prefix(self)
 
+    def tick_strings(self, values, scale, spacing):
+        if self.logMode or not notation.is_scientific() or not (
+                getattr(self, "amount", None) or notation.kind_of_name(f"{self.labelText} {self.labelUnits}")):
+            return original_numbers(self, values, scale, spacing)
+        return notation.tick_texts([value * scale for value in values], spacing * scale)
+
+    AxisItem.tickStrings = tick_strings
     AxisItem.logTickStrings = log_tick_strings
     AxisItem.updateAutoSIPrefix = update_auto_si_prefix
 

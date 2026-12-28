@@ -1,7 +1,7 @@
 """Round-trip tests for the project I/O core in save_export/.
 
 Saving a project converts the per-particle data into a compact columnar form
-(`_particles_to_columnar`) and loading reconstructs it (`_columnar_to_particles`).
+(`to_project`) and loading reconstructs it (`from_project`).
 If that pair is not a faithful round-trip, users silently lose or corrupt data
 on save/load. We also test the numpy->JSON conversion used when writing
 session/summary files.
@@ -17,16 +17,15 @@ import zipfile
 import numpy as np
 import pytest
 
+from core.io.particles import from_project, to_project
 from save_export import fast_project_io as fio
-from save_export.fast_project_io import (
-    _particles_to_columnar,
-    _columnar_to_particles,
-)
-from save_export.ionic_session import convert_numpy_types, NumpyEncoder
+from save_export import project_reader
+from save_export.ionic_session import NumpyEncoder
 
 
 def roundtrip(particles):
-    return _columnar_to_particles(_particles_to_columnar(particles))
+    """The particles after a save and a load, as dictionaries."""
+    return from_project(to_project(particles)).to_dicts()
 
 
 # --------------------------------------------------------------------------- #
@@ -110,10 +109,10 @@ class TestReadAllArrays:
 
     def test_same_samples_in_order(self):
         zf, data = self._archive(25)
-        out = list(fio._read_all_arrays(zf, [(n, f"arrays/{n}.npz") for n in data]))
-        assert [name for name, _, _ in out] == list(data)
-        for name, times, signals in out:
-            assert list(signals) == list(data[name][0])
+        out = list(project_reader._read_all_arrays(zf, [(n, f"arrays/{n}.npz") for n in data]))
+        assert [name for name, *_ in out] == list(data)
+        for name, times, signals, measured in out:
+            assert list(signals) == list(data[name][0]) and measured == {}
             for mass, signal in signals.items():
                 assert signal.dtype == data[name][0][mass].dtype and signal.flags.writeable
                 assert np.array_equal(signal, data[name][0][mass])
@@ -121,19 +120,19 @@ class TestReadAllArrays:
 
     def test_no_samples(self):
         zf, _ = self._archive(0)
-        assert list(fio._read_all_arrays(zf, [])) == []
+        assert list(project_reader._read_all_arrays(zf, [])) == []
 
     def test_a_damaged_sample_raises(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr("arrays/S.npz", b"not an array file")
         with pytest.raises(ValueError):
-            list(fio._read_all_arrays(zipfile.ZipFile(buf), [("S", "arrays/S.npz")]))
+            list(project_reader._read_all_arrays(zipfile.ZipFile(buf), [("S", "arrays/S.npz")]))
 
     def test_stopping_early_leaves_no_thread_behind(self):
         zf, data = self._archive(25)
         before = threading.active_count()
-        reader = fio._read_all_arrays(zf, [(n, f"arrays/{n}.npz") for n in data])
+        reader = project_reader._read_all_arrays(zf, [(n, f"arrays/{n}.npz") for n in data])
         next(reader)
         reader.close()
         assert threading.active_count() == before
@@ -142,31 +141,6 @@ class TestReadAllArrays:
 # --------------------------------------------------------------------------- #
 # numpy -> native conversion for JSON
 # --------------------------------------------------------------------------- #
-class TestConvertNumpyTypes:
-    def test_scalars(self):
-        assert convert_numpy_types(np.int64(5)) == 5
-        assert isinstance(convert_numpy_types(np.int64(5)), int)
-        assert convert_numpy_types(np.float64(2.5)) == 2.5
-        assert isinstance(convert_numpy_types(np.float64(2.5)), float)
-        assert convert_numpy_types(np.bool_(True)) is True
-
-    def test_array_becomes_list(self):
-        assert convert_numpy_types(np.array([1, 2, 3])) == [1, 2, 3]
-
-    def test_nested_structures(self):
-        obj = {"a": np.int64(1), "b": [np.float64(2.0), {"c": np.array([3, 4])}]}
-        assert convert_numpy_types(obj) == {"a": 1, "b": [2.0, {"c": [3, 4]}]}
-
-    def test_plain_python_passthrough(self):
-        obj = {"x": 1, "y": "str", "z": [1.0, 2.0]}
-        assert convert_numpy_types(obj) == obj
-
-    def test_result_is_json_serializable(self):
-        obj = {"a": np.int64(1), "b": np.array([1.5, 2.5])}
-        # Should not raise after conversion.
-        json.dumps(convert_numpy_types(obj))
-
-
 class TestNumpyEncoder:
     def test_encoder_handles_numpy(self):
         obj = {"i": np.int64(7), "f": np.float64(1.5), "arr": np.array([1, 2])}

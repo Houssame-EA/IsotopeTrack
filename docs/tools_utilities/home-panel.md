@@ -25,6 +25,7 @@ Resume-focused landing panel that overlays the empty plot area.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, overlay_target=None, on_open_project=None, on_recover=None, par` |  |
+| `follow` | `(self, table)` | Show the panel while a table is empty, and never over a plot. |
 | `refresh` | `(self)` | Re-read recovery sessions + recent projects and rebuild the panel. |
 | `_do_recover` | `(self)` |  |
 | `_open_recent` | `(self, item)` |  |

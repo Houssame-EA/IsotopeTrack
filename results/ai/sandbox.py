@@ -36,6 +36,7 @@ from results.ai.figures import (
     NAMESPACE as FIGURE_NAMESPACE, PANEL_LABEL_GID, STYLE, FigureCollector, PyplotShim, axes_title,
     describe_figure, lab_colors, render_png, style_figure,
 )
+from results.ai.saved_chats import pack_figure
 
 _itk_log = logging.getLogger("IsotopeTrack.results.ai.sandbox")
 
@@ -519,6 +520,10 @@ def build_namespace(ds, collector, tables, findings):
             raise RuntimeError("Per-sample results are not available for this data")
         return ds.acquisition.summary()
 
+    def data_quality():
+        """What the checks of the app found: particles above the detector limit, and backgrounds that change."""
+        return ds.quality()
+
     plt = PyplotShim(collector)
     ns = {
         '__builtins__': SAFE_BUILTINS,
@@ -531,7 +536,7 @@ def build_namespace(ds, collector, tables, findings):
         'show_table': show_table, 'record_finding': record_finding,
         'lod': lod, 'col': col, 'element': ds.resolve_element, 'symbol': element_symbol,
         'new_figure': collector.new_figure, 'plt': plt,
-        'signal': signal, 'sample_summary': sample_summary, 'lab_style': lab_style,
+        'signal': signal, 'sample_summary': sample_summary, 'data_quality': data_quality, 'lab_style': lab_style,
         'SAMPLE_COLORS': lab_colors(ds.samples),
     }
     ns.update(FIGURE_NAMESPACE)
@@ -646,7 +651,8 @@ def _finish_figures(collector, result):
         if not title:
             titles = [axes_title(ax) for ax in fig.axes if axes_title(ax)]
             title = titles[0] if titles else f'Figure {i}'
-        result.figures.append({'figure': fig, 'png': png, 'description': desc, 'title': title})
+        result.figures.append({'figure': fig, 'png': png, 'packed': pack_figure(fig), 'description': desc,
+                               'title': title})
         result.warnings.extend(warns)
     for i in empty:
         if result.figures or result.tables or result.text:

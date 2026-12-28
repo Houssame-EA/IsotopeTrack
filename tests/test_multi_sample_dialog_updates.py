@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from widget.canvas_widgets import MultipleSampleSelectorDialog
+from results.canvas.samples_dialog import MultipleSampleSelectorDialog
 
 SAMPLES = [f"{root}_{i}" for root in ("soil", "water", "air") for i in range(1, 6)] + ["blank"]
 

@@ -7,10 +7,10 @@ description, a definition of every parameter, and a worked numerical
 example. References are given for each topic.
 
 All formulas mirror the actual implementation in
-calibration_methods/ionic_CAL.py, calibration_methods/te_common.py,
+core/calibration/regression.py, calibration_methods/te_common.py,
 calibration_methods/TE_mass.py, processing/peak_detection.py,
-loading/SIA_manager.py, mainwindow.py, utils/dilution.py,
-tools/mass_fraction_calculator.py and results/cluster/dialog.py.
+loading/SIA_manager.py, core/calibration/, utils/dilution.py,
+tools/mass_fraction_calculator.py and results/cluster/.
 """
 
 from PySide6.QtWidgets import (
@@ -26,6 +26,34 @@ _itk_log = logging.getLogger("IsotopeTrack.tools.equations_reference")
 _PIXMAP_CACHE = {}
 
 REFERENCES = {
+    "rousseeuw1993": dict(
+        label="Rousseeuw & Croux 1993",
+        citation="Rousseeuw, P. J. &amp; Croux, C. (1993). Alternatives to the "
+                 "median absolute deviation. <i>Journal of the American "
+                 "Statistical Association</i>, 88(424), 1273–1283.",
+        url="https://doi.org/10.1080/01621459.1993.10476408",
+        used="Robust Z-score scaling (Clustering node)."),
+    "aitchison1986": dict(
+        label="Aitchison 1986",
+        citation="Aitchison, J. (1986). <i>The Statistical Analysis of "
+                 "Compositional Data</i>. Chapman &amp; Hall, London.",
+        url=None,
+        used="Centred log-ratio, CLR (Clustering node)."),
+    "egozcue2003": dict(
+        label="Egozcue 2003",
+        citation="Egozcue, J. J., Pawlowsky-Glahn, V., Mateu-Figueras, G. "
+                 "&amp; Barceló-Vidal, C. (2003). Isometric logratio "
+                 "transformations for compositional data analysis. "
+                 "<i>Mathematical Geology</i>, 35(3), 279–300.",
+        url="https://doi.org/10.1023/A:1023818214614",
+        used="Isometric log-ratio, ILR (Clustering node)."),
+    "mcinnes2018": dict(
+        label="McInnes 2018",
+        citation="McInnes, L., Healy, J. &amp; Melville, J. (2018). UMAP: "
+                 "Uniform Manifold Approximation and Projection for Dimension "
+                 "Reduction. <i>arXiv</i>, 1802.03426.",
+        url="https://arxiv.org/abs/1802.03426",
+        used="UMAP reduction (Clustering node)."),
     "currie1968": dict(
         label="Currie 1968",
         citation="Currie, L. A. (1968). Limits for qualitative detection "
@@ -104,8 +132,7 @@ REFERENCES = {
                  "nanoparticles by single particle ICP-MS. <i>Analytical "
                  "Chemistry</i>, 91(20), 13275–13284.",
         url="https://doi.org/10.1021/acs.analchem.9b04007",
-        used="Source of the transport-efficiency / size-detection-limit "
-             "figure shown in the Transport Rate tab."),
+        used="The transport efficiency and the size detection limit."),
     "cuss2025": dict(
         label="Cuss 2025",
         citation="Cuss, C. W., Benedetti, M. F., Costamanga, C., "
@@ -325,7 +352,7 @@ REFERENCES = {
 }
 
 
-def render_latex(latex, color, fontsize=13, scale=2.0):
+def render_latex(latex, color, fontsize=15, scale=2.0):
     """Render a LaTeX (mathtext) string to a high-DPI QPixmap.
 
     Args:
@@ -348,7 +375,7 @@ def render_latex(latex, color, fontsize=13, scale=2.0):
         canvas = FigureCanvasAgg(fig)
         fig.patch.set_alpha(0.0)
         text = fig.text(0, 0, f"${latex}$", fontsize=fontsize,
-                        color=color, ha="left", va="bottom")
+                        color=color, ha="left", va="bottom", math_fontfamily="stix")
         canvas.draw()
         bbox = text.get_window_extent()
         pad = 4 * scale
@@ -369,10 +396,38 @@ def render_latex(latex, color, fontsize=13, scale=2.0):
         return None
 
 
+class Prose(QLabel):
+    """Rich text in the colours of the theme, with links that can be read on light and dark."""
+
+    def __init__(self, html, pixels=13, parent=None):
+        """Show the text.
+
+        Args:
+            html (str): Rich text.
+            pixels (int): Size of the letters.
+            parent (QWidget | None): Parent widget.
+        """
+        super().__init__(parent)
+        self._html, self._pixels = html, pixels
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.RichText)
+        self.setOpenExternalLinks(True)
+        self.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.apply_theme()
+        theme.themeChanged.connect(self.apply_theme)
+
+    def apply_theme(self, *_):
+        """Use the colours of the theme."""
+        p = theme.palette
+        self.setText(self._html.replace("<a ", f"<a style='color:{p.accent}' "))
+        self.setStyleSheet(
+            f"font-size:{self._pixels}px; line-height:1.5; color:{p.text_primary}; background:transparent;")
+
+
 class EquationLabel(QLabel):
     """Label displaying one LaTeX equation, re-rendered on theme change."""
 
-    def __init__(self, latex, fontsize=13, parent=None):
+    def __init__(self, latex, fontsize=15, parent=None):
         """Store the LaTeX source and render it.
 
         Args:
@@ -412,10 +467,7 @@ class ExampleBox(QFrame):
         self.setObjectName("exampleBox")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 10, 14, 12)
-        self._label = QLabel(f"<p><b>Worked example</b></p>{html}")
-        self._label.setWordWrap(True)
-        self._label.setTextFormat(Qt.RichText)
-        self._label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self._label = Prose(f"<p><b>Worked example</b></p>{html}", 12)
         lay.addWidget(self._label)
         self.apply_theme()
         theme.themeChanged.connect(self.apply_theme)
@@ -431,9 +483,6 @@ class ExampleBox(QFrame):
                 border-radius: 6px;
             }}
         """)
-        self._label.setStyleSheet(
-            f"font-size:12px; line-height:1.5; "
-            f"color:{p.text_primary}; background:transparent;")
 
 
 class RefEntry(QFrame):
@@ -455,13 +504,9 @@ class RefEntry(QFrame):
         link = ""
         if ref["url"]:
             link = (f"<br><a href='{ref['url']}'>{ref['url']}</a>")
-        self._label = QLabel(
+        self._label = Prose(
             f"<p><b>[{ref['label']}]</b>&nbsp; {ref['citation']}<br>"
-            f"<i>Used in IsotopeTrack for:</i> {ref['used']}{link}</p>")
-        self._label.setWordWrap(True)
-        self._label.setTextFormat(Qt.RichText)
-        self._label.setOpenExternalLinks(True)
-        self._label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+            f"<i>Used in IsotopeTrack for:</i> {ref['used']}{link}</p>", 12)
         lay.addWidget(self._label)
         self.apply_theme()
         theme.themeChanged.connect(self.apply_theme)
@@ -483,9 +528,6 @@ class RefEntry(QFrame):
                 border-radius: 6px;
             }}
         """)
-        self._label.setStyleSheet(
-            f"font-size:12px; line-height:1.5; "
-            f"color:{p.text_primary}; background:transparent;")
 
     def flash(self):
         """Briefly highlight the entry after a citation click."""
@@ -526,26 +568,6 @@ def _handle_link(href, container):
             entry.flash()
     else:
         QDesktopServices.openUrl(QUrl(href))
-
-
-def _prose_label(html):
-    """Create a themed rich-text prose label.
-
-    Args:
-        html (str): Rich-text content.
-
-    Returns:
-        QLabel: Configured label.
-    """
-    label = QLabel(html)
-    label.setWordWrap(True)
-    label.setTextFormat(Qt.RichText)
-    label.setOpenExternalLinks(True)
-    label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-    label.setStyleSheet(
-        f"font-size:13px; line-height:1.5; "
-        f"color:{theme.palette.text_primary}; background:transparent;")
-    return label
 
 
 def _where_html(rows):
@@ -595,15 +617,15 @@ def build_topic_widget(topic_key, parent=None):
 
     for kind, payload in TOPICS[topic_key]:
         if kind == "h":
-            lay.addWidget(_connect(_prose_label(payload)))
+            lay.addWidget(_connect(Prose(payload)))
         elif kind == "eq":
             lay.addWidget(EquationLabel(payload))
         elif kind == "where":
-            lay.addWidget(_connect(_prose_label(_where_html(payload))))
+            lay.addWidget(_connect(Prose(_where_html(payload))))
         elif kind == "ex":
             lay.addWidget(ExampleBox(payload))
         elif kind == "refs":
-            lay.addWidget(_prose_label(
+            lay.addWidget(Prose(
                 "<h3>References</h3>"
                 "<p>Click a citation marker anywhere above to jump here; "
                 "click a link to open the study.</p>"))
@@ -616,10 +638,12 @@ def build_topic_widget(topic_key, parent=None):
 
 TOPIC_SENSITIVITY = [
     ("h", """
-     <h2>Sensitivity — equations &amp; worked examples</h2>
+     <h2>Equations &amp; worked examples</h2>
      <p>Three regression models relate the measured signal <i>S</i> (cps)
-     of dissolved standards to their concentration <i>C</i>; the best R²
-     is selected automatically.</p>
+     of dissolved standards to their concentration <i>C</i>. IsotopeTrack
+     fits all three. It uses <b>Force through zero</b> until you choose
+     another one; <b>Auto (Best R²)</b> takes the one with the highest R²
+     for every isotope.</p>
      <h3>1 · Force through zero (FTZ)</h3>
      <p>Least squares with the intercept fixed at zero — appropriate when
      a blank produces no signal.</p>"""),
@@ -637,9 +661,7 @@ TOPIC_SENSITIVITY = [
      S = 0, 4 824, 12 059, 24 118, 48 236 cps.</p>
      <p>Σ CᵢSᵢ = 2·4824 + 5·12059 + 10·24118 + 20·48236 = 1 275 843;
      Σ Cᵢ² = 4 + 25 + 100 + 400 = 529.</p>
-     <p><b>a = 1 275 843 / 529 = 2 412 cps/ppb</b>, R² = 0.9997 — exactly
-     the fit shown in the Calibration Results screenshot
-     (y = 2412·x, R² = 0.99970).</p>"""),
+     <p><b>a = 1 275 843 / 529 = 2 412 cps/ppb</b>, R² = 1.0000.</p>"""),
     ("h", """
      <h3>2 · Simple linear (OLS)</h3>
      <p>Ordinary least squares with a free intercept — accounts for a
@@ -702,21 +724,43 @@ TOPIC_SENSITIVITY = [
     ("ex", """
      <p>⁸⁰Se: σ_blank = 456 cps, a = 2 412 cps/ppb →
      LOD = 3·456/2412 = <b>0.567 ppb</b> and
-     LOQ = 10·456/2412 = <b>1.89 ppb</b> — the exact LOD/LOQ values shown
-     in the Calibration Results table (5.67×10⁻¹ and 1.89×10⁰ ppb).</p>"""),
+     LOQ = 10·456/2412 = <b>1.89 ppb</b>.</p>"""),
+    ("h", """
+     <h3>Not linear: a standard away from the line of the others</h3>
+     <p>Each standard is compared with the line through all the others, fitted
+     with weights 1/signal², so that every standard counts by its distance in
+     percent. The one without which the others fit best is pointed out. The
+     particle sizes of the mass method are compared in the same way.</p>"""),
+    ("eq", r"d_i = \frac{S_i - \hat{S}_{-i}(C_i)}{\hat{S}_{-i}(C_i)}"),
+    ("eq", r"\mathrm{not\ linear} \Leftrightarrow |d_i| \geq 0.10 \ \mathrm{and}\ |d_i| \geq 2\,\max_{j \neq i} |d_j|"),
+    ("where", [
+        ("S_i", "mean signal of standard i"),
+        ("Ŝ₋ᵢ(Cᵢ)", "signal at its concentration, on the line of the others"),
+        ("dᵢ", "its distance from that line"),
+    ]),
+    ("ex", """
+     <p>Au standards of 0, 2, 5, 10 and 20 ppb with 0.01, 7.13, 13.07, 33.19
+     and 81.78 counts: the line of the others gives 18.3 counts at 5 ppb, so
+     d = (13.07 − 18.3) / 18.3 = <b>−29 %</b>. The others are at most 12 %
+     away from their line, so 5 ppb is pointed out. At least three other
+     concentrations above zero are needed; two are enough for the highest
+     standard when it is too low, because the detector may count too little.</p>"""),
     ("refs", ["currie1968", "miller2010"]),
 ]
 
 
 TOPIC_TRANSPORT = [
     ("h", """
-     <h2>Transport Rate — equations &amp; worked examples</h2>
+     <h2>Equations &amp; worked examples</h2>
      <p>The transport rate η<sub>V</sub> (µL/s) is the volume of sample
      that reaches the plasma per unit time
      <a href='ref:pace2011'>[Pace 2011]</a>. The average of the selected
-     methods is used in every conversion. The transport-efficiency and
-     size-detection-limit figure shown above is adapted from
-     <a href='ref:hadioui2019'>[Hadioui 2019]</a>.</p>
+     methods is used in every conversion.</p>
+     <p>An error of η<sub>V</sub> goes into every result: the mass of a
+     particle is proportional to η<sub>V</sub>, its diameter to
+     η<sub>V</sub><sup>1/3</sup>, and the number of particles per mL to
+     1/η<sub>V</sub>. More sample in the plasma also lowers the size that can
+     be detected <a href='ref:hadioui2019'>[Hadioui 2019]</a>.</p>
      <h3>1 · Liquid weight method</h3>
      <p>Direct gravimetric measurement over a timed aspiration.</p>"""),
     ("eq", r"m_{consumed} = m_{initial} - m_{final}"),
@@ -734,8 +778,7 @@ TOPIC_TRANSPORT = [
      <p>Vial: 50.000 g → 48.000 g (2.000 g consumed); waste container
      gains 1.200 g; t = 1 800 s.</p>
      <p>m_plasma = 2.000 − 1.200 = 0.800 g →
-     η_V = 800 µL / 1800 s = <b>0.444 µL/s</b> — matching the average
-     rate (0.443 µL/s) shown in Calibration Information.</p>"""),
+     η_V = 800 µL / 1800 s = <b>0.444 µL/s</b>.</p>"""),
     ("h", """
      <h3>2 · Particle number method</h3>
      <p>A reference nanoparticle standard of certified size and mass
@@ -771,12 +814,12 @@ TOPIC_TRANSPORT = [
     ("where", [
         ("a_particle", "particle calibration slope — signal vs particle "
                        "mass (counts/fg)"),
-        ("a_ionic′", "ionic slope converted to counts·s⁻¹ per µg/L "
-                     "(ppb slopes divided by 1000)"),
+        ("a_ionic′", "ionic slope converted to counts·s⁻¹ per ng/L, "
+                     "which is 1 fg/µL (ppb slopes divided by 1000)"),
         ("η_V", "transport rate (µL/s)"),
     ]),
     ("ex", """
-     <p>a_ionic = 2 412 cps/ppb → a_ionic′ = 2.412 counts·s⁻¹ per µg/L;
+     <p>a_ionic = 2 412 cps/ppb → a_ionic′ = 2.412 counts·s⁻¹ per ng/L;
      particle standards give a_particle = 5.45 counts/fg.</p>
      <p>η_V = 2.412 / 5.45 = <b>0.443 µL/s</b> — consistent with the two
      other methods above.</p>"""),
@@ -785,8 +828,8 @@ TOPIC_TRANSPORT = [
     ("ex", """
      <p>If only the Particle Method (0.4430 µL/s) is ticked in
      Calibration Information → Transport Rate, then
-     η̄_V = <b>0.4430 µL/s</b> from 1 selected method — exactly the
-     status line shown in that dialog.</p>"""),
+     η̄_V = <b>0.4430 µL/s</b>. With the Mass Method
+     (0.4570 µL/s) ticked too, it is (0.4430 + 0.4570) / 2 = 0.4500 µL/s.</p>"""),
     ("refs", ["pace2011", "hadioui2019"]),
 ]
 
@@ -955,40 +998,85 @@ TOPIC_DETECTION = [
      nested doublets.</p>"""),
     ("h", """
      <h3>Detector linear-range (saturation) filter</h3>
-     <p>The detector (ADC) under-counts a particle when one point of its
-     signal is higher than a limit that depends on the isotope. The limit
-     (3&nbsp;% loss, 8 accumulations per point) was fitted on Vitesse data
-     from Si to Pb and grows with the mass.</p>"""),
-    ("eq", r"L(m) = 204 \cdot m^{0.37} \cdot k"),
-    ("eq", r"\mathrm{flagged} \Leftrightarrow \max_{points} C > L(m)"),
+     <p>The detector (ADC) counts too little when one point of a particle is
+     higher than a limit. Each element shows its limit in each sample by
+     itself: an isotope and the rarer isotopes of the same element come in
+     the same particles in a fixed ratio. In small particles all are counted
+     well. In large ones the abundant isotope reaches the end of the linear
+     range first, and its share of the counts goes down.</p>"""),
+    ("eq", r"c = \frac{C}{\left(1 + (C/E)^{3.5}\right)^{1/3.5}}"),
+    ("eq", r"L:\; c = 0.95\,C \;\Rightarrow\; L = 0.597\,E"),
+    ("eq", r"\mathrm{flagged} \Leftrightarrow \max_{points} c > L"),
     ("where", [
-        ("L(m)", "limit of the isotope, in counts per point"),
-        ("m", "isotope mass"),
-        ("k", "day correction of the project (1 when it cannot be measured)"),
-        ("C", "counts of one point of the particle"),
+        ("c", "measured counts of one point of a particle"),
+        ("C", "real counts of the point"),
+        ("E", "the most counts that a point can have"),
+        ("L", "limit of the isotope in the sample, in counts per point: 5 % are lost there"),
     ]),
     ("h", """
-     <p>k corrects for the state of the instrument on the day (tuning,
-     detector). It is measured in the project itself: for each element with
-     two isotopes that do not share their mass with another element, the
-     major isotope is compared, in the large particles, with a reference
-     isotope at least 1.5 times less abundant; the expected signal at which
-     the major has lost 3&nbsp;% is that pair's measured limit. k is the
-     median of measured limit / L(m) with k = 1, over all pairs and
-     samples, using selected and unselected (reserve) isotopes. A reference
-     one mass above the major is not used, because the major's hydride ion
-     lands there. At another number of accumulations N the limit is scaled
-     by S(N)/S(8), with S(N) = erf(N·τ / (2√2·σ)) for extractions spaced τ
-     apart and a particle transient of width σ (FWHM 0.41 ms), because the
-     loss happens in each extraction. Any isotope's limit can be typed
-     instead.</p>"""),
+     <p>For each group of points with the same total counts, the share of the
+     abundant isotope is compared with the one that follows from E and from
+     the ratio r of the isotopes, which are both fitted (points up to 1.5 E).
+     The rarer isotopes reach their own end, which is a little higher for a
+     heavier isotope, E ∝ m<sup>0.37</sup>. The form of the curve is the same for all
+     elements; E and r come from the sample alone. The rarer isotopes do
+     not have to be selected, they are read from the project. An isotope that
+     shares its mass with another element is not used.</p>
+     <p>A limit is believed when at least 3 particles go above it, its own
+     error is below 5 %, and the curve is clearly better than a straight
+     line, and r is at most a factor of 2 from the natural ratio. It is not
+     found for an element with one isotope, such as Au, or
+     with two isotopes that are nearly equal, such as Ag: nothing is
+     filtered then, and a limit can be typed.</p>"""),
     ("ex", """
-     <p>With k = 1, ²⁰⁸Pb gives L = 204 · 208<sup>0.37</sup> ≈ <b>1 470
-     counts per point</b>; on a day measured at k = 0.64 it is ≈ 940. A Pb
-     particle whose highest point holds 1 600 counts is above the linear
-     range → its time window is excluded for <b>all</b> isotopes and its
-     duration is subtracted from the analysis time used for concentrations
-     (or, if chosen, it is only highlighted).</p>"""),
+     <p>In a steel sample, ⁵²Cr and ⁵³Cr give E = 753 counts, so
+     L = 0.597 · 753 = <b>450 counts per point</b>. A particle whose highest
+     point has 620 counts is above it → its time window is excluded for
+     <b>all</b> isotopes and its duration is subtracted from the analysis time
+     used for concentrations (or, if chosen, it is only highlighted).</p>"""),
+    ("h", """
+     <h3>Background that changes: signal drift</h3>
+     <p>The background of each isotope is worked out in pieces of 0.25 s. A
+     moment is found when at least 3 isotopes (or one in ten of them) leave
+     their usual level together. A slow change is found when the background
+     goes steadily up or down over the run.</p>"""),
+    ("eq", r"\mathrm{moment} \Leftrightarrow \left|\frac{b_p}{\tilde{b}} - 1\right| > 0.15"
+           r"\ \mathrm{and}\ > 3\,s"),
+    ("eq", r"\mathrm{slow} \Leftrightarrow \frac{b_{last}}{b_{first}} \geq 1.25\ "
+           r"\mathrm{or}\ \leq 0.8"),
+    ("where", [
+        ("b_p", "background in one piece"),
+        ("b̃", "median of the background in the 15 s around it"),
+        ("s", "usual noise of b_p / b̃ (1.4826 × median of the distances)"),
+        ("b_first, b_last", "mean background in the first and in the last quarter of the run"),
+    ]),
+    ("ex", """
+     <p>²³Na has 9.0 counts in the first quarter and 13.5 in the last one:
+     13.5 / 9.0 = 1.50, so the drift is <b>+50 %</b>. A moving window of 10 s
+     follows it: with a dwell time of 0.2 ms these are 50 000 points.</p>"""),
+    ("h", """
+     <h3>Coincidence: peaks of one particle</h3>
+     <p><b>Overlap</b> puts two peaks in one particle when they share enough
+     of the time of the shorter one. <b>Peak centre (Dev new)</b> compares the
+     moments when half of the counts have arrived. The usual distance of each
+     isotope and the allowed distance are learned from all peaks of your
+     samples.</p>"""),
+    ("eq", r"\mathrm{one\ particle} \Leftrightarrow \frac{\min(e_1, e_2) - \max(s_1, s_2)}"
+           r"{\min(e_1 - s_1,\ e_2 - s_2)} \geq p"),
+    ("eq", r"\mathrm{one\ particle} \Leftrightarrow |(t_2 - o_2) - (t_1 - o_1)| \leq w"),
+    ("where", [
+        ("s, e", "start and end of a peak"),
+        ("p", "overlap percentage (70 % in a new project)"),
+        ("t", "peak centre: when half of the counts of the peak have arrived"),
+        ("o", "how much earlier or later this isotope usually comes"),
+        ("w", "allowed distance, shown beside the setting (such as ± 0.51 ms)"),
+    ]),
+    ("ex", """
+     <p>A peak from 10.0 to 12.0 ms and one from 11.0 to 12.5 ms share 1.0 ms.
+     The shorter one lasts 1.5 ms: 1.0 / 1.5 = 67 %, less than 70 %, so
+     Overlap makes <b>two</b> particles. Their centres are at 11.1 and
+     11.4 ms. The distance of 0.3 ms is below 0.51 ms, so Peak centre makes
+     <b>one</b>.</p>"""),
     ("refs", ["gundlach2018", "hendriks2019", "lockwood2025",
               "lockwood2025b", "gundlach2023", "fenton1960",
               "currie1968"]),
@@ -1090,8 +1178,8 @@ TOPIC_QUANTIFICATION = [
     ("ex", """
      <p>⁵⁶Fe: LOD_MDL = 16.5 counts, f = 5.445 counts/fg →
      MDL = <b>3.03 fg</b>, MQL = <b>10.1 fg</b>. With ρ_Fe =
-     7.87 g/cm³: SDL = <b>90 nm</b>, SQL = <b>135 nm</b> — the values
-     reported in Calibration Information → Ionic Calibration.
+     7.87 g/cm³: SDL = <b>90 nm</b>, SQL = <b>135 nm</b>.
+     They are in Calibration Information → Ionic Calibration.
      Background: λ = 0.05 counts per 0.1 ms dwell → 500 cps →
      C_bkg = 500/2412·1000 = <b>207 ppt</b>.</p>"""),
     ("refs", ["pace2011", "laborda2014"]),
@@ -1105,21 +1193,33 @@ TOPIC_CLUSTERING = [
      feature scaling → optional dimensionality reduction → clustering
      algorithm → validity indices to score the partition and choose the
      number of clusters.</p>
-     <h3>Feature scaling (z-scores)</h3>
-     <p>Elements have very different signal magnitudes, so every feature
-     is standardised first — otherwise the largest element dominates all
-     distances.</p>"""),
-    ("eq", r"z = \frac{x - \bar{x}}{s}"),
+     <h3>Scaling</h3>
+     <p>Without scaling the element with the most counts decides all
+     distances. There are four choices. <b>None</b> uses the values as they
+     are.</p>
+     <p><b>Robust Z-score</b> <a href='ref:rousseeuw1993'>[Rousseeuw &amp;
+     Croux 1993]</a>: each element is compared with its own median and its
+     own spread. A few very large particles do not change them.</p>"""),
+    ("eq", r"z = \frac{x - \mathrm{median}(x)}{1.4826\cdot MAD}"),
+    ("h", """
+     <p><b>CLR</b> <a href='ref:aitchison1986'>[Aitchison 1986]</a>, the
+     centred log-ratio: each element is compared with the geometric mean of
+     its particle. The size of the particle does not count any more, only its
+     composition. <b>ILR</b> <a href='ref:egozcue2003'>[Egozcue 2003]</a> is
+     the same information in D − 1 independent values.</p>"""),
+    ("eq", r"\mathrm{clr}(x)_i = \ln\frac{x_i}{(x_1 x_2 \cdots x_D)^{1/D}}"),
+    ("eq", r"\mathrm{ilr}(x) = \mathrm{clr}(x)\,V, \qquad V^{T}V = I_{D-1}"),
     ("where", [
-        ("x", "feature value (e.g. Fe mass of one particle)"),
-        ("x̄, s", "mean and standard deviation of that feature over all "
-                  "particles"),
+        ("x", "value of one element in a particle (counts, mass or moles)"),
+        ("MAD", "median of |x − median(x)| over all particles"),
+        ("D", "number of elements; an element that is not in the particle gets a very small value first"),
+        ("V", "matrix whose D − 1 columns are independent directions"),
     ]),
     ("ex", """
-     <p>Fe masses average 300 fg with s = 120 fg. A particle with
-     540 fg becomes z = (540−300)/120 = <b>2.0</b> — two standard
-     deviations above the mean, directly comparable with the z-scores of
-     Ni or Co no matter their absolute scale.</p>"""),
+     <p>A particle with 100 fg Fe, 25 fg Ni and 10 fg Co has a geometric mean
+     of (100·25·10)<sup>1/3</sup> = 29.2 fg, so clr = (ln 3.42, ln 0.856,
+     ln 0.342) = <b>(1.23, −0.16, −1.07)</b>. A particle ten times heavier
+     with the same composition has the same three values.</p>"""),
     ("h", """
      <h3>Dimensionality reduction</h3>
      <p><b>PCA</b> <a href='ref:pearson1901'>[Pearson 1901]</a> rotates
@@ -1136,11 +1236,11 @@ TOPIC_CLUSTERING = [
      distances between far clusters are not quantitative.</p>"""),
     ("eq", r"KL(P\Vert Q) = \sum_{i \neq j} p_{ij}\,"
            r"\ln\frac{p_{ij}}{q_{ij}}"),
-    ("ex", """
-     <p>42 samples × 54 isotopes → PCA first: PC1 captures the
-     Fe–Ni–Co alloy axis (72 % of variance), PC2 separates Si-rich
-     particles. Clustering on 2 PCs instead of 54 raw features is faster
-     and less noisy.</p>"""),
+    ("h", """
+     <p><b>UMAP</b> <a href='ref:mcinnes2018'>[McInnes 2018]</a> also keeps
+     neighbours together, by comparing two graphs of neighbours. It is faster
+     than t-SNE for many particles. Here too, distances between clusters that
+     are far apart say little.</p>"""),
     ("h", """
      <h3>Partitioning methods</h3>
      <p><b>K-Means</b> <a href='ref:lloyd1982'>[Lloyd 1982]</a> — picks
@@ -1295,15 +1395,16 @@ TOPIC_CLUSTERING = [
           "the closest pair of centroids.</p>"),
     ("eq", r"XB = \frac{\sum_i \Vert x_i - \mu_{c(i)} \Vert^2}"
            r"{n \cdot \min_{i \neq j} d^2(c_i, c_j)}"),
-    ("h", "<p><b>Dunn</b> <a href='ref:dunn1974'>[Dunn 1974]</a> "
-          "(higher better): smallest inter-cluster distance over the "
-          "largest cluster diameter.</p>"),
+    ("h", "<p><b>Dunn-Symmetric</b> <a href='ref:dunn1974'>[Dunn 1974]</a> "
+          "(higher better): smallest distance between two clusters over the "
+          "largest cluster diameter. The diameter is measured to the mirror "
+          "image of each particle on the other side of the centroid.</p>"),
     ("eq", r"D = \frac{\min_{i \neq j} d(C_i, C_j)}"
            r"{\max_k\ \mathrm{diam}(C_k)}"),
     ("ex", """
-     <p>Closest clusters are 1.5 apart (z-units) and the widest cluster
-     has diameter 0.6 → D = 1.5/0.6 = <b>2.5</b>; anything above 1
-     means clusters are separated by more than their own size.</p>"""),
+     <p>The closest clusters are 1.5 apart and the widest cluster has a
+     diameter of 0.6 → D = 1.5/0.6 = <b>2.5</b>. Above 1 the clusters are
+     farther apart than their own size.</p>"""),
     ("h", "<p><b>C-index</b> <a href='ref:hubert1976'>[Hubert &amp; "
           "Levin 1976]</a> (lower better): compares the sum of "
           "within-cluster distances with the best and worst possible "
@@ -1315,8 +1416,9 @@ TOPIC_CLUSTERING = [
      2001]</a> (lower better) complete the panel — PBM rewards compact,
      well-separated partitions relative to the unclustered data; S_Dbw
      combines average cluster scatter with inter-cluster density.
-     IsotopeTrack evaluates all eight indices across a range of k and
-     highlights the consensus optimum.</p>"""),
+     Silhouette, Calinski–Harabasz and Davies–Bouldin are used unless you
+     choose others. When they do not agree on k, look at the clusters
+     before you decide.</p>"""),
     ("where", [
         ("a(i)", "mean distance of particle i to its own cluster"),
         ("b(i)", "mean distance of particle i to the nearest other "
@@ -1328,14 +1430,12 @@ TOPIC_CLUSTERING = [
                 "are its best/worst possible values"),
     ]),
     ("ex", """
-     <p><b>Full workflow example.</b> 2 709a+2 710a mixture, 1 550
-     particles, features = z-scored masses of Fe, Ni, Co, Si. PCA → 2
-     components (81 %). HDBSCAN finds 3 clusters + 2 % noise. Scores:
-     silhouette 0.71, CH 1 840, DB 0.42, Dunn 1.8 — consistent, so the
-     partition is trusted. Cluster 1 (Fe:Ni:Co ≈ 0.71:0.19:0.10, n=612)
-     is the FeNiCo alloy; cluster 2 is pure Fe (n=803); cluster 3 is
-     Si-rich (n=104). The composition wheel and heatmap nodes then
-     visualise exactly these groups.</p>"""),
+     <p><b>All steps together.</b> Masses of Fe, Ni, Co and Si in every
+     particle → CLR, so that small and large particles of one alloy are
+     together → HDBSCAN, which finds the number of clusters and leaves odd
+     particles out as noise → silhouette and Davies–Bouldin, to compare it
+     with other settings → the map, the dendrogram and the composition of
+     each cluster, to see whether the groups make sense.</p>"""),
     ("refs", [
         "tharaud2022", "erfani2023", "cuss2025",
         "lloyd1982", "sculley2010", "dempster1977", "ester1996",
@@ -1343,6 +1443,7 @@ TOPIC_CLUSTERING = [
         "vonluxburg2007", "zhang1996", "kohonen1982", "pearson1901",
         "vandermaaten2008", "rousseeuw1987", "calinski1974", "davies1979",
         "xie1991", "dunn1974", "hubert1976", "pakhira2004", "halkidi2001",
+        "rousseeuw1993", "aitchison1986", "egozcue2003", "mcinnes2018",
     ]),
 ]
 

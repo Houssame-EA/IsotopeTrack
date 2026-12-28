@@ -10,6 +10,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from app.calibration import install_window_attributes
+from core.model import Calibration
 from results.ai.acquisition import StaticAcquisition, WindowAcquisition, match_label
 from results.ai.data import Dataset
 from results.ai.prompts import build_system_prompt
@@ -32,15 +34,16 @@ class _Table:
 class _Compounds:
     """Mass fraction service stand-in: Fe is set as Fe2O3 in Lake_A only."""
 
-    def get_mass_fraction(self, element_key, sample_name=None):
+    def get_mass_fraction(self, element, sample_name=None):
         """Return 0.699 for Fe in Lake_A and 1 otherwise."""
-        return 0.699 if element_key.startswith('Fe') and sample_name == 'Lake_A' else 1.0
+        return 0.699 if element == 'Fe' and sample_name == 'Lake_A' else 1.0
 
-    def get_element_density(self, element_key, sample_name=None):
+    def get_element_density(self, element, sample_name=None):
         """Return the Fe2O3 density for Fe in Lake_A, else nothing."""
-        return 5.24 if element_key.startswith('Fe') and sample_name == 'Lake_A' else None
+        return 5.24 if element == 'Fe' and sample_name == 'Lake_A' else None
 
 
+@install_window_attributes
 class FakeWindow:
     """The main window stores the assistant reads, with known values."""
 
@@ -51,39 +54,30 @@ class FakeWindow:
         fe_a = rng.poisson(2.0, N).astype(float)
         fe_a[5000] = 400.0
         self.data_by_sample = {
-            'Lake_A': {FE: fe_a, TI: rng.poisson(0.5, N).astype(float)},
-            'Lake_B': {FE: rng.poisson(1.0, N).astype(float)},
+            'Lake_A': {'56Fe': fe_a, '48Ti': rng.poisson(0.5, N).astype(float)},
+            'Lake_B': {'56Fe': rng.poisson(1.0, N).astype(float)},
         }
         self.time_array_by_sample = {'Lake_A': t, 'Lake_B': t.copy()}
         self.selected_isotopes = {'Fe': [FE], 'Ti': [TI]}
         self.sample_dwell_times = {'Lake_A': DWELL_MS, 'Lake_B': DWELL_MS}
         self.sample_dilutions = {'Lake_A': 10.0}
+        self.calibration = Calibration()
         self.average_transport_rate = 0.1
         self.calibration_results = {'Ionic Calibration': {
-            f'Fe-{FE:.4f}': {'zero': {'slope': 2000.0}, 'simple': {'slope': 1000.0}}}}
-        self.isotope_method_preferences = {f'Fe-{FE:.4f}': 'Simple linear'}
-        self.element_thresholds = {'Lake_A': {f'Fe-{FE:.4f}': {
+            '56Fe': {'zero': {'slope': 2000.0}, 'simple': {'slope': 1000.0}}}}
+        self.isotope_method_preferences = {'56Fe': 'Simple linear'}
+        self.element_thresholds = {'Lake_A': {'56Fe': {
             'background': 2.0, 'LOD_counts': 12.0, 'LOD_MDL': 10.0}}}
-        self.element_limits = {'Lake_A': {f'Fe-{FE:.4f}': {
+        self.element_limits = {'Lake_A': {'56Fe': {
             'MDL': 1.0, 'MQL': 3.33, 'SDL': 62.5, 'SQL': 93.4,
             'background_ppt': 15.0, 'background_sd_ppt': 3.0}}}
         self.sample_detected_peaks = {
-            'Lake_A': {('Fe', FE): [{'total_counts': 100.0}, {'total_counts': 300.0}],
-                       ('Ti', TI): [{'total_counts': 50.0}]},
-            'Lake_B': {('Fe', FE): [{'total_counts': 80.0}]},
+            'Lake_A': {'56Fe': [{'total_counts': 100.0}, {'total_counts': 300.0}],
+                       '48Ti': [{'total_counts': 50.0}]},
+            'Lake_B': {'56Fe': [{'total_counts': 80.0}]},
         }
         self.periodic_table_info = _Table()
         self.mass_fraction_service = _Compounds()
-
-    def get_formatted_label(self, element_key):
-        """Return labels such as ``56Fe``."""
-        el, mass = element_key.split('-')
-        return f"{round(float(mass))}{el}"
-
-    def find_closest_isotope(self, target_mass, data=None, tolerance=None):
-        """Return the channel within 0.1 amu of *target_mass*."""
-        best = min(data, key=lambda m: abs(m - target_mass)) if data else None
-        return best if best is not None and abs(best - target_mass) < 0.1 else None
 
     def mass_to_diameter(self, mass_fg, density):
         """Sphere diameter in nm, as the main window computes it."""
@@ -135,7 +129,7 @@ class TestSummary:
         row = _row(single.acquisition.summary(), 'Lake_A', '56Fe')
         acq_s = (N - 1) * DWELL_MS / 1000.0
         volume = 0.1 * acq_s / 1000.0
-        signal = window.data_by_sample['Lake_A'][FE]
+        signal = window.data_by_sample['Lake_A']['56Fe']
         assert row['particles'] == 2
         assert row['volume_ml'] == pytest.approx(volume)
         assert row['particles_per_ml'] == pytest.approx(2 / volume)
@@ -257,17 +251,17 @@ class TestSignal:
         full = single.acquisition.signal('Lake_A', 'Fe')
         assert list(full.columns) == ['time_s', 'counts']
         assert len(full) == N
-        np.testing.assert_array_equal(full['counts'].to_numpy(), window.data_by_sample['Lake_A'][FE])
+        np.testing.assert_array_equal(full['counts'].to_numpy(), window.data_by_sample['Lake_A']['56Fe'])
         part = single.acquisition.signal('Lake_A', 'fe56', t0=0.4999, t1=0.5001)
         assert part['counts'].max() == 400.0
         assert part['time_s'].between(0.4999, 0.5001).all()
 
     def test_copy_does_not_touch_window(self, single, window):
         """Changing the returned trace leaves the main window's array as it was."""
-        before = window.data_by_sample['Lake_A'][FE].copy()
+        before = window.data_by_sample['Lake_A']['56Fe'].copy()
         out = single.acquisition.signal('Lake_A', '56Fe')
         out['counts'] *= 0
-        np.testing.assert_array_equal(window.data_by_sample['Lake_A'][FE], before)
+        np.testing.assert_array_equal(window.data_by_sample['Lake_A']['56Fe'], before)
 
     def test_pooled_sample_needs_a_run(self, pooled):
         """A pooled sample name is refused with the runs it holds."""

@@ -8,6 +8,7 @@
 |------|-------|
 | `_REAL_DOUBLE_EVENTS` | `(dict(label='Sn-120 · small then sharp', sample='A6_25X_1…` |
 | `_NOTE_TONES` | `{'#2980b9': 'info', '#4a90d9': 'info', '#3498db': 'info',…` |
+| `DETECTION_PAGE_WIDTH` | `908` |
 
 ## Classes
 
@@ -69,13 +70,9 @@ For each nanoparticle:
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent=None)` | Initialise the simulator visualiser with controls, trace plot, and histogram. |
-| `_build_ui` | `(self)` | Build the two-column layout: controls scroll area on the left, plots on the right. |
-| `_grp_acquisition` | `(self)` | Build the Acquisition Parameters group box with dwell/time spinboxes and sliders. |
-| `_grp_background` | `(self)` | Build the Background group box with the lambda_bg spinbox and slider. |
-| `_grp_particles` | `(self)` | Build the Particles group box with particle count and size-distribution controls. |
-| `_grp_detection` | `(self)` | Build the Detection Method group box with method selector, alpha, and sigma controls. |
-| `_sl_to_spin` | `(self, spin, val)` | Slider moved -> update spinbox (silently) then schedule update. |
-| `_spin_to_sl` | `(sl, val)` | Spinbox changed -> update slider (silently). Schedule already fired. |
+| `_make_controls` | `(self)` | Create the number boxes, choices and check boxes of the simulation. |
+| `_build_ui` | `(self)` | Settings on the left, the trace above the histogram on the right. |
+| `_show_method_rows` | `(self)` | Show only the settings the chosen method uses. |
 | `_alpha_moved` | `(self, v)` | Convert the log-scale slider position to an alpha value and sync the spinbox. |
 | `_schedule` | `(self)` | Restart the debounce timer so the simulation runs after a short idle period. |
 | `_run_simulation` | `(self)` | Generate a new simulated signal, compute the threshold, and refresh all plots. |
@@ -97,8 +94,10 @@ parameters table, using IsotopeTrack's own detection code:
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent=None)` | Initialise the peak integration page with its controls, result card and plot. |
+| `_show_waves` | `(self, method)` | Show the example with waves, and what each method makes of it. |
 | `_make_event` | `(self, lam, ions, shape)` | Simulate one particle on a background, with fixed random streams. |
 | `update_visualization` | `(self)` | Integrate the event with each method and redraw the result card and the plot. |
+| `_draw` | `(self, x, sig, lam, thr, parts, part, method, L, plot=None)` | Draw a signal with its particles, and the counts of one of them as an area. |
 
 ### `IterativeThresholdVisualizer` *(extends `QWidget`)*
 
@@ -139,7 +138,6 @@ Adapted to 1D peak splitting for spICP-ToF-MS by IsotopeTrack.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent=None)` | Initialise the watershed splitting visualiser with peak and criteria controls. |
-| `_example_card` | `(self)` | Card with the real-event chooser and a line about where the event comes from. |
 | `_update` | `(self)` | Run the chosen split method on the real event and redraw the result and the plots. |
 | `_show_result` | `(self, result, threshold)` | Fill the result card with the split decision and the criteria checks. |
 
@@ -149,8 +147,9 @@ Adapted to 1D peak splitting for spICP-ToF-MS by IsotopeTrack.
 |--------|-----------|-------------|
 | `__init__` | `(self, parent=None)` | Initialise the HelpManager and store dialog references. |
 | `show_user_guide` | `(self)` | Show the user guide dialog. |
-| `show_detection_methods` | `(self)` | Show the Detection Methods dialog, creating it on first call. |
+| `show_detection_methods` | `(self, page=None)` | Show the Detection Methods dialog, creating it on first call. |
 | `show_calibration_methods` | `(self)` | Show the Calibration Methods dialog, creating it on first call. |
+| `show_about` | `(self)` | Show the version of the app and its links. |
 
 ### `_LUTHeatmapWidget` *(extends `QWidget`)*
 
@@ -170,6 +169,7 @@ Improvements over the original:
 | `__init__` | `(self, parent=None)` | Build the interactive heatmap grid with alpha dropdown, centred grid, and details strip. |
 | `_theme_colours` | `(self)` | Return current palette convenience shorthand. |
 | `_draw` | `(self)` | Rebuild the full heatmap grid for the currently selected alpha level. |
+| `follow_theme` | `(self)` | Draw the grid again when the theme changed since it was drawn. |
 | `_make_click_handler` | `(self, cell)` | Return a mousePressEvent function bound to *cell*. |
 | `_select_cell` | `(self, cell)` | Handle a cell click: highlight its row/column and update the details strip. |
 | `_reset_cell_style` | `(self, cell)` | Restore a cell to its default (unselected) stylesheet. |
@@ -186,13 +186,18 @@ Threshold vs λ loaded directly from cpln_quantiles.npz.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, parent=None)` | Initialise the Detection Methods dialog with all five sub-tabs. |
+| `__init__` | `(self, parent=None)` | Initialise the Detection Methods dialog; each page is built when it is first shown. |
 | `apply_theme` | `(self)` | Reapply the palette-aware QSS whenever the theme changes. |
 | `showEvent` | `(self, event)` | Reapply the theme each time the dialog becomes visible. |
 | `_tab_simulator` | `(self)` | Build the Signal Simulator sub-tab containing the interactive visualiser. |
 | `_tab_integration` | `(self)` | Build the Peak Integration sub-tab. |
 | `_tab_iterative` | `(self)` | Build the Iterative Threshold sub-tab containing the convergence visualiser. |
 | `_tab_watershed` | `(self)` | Build the Watershed Splitting sub-tab containing the splitting visualiser. |
+| `open_page` | `(self, title)` | Go to a page. |
+| `_tab_coincidence` | `(self)` | Build the Coincidence page, with real events for both methods. |
+| `_tab_drift` | `(self)` | Build the Signal Drift page, with a simulated run. |
+| `_tab_saturation` | `(self)` | Build the Saturation page, with simulated particles. |
+| `_page_to_redraw` | `(self, page)` | Keep a page, so that it is drawn again in the colours of another theme. |
 | `_tab_lut` | `(self)` | CPLN lookup table — Heatmap and λ Profile sub-tabs. |
 | `_lut_sub_heatmap` | `(self)` | Build the Heatmap sub-tab with the interactive threshold grid and references. |
 | `_lut_sub_profile` | `(self)` | Build the λ Profile sub-tab with the threshold-vs-lambda line chart. |
@@ -206,12 +211,9 @@ Dialog displaying calibration method descriptions and equations.
 | `__init__` | `(self, parent=None)` | Initialise the Calibration Methods dialog with Overview, Ionic, and Transport tabs. |
 | `apply_theme` | `(self)` | Reapply the palette-aware QSS whenever the theme changes. |
 | `showEvent` | `(self, event)` | Reapply the theme each time the dialog becomes visible. |
-| `_img` | `(self, path, w=600, h=400)` | Load and scale an image resource into a QLabel. |
 | `_scroll` | `(self, *widgets)` | Wrap an arbitrary number of widgets inside a scrollable area. |
-| `_tab_ionic` | `(self)` | Build the Sensitivity tab: intro, figure, and the LaTeX equations |
 | `_topic_tab` | `(self, topic_key)` | Build a scrollable tab from one equations-reference topic, with |
 | `_equations_widget` | `(self, topic_key)` | Safely build the equations widget for one topic. |
-| `_tab_transport` | `(self)` | Build the Transport Rate tab with all three method equations. |
 
 ### `AboutDialog` *(extends `QDialog`)*
 
@@ -232,14 +234,17 @@ About IsotopeTrack: logo, version, short description and useful links.
 | `_slider` | `(lo, hi, val)` | Create a horizontal QSlider with the given range and initial value. |
 | `_section_label` | `(text)` | Small grey heading placed above a card. |
 | `_steps_card` | `(steps, equations, reference)` | Card listing numbered steps, highlighted equations and a small reference. |
-| `_linked_slider` | `(spin, scale)` | Slider that moves together with *spin*; slider value = spin value × scale. |
-| `_params_card` | `(rows)` | Card of parameter rows: name and number box, with an optional slider below. |
+| `_linked_slider` | `(spin, scale, top=None)` | Slider that moves together with *spin*; slider value = spin value × scale. |
+| `_params_card` | `(rows)` | Card of settings, one line each: name, optional slider, number box. |
+| `_area_above` | `(x, signal, first, last, level)` | Outline of a trace above a level, for the coloured area of an event. |
+| `_peak_key` | `(color, index, counts)` | Counts of one peak in the colour of its area, as rich text. |
 | `_hide_empty_legend` | `(plot)` | Hide the legend box a plot creates by default when nothing is listed in it. |
 | `_detect_like_app` | `(signal, dwell_s, lam, thr, integration_method='Background', split_met` | Detect particles with IsotopeTrack's own detection code. |
-| `_plot_like_main` | `(plot, x, signal, lam, thr, particles=(), signal_name='Signal', integr` | Draw a trace with the same colours and markers as the main window's signal plot. |
+| `_plot_like_main` | `(plot, x, signal, lam, thr, particles=(), integration_method='Backgrou` | Draw a trace with the same colours and markers as the main window's signal plot. |
 | `_left_column` | `(widgets)` | Fixed-width scrollable column for the explanation and parameter cards. |
 | `_help_colors` | `()` | Surface colours of the help windows for the current palette. |
 | `_note_tone` | `(border)` | Map an old hard-coded accent colour to a theme-aware note tone. |
+| `_set_style` | `(dialog, qss)` | Give *dialog* a style sheet, unless it has the same one already. |
 | `_help_dialog_qss` | `() → str` | Shared QSS for the help windows (Detection Methods, Equations, About). |
 | `_lut_load` | `()` | Load cpln_quantiles.npz from the app resource folder. |
 | `_lut_color_for` | `(v, mn, mx)` | Map a value to a blue-white-red colour string + luminance. |
@@ -249,8 +254,7 @@ About IsotopeTrack: logo, version, short description and useful links.
 | `_lut_section` | `(title)` | Create a section heading QLabel styled by the help window style sheet. |
 | `_lut_hline` | `()` | Create a thin horizontal divider styled by the help window style sheet. |
 | `_lut_scroll` | `(widgets)` | Wrap a list of widgets in a vertical scroll area suitable for LUT sub-tabs. |
-| `_plot_card` | `(plot)` | Put a plot in a rounded card that matches the help window style. |
+| `_trace_key` | `(signal_name)` | Colours of a trace drawn by :func:`_plot_like_main`, as rich text. |
+| `_plot_card` | `(plot, key=None)` | Put a plot in a rounded card that matches the help window style. |
 | `_build_sidebar_window` | `(dialog, title, pages)` | Lay out a help window as a sidebar of pages and the selected page. |
 | `_tint_nav` | `(dialog)` | Recolour the sidebar icons of *dialog* for the current theme. |
-| `_styled_label` | `(html, bg=None, border=None)` | Rich-text prose label styled by the help window style sheet. |
-| `_equation_label` | `(html)` | Equation block with a thin accent bar on the left. |

@@ -22,6 +22,8 @@ A type definition is a dict::
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 
 
@@ -80,5 +82,6 @@ def assign(matrix: np.ndarray, definition: dict) -> np.ndarray:
 
 
 def table_types(table, definition: dict) -> np.ndarray:
-    """Type index of every particle of *table* (-1 for none)."""
-    return assign(amounts(table, definition), definition)
+    """Type index of every particle of *table* (-1 for none), worked out once for each definition."""
+    return table.remembered(('types', json.dumps(definition, sort_keys=True, default=str)),
+                            lambda: assign(amounts(table, definition), definition))
