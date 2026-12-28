@@ -52,7 +52,16 @@ def add_settings(window, sample):
     settings = window.sample_parameters.setdefault(sample, {})
     for isotope in window.isotopes:
         if isotope.name not in settings:
-            settings[isotope.name] = default_settings(window._global_sigma)
+            settings[isotope.name] = _first_settings(window, settings)
+
+
+def _first_settings(window, others):
+    """The settings of an isotope that has none yet. It is split like the others of its sample."""
+    settings = default_settings(window._global_sigma)
+    methods = {other.get("split_method", settings["split_method"]) for other in others.values()}
+    if len(methods) == 1:
+        settings["split_method"], = methods
+    return settings
 
 
 def choose_alphas(window, sample, isotopes):
@@ -117,7 +126,7 @@ def change_settings(window, sample, isotope, values):
     """
     settings = window.sample_parameters.setdefault(sample, {})
     if isotope not in settings:
-        settings[isotope] = default_settings(window._global_sigma)
+        settings[isotope] = _first_settings(window, settings)
     changed = change(settings[isotope], values)
     if changed:
         window.unsaved_changes = True

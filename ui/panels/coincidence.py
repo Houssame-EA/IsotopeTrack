@@ -29,7 +29,7 @@ METHOD_TIP = (
     "The particles are made again, the peaks are not detected again.")
 
 PERCENTAGE_TIP = ("Two peaks are one particle when they share at least this part of the\n"
-                  "time of the peak or of the particle. 70 % in a new project.")
+                  "time of the peak or of the particle. 70 % is the usual one.")
 
 NOTHING_TIP = ("No two elements come together more often than by chance,\n"
                "so every peak is a particle of its own. This is right for a mix of\n"

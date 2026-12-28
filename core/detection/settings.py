@@ -18,6 +18,9 @@ DEFAULT_SIGMA = 0.55
 AUTOMATIC = "Automatic"
 """The detection method that chooses its formula and alpha from the signal."""
 
+AUTO_WATERSHED = "Auto Watershed (Dev new)"
+"""The way to separate particles that overlap which compares the valley between them with the noise."""
+
 OFTEN_MISSING = {"alpha_user_set": False, "_sigma_from_sia": False}
 """Settings that are off in an isotope that does not have them: the user typed
 its alpha, and its sigma is its own rather than the one of all isotopes."""
@@ -44,7 +47,7 @@ def default_settings(sigma=DEFAULT_SIGMA):
         "sigma": sigma,
         "use_window_size": False,
         "window_size": 5000,
-        "split_method": "1D Watershed",
+        "split_method": AUTO_WATERSHED,
         "valley_ratio": 0.50,
         "share_split_counts": True,
     }

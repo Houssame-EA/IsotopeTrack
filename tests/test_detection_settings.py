@@ -2,16 +2,20 @@
 from __future__ import annotations
 
 import hashlib
+import types
 
 import pytest
 
+from app.detection import add_settings
 from core.detection.settings import (
+    AUTO_WATERSHED,
     alpha_is_automatic,
     change,
     default_settings,
     is_hash_of,
     settings_hash,
 )
+from core.model import Isotope
 
 REGIONS = [{"bounds": (3.0, 4.0), "scope": "element", "element_key": "56Fe"},
            {"bounds": (1.0, 2.0), "scope": "sample", "element_key": None}]
@@ -78,3 +82,19 @@ def test_other_settings_are_not_taken_for_the_same(changed):
     known = settings_hash({**settings, **changed}, [])
     assert not is_hash_of(known, settings, [], (1e-6, 1e-7))
     assert not is_hash_of(settings_hash(settings, REGIONS), settings, [], (1e-6, 1e-7))
+
+
+def test_new_samples_are_split_with_the_auto_watershed():
+    assert default_settings()["split_method"] == AUTO_WATERSHED
+
+
+@pytest.mark.parametrize(("others", "wanted"), (
+    ({}, AUTO_WATERSHED),
+    ({"56Fe": "1D Watershed", "48Ti": "1D Watershed"}, "1D Watershed"),
+    ({"56Fe": "1D Watershed", "48Ti": "No Splitting"}, AUTO_WATERSHED)))
+def test_a_new_isotope_is_split_like_the_others_of_its_sample(others, wanted):
+    settings = {name: {**default_settings(), "split_method": method} for name, method in others.items()}
+    window = types.SimpleNamespace(
+        isotopes=[Isotope.named("107Ag")], _global_sigma=0.55, sample_parameters={"A": settings})
+    add_settings(window, "A")
+    assert settings["107Ag"]["split_method"] == wanted

@@ -5,6 +5,7 @@ from scipy.signal import find_peaks
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.processing.peak_detection")
 from core.detection.background import dwell_of, ends_of
+from core.detection.settings import AUTO_WATERSHED
 from tools.logging_utils import log_context
 from processing import detection_registry
 
@@ -602,7 +603,6 @@ class CompoundPoissonLognormaltable:
 
 INTEGRATION_METHODS = ["Background", "Threshold", "Midpoint"]
 
-AUTO_WATERSHED = "Auto Watershed (Dev new)"
 
 PEAK_SPLIT_METHODS = [
     "No Splitting",

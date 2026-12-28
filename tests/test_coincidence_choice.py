@@ -32,12 +32,13 @@ def choose(window, method):
     box.setCurrentIndex(box.findData(method))
 
 
-def test_a_new_project_uses_70_percent_overlap(new_window):
+def test_a_new_project_uses_the_peak_centres(new_window):
     window = new_window()
-    assert (window.coincidence_method, window.overlap_threshold_percentage) == ("overlap", 70)
+    assert (window.coincidence_method, window.overlap_threshold_percentage) == ("centre", 70)
     choice = window.detection_panel.coincidence
+    assert choice.learned.isVisibleTo(choice) and not choice.percentage.isVisibleTo(choice)
+    choose(window, "overlap")
     assert choice.percentage.value() == 70 and choice.percentage.isVisibleTo(choice)
-    assert not choice.learned.isVisibleTo(choice)
 
 
 def test_an_older_project_keeps_its_percentage(window):

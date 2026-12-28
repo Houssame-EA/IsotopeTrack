@@ -162,7 +162,7 @@ class MainWindow(QMainWindow):
         self.all_masses = None
         self._global_sigma = DEFAULT_SIGMA
         self._sigma_mode = "global"
-        self.coincidence_method = coincidence.OVERLAP
+        self.coincidence_method = coincidence.DEFAULT_METHOD
         self.coincidence_rules = {}
         self.overlap_threshold_percentage = coincidence.DEFAULT_PERCENTAGE
         self.mass_rules = MassRules()

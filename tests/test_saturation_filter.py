@@ -269,6 +269,7 @@ def test_toggling_puts_the_particles_of_every_sample_together_again(window):
     """Also of the one that is not open, and Results shows that something changed."""
     import ui.dialogs.saturation as sui
     _load(window)
+    window.coincidence_method = "overlap"
     peaks = {name: [{**peak, "total_counts": 100.0} for peak in mine]
              for name, mine in window.sample_detected_peaks["S"].items()}
     for sample in ("S", "T"):

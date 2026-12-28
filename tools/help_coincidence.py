@@ -157,7 +157,7 @@ class CoincidenceVisualizer(QWidget):
         settings = _params_card([
             ("Event", self.example, None, "Peaks that were measured close together."),
             ("Coincidence", self.method, None, "Coincidence, above the parameters table."),
-            ("Overlap", self.percentage, 1, "The percentage beside it, 70 % in a new project."),
+            ("Overlap", self.percentage, 1, "The percentage beside it, usually 70 %."),
         ])
         self.example.setFixedWidth(196)
         self.method.setFixedWidth(196)

@@ -239,13 +239,14 @@ SECTION_MAIN_WINDOW = dict(
                     particle. A change is used at once, without a new
                     detection.</p>
                     <ul>
-                    <li><b>Overlap</b> — two peaks are one particle when they
-                    share at least this percentage of their time. New projects
-                    start with 70 %.</li>
                     <li><b>Peak centre (Dev new)</b> — two peaks are one particle
                     when their centres are close enough. The allowed distance is
                     learned from your own samples and shown beside it, such as
-                    <i>± 0.51 ms, learned</i>.</li>
+                    <i>± 0.51 ms, learned</i>. New projects start with it.</li>
+                    <li><b>Overlap</b> — two peaks are one particle when they
+                    share at least this percentage of their time, usually 70 %.
+                    Use it when there are fewer than about 15 particles with two
+                    elements, too few to learn from. Older projects have it.</li>
                     </ul>
                     <p>The <b>blue i</b> opens an explanation with real events.
                     The project keeps the choice.</p>
@@ -288,7 +289,8 @@ SECTION_MAIN_WINDOW = dict(
                     Watershed</i> or <i>Auto Watershed (Dev new)</i> for particles
                     that overlap. Auto Watershed splits when the valley is deeper
                     than the counting noise, then shares the counts of each dwell
-                    between the particles with fitted peak shapes.</li>
+                    between the particles with fitted peak shapes. New samples
+                    start with it.</li>
                     <li><b>Valley Ratio</b> — how deep the valley between two
                     maxima must be for 1D Watershed.</li>
                     <li><b>Split Correction</b> — when an event is split, each

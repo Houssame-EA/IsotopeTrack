@@ -23,8 +23,11 @@ OVERLAP, CENTRE = "overlap", "centre"
 LABELS = {OVERLAP: "Overlap", CENTRE: "Peak centre (Dev new)"}
 """Name of each method for the user, in the order of the menu."""
 
+DEFAULT_METHOD = CENTRE
+"""The method of a new project. Projects of version 1.15 and older have the overlap."""
+
 DEFAULT_PERCENTAGE = 70.0
-"""Part of a peak that has to overlap, in a new project."""
+"""Part of a peak that has to overlap, when that method is chosen in a new project."""
 
 FORMER_PERCENTAGE = 75.0
 """The same in projects of version 1.15 and older, which could not change it."""
