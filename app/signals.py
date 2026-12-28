@@ -5,7 +5,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from core.detection.background import dwell_of, local_background
 from core.detection.exclusions import kept_points, regions_of
 from core.detection.points import peaks_in
 from core.model import Isotope
@@ -67,14 +66,6 @@ def used_signal(window, sample, name, signal):
     return np.where(kept_points(time, regions), signal, np.nan)
 
 
-def _background(signal, time, levels):
-    """The background that the peaks of an isotope were summed from, one value or one per point."""
-    background, threshold = levels.get("background", 0), levels.get("threshold", 0)
-    if not levels.get("local_background"):
-        return background
-    return local_background(signal, background, threshold, dwell_of(time))
-
-
 def trace_of(window, sample, isotope):
     """The signal of an isotope in a sample.
 
@@ -98,6 +89,6 @@ def trace_of(window, sample, isotope):
         time=time if time is not None and len(time) == len(signal) else None,
         signal=signal,
         peaks=peaks_in(signal, detected[isotope.name]) if isotope.name in detected else None,
-        background=_background(signal, time, levels),
+        background=levels.get("background", 0),
         threshold=levels.get("threshold", 0),
     )

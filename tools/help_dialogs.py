@@ -820,6 +820,11 @@ class PeakIntegrationVisualizer(QWidget):
         self._method_combo = QComboBox()
         self._method_combo.addItems(self.METHODS)
 
+        self._waves_combo = QComboBox()
+        self._waves_combo.addItem("Steady", False)
+        self._waves_combo.addItem("High, with waves", True)
+        self._waves_combo.setToolTip("With waves: 56Fe-like, 2700 counts of background, 2 ms dwell time.")
+
         self._bg_spin = QDoubleSpinBox()
         self._bg_spin.setRange(0.05, 20.0)
         self._bg_spin.setDecimals(2)
@@ -849,8 +854,11 @@ class PeakIntegrationVisualizer(QWidget):
                  "Its total is the sum of the signal above L, over every dwell above L.",
                  "L is λ for <b>Background</b> (default), (λ + T) / 2 for <b>Midpoint</b> "
                  "and T for <b>Threshold</b>.",
-                 "When the signal goes up and down slowly, λ is the background around the particle "
-                 "instead of the mean of the run. T stays the same."],
+                 "When a high background goes up and down, the particle ends where the signal is back in its "
+                 "ups and downs: below λ + 1.5 times their standard deviation.",
+                 "With a <b>Window Size</b>, λ and T follow the signal together.",
+                 "<b>Midpoint</b> and <b>Threshold</b> also subtract more than the background, so their "
+                 "counts are too low, most of all for small particles."],
                 ["Total = Σ (x<sub>i</sub> − L)   for every x<sub>i</sub> &gt; L"],
                 "Same code as the peak detection of the main window."),
             None,
@@ -858,6 +866,7 @@ class PeakIntegrationVisualizer(QWidget):
             _params_card([
                 ("Integration method", self._method_combo, None,
                  "Integration Method of the parameters table."),
+                ("Background", self._waves_combo, None, "Steady, or high with slow waves."),
                 ("Background λ", self._bg_spin, 100, "Mean background per dwell."),
                 ("Particle size (ions)", self._ions_spin, 1,
                  "Mean number of detected ions of the particle."),
@@ -881,7 +890,7 @@ class PeakIntegrationVisualizer(QWidget):
         grid.setHorizontalSpacing(18)
         grid.setVerticalSpacing(4)
         self._rows = []
-        for r in range(len(self.METHODS)):
+        for r in range(len(self.METHODS) + 1):
             cells = []
             for c in range(4):
                 lbl = QLabel()
@@ -894,7 +903,15 @@ class PeakIntegrationVisualizer(QWidget):
         rl.addLayout(grid)
         right.addWidget(res)
         right.addSpacing(4)
-        right.addWidget(_section_label("Signal"))
+        self.before = HelpPlot()
+        self.before.setLabel("left", "Counts")
+        self.before.setLabel("bottom", "Time (ms)")
+        self._before_label = _section_label("Before: the particle ends where the signal is down at the background")
+        self._before_card = _plot_card(self.before, None)
+        right.addWidget(self._before_label)
+        right.addWidget(self._before_card, 1)
+        self._signal_label = _section_label("Signal")
+        right.addWidget(self._signal_label)
         self.plot = HelpPlot()
         self.plot.setLabel("left", "Counts")
         self.plot.setLabel("bottom", "Time (ms)")
@@ -902,10 +919,37 @@ class PeakIntegrationVisualizer(QWidget):
         root.addLayout(right, 1)
 
         self._method_combo.currentTextChanged.connect(self.update_visualization)
+        self._waves_combo.currentIndexChanged.connect(self.update_visualization)
         self._bg_spin.valueChanged.connect(self.update_visualization)
         self._ions_spin.valueChanged.connect(self.update_visualization)
         self._shape_combo.currentIndexChanged.connect(self.update_visualization)
         self.update_visualization()
+
+    def _show_waves(self, method):
+        """Show the example with waves, and what each method makes of it.
+
+        Args:
+            method (str): The chosen integration method.
+        """
+        from tools.help_waves import DWELL_S, REAL, THRESHOLD, WITHOUT, wavy_event
+        event = wavy_event()
+        self._res_head.setText(f"{method} integration: {event.main[method]['total_counts']:,.0f} counts, "
+                               f"really {REAL:,.0f}")
+        for cells, name in zip(self._rows, (*self.METHODS, WITHOUT)):
+            particle, bold = event.main[name], name == method
+            values = (name, f"{particle['total_counts']:,.0f} counts",
+                      f"{particle['right_idx'] - particle['left_idx'] + 1} dwells",
+                      f"{100 * event.errors[name]:+.0f}% in the mean of {event.count} particles")
+            for cell, text in zip(cells, values):
+                cell.setText(f"<b>{text}</b>" if bold else text)
+        x = np.arange(len(event.signal)) * DWELL_S * 1e3
+        self._signal_label.setText("Now: it ends where the signal is back among the waves"
+                                   if method == "Background" else f"Now, with {method}")
+        for plot, name in ((self.before, WITHOUT), (self.plot, method)):
+            shown = "Background" if name == WITHOUT else name
+            self._draw(x, event.signal, event.levels["Background"], THRESHOLD, event.particles[name], event.main[name], shown,
+                       event.levels[name], plot)
+            plot.setYRange(float(event.signal.min()) * 0.97, float(event.signal.max()) * 1.04, padding=0)
 
     def _make_event(self, lam, ions, shape):
         """Simulate one particle on a background, with fixed random streams.
@@ -948,6 +992,19 @@ class PeakIntegrationVisualizer(QWidget):
         """
         p = theme.palette
         method = self._method_combo.currentText()
+        waves = self._waves_combo.currentData()
+        for control in (self._bg_spin, self._ions_spin, self._shape_combo):
+            control.setEnabled(not waves)
+            if getattr(control, "linked", None) is not None:
+                control.linked.setEnabled(not waves)
+        for widget in (self._before_label, self._before_card):
+            widget.setVisible(waves)
+        if waves:
+            self._show_waves(method)
+            return
+        self._signal_label.setText("Signal")
+        for cell in self._rows[-1]:
+            cell.setText("")
         lam = self._bg_spin.value()
         shape = self._shape_combo.currentData()
         sig = self._make_event(lam, self._ions_spin.value(), shape)
@@ -984,11 +1041,26 @@ class PeakIntegrationVisualizer(QWidget):
                 for c in cells[1:]:
                     c.setText("")
 
-        pl = self.plot
+        self._draw(np.arange(len(sig)) * self.DWELL_US * 1e-3, sig, lam, thr, found[method][0], part, method,
+                   level[method])
+        self.plot.setYRange(0, max(float(sig.max()), thr) * 1.12, padding=0)
+
+    def _draw(self, x, sig, lam, thr, parts, part, method, L, plot=None):
+        """Draw a signal with its particles, and the counts of one of them as an area.
+
+        Args:
+            x (ndarray): Time of each point, ms.
+            sig (ndarray): Counts of each point.
+            lam (float): Background.
+            thr (float): Detection threshold.
+            parts (list[dict]): The particles.
+            part (dict | None): The one with the area.
+            method (str): Integration method.
+            L (float): Its level.
+            plot (HelpPlot | None): Where; the plot of the page when None.
+        """
+        pl = plot or self.plot
         pl.clear()
-        x = np.arange(len(sig)) * self.DWELL_US * 1e-3
-        parts = found[method][0]
-        L = level[method]
         if part:
             xs, ys = _area_above(x, sig, part["left_idx"], part["right_idx"], L)
             pl.addItem(pg.FillBetweenItem(pg.PlotDataItem(xs, ys), pg.PlotDataItem(xs, np.full(len(xs), L)),
@@ -999,7 +1071,6 @@ class PeakIntegrationVisualizer(QWidget):
             pl.addItem(pg.PlotCurveItem([x[0], x[-1]], [L, L], name="Midpoint level",
                                         pen=pg.mkPen("#8e44ad", style=Qt.DotLine, width=1.5)))
         pl.setXRange(x[0], x[-1], padding=0.01)
-        pl.setYRange(0, max(float(sig.max()), thr) * 1.12, padding=0)
 
 
 # ---------------------------------------------------------------------------
@@ -1084,6 +1155,7 @@ def _linked_slider(spin, scale, top=None):
 
     sl.valueChanged.connect(_from_slider)
     spin.valueChanged.connect(_from_spin)
+    spin.linked = sl
     return sl
 
 

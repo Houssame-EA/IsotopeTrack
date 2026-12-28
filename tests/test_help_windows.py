@@ -249,6 +249,22 @@ def test_the_coloured_area_follows_the_signal(show, method):
     np.testing.assert_allclose(top, np.maximum(np.interp(xs, x, signal), level), atol=1e-9)
 
 
+@pytest.mark.parametrize("method", help_dialogs.PeakIntegrationVisualizer.METHODS)
+def test_a_background_with_waves_can_be_shown(show, method):
+    """The real counts are known: Background comes close, the others leave counts out, and the old way adds some."""
+    from tools.help_waves import WITHOUT, wavy_event
+    page = show(help_dialogs.PeakIntegrationVisualizer)
+    page._method_combo.setCurrentText(method)
+    page._waves_combo.setCurrentIndex(1)
+    assert "really 4,000" in page._res_head.text() and WITHOUT in page._rows[-1][0].text()
+    assert not page._before_card.isHidden() and not page._bg_spin.isEnabled() and not page._bg_spin.linked.isEnabled()
+    errors = wavy_event().errors
+    assert abs(errors["Background"]) < 0.03 < 0.1 < errors[WITHOUT]
+    assert errors["Threshold"] < errors["Midpoint"] < -0.3
+    page._waves_combo.setCurrentIndex(0)
+    assert page._before_card.isHidden() and page._bg_spin.isEnabled() and not page._rows[-1][0].text() and "really" not in page._res_head.text()
+
+
 def test_the_area_meets_the_level_between_two_dwells():
     """The crossings, a dip below the level inside the event, and the ends of the trace."""
     np = help_dialogs.np

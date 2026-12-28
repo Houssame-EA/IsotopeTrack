@@ -4,7 +4,7 @@ from scipy.stats import poisson
 from scipy.signal import find_peaks
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.processing.peak_detection")
-from core.detection.background import dwell_of, local_background
+from core.detection.background import dwell_of, ends_of
 from tools.logging_utils import log_context
 from processing import detection_registry
 
@@ -2025,7 +2025,7 @@ class PeakDetection:
                             split_method="1D Watershed",
                             sigma=0.55,
                             min_valley_ratio=0.50,
-                            share_split_counts=True):
+                            share_split_counts=True, ends=None):
         """
         Threading-safe particle detection with configurable integration method
         and peak splitting.
@@ -2049,6 +2049,10 @@ class PeakDetection:
             sigma                 (float):          Log-normal sigma (unused, kept for API compat)
             share_split_counts    (bool):           Give each split particle the counts hidden
                                                     under its neighbour (fitted peak shapes)
+            ends                  (ndarray|None):   Level at which a region starts and ends with
+                                                    the method "Background", when it is not
+                                                    the background, see
+                                                    :func:`core.detection.background.ends_of`
 
         Returns:
             list[dict]: Detected particle dictionaries
@@ -2063,7 +2067,15 @@ class PeakDetection:
         if NUMBA_AVAILABLE and len(signal) > 500:
             signal_f64 = signal.astype(np.float64)
 
-            if np.isscalar(threshold):
+            if ends is not None and integration_method == "Background":
+                starts, ends, heights, counts = self._find_particles_numba_dynamic(
+                    signal_f64,
+                    np.array(np.broadcast_to(threshold, signal.shape), dtype=np.float64),
+                    ends.astype(np.float64),
+                    min_continuous_points,
+                    np.array(np.broadcast_to(lambda_bkgd, signal.shape), dtype=np.float64),
+                )
+            elif np.isscalar(threshold):
                 starts, ends, heights, counts = self._find_particles_numba(
                     signal_f64,
                     float(threshold),
@@ -2312,25 +2324,21 @@ class PeakDetection:
 
         Returns:
             dict[str, list[dict]]: The peaks of each isotope, without the
-            isotopes that failed. Its thresholds get ``local_background`` when
-            the background was not the same during the whole run, see
-            :mod:`core.detection.background`.
+            isotopes that failed.
         """
         found, dwell = {}, dwell_of(time)
         for name, (signal, settings, levels) in searches.items():
             try:
-                background = levels['background']
-                if not np.ndim(background) and not np.ndim(levels['threshold']):
-                    background = local_background(signal, background, levels['threshold'], dwell)
-                    levels['local_background'] = bool(np.ndim(background))
+                ends = ends_of(signal, levels['background'], levels['threshold'], dwell)
                 found[name] = self.find_particles_safe(
-                    time, signal, background, levels['threshold'],
+                    time, signal, levels['background'], levels['threshold'],
                     min_continuous_points=int(settings['min_continuous']),
                     integration_method=settings.get('integration_method', 'Background'),
                     split_method=settings.get('split_method', '1D Watershed'),
                     sigma=settings.get('sigma', 0.55),
                     min_valley_ratio=settings.get('valley_ratio', 0.50),
                     share_split_counts=settings.get('share_split_counts', True),
+                    ends=ends,
                 )
             except (ValueError, KeyError, IndexError, ArithmeticError):
                 _itk_log.exception("Could not find the particles of %s", name)

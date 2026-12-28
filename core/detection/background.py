@@ -1,8 +1,9 @@
-"""The background around each point, where it is not the same during the whole run.
+"""Where a particle ends when the background goes up and down.
 
-Detection finds one background for a run. Where the real background is higher, a particle would begin and end far
-beside its peak, because the signal hardly gets down to that level, and the counts between are not its own. Here the
-background follows the signal wherever it is clearly another one; where it is not, the one of the run is kept as it is.
+Detection has one background for a run, or one that follows the signal when the user sets a window. A particle begins
+and ends where the signal is down at it. When the signal goes up and down for some points, it often does not get down
+to it beside a particle, and the particle would get counts that are not its own. There it ends where the signal is
+back among the usual ups and downs of the background, see :func:`ends_of`.
 """
 from __future__ import annotations
 
@@ -10,108 +11,106 @@ import math
 
 import numpy as np
 
-BLOCK = 20
-"""Points that are taken together, at least."""
-
-LEAST_TIME = 0.0035
-"""A block is at least as long as this, in seconds, so that it is longer than a particle."""
-
 AROUND = 0.001
-"""What is this close to a point above the threshold may belong to a particle, in seconds."""
+"""What is this close to a peak may belong to it, in seconds."""
 
-SPANS = 51, 13, 3
-"""How many blocks a mean is taken over, from slow changes to fast ones. A shorter one counts only where it differs."""
+WAVES = 1.5
+"""In waves a particle ends this many standard deviations of the waves above the background."""
 
-CLEAR = 5.0
-"""How many standard errors a mean must differ by."""
+SURE = 1.15
+"""How many times more the points must vary than their noise, before there are waves."""
 
-LEAST_SHARE = 0.25
-"""What part of a span must be left when the particles are taken out."""
+BESIDE = 3
+"""Points beside a particle that are not looked at for waves."""
+
+LEAST_POINTS = 1000
+"""Points without particles that are needed to look for waves."""
+
+LEAST_BACKGROUND = 5.0
+"""Counts below which a background has no waves that matter: the signal soon gets down to it."""
 
 
-def _around(high, wide, size):
-    """The indices of points and of those next to them.
+def _regions(above):
+    """Where points above a level begin and end.
 
     Args:
-        high (np.ndarray): The indices, ascending.
-        wide (int): How many points on each side.
-        size (int): Number of points of the signal.
+        above (np.ndarray): Whether each point is above it.
 
     Returns:
-        np.ndarray: Each index once.
+        tuple[np.ndarray, np.ndarray]: The first point of each stretch, and the one after its last.
     """
-    marks = np.zeros(size + 1, dtype=np.int32)
-    np.add.at(marks, np.maximum(high - wide, 0), 1)
-    np.add.at(marks, np.minimum(high + wide + 1, size), -1)
-    return np.flatnonzero(np.cumsum(marks[:-1]))
+    changes = np.flatnonzero(np.diff(above, prepend=False, append=False))
+    return changes[::2], changes[1::2]
 
 
-def _blocks(signal, outside, block, wide):
-    """What the points without particles add up to in each block.
+def _with_peak(signal, level, peaks, beside):
+    """The points of all stretches above a level that have a peak, and of those next to them.
 
     Args:
         signal (np.ndarray): Counts of every point.
-        outside (np.ndarray): Indices of the points that are no background.
-        block (int): Points of a block.
-        wide (int): How many points beside those are left out too.
+        level (float | np.ndarray): The level, not above the threshold.
+        peaks (np.ndarray): Indices of the points above the threshold.
+        beside (int): How many points on each side.
 
     Returns:
-        tuple[np.ndarray, np.ndarray, np.ndarray]: How many there are, their sum and the sum of their squares. The
-        last block also has the points that are left at the end.
+        np.ndarray: Whether each point is one of them.
     """
-    count = len(signal) // block
-    edges = np.arange(count) * block
-    left = _around(outside, wide, len(signal))
-    kept = signal.astype(np.float64)
-    kept[left] = 0.0
-    sizes = np.full(count, block, dtype=np.float64)
-    sizes[-1] += len(signal) - count * block
-    sizes -= np.bincount(np.minimum(left // block, count - 1), minlength=count)
-    return sizes, np.add.reduceat(kept, edges), np.add.reduceat(kept * kept, edges)
+    starts, ends = _regions(signal > level)
+    own = np.unique(np.searchsorted(starts, peaks, "right") - 1)
+    marks = np.zeros(len(signal) + 1, dtype=np.int32)
+    np.add.at(marks, np.maximum(starts[own] - beside, 0), 1)
+    np.add.at(marks, np.minimum(ends[own] + beside, len(signal)), -1)
+    return np.cumsum(marks[:-1]) > 0
 
 
-def _over(values, span):
-    """The sum over some blocks around each block, fewer at the ends."""
-    before = np.concatenate(([0.0], np.cumsum(values)))
-    here = np.arange(len(values))
-    return before[np.minimum(here + span // 2 + 1, len(values))] - before[np.maximum(here - span // 2, 0)]
+def waves_of(signal, background, peaks):
+    """How far the background goes up and down in waves that last for some points.
 
-
-def local_background(signal, background, threshold, dwell):
-    """The background around each point of a signal.
+    Noise is another one at each point, while a wave goes on. So what the points differ from the background by is
+    compared with what they differ from the next one by.
 
     Args:
         signal (np.ndarray): Counts of every point; NaN where nothing was measured.
-        background (float): The background of the whole run.
-        threshold (float): Its detection threshold.
+        background (float | np.ndarray): Background, one value or one per point.
+        peaks (np.ndarray): Indices of the points above the threshold.
+
+    Returns:
+        float: Standard deviation of the waves in counts, 0 when there are none.
+    """
+    free = np.isfinite(signal) & ~_with_peak(signal, background, peaks, BESIDE)
+    pairs = free[1:] & free[:-1]
+    if np.count_nonzero(pairs) < LEAST_POINTS:
+        return 0.0
+    counts = np.where(free, signal, 0.0).astype(np.float64)
+    away = np.where(free, counts - background, 0.0)
+    steps = np.where(pairs, np.diff(counts), 0.0)
+    whole = np.dot(away, away) / np.count_nonzero(free)
+    noise = np.dot(steps, steps) / np.count_nonzero(pairs) / 2
+    return math.sqrt(whole - noise) if whole > SURE * noise else 0.0
+
+
+def ends_of(signal, background, threshold, dwell):
+    """The level at which particles begin and end, when that is not the background.
+
+    Args:
+        signal (np.ndarray): Counts of every point; NaN where nothing was measured.
+        background (float | np.ndarray): The background of the whole run, or one value per point.
+        threshold (float | np.ndarray): The detection threshold, likewise.
         dwell (float): Time of one point, in seconds.
 
     Returns:
-        float | np.ndarray: *background* itself when it holds for the whole run, else one value per point.
+        np.ndarray | None: One value per point: the background close to a peak, and the threshold elsewhere. None
+        when the background has no waves, and particles begin and end at it.
     """
-    block = max(BLOCK, math.ceil(LEAST_TIME / dwell)) if dwell > 0 else BLOCK
-    outside = np.flatnonzero(~(signal < threshold))
-    if not len(outside) or len(signal) < 10 * block:
-        return background
-    sizes, sums, squares = _blocks(signal, outside, block, math.ceil(AROUND / dwell) if dwell > 0 else 1)
-    if sizes.sum() < 10 * block:
-        return background
-    mean = sums.sum() / sizes.sum()
-    spread = max(squares.sum() / sizes.sum() - mean * mean, 1e-12)
-    lopsided = (CLEAR ** 2 - 1) / 6 * spread / max(mean, 1e-12)
-    level = np.full(len(sizes), mean)
-    for span in SPANS:
-        points = _over(sizes, span)
-        there = points >= LEAST_SHARE * span * block
-        found = _over(sums, span) / np.maximum(points, 1.0)
-        points = np.maximum(points, 1.0)
-        clear = there & (np.abs(found - level) > CLEAR * np.sqrt(spread / points) + lopsided / points)
-        level = np.where(clear, found, level)
-    if np.all(level == mean):
-        return background
-    centres = (np.arange(len(level)) + 0.5) * block
-    level = np.where(level == mean, background, np.maximum(background + level - mean, 0.0))
-    return np.interp(np.arange(len(signal)), centres, level)
+    peaks = np.flatnonzero(signal >= threshold)
+    if not len(peaks) or np.mean(background) < LEAST_BACKGROUND:
+        return None
+    waves = waves_of(signal, background, peaks)
+    if not waves:
+        return None
+    among = np.minimum(background + WAVES * waves, threshold)
+    near = _with_peak(signal, among, peaks, int(AROUND / dwell + 1e-6) if dwell > 0 else 0)
+    return np.where(near, background, threshold)
 
 
 def dwell_of(time):

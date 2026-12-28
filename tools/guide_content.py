@@ -275,10 +275,12 @@ SECTION_MAIN_WINDOW = dict(
                     background follows a signal that drifts. <b>Apply window</b>
                     in the Signal drift message sets it for you.</li>
                     <li><b>Integration Method</b> — <i>Background</i>,
-                    <i>Threshold</i> or <i>Midpoint</i>. Where the signal goes
-                    up and down slowly, the counts of a particle are taken
-                    above the background around it, not above the mean of the
-                    run.</li>
+                    <i>Threshold</i> or <i>Midpoint</i>. When the
+                    background goes up and down, a particle ends where the
+                    signal is back in the standard deviation of the
+                    background. <i>Midpoint</i> and
+                    <i>Threshold</i> leave counts out, most of all for small
+                    particles.</li>
                     <li><b>Split Method</b> — <i>No Splitting</i>, <i>1D
                     Watershed</i> or <i>Auto Watershed (Dev new)</i> for particles
                     that overlap. Auto Watershed splits when the valley is deeper
@@ -1667,9 +1669,9 @@ SECTION_ELEMENTS_SIGNALS = dict(
                     title="Background and threshold lines",
                     rect=(0.056, 0.580, 0.944, 0.200),
                     body="""
-                    <p>The gray dashed line is the estimated background, and it
-                    follows a signal that goes up and down slowly; the
-                    red dashed line is the detection threshold. Points must
+                    <p>The gray dashed line is the estimated background; the
+                    red dashed line is the detection threshold. With a
+                    <b>Window Size</b> both follow the signal. Points must
                     exceed the threshold for at least <i>Min Points</i>
                     consecutive dwells to count as a particle.</p>
                     """),
