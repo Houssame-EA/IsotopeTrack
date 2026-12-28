@@ -139,6 +139,7 @@ Sample
 | Change a help page | `tools/guide_content.py` has the texts and the click areas of the User Guide (0 to 1 of the picture, in `images/`); `tools/interactive_guide.py` shows them. Pages of Detection Methods: `tools/help_dialogs.py`, `tools/help_coincidence.py` with real events in `help_coincidence_data.py`, and `tools/help_warnings.py`, which runs the checks of `core/checks/` on a simulated run. Equations: the texts are in `tools/equations_reference.py`; the pictures are in `tools/equations_figures.py` (drawn from the worked example for the Sensitivity, files in `images/` for the Transport Rate) |
 | Add a warning about the data | the check in `core/checks/`, without a window; then a `Kind` (`ui/warnings/board.py`) that gives a `Message` (`ui/warnings/card.py`) for each problem: what it is, a small drawing, what helps, and a button that does it. A long search is a generator that runs in `InSteps` (`ui/warnings/steps.py`). The kinds of the main window are in `ui/warnings/main_window.py`, those of the calibrations in `calibration_methods/ionic_warnings.py` and `te_warnings.py`, with their shared part in `run_warnings.py`. Nothing is changed before the user clicks, and everything can be taken back |
 | Add a search to Insights | a file in `results/insights/searches/` with a function that gets the context (`context.py`) and returns findings (`suggestion.py`); a line in the list of `search.py`; its text in `explain.py`; its explained figure in `figures/`, with a line in `figures/designs.py`. The heading of the panel is in `panel/describe.py`. A search has no window and is tested without one |
+| Change what a project keeps of the AI assistant | `results/ai/saved_chats.py` has the form of the conversations, without a window: plain values and packed figures only, so that every version of the app can open the project. `reopen_chats.py` shows them again, a little at a time; whatever is written in a conversation has to be recorded there (`_record()`, `_remark()`) or it is lost. `to_builder.py` puts a figure of the assistant on a page of the Figure Builder, as a finished picture |
 | Add a kind of chart to the Figure Builder | a function in `results/figure_builder/charts/`, a line in `core/spec.py` and in `core/engine.py`, its settings in `ui/fields.py` and its icon in `ui/icons.py`. Groups, axes, legends, marks and color scales are shared: `core/groups.py`, `axes.py`, `legends.py`, `marks.py`, `colorbars.py` |
 | Make a chart of the Figure Builder fast | After a change only the panels that changed are drawn again (`core/drawing.py`), so a chart may only depend on its panel, the settings of the figure, the variables and the table. What takes long and does not depend on the panel goes through `table.remembered()`. Many values: `density_on()` (`core/density.py`), `combinations_of()` (`charts/matrices.py`), `table.having("sample", name)` instead of comparing texts |
 | Change the single-ion distribution (SIA) | `loading/sia_reader.py` reads it and works out σ, without a window. `SIAManager` (`loading/SIA_manager.py`) keeps the one that is loaded and gives σ to the detection. The windows are in `ui/dialogs/sia/`: `window.py`, `plots.py` and `history.py` |
@@ -238,7 +239,7 @@ and after. When one is done, take it off this list.
 |---|---|---|
 | `loading/csv/dialog.py` | 2,868 | one class of 2,063 lines: the settings of the files, the preview table, the selection of columns and rows |
 | `tools/particle_filter.py` | 2,860 | the node, the window, the filter rules without a window |
-| `results/ai/dialog.py` | 2,113 | one class: the chat, running the code, the exploration, the toolbar. The model side is in `model_side.py` already, the next ones are the exploration and the toolbar |
+| `results/ai/dialog.py` | 2,092 | one class: the chat, running the code, the exploration, the toolbar. The model side is in `model_side.py` already, the next ones are the exploration and the toolbar |
 | `widget/periodic_table_widget.py`, `results/results_periodic.py` | 2,006 and 1,309 | two periodic tables: see together what they can share |
 | `results/cluster/live.py` | 1,847 | the data of the view, the workers, the controller |
 | `tools/theme.py` | 1,861 | the colors, and one file for each style sheet |
@@ -255,7 +256,7 @@ and after. When one is done, take it off this list.
 
 **Can stay**: a little over the limit and about one topic, or mostly text.
 `tools/guide_content.py` (3,936, text), `tools/equations_reference.py` (1,458,
-text), `results/ai/benchmark.py` (1,823), `results/ai/widgets.py` (1,489),
+text), `results/ai/benchmark.py` (1,849), `results/ai/widgets.py` (1,589),
 `results/ai/analysis.py` (1,139), `results/cluster/live_qt/panel.py` (1,464) and
 `scatter.py` (1,319), `loading/csv/preview_model.py` (1,415),
 `results/classifier_view.py` (1,089), `core/model/particles.py` (1,012). Split

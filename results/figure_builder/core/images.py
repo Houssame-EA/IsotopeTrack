@@ -9,11 +9,17 @@ An image is plain JSON-serialisable data, so it is saved with the project::
 
 One layer is drawn with a colour map. Several layers, each with its own color,
 are laid over each other. With ``rows`` the lines have names and no height.
+
+A finished picture, such as a figure of the AI assistant, has no layers but its
+file and its width and height in inches::
+
+    {'picture': 'iVBORw0KGgo…', 'size': [6.5, 4.2]}
 """
 
 from __future__ import annotations
 
 import base64
+import io
 import zlib
 
 import numpy as np
@@ -39,6 +45,35 @@ def unpack(packed: dict) -> np.ndarray:
     """The rows of pixels of :func:`pack`."""
     data = zlib.decompress(base64.b64decode(packed['data']))
     return np.frombuffer(data, dtype='<f4').reshape(packed['shape']).astype(float)
+
+
+def picture_panel(png: bytes, dpi: float) -> dict:
+    """The settings of a panel with a finished picture.
+
+    Args:
+        png (bytes): The picture, as a PNG file.
+        dpi (float): Its pixels per inch.
+
+    Returns:
+        dict: For :func:`results.figure_builder.core.spec.make_panel`.
+    """
+    from PIL import Image
+    with Image.open(io.BytesIO(png)) as picture:
+        wide, high = picture.size
+    return {'kind': 'image', 'no_axes': True,
+            'image': {'picture': base64.b64encode(png).decode('ascii'),
+                      'size': [round(wide / dpi, 3), round(high / dpi, 3)]}}
+
+
+def picture_bytes(image: dict) -> bytes:
+    """The PNG file of a finished picture."""
+    return base64.b64decode(image['picture'])
+
+
+def picture_shape(panel: dict) -> float | None:
+    """Width over height of the finished picture of a panel; None for other panels."""
+    size = (panel.get('image') or {}).get('size')
+    return float(size[0]) / float(size[1]) if size else None
 
 
 def limits(values, low=None, top=None, log: bool = False) -> tuple[float, float]:

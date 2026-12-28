@@ -20,6 +20,9 @@ def draw_image(fig, ax, panel, table, report, style):
     other and named in the legend.
     """
     image = panel.get('image') or {}
+    if image.get('picture'):
+        _draw_picture(ax, panel, image, report)
+        return
     layers = image.get('layers') or []
     if not layers:
         raise ExpressionError('Copy an image in another window, then paste it here (Ctrl+V, or ⌘V on a Mac)')
@@ -54,6 +57,19 @@ def draw_image(fig, ax, panel, table, report, style):
         ax.set_axis_off()
     if len(layers) > 1:
         add_legend(ax, panel, min_items=1)
+
+
+def _draw_picture(ax, panel, image, report):
+    """A finished picture in its own shape, without axes."""
+    from matplotlib.image import imread
+    from io import BytesIO
+    pixels = imread(BytesIO(images.picture_bytes(image)), format='png')
+    wide, high = image['size']
+    ax.imshow(pixels, extent=(0, wide, high, 0), aspect='equal', interpolation='antialiased', zorder=1)
+    ax.set_axis_off()
+    if panel.get('title'):
+        ax.set_title(panel['title'])
+    report.counts[panel['id']] = 0
 
 
 def _draw_one(fig, ax, panel, report, values, layer, unit, log, missing, how):

@@ -845,7 +845,9 @@ Terminal=false
             '_has_unresolved_issues', 'confound_dismissals',
             'saved_cluster_state',
             # Custom Cluster Test sweep snapshot (results/cluster/sweep/)
-            '_cluster_test_state'
+            '_cluster_test_state',
+            # Conversations of the AI assistant (results/ai/saved_chats.py)
+            'saved_chats'
         ]
 
         for attr in config_attributes:
@@ -1070,7 +1072,9 @@ Terminal=false
             '_has_unresolved_issues', 'confound_dismissals',
             'saved_cluster_state',
             # Custom Cluster Test sweep snapshot (results/cluster/sweep/)
-            '_cluster_test_state'
+            '_cluster_test_state',
+            # Conversations of the AI assistant (results/ai/saved_chats.py)
+            'saved_chats'
         ]
 
         for attr in config_attributes:

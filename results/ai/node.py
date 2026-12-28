@@ -33,7 +33,19 @@ class AIAssistantNode(QObject):
         self.parent_window = pw
         self.input_data = None
         self.chat_dialog = None
+        self.scene_ref = None
+        self._saved_chats = {}
         self.config = deep_copy_config(self.DEFAULT_CONFIG)
+
+    @property
+    def saved_chats(self):
+        """dict: The conversations for the project, also when the window was not opened since the project was."""
+        return self.chat_dialog.saved_chats() if self.chat_dialog else self._saved_chats
+
+    @saved_chats.setter
+    def saved_chats(self, saved):
+        """Take the conversations of a project. They are shown when the window opens."""
+        self._saved_chats = saved or {}
 
     def set_position(self, p):
         """Move the node and tell the canvas.

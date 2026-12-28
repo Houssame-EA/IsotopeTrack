@@ -112,7 +112,9 @@ def _inner_rect(rect, fig_w, fig_h, panel):
     has_cbar = kind in ('density', 'hexbin') or one_image or (kind in ('scatter', 'ternary')
                                                   and bool((panel.get('color_by') or '').strip()))
     x, y, w, h = rect
-    if kind == 'pie':
+    if (panel.get('image') or {}).get('picture'):
+        ml, mr, mb, mt = 0.05, 0.05, 0.05, 0.35 if has_title else 0.05
+    elif kind == 'pie':
         ml, mr, mb, mt = 0.15, 0.15, 0.6, 0.35 if has_title else 0.15
     elif kind == 'treemap':
         ml, mr, mb, mt = 0.1, 0.1, 0.55 if panel.get('legend') else 0.1, 0.35 if has_title else 0.1

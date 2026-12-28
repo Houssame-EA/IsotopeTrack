@@ -155,7 +155,7 @@ class ChromePart:
     def eventFilter(self, obj, event):
         """Re-fit the toolbar whenever its width changes."""
         if obj is getattr(self, '_toolbar', None) and event.type() == QEvent.Resize:
-            QTimer.singleShot(0, self._fit_toolbar)
+            QTimer.singleShot(0, self, self._fit_toolbar)
         return super().eventFilter(obj, event)
 
     def _fit_toolbar(self):
@@ -222,4 +222,4 @@ class ChromePart:
         if getattr(self, '_glass_inset', 0) and not self.left_panel.isVisible():
             left = self.sidebar_btn.x() + self.sidebar_btn.width()
         bar.setContentsMargins(left, 4, 6, 4)
-        QTimer.singleShot(0, self._fit_toolbar)
+        QTimer.singleShot(0, self, self._fit_toolbar)

@@ -477,8 +477,11 @@ class PanelEditor(QWidget):
         return set()
 
     def _visible_for_image(self, key):
-        """An image of one isotope has a colour map, several over each other have a legend."""
-        several = len((self.panel.get('image') or {}).get('layers') or ()) > 1
+        """An image of one isotope has a colour map, several over each other have a legend, a finished picture none."""
+        image = self.panel.get('image') or {}
+        if image.get('picture'):
+            return key in ('kind', 'title', 'caption')
+        several = len(image.get('layers') or ()) > 1
         if key.startswith('legend') or key == 'marks_in_legend':
             return several
         return not (several and (key.startswith('cbar') or key in ('colormap', 'reverse_cmap', 'c_min', 'c_max')))

@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from results.ai.attachments import (
-    IMAGE_EXTS, extract_pdf_text, read_image_b64, read_text_file, try_parse_table,
+    IMAGE_EXTS, extract_pdf_text, read_image_b64, read_text_file,
 )
 from results.ai.data import Dataset
 from results.ai.effort import check_request, context_for, effort_of, room_for_reply
@@ -42,6 +42,7 @@ from results.ai.prompts import (
 from results.ai.model_menu import EffortButton, ModelButton, ModelFinder
 from results.ai.model_side import ModelSide, _settings, runs_here
 from results.ai.queue_panel import EXPLORE, QueuePanel, Waiting
+from results.ai.reopen_chats import SavedChats, result_widgets
 from results.ai.report import build_html
 from results.ai.sandbox import result_digest, unverified_numbers
 from results.ai.servers import (
@@ -52,10 +53,10 @@ from results.ai.settings import CustomizeDialog
 from results.ai.start_page import StartPage
 from results.ai.streaming import CodeWorker, StreamWorker
 from results.ai.theme import CODE_RE, Theme, cut_after_code, fs, strip_thinking
+from results.ai.to_builder import SendsFigures
 from results.ai.widgets import (
-    AttachmentChip, AttachmentPreview, AutoGrowTextEdit, CodeBubble, ComposerResizeHandle,
-    Conversation, ConversationListItem, ExplorationBubble, FigureBubble, InteractiveTableBubble,
-    NoticeBubble, OutputBubble, StreamBubble, TextBubble,
+    AttachmentChip, AttachmentPreview, AutoGrowTextEdit, ComposerResizeHandle,
+    Conversation, ConversationListItem, ExplorationBubble, NoticeBubble, StreamBubble, TextBubble,
 )
 from tools import window_glass
 from tools.theme import theme as global_theme
@@ -87,7 +88,7 @@ CHIPS = 4
 """Questions that stay above a conversation once it began."""
 
 
-class AIChatDialog(ModelSide, QDialog):
+class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
     """Chat window of the AI Assistant node."""
 
     COMPOSER_HINT = "Enter to send · Shift+Enter for a new line"
@@ -143,6 +144,7 @@ class AIChatDialog(ModelSide, QDialog):
         self.setObjectName("aiChatDialog")
         window_glass.attach(self, self._on_glass_active)
         self._build_ui()
+        self._reopen_chats(getattr(ai_node, 'saved_chats', None))
         self._start_autodetect()
         install_server_shutdown_hooks()
 
@@ -221,10 +223,6 @@ class AIChatDialog(ModelSide, QDialog):
         self._cl.insertWidget(self._cl.count() - 1, w)
         return w
 
-    def _record(self, kind, **data):
-        """Add an entry to the conversation's report transcript."""
-        self._cur.transcript.append({'kind': kind, **data})
-
     def _busy(self, label):
         """Show that the model works. Another question can be written and waits in the line."""
         self._idle_timer.stop()
@@ -240,6 +238,7 @@ class AIChatDialog(ModelSide, QDialog):
         self._worker = None
         self._loading = None
         self._interpreting = False
+        self._tell_project()
         self._think.setVisible(False)
         self._stop.setVisible(False)
         self._speed.setVisible(False)
@@ -384,7 +383,7 @@ class AIChatDialog(ModelSide, QDialog):
             self._add_widget(AttachmentChip(a['name'], a.get('type', 'text')))
         if text:
             self._add_user(text)
-            self._record('user', text=text)
+        self._record('user', text=text, files=[[a['name'], a.get('type', 'text')] for a in attachments])
         self._history.append({"role": "user", "content": text or "(see attached file)"})
         self._turn = {'fixes': 0, 'figure_fixes': 0, 'numbers': [], 'attempt_widgets': [],
                       'attachments': attachments, 'question': text}
@@ -477,33 +476,7 @@ class AIChatDialog(ModelSide, QDialog):
         Returns:
             list: The widgets added, so a failed attempt can be removed.
         """
-        added = []
-        for tbl in res.tables:
-            if tbl['headers']:
-                added.append(self._add_widget(InteractiveTableBubble(
-                    tbl['headers'], tbl['rows'], tbl['title'], note=tbl.get('note', ''))))
-        for fig in res.figures:
-            added.append(self._add_widget(FigureBubble(fig['figure'], fig['title'])))
-        if res.text:
-            parsed = try_parse_table(res.text)
-            if parsed:
-                added.append(self._add_widget(InteractiveTableBubble(parsed[0], parsed[1])))
-            else:
-                added.append(self._add_widget(OutputBubble(res.text)))
-        for f in res.findings:
-            added.append(self._add_widget(NoticeBubble("Finding: " + f['claim'], kind='info')))
-        added.append(self._add_widget(CodeBubble(code)))
-        return added
-
-    def _record_result(self, code, res):
-        """Add a successful result to the report transcript."""
-        self._record('code', text=code)
-        for tbl in res.tables:
-            self._record('table', table=tbl)
-        for fig in res.figures:
-            self._record('figure', png=fig.get('png'), title=fig.get('title', ''))
-        if res.text:
-            self._record('text', text=res.text)
+        return [self._add_widget(widget) for widget in result_widgets(code, res)]
 
     def _on_done(self, full):
         """Handle the model's answer: run its code, fix problems, then explain."""
@@ -550,9 +523,8 @@ class AIChatDialog(ModelSide, QDialog):
                 self._request_answer()
                 return
             if has_data and turn.get('code_nudged') and needs_code(prose, self._system_prompt('chat')):
-                self._add_widget(NoticeBubble(
-                    "This answer was not computed from your data; check its numbers before using them.",
-                    kind='warn'))
+                self._remark("This answer was not computed from your data; check its numbers before using them.",
+                             'warn')
             self._record('assistant', text=prose)
             self._finish_turn()
             return
@@ -615,8 +587,7 @@ class AIChatDialog(ModelSide, QDialog):
             self._record('error', text=errors[0])
         elif self._turn['fixes'] or self._turn['figure_fixes']:
             n = self._turn['fixes'] + self._turn['figure_fixes']
-            self._add_widget(NoticeBubble(
-                f"The model corrected its code {n} time{'s' if n != 1 else ''} before this result.", kind='info'))
+            self._remark(f"The model corrected its code {n} time{'s' if n != 1 else ''} before this result.")
         if prose:
             self._record('assistant', text=prose)
         for code, res in results:
@@ -627,9 +598,8 @@ class AIChatDialog(ModelSide, QDialog):
             if self._cfg.get('verify_numbers', True):
                 bad = unverified_numbers(prose, self._turn['numbers'])
                 if bad:
-                    self._add_widget(NoticeBubble(
-                        "Figures written before the results, not produced by the code: " + ", ".join(bad[:8]),
-                        kind='warn'))
+                    self._remark("Figures written before the results, not produced by the code: "
+                                 + ", ".join(bad[:8]), 'warn')
         produced = [r for _, r in results if r.produced]
         if produced and self._cfg.get('interpret_results', True):
             digest = '\n\n'.join(result_digest(r, 15) for r in produced)
@@ -660,8 +630,7 @@ class AIChatDialog(ModelSide, QDialog):
             if self._cfg.get('verify_numbers', True):
                 bad = unverified_numbers(prose, (self._turn or {}).get('numbers', []))
                 if bad:
-                    self._add_widget(NoticeBubble(
-                        "Not found in the computed results: " + ", ".join(bad[:8]), kind='warn'))
+                    self._remark("Not found in the computed results: " + ", ".join(bad[:8]), 'warn')
         if effort_of(self._cfg).checks and not self._turn.get('checking') and self._ds is not None and len(self._ds):
             self._check_answer()
             return
@@ -672,7 +641,7 @@ class AIChatDialog(ModelSide, QDialog):
         numbers = self._turn['numbers']
         self._turn = {'fixes': 0, 'figure_fixes': 0, 'numbers': numbers, 'attempt_widgets': [],
                       'attachments': [], 'checking': True}
-        self._add_widget(NoticeBubble("Checking the answer with a second test…", kind='info'))
+        self._remark("Checking the answer with a second test…")
         self._history.append({"role": "user", "content": check_request()})
         self._tlbl.setText("Checking the answer…")
         self._request_answer()
@@ -779,7 +748,12 @@ class AIChatDialog(ModelSide, QDialog):
                 pass
         park_thread(self._worker)
         self._worker = None
-        self._add_widget(NoticeBubble("Stopped.", kind='info'))
+        if written:
+            self._record('assistant', text=written)
+        if self._exp_mode:
+            self._add_widget(NoticeBubble("Stopped.", kind='info'))
+        else:
+            self._remark("Stopped.")
         if self._exp_mode:
             if self._exp_session:
                 self._exp_session.mark_cancelled("stopped by user")
@@ -799,6 +773,8 @@ class AIChatDialog(ModelSide, QDialog):
         self._widgets.clear()
         self._history.clear()
         self._cur.transcript.clear()
+        self._cur.waiting.clear()
+        self._tell_project()
         self._show_start()
 
     def _explore(self):
@@ -822,7 +798,7 @@ class AIChatDialog(ModelSide, QDialog):
         self._exp = ExplorationState(question=question, max_turns=int(self._cfg.get('explore_max_turns', 10)))
         self._maybe_set_conv_title(f"Explore: {question}")
         self._add_user(f"Explore: {question}")
-        self._record('user', text=f"Explore: {question}")
+        self._record('user', text=f"Explore: {question}", explore=True)
         self._exp_session = self._add_widget(ExplorationBubble(question))
         self._exp_session.set_progress(0, self._exp.max_turns, "Taking a first look at the data…")
         self._scrollb()
@@ -929,7 +905,7 @@ class AIChatDialog(ModelSide, QDialog):
             self._exp_session.add_step(st.turn, rationale[-400:], code, res)
         self._exp_session.set_findings(st.ledger)
         if not res.error:
-            self._record_result(code, res)
+            self._record_result(code, res, step=st.turn, why=rationale[-400:])
         self._scrollb()
         if action == 'finish':
             self._finalize_exploration("the code kept failing" if res.error else "the model finished")
@@ -981,16 +957,19 @@ class AIChatDialog(ModelSide, QDialog):
         st = self._exp
         clean = CODE_RE.sub('', strip_thinking(full)).strip()
         self._exp_session.set_summary(clean)
+        warned = ''
         if self._cfg.get('verify_numbers', True):
             bad = unverified_numbers(clean, st.numbers + st.ledger.numbers())
             if bad:
-                self._add_widget(NoticeBubble(
-                    "Summary figures not found in any result: " + ", ".join(bad[:8]), kind='warn'))
+                warned = "Summary figures not found in any result: " + ", ".join(bad[:8])
+                self._add_widget(NoticeBubble(warned, kind='warn'))
         findings = st.ledger.as_text()
         self._history.append({"role": "user", "content": f"Explore: {st.question}"})
         self._history.append({"role": "assistant", "content":
                               f"[Ran a {st.turn}-turn exploration]\n\n{clean}\n\nRecorded findings:\n{findings}"})
-        self._record('exploration', question=st.question, summary=clean, findings=findings)
+        self._record_exploration(clean, findings)
+        if warned:
+            self._record('notice', text=warned, level='warn')
         self._teardown_exploration()
         self._idle()
         self._scrollb()
@@ -1025,7 +1004,7 @@ class AIChatDialog(ModelSide, QDialog):
         self._history.append({"role": "user", "content": f"Explore: {st.question}"})
         self._history.append({"role": "assistant", "content":
                               f"[Unfinished {st.turn}-turn exploration]\n\n{summary}\n\nRecorded findings:\n{findings}"})
-        self._record('exploration', question=st.question, summary=summary, findings=findings)
+        self._record_exploration(summary, findings)
 
     def _teardown_exploration(self):
         """Forget the exploration state."""
@@ -1046,7 +1025,7 @@ class AIChatDialog(ModelSide, QDialog):
         if self._working:
             self._next_data = (data,)
             return
-        self.current_data = data
+        same, self.current_data = data is self.current_data, data
         self._code_cache.clear()
         self._sys_cache.clear()
         self._ds = Dataset(data, self.parent_window) if data else None
@@ -1056,7 +1035,7 @@ class AIChatDialog(ModelSide, QDialog):
             self._reading.start()
             QTimer.singleShot(60, lambda thread=self._reading: self._particles_read(thread))
         self._update_sug(data)
-        if data and self._history:
+        if data and self._history and not same:
             dt = data.get('type', '')
             n = len(data.get('particle_data', []) or [])
             if dt == 'sample_data':
@@ -1510,7 +1489,7 @@ class AIChatDialog(ModelSide, QDialog):
         if inset and not self._sidebar.isVisible():
             left = self._sidebar_btn.x() + self._sidebar_btn.width()
         bar.setContentsMargins(left, 4, 6, 4)
-        QTimer.singleShot(0, self._fit_toolbar)
+        QTimer.singleShot(0, self, self._fit_toolbar)
 
     def _fit_toolbar(self):
         """Hide toolbar tools from the right when they do not fit, behind a » menu.
@@ -1589,7 +1568,7 @@ class AIChatDialog(ModelSide, QDialog):
         """Outline the message box while typing; re-fit the toolbar when it resizes."""
         from PySide6.QtCore import QEvent
         if obj is getattr(self, '_hdr', None) and event.type() == QEvent.Resize:
-            QTimer.singleShot(0, self._fit_toolbar)
+            QTimer.singleShot(0, self, self._fit_toolbar)
         if obj is getattr(self, '_input', None) and event.type() in (QEvent.FocusIn, QEvent.FocusOut):
             self._composer.setProperty('focused', event.type() == QEvent.FocusIn)
             self._composer.style().unpolish(self._composer)
@@ -1657,6 +1636,7 @@ class AIChatDialog(ModelSide, QDialog):
             self._add_preview(entry.get('name', '?'), kind, entry, image_b64=img_b64)
 
         self._update_sug(self.current_data)
+        self._show_waiting(self._cur)
         self._scrollb()
 
     def _delete_conversation(self, conv_id):
@@ -1700,9 +1680,11 @@ class AIChatDialog(ModelSide, QDialog):
                 img_b64 = entry.get('data') if kind == 'image' else None
                 self._add_preview(entry.get('name','?'), kind, entry, image_b64=img_b64)
             self._update_sug(self.current_data)
+            self._show_waiting(self._cur)
             self._scrollb()
         elif idx < self._current_idx:
             self._current_idx -= 1
+        self._tell_project()
 
     def _maybe_set_conv_title(self, text):
         """If the current conversation still has its auto-generated title and
@@ -2033,10 +2015,7 @@ class AIChatDialog(ModelSide, QDialog):
                 pass
         self._set_dot(getattr(self, '_dot_kind', 'text_tertiary'))
         for conv in self._conversations:
-            conv.cw.setStyleSheet(f"QWidget#chatContent{{background:{p.bg_secondary};}}")
-            for w in conv.widgets:
-                if hasattr(w, 'apply_theme'):
-                    w.apply_theme()
+            conv.apply_theme()
         for it in self._conv_items.values():
             it.apply_theme()
         for prev in getattr(self, '_previews', []):

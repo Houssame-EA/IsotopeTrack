@@ -36,6 +36,7 @@ from results.ai.figures import (
     NAMESPACE as FIGURE_NAMESPACE, PANEL_LABEL_GID, STYLE, FigureCollector, PyplotShim, axes_title,
     describe_figure, lab_colors, render_png, style_figure,
 )
+from results.ai.saved_chats import pack_figure
 
 _itk_log = logging.getLogger("IsotopeTrack.results.ai.sandbox")
 
@@ -650,7 +651,8 @@ def _finish_figures(collector, result):
         if not title:
             titles = [axes_title(ax) for ax in fig.axes if axes_title(ax)]
             title = titles[0] if titles else f'Figure {i}'
-        result.figures.append({'figure': fig, 'png': png, 'description': desc, 'title': title})
+        result.figures.append({'figure': fig, 'png': png, 'packed': pack_figure(fig), 'description': desc,
+                               'title': title})
         result.warnings.extend(warns)
     for i in empty:
         if result.figures or result.tables or result.text:

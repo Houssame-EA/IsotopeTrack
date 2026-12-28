@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 from results.figure_builder.core import engine as E
+from results.figure_builder.core import images
 from results.figure_builder.ui.clipboard import copied_images
 
 WIDE = 1.9
@@ -61,27 +62,34 @@ class PastePart:
         settings = self.spec['figure']
         if all(set(panel) <= {'id', 'rect', 'kind'} for panel in E.strip_spec(self.spec)['panels']):
             page = float(settings['width']), float(settings['height'])
-            for panel, rect in zip(made, image_rects(len(made), [0.0, 0.0, 1.0, 1.0], page)):
+            shape = images.picture_shape(made[0]) or WIDE
+            for panel, rect in zip(made, image_rects(len(made), [0.0, 0.0, 1.0, 1.0], page, shape)):
                 panel['rect'] = rect
             self.spec['panels'] = made
         else:
             for panel in made:
-                panel['rect'] = self._free_place()
+                panel['rect'] = self._free_place(images.picture_shape(panel))
                 self.spec['panels'].append(panel)
         self.sketch.set_spec(self.spec)
         self.sketch.select(made[0]['id'])
         self._status_note = f"{len(made)} image{'s' if len(made) > 1 else ''} pasted"
         self._on_layout()
 
-    def _free_place(self) -> list[float]:
-        """A place beside the last image, or below all panels; the page gets higher when there is no room."""
+    def _free_place(self, shape: float | None = None) -> list[float]:
+        """A place beside the last image, or below all panels; the page gets higher when there is no room.
+
+        Args:
+            shape (float | None): Width over height; None for that of the last image.
+        """
         settings, panels = self.spec['figure'], self.spec['panels']
         page_width, page_height = float(settings['width']), float(settings['height'])
         x, y, w, h = panels[-1]['rect']
         if panels[-1]['kind'] not in STORED_KINDS:
-            x, w, h = 0.0, 0.5, page_width / 2 / WIDE / page_height
+            x, w, h = 0.0, 0.5, page_width / 2 / (shape or WIDE) / page_height
         elif x + 2 * w <= 1 + SLACK and not any(_overlap([x + w, y, w, h], panel['rect']) for panel in panels):
             return [x + w, y, w, h]
+        elif shape:
+            h = w * page_width / shape / page_height
         below = max(panel['rect'][1] + panel['rect'][3] for panel in panels)
         higher = max(1.0, below + h)
         if higher > 1 + SLACK and page_height * higher <= HIGHEST:

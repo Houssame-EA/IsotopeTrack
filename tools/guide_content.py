@@ -3063,7 +3063,9 @@ SECTION_RESULTS = dict(
                     Concentration, Network and Figure Builder. <b>AI &amp;
                     Analytics</b> below has the <b>AI Data Assistant</b>, a
                     chat that answers questions about the particles by writing
-                    and running analysis code on them.</p>
+                    and running analysis code on them. Its conversations are
+                    saved with the project, and <b>→ Figure Builder</b> above a
+                    figure puts it on a page of the Figure Builder.</p>
                     <p><b>Clustering</b> also has an output: each cluster is
                     then a sample for every node connected to it, with the
                     real samples of its particles as replicates. <b>Isotopic
