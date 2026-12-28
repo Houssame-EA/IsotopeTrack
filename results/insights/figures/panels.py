@@ -94,7 +94,7 @@ def significance_sentence(groups: int, what: str, log_values: bool = True) -> st
         test = f"Welch's t-test on {on} gives the p-value shown"
     elif groups <= 4:
         test = (f"Brackets give Welch's t-test on {on} for each pair, Holm-corrected "
-                "(* p < 0.05, ** p < 0.01, *** p < 0.001, ns not significant)")
+                "(∗ p < 0.05, ∗∗ p < 0.01, ∗∗∗ p < 0.001, ns not significant)")
     else:
         test = f"The p-value is a one-way ANOVA on {on}"
     return (f" {test}. White diamonds mark each replicate's median; when every group has two "

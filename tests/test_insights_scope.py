@@ -35,7 +35,7 @@ from results.insights.context import (
 )
 from results.insights.panel.adding import isotope_entries
 from results.insights.panel.describe import describe_scope
-from results.insights.scope import resolve_scope
+from results.insights.scope import AnalysisScope, _without_blanks, resolve_scope
 from results.insights.search import (
     DETECTORS,
     InsightCategory,
@@ -1364,3 +1364,23 @@ def test_outlier_category_runs_both_tests():
     """The category covers the single-element and joint tests together."""
     cards = DETECTORS["outlier"].run(_ctx_for(joint_outlier_particles()), None)
     assert any(s.node_type == "correlation_plot" for s in cards)
+
+
+def test_the_same_finding_of_another_isotope_is_shown_once():
+    """47Ti and 48Ti avoid 27Al together; findings about isotopes and other samples stay."""
+    def card(element, confidence, category="cooccurrence", samples=("S1", "S2")):
+        return Suggestion(title=f"{element} and 27Al", reasoning="", category=category, confidence=confidence,
+                          node_type="heatmap_plot", elements=(element, "27Al"), samples=samples)
+    first, again, ratio, elsewhere = (card("48Ti", 0.9), card("47Ti", 0.8, samples=("S1",)),
+                                      card("47Ti", 0.7, "isotope"), card("49Ti", 0.6, samples=("S3",)))
+    assert best_findings([again, first, ratio, elsewhere]) == [first, ratio, elsewhere]
+
+
+def test_blanks_are_left_out_and_named():
+    """Everything differs from a blank, so it is not compared; a search of a blank alone keeps it."""
+    names = ["Run_2022_long_name_1", "Run_2022_long_name_blank", "Run_2022_long_name_2"]
+    kept, blanks = _without_blanks(names)
+    assert kept == [names[0], names[2]] and blanks == (names[1],)
+    assert _without_blanks([names[1]]) == ([names[1]], ())
+    scope = AnalysisScope(tuple(kept), "all", (5, 6), blanks=blanks)
+    assert describe_scope(scope)[0].endswith("Not searched, blank by name: long_name_blank.")

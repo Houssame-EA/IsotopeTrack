@@ -75,7 +75,7 @@ class AddingPart:
         get their own selector (see :data:`~results.insights.panel.describe.OWN_SELECTOR_CATEGORIES`).
         """
         scope = self._scope
-        if scope is None or scope.origin != "node" or s.category in OWN_SELECTOR_CATEGORIES:
+        if scope is None or scope.origin != "node" or scope.blanks or s.category in OWN_SELECTOR_CATEGORIES:
             return None
         return find_selector(self._scene, scope.node_number)
 
@@ -111,6 +111,7 @@ class AddingPart:
             detection_limits(self._pw, samples, labels),
             multi_sample=len(units) > 1, groups=len(units), table=table,
             mass_bias=node_reference(self._scene))
+        ctx.names = self._scope.short if self._scope is not None else {}
         if self._scope is not None and self._scope.clusters:
             ctx.clusters = True
             ctx.by_sample = len(set(map(str, particle_values(particles, "cluster_sample", "")))) > 1

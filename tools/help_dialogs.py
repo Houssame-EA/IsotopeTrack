@@ -848,7 +848,9 @@ class PeakIntegrationVisualizer(QWidget):
                  "the threshold T.",
                  "Its total is the sum of the signal above L, over every dwell above L.",
                  "L is λ for <b>Background</b> (default), (λ + T) / 2 for <b>Midpoint</b> "
-                 "and T for <b>Threshold</b>."],
+                 "and T for <b>Threshold</b>.",
+                 "When the signal goes up and down slowly, λ is the background around the particle "
+                 "instead of the mean of the run. T stays the same."],
                 ["Total = Σ (x<sub>i</sub> − L)   for every x<sub>i</sub> &gt; L"],
                 "Same code as the peak detection of the main window."),
             None,

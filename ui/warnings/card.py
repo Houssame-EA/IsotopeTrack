@@ -69,7 +69,7 @@ class Message:
         fact (str): When, or above what, in a few words.
         advice (str): What helps, or what was done.
         solved (bool): Nothing is left to do.
-        calm (bool): The card does not come by itself for it.
+        calm (bool): It only tells something; the other warnings of its kind decide whether all is done.
         more (str): A longer text for the mouse over the fact.
         show (callable | None): Shows it in the window.
         action (str): The button that does what is advised.

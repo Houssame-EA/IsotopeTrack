@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from results.figure_builder.core.legends import is_below, place_below_axis
+from matplotlib.ticker import FixedLocator
+
+from results.figure_builder.core.legends import is_below, keep_between, place_below_axis
 
 
 def fit_decorations(fig, handles_: dict, rect, pad: float = 0.008):
@@ -40,6 +42,8 @@ def fit_decorations(fig, handles_: dict, rect, pad: float = 0.008):
     legends = [a.get_legend() for a in visible if a.get_legend() is not None]
     for leg in legends:
         leg.set_in_layout(False)
+    for one in visible:
+        _turn_crowded(one, renderer)
     try:
         _fit_group(visible, renderer, inv, left, right, bottom, top)
     finally:
@@ -49,6 +53,23 @@ def fit_decorations(fig, handles_: dict, rect, pad: float = 0.008):
         leg = a.get_legend()
         if leg is not None and is_below(a, leg):
             _hang_inside(a, leg, visible, renderer, inv, bottom)
+            keep_between(a, leg, renderer, left, right)
+
+
+def _turn_crowded(ax, renderer):
+    """Turn the names under a plot when they run into each other. Names that the user turned stay."""
+    names = [label for label in ax.get_xticklabels() if label.get_text().strip()]
+    if (len(names) < 2 or not isinstance(ax.xaxis.get_major_locator(), FixedLocator)
+            or any(label.get_rotation() for label in names)
+            or not any(letter.isalpha() for label in names for letter in label.get_text())):
+        return
+    boxes = sorted((label.get_window_extent(renderer) for label in names), key=lambda box: box.x0)
+    if all(one.x1 + 2 < other.x0 for one, other in zip(boxes, boxes[1:])):
+        return
+    for label in names:
+        label.set_rotation(25)
+        label.set_ha('right')
+        label.set_rotation_mode('anchor')
 
 
 def _hang_inside(ax, leg, group, renderer, inv, bottom):

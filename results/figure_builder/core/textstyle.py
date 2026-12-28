@@ -39,6 +39,7 @@ KIND_ELEMENTS = {
     'pie': ['title', 'legend', 'cells'],
     'density': ['title', 'x_label', 'y_label', 'ticks', 'cbar_label'],
     'image': ['title', 'x_label', 'y_label', 'ticks', 'legend', 'cbar_label'],
+    'drawn': ['title', 'x_label', 'y_label', 'ticks', 'legend', 'cbar_label'],
     'ternary': ['title', 'corner_labels', 'ticks', 'legend', 'cbar_label'],
     'corr_matrix': ['title', 'ticks', 'cbar_label', 'cells'],
     'heatmap': ['title', 'x_label', 'y_label', 'ticks', 'cbar_label', 'cells'],

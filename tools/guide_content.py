@@ -190,9 +190,9 @@ SECTION_MAIN_WINDOW = dict(
                     to display its statistics.</p>
                     <p>A click on a title with an arrow (<b>Particle summary
                     statistics</b>, <b>Particle peak detection parameters</b>
-                    or <b>Results</b>) hides that part, and the plot gets its
-                    room. Click again to show it. The app keeps it for the
-                    next start.</p>
+                    or <b>Results</b>) hides that part, and the tables that stay
+                    open get its room. The plot keeps its height. Click again
+                    to show it. The app keeps it for the next start.</p>
                     """),
                 dict(
                     id="search_box",
@@ -275,7 +275,10 @@ SECTION_MAIN_WINDOW = dict(
                     background follows a signal that drifts. <b>Apply window</b>
                     in the Signal drift message sets it for you.</li>
                     <li><b>Integration Method</b> — <i>Background</i>,
-                    <i>Threshold</i> or <i>Midpoint</i>.</li>
+                    <i>Threshold</i> or <i>Midpoint</i>. Where the signal goes
+                    up and down slowly, the counts of a particle are taken
+                    above the background around it, not above the mean of the
+                    run.</li>
                     <li><b>Split Method</b> — <i>No Splitting</i>, <i>1D
                     Watershed</i> or <i>Auto Watershed (Dev new)</i> for particles
                     that overlap. Auto Watershed splits when the valley is deeper
@@ -363,8 +366,9 @@ SECTION_MAIN_WINDOW = dict(
             image="warning_card.png",
             intro="""
             <p>The app looks at every sample by itself. When something may be
-            wrong with the <b>open sample</b>, a blue button and a message
-            appear at the top right. Tools → <b>Check the Signals</b> looks
+            wrong with the <b>open sample</b>, a small blue button appears at
+            the top right. No message opens by itself: click the button to
+            read it. Tools → <b>Check the Signals</b> looks
             again. The same messages are in the Ionic Calibration and
             Transport Rate windows, where <b>Not linear</b> is one more.</p>
             """,
@@ -1663,7 +1667,8 @@ SECTION_ELEMENTS_SIGNALS = dict(
                     title="Background and threshold lines",
                     rect=(0.056, 0.580, 0.944, 0.200),
                     body="""
-                    <p>The gray dashed line is the estimated background; the
+                    <p>The gray dashed line is the estimated background, and it
+                    follows a signal that goes up and down slowly; the
                     red dashed line is the detection threshold. Points must
                     exceed the threshold for at least <i>Min Points</i>
                     consecutive dwells to count as a particle.</p>
@@ -3065,7 +3070,9 @@ SECTION_RESULTS = dict(
                     chat that answers questions about the particles by writing
                     and running analysis code on them. Its conversations are
                     saved with the project, and <b>→ Figure Builder</b> above a
-                    figure puts it on a page of the Figure Builder.</p>
+                    figure puts it on a page of the Figure Builder, where its
+                    colours, names, lines, axes and texts can be
+                    changed.</p>
                     <p><b>Clustering</b> also has an output: each cluster is
                     then a sample for every node connected to it, with the
                     real samples of its particles as replicates. <b>Isotopic
@@ -3219,8 +3226,15 @@ SECTION_RESULTS = dict(
                     body="""
                     <p>The samples, particles and elements searched, and the
                     replicate groups found — from your sample nodes' groups,
-                    or from names such as <i>_1, _2, _3</i>. Replicates are
+                    or from names such as <i>_1, _2, _3</i>; a date and time
+                    behind the name do not matter. Replicates are
                     compared as groups, never against each other.</p>
+                    <p>Samples with <i>blank</i>, <i>blk</i> or <i>MQ</i> in
+                    their name are not searched, because everything differs
+                    from a blank. They are named here.</p>
+                    <p>Long sample names are written shorter in the cards and
+                    figures. <b>Shorten long sample names</b> in the settings
+                    of a Figure Builder page brings the whole names back.</p>
                     """),
                 dict(
                     id="ins_node",

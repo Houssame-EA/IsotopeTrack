@@ -35,19 +35,19 @@ def choices(there):
               for number, count in enumerate(counts, 1)), "New Figure Builder"]
 
 
-def add_to_builder(scene, builder, panel):
+def add_to_builder(scene, builder, panels):
     """Add a figure to the page of a Figure Builder, and show its window.
 
     Args:
         scene (CanvasScene): The canvas.
         builder (FigureBuilderNode): The Figure Builder.
-        panel (dict): From :meth:`results.ai.widgets.FigureBubble.panel`.
+        panels (list[dict]): From :meth:`results.ai.widgets.FigureBubble.panels`.
     """
     scene.node_items[builder].configure_node()
-    builder._figure_dialog.add_images([panel])
+    builder._figure_dialog.add_images(panels)
 
 
-def new_builder(node, panel):
+def new_builder(node, panels):
     """Put a new Figure Builder with a figure under a node, and show its window.
 
     It gets the data of the node too, so that more panels can be drawn beside the figure. The page is as large as
@@ -55,7 +55,7 @@ def new_builder(node, panel):
 
     Args:
         node (AIAssistantNode): The node.
-        panel (dict): From :meth:`results.ai.widgets.FigureBubble.panel`.
+        panels (list[dict]): From :meth:`results.ai.widgets.FigureBubble.panels`.
 
     Returns:
         FigureBuilderNode: The new one.
@@ -65,8 +65,10 @@ def new_builder(node, panel):
     from results.figure_builder.core.spec import make_panel, normalise_spec
     scene = node.scene_ref
     builder = NODE_KINDS[KIND](scene.parent_window)
-    builder.config['panels'] = [make_panel(**panel, rect=[0.0, 0.0, 1.0, 1.0])]
-    builder.config['figure']['width'], builder.config['figure']['height'] = panel['image']['size']
+    builder.config['panels'] = [make_panel(**{'rect': [0.0, 0.0, 1.0, 1.0], **panel}) for panel in panels]
+    figure, stored = builder.config['figure'], panels[0].get('drawn') or panels[0]['image']
+    figure['width'], figure['height'] = stored['size']
+    figure['title'] = stored.get('heading') or ''
     builder.config = normalise_spec(builder.config)
     _, item = scene.add_node(builder, _free_place(scene, node))
     for link in [link for link in scene.workflow_links if link.sink_node is node]:
@@ -110,15 +112,15 @@ class SendsFigures:
             if place is None:
                 return False
             chosen = there[place] if place < len(there) else None
-        panel = bubble.panel()
-        if panel is None:
+        panels = bubble.panels()
+        if not panels:
             self._tell("The figure could not be drawn")
             return False
         try:
             if chosen is None:
-                new_builder(node, panel)
+                new_builder(node, panels)
             else:
-                add_to_builder(node.scene_ref, chosen, panel)
+                add_to_builder(node.scene_ref, chosen, panels)
         except Exception:
             _itk_log.exception("The figure could not be sent to the Figure Builder")
             self._tell("The figure could not be sent")

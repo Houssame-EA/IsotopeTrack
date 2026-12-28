@@ -6,6 +6,7 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from core.sample_names import group_names, is_blank, short_names
 from results.insights.canvas_nodes import (
     CLUSTER_TYPES,
     OneNode,
@@ -123,6 +124,8 @@ class AnalysisScope:
         labels: The isotopes that node sends on; empty means every element.
         clusters: Whether the node searched is a Clustering node, whose
             samples are ``cluster · real sample`` (see :func:`~results.insights.canvas_nodes.cluster_pool`).
+        blanks: Samples that are blanks by their names. They are not searched,
+            because everything differs from a blank.
         clustering: For a Clustering node, how it made its clusters, as
             ``(name, value)`` pairs (see :func:`~results.insights.canvas_nodes.clustering_summary`).
     """
@@ -137,6 +140,13 @@ class AnalysisScope:
     labels: tuple[str, ...] = ()
     clusters: bool = False
     clustering: tuple = ()
+    blanks: tuple[str, ...] = ()
+
+    @property
+    def short(self) -> dict[str, str]:
+        """dict[str, str]: Short names for the samples and their groups, for texts and figures."""
+        names = short_names([*self.sample_names, *self.blanks])
+        return {**names, **group_names(names, [(group.name, group.members) for group in self.groups])}
 
     @property
     def key(self) -> str:
@@ -168,6 +178,12 @@ class AnalysisScope:
             if sample in group.members:
                 return group
         return None
+
+
+def _without_blanks(names):
+    """The samples without the blanks, and the blanks. A search of nothing but blanks keeps them."""
+    others = [name for name in names if not is_blank(name)]
+    return (others, tuple(name for name in names if is_blank(name))) if others else (names, ())
 
 
 def resolve_scope(scene, parent_window, number: int = 0, every: bool = False) -> AnalysisScope:
@@ -209,7 +225,7 @@ def resolve_scope(scene, parent_window, number: int = 0, every: bool = False) ->
                              clustering_summary(node))
     if node is not None:
         wanted = set(checked_samples(node))
-        names = [n for n in names if n in wanted]
+        names, blanks = _without_blanks([n for n in names if n in wanted])
         counts = tuple(len(pool.get(n, ())) for n in names)
         pool_ids = tuple(id(pool.get(n)) for n in names)
         try:
@@ -219,11 +235,12 @@ def resolve_scope(scene, parent_window, number: int = 0, every: bool = False) ->
             user_map = {}
         groups = tuple(resolve_groups(names, user_map))
         return AnalysisScope(tuple(names), "node", counts, pool_ids, groups,
-                             len(selector_nodes(scene)), number, node_labels(node))
+                             len(selector_nodes(scene)), number, node_labels(node), blanks=blanks)
     checked, selectors = canvas_samples(scene)
     picked = [n for n in names if n in set(checked)]
     if picked and not every:
         names, origin = picked, "canvas"
+    names, blanks = _without_blanks(names)
     counts = tuple(len(pool.get(n, ())) for n in names)
     pool_ids = tuple(id(pool.get(n)) for n in names)
     try:
@@ -232,4 +249,4 @@ def resolve_scope(scene, parent_window, number: int = 0, every: bool = False) ->
         _itk_log.exception("[Insights] could not read replicate groups")
         user_map = {}
     groups = tuple(resolve_groups(names, user_map))
-    return AnalysisScope(tuple(names), origin, counts, pool_ids, groups, selectors)
+    return AnalysisScope(tuple(names), origin, counts, pool_ids, groups, selectors, blanks=blanks)

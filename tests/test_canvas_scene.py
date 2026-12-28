@@ -225,3 +225,40 @@ def test_a_link_that_is_gone_no_longer_follows_its_nodes(scene, caplog):
     assert drawn.source_anchor is None and item.source_anchor is None and item.sink_anchor is None
     scene.node_items[source].setPos(QPointF(-300, 40))
     assert "already deleted" not in caplog.text
+
+
+def test_a_note_stays_when_it_is_clicked_and_moved():
+    """It vanished at the first click, because only Qt knew it."""
+    import gc
+
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from results.canvas.notes import StickyNoteItem
+    from results.canvas.view import CanvasView
+    QApplication.instance() or QApplication([])
+    view = CanvasView()
+    scene = view.scene
+    view.resize(800, 600)
+    view.show()
+    scene.add_note(QPointF(100, 100))
+    gc.collect()
+    QApplication.processEvents()
+
+    def notes():
+        return [item for item in scene.items() if isinstance(item, StickyNoteItem)]
+    place = view.mapFromScene(QPointF(150, 130))
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=place)
+    gc.collect()
+    QApplication.processEvents()
+    assert len(notes()) == 1 and notes()[0].isSelected()
+    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=place)
+    QTest.mouseMove(view.viewport(), place + QPoint(40, 30))
+    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=place + QPoint(40, 30))
+    assert notes()[0].pos().x() > 120
+    scene.delete_selected_items()
+    assert notes() == [] and scene._notes == []
+    scene.add_note(QPointF(0, 0))
+    scene.clear_workflow()
+    assert scene._notes == []
+    view.close()

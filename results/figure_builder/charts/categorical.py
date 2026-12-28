@@ -500,6 +500,28 @@ def draw_pie(fig, ax, panel, table, report, style):
         leg._fb_custom = custom
 
 
+MOST_PARTS = 4
+"""A combination with more elements is written with the first ones and how many more there are."""
+
+
+def shorter_combinations(labels):
+    """Combinations with many elements, short enough for the axis.
+
+    Args:
+        labels (list[str]): Such as ``"Si + Ti + Al + Na + Fe + Cu"``.
+
+    Returns:
+        list[str]: Such as ``"Si + Ti + Al + 3 more"``. Two that would then be the same get more of their elements.
+    """
+    def written(label, most):
+        parts = label.split(' + ')
+        return label if len(parts) <= most else ' + '.join([*parts[:most - 1], f'{len(parts) - most + 1} more'])
+    short = [written(label, MOST_PARTS) for label in labels]
+    for most in range(MOST_PARTS + 1, max((label.count(' + ') + 1 for label in labels), default=0) + 1):
+        short = [written(label, most) if short.count(one) > 1 else one for one, label in zip(short, labels)]
+    return short
+
+
 def draw_combinations(fig, ax, panel, table, report, style):
     """Most frequent element combinations (which isotopes occur together in a particle)."""
     from results.figure_builder.charts.matrices import combinations_of
@@ -546,7 +568,8 @@ def draw_combinations(fig, ax, panel, table, report, style):
                     t = ax.text(b.get_x() + b.get_width() / 2, b.get_height(), txt,
                                 va='bottom', ha='center', fontsize='x-small')
                 t._fb_cell = True
-    names = [(panel.get('item_labels') or {}).get(t) or t for t in top]
+    written = shorter_combinations(top)
+    names = [(panel.get('item_labels') or {}).get(t) or short for t, short in zip(top, written)]
     vlab = '% of particles' if percent else 'Particles'
     if horizontal:
         ax.set_yticks(pos)

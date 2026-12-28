@@ -20,7 +20,7 @@ def finding(number, category="correlation", **own):
     """A finding with details and the usual amount of text."""
     return Suggestion(**{
         "title": f"Finding {number} about 56Fe and 48Ti", "reasoning": TEXT, "category": category,
-        "confidence": 0.8, "node_type": "correlation_plot", "elements": (f"{54 + number}Fe", "48Ti"),
+        "confidence": 0.8, "node_type": "correlation_plot", "elements": (("56Fe", "55Mn", "63Cu", "66Zn", "60Ni", "59Co", "52Cr", "51V")[number % 8], "48Ti"),
         "details": [("Slope", "1.02")], **own})
 
 

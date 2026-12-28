@@ -41,6 +41,7 @@ class FigureContext:
         clusters: Whether the groups are the clusters of a Clustering node.
         by_sample: For clusters, whether each is split by the sample it came from.
         focus: For clusters, the clusters where the finding holds.
+        names: Short names for samples and groups whose names are too long.
         focus_all: For clusters, every cluster compared, filled while the
             figure is laid out.
     """
@@ -60,6 +61,7 @@ class FigureContext:
     by_sample: bool = False
     focus: list = field(default_factory=list)
     focus_all: list = field(default_factory=list)
+    names: dict = field(default_factory=dict)
 
 
 def expression_of(prefix: str, label: str) -> str:

@@ -69,7 +69,7 @@ def candidate_groups(panel: dict, table: ParticleTable) -> list[Group]:
     groups: list[Group] = []
     if mode == 'sample':
         for i, s in enumerate(table.samples()):
-            groups.append(Group(str(s), str(s), base & table.having('sample', s), pal[i % len(pal)]))
+            groups.append(Group(str(s), (panel.get('_names') or {}).get(s, str(s)), base & table.having('sample', s), pal[i % len(pal)]))
     elif mode == 'cluster':
         names = table.clusters()
         if not names:
@@ -141,7 +141,7 @@ def size_groups(table, base) -> list[Group]:
     if int(usable.sum()) < 3:
         return [Group('__all__', 'All particles', base, SIZE_COLORS[1])]
     lo, hi = np.percentile(amount[usable], [100 / 3, 200 / 3])
-    low, high = (chosen_number(cut, 'counts' if unit == 'counts' else 'mass', f'{cut:.3g}') for cut in (lo, hi))
+    low, high = (chosen_number(cut, 'counts' if unit == 'counts' else 'mass', f'{float(f"{cut:.3g}"):g}') for cut in (lo, hi))
     return [
         Group('small', f'Small (< {low} {unit})', usable & (amount < lo), SIZE_COLORS[0]),
         Group('medium', f'Medium ({low}–{high} {unit})',

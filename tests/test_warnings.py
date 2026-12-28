@@ -67,6 +67,8 @@ def window(project_window):
     project_window.show()
     project_window.sample_table.open(first)
     look(project_window)
+    assert card(project_window).isHidden() and button(project_window).isVisible(), "it never comes by itself"
+    button(project_window).click()
     yield project_window
 
 
@@ -90,6 +92,8 @@ def test_the_warning_is_about_the_open_sample(window):
     warnings.board.step(1)
     assert shown.page.text() == "1 of 2"
     window.sample_table.open(second)
+    assert shown.isHidden(), "another sample"
+    button(window).click()
     assert second in shown.beside.text() + shown.below.toolTip() and "at 25 s" in shown.fact.text()
     assert not shown.page.isVisible(), "there is only one"
 
@@ -101,7 +105,7 @@ def test_a_sample_without_a_problem_has_no_warning(window):
     window.sample_table.open(second)
     assert card(window).isHidden() and not button(window).isVisible()
     window.sample_table.open(first)
-    assert card(window).isVisible()
+    assert card(window).isHidden() and button(window).isVisible()
 
 
 def test_the_warning_suggests_a_moving_window(window):
@@ -181,8 +185,8 @@ def test_closing_only_hides_the_card(window):
     assert card(window).isVisible()
     button(window).click()
     assert card(window).isHidden(), "the button hides it as well"
-    button(window).click()
     window.sample_table.open(first)
+    button(window).click()
     assert card(window).isVisible() and card(window).page.text() == "1 of 2"
 
 
@@ -193,7 +197,7 @@ def click_on(window, widget, place=None):
     QApplication.processEvents()
 
 
-def test_a_click_anywhere_else_hides_the_card_until_there_is_something_new(window):
+def test_a_click_anywhere_else_hides_the_card(window):
     first, second = window.data_by_sample
     shown = card(window)
     click_on(window, shown, QPoint(20, 60))
@@ -202,16 +206,14 @@ def test_a_click_anywhere_else_hides_the_card_until_there_is_something_new(windo
     assert shown.isHidden() and button(window).isVisible() and button(window).text() == "Signal drift  2"
     look(window)
     window.open_isotope_named("197Au")
-    assert shown.isHidden(), "nothing is new"
     window.sample_table.open(second)
-    assert shown.isVisible() and "at 25 s" in shown.fact.text(), "another sample"
-    click_on(window, window.plot_widget)
     window.sample_table.open(first)
-    assert shown.isVisible()
-    click_on(window, button(window))
-    assert shown.isHidden(), "its button still opens and hides it"
+    assert shown.isHidden(), "also for another sample"
     click_on(window, button(window))
     assert shown.isVisible()
+    click_on(window, button(window))
+    assert shown.isHidden(), "its button opens and hides it"
+    click_on(window, button(window))
     click_on(window, window.summary_panel)
     assert shown.isHidden() and not window.warnings.board._elsewhere._handle, "it does not listen any more"
 
@@ -280,7 +282,8 @@ def test_the_search_waits_while_the_app_works(window):
     with busy(window, "Working"):
         window.warnings.look()
         assert not window.warnings.is_looking
-    wait_for(lambda: card(window).isVisible())
+    wait_for(lambda: button(window).isVisible())
+    assert card(window).isHidden()
 
 
 def test_a_removed_sample_has_no_warning_any_more(window, monkeypatch):
@@ -289,6 +292,7 @@ def test_a_removed_sample_has_no_warning_any_more(window, monkeypatch):
     first, second = window.data_by_sample
     window.sample_table.remove(first)
     wait_for(lambda: not window.warnings.is_looking and list(window.warnings.drift.found) == [second])
+    button(window).click()
     assert second in card(window).beside.text() + card(window).below.toolTip()
     window.reset_data_structures()
     assert card(window).isHidden() and not button(window).isVisible()
@@ -329,6 +333,7 @@ def closed(project_window):
     window.show()
     window.sample_table.open(sample)
     look(window)
+    button(window, "closed").click()
     return window
 
 
@@ -390,6 +395,7 @@ def iron(project_window):
     window.show()
     window.sample_table.open(sample)
     look(window)
+    button(window, "saturation").click()
     return window
 
 
@@ -438,7 +444,7 @@ def test_without_a_limit_the_particles_are_only_shown_and_the_user_can_set_one(i
     assert iron.saturation_sample_limits == {} and shown.value.text() == "limit not found"
 
 
-def test_only_particles_without_a_limit_do_not_open_the_card(iron):
+def test_particles_without_a_limit_have_the_button_too(iron):
     iron.session_reserve.clear()
     iron.saturation_filter.measured.forget()
     iron.warnings.clear()

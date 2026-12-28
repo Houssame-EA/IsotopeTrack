@@ -24,7 +24,7 @@ def annotate(ax, panel):
               'color': a.get('color') or '#222222',
               'fontweight': 'bold' if a.get('bold') else 'normal',
               'fontstyle': 'italic' if a.get('italic') else 'normal',
-              'ha': 'left', 'va': 'center', 'zorder': 20}
+              'ha': a.get('ha') or 'left', 'va': a.get('va') or 'center', 'rotation': a.get('turn') or 0, 'zorder': 20}
         if a.get('box'):
             kw['bbox'] = {'boxstyle': 'round,pad=0.3', 'fc': 'white', 'ec': '#999999', 'lw': 0.6}
         ax_, ay_ = float_or_none(a.get('arrow_x')), float_or_none(a.get('arrow_y'))

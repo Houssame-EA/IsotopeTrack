@@ -81,6 +81,28 @@ def place_below_axis(ax, leg, renderer, pad: float = 0.03) -> None:
     leg.set_bbox_to_anchor((0.5, y), transform=ax.transAxes)
 
 
+def keep_between(ax, leg, renderer, left, right) -> None:
+    """Move a legend under the plot sideways until it is between two places of the figure.
+
+    Args:
+        ax: The plot.
+        leg: Its legend, placed by :func:`place_below_axis`.
+        renderer: What draws the figure.
+        left (float): Where the panel begins, as a share of the width of the figure.
+        right (float): Where it ends.
+    """
+    figure = ax.figure.transFigure
+    box = leg.get_window_extent(renderer).transformed(figure.inverted())
+    move = max(0.0, left - box.x0) - max(0.0, box.x1 - right)
+    if box.width > right - left:
+        move = (left + right - box.x0 - box.x1) / 2
+    if abs(move) < 1e-4:
+        return
+    anchor = leg.get_bbox_to_anchor().transformed(ax.transAxes.inverted())
+    share = move * (figure.transform((1, 0)) - figure.transform((0, 0)))[0] / ax.get_window_extent(renderer).width
+    leg.set_bbox_to_anchor((min(0.79, max(0.21, anchor.x0 + share)), anchor.y0), transform=ax.transAxes)
+
+
 def is_below(ax, leg) -> bool:
     """Whether a legend hangs under the plot."""
     anchor = leg.get_bbox_to_anchor()

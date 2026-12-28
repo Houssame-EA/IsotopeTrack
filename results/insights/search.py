@@ -5,9 +5,11 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from core.sample_names import shortened
 from results.insights import robustness as _robustness
 from results.insights import series as _series
 from results.insights.context import AnalysisContext
+from results.insights.isotope_names import symbol_of
 from results.insights.replicates import ReplicateGroup
 from results.insights.searches.clusters import analyse_clusters
 from results.insights.searches.company import (
@@ -181,12 +183,20 @@ from, so it always finds a difference.
 """
 
 
+def _same_place(one, other):
+    """Whether the samples of one finding are among those of the other. No samples means all."""
+    return (not one.samples or not other.samples or set(one.samples) <= set(other.samples)
+            or set(other.samples) <= set(one.samples))
+
+
 def best_findings(suggestions: list[Suggestion], per_type_limit: int | None = None
                   ) -> list[Suggestion]:
     """Rank suggestions and drop the ones that repeat each other.
 
     Two cards are treated as the same idea when they would build the same node
-    over the same elements, samples and unit. Beyond that, each node type is
+    over the same elements, samples and unit. A finding that says the same of
+    another isotope of an element (47Ti after 48Ti) is dropped too, unless it
+    is about isotopes or warns of a problem. Beyond that, each node type is
     capped so that one prolific analysis cannot crowd out the rest. Two things
     are shown on top of the caps: every warning about the data (see
     :func:`~results.insights.suggestion.is_warning`), and the best card of any kind of finding the caps
@@ -202,6 +212,7 @@ def best_findings(suggestions: list[Suggestion], per_type_limit: int | None = No
     """
     seen: set[tuple] = set()
     unique: list[Suggestion] = []
+    of_elements: dict[tuple, list[Suggestion]] = {}
     for s in sorted(suggestions, key=lambda x: -x.confidence):
         signature = (s.node_type, tuple(sorted(s.elements)), tuple(s.samples),
                      s.config.get("data_type_display", ""), s.category,
@@ -210,6 +221,13 @@ def best_findings(suggestions: list[Suggestion], per_type_limit: int | None = No
                  s.config.get("data_type_display", ""))
         if signature in seen or (s.elements and loose in seen and not is_warning(s)):
             continue
+        symbols = tuple(sorted(symbol_of(e) for e in s.elements))
+        others = of_elements.setdefault(
+            (s.node_type, s.category, s.explain_key, s.config.get("data_type_display", ""), symbols), [])
+        if (symbols and len(set(symbols)) == len(symbols) and not is_warning(s)
+                and any(_same_place(s, other) for other in others)):
+            continue
+        others.append(s)
         seen.add(signature)
         seen.add(loose)
         unique.append(s)
@@ -296,6 +314,21 @@ def run_detector(ctx: AnalysisContext, analyser: InsightCategory, progress=None,
     """
     if ctx.scope.clusters and analyser.key in CLUSTER_SKIPPED:
         return []
+    return _readable(ctx, _run_detector(ctx, analyser, progress, should_stop))
+
+
+def _readable(ctx, found):
+    """Write short names of the samples in the texts of findings, see :mod:`core.sample_names`."""
+    names = ctx.scope.short
+    for s in found:
+        s.title, s.reasoning = shortened(s.title, names), shortened(s.reasoning, names)
+        s.details = [(shortened(str(label), names), shortened(value, names) if isinstance(value, str) else value)
+                     for label, value in s.details]
+    return found
+
+
+def _run_detector(ctx, analyser, progress, should_stop):
+    """See :func:`run_detector`."""
     if analyser.kind != "within":
         return _robustness.attach(ctx, _about_focus(ctx, list(analyser.run(ctx, progress))))
     units = _within_units(ctx)

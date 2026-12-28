@@ -7,6 +7,9 @@ from PySide6.QtWidgets import QGroupBox, QLabel, QSizePolicy, QStyle, QStyleOpti
 OPEN, FOLDED = "▾", "▸"
 """What stands before a title."""
 
+QWIDGETSIZE_MAX = (1 << 24) - 1
+"""The largest height of Qt, which means that there is no limit."""
+
 TIPS = {False: "Click to hide", True: "Click to show"}
 
 
@@ -81,7 +84,11 @@ class FoldableBox(QGroupBox):
 
     Attributes:
         folded (bool): Whether the content is hidden.
+        open_room (int): Its least height when it was open the last time, in pixels.
+        gets_room (bool): Whether it can use the room of hidden panels, see :class:`ui.page.Page`.
     """
+
+    gets_room = False
 
     def __init__(self, title, name):
         """Make the box, still open and empty.
@@ -92,7 +99,7 @@ class FoldableBox(QGroupBox):
         """
         super().__init__()
         self._heading, self._fold_name, self._open_margins = title, name, None
-        self.folded = False
+        self.folded, self.open_room = False, 0
         self.setMouseTracking(True)
         self._show_title()
 
@@ -114,7 +121,7 @@ class FoldableBox(QGroupBox):
             return
         layout = self.layout()
         if folded:
-            self._open_margins = layout.contentsMargins()
+            self._open_margins, self.open_room = layout.contentsMargins(), self.minimumSizeHint().height()
         self.folded = folded
         for place in range(layout.count()):
             layout.itemAt(place).widget().setVisible(not folded)
@@ -126,6 +133,7 @@ class FoldableBox(QGroupBox):
         self.setProperty("folded", folded)
         self.style().unpolish(self)
         self.style().polish(self)
+        self.setMaximumHeight(self.fontMetrics().height() + 8 if folded else QWIDGETSIZE_MAX)
         fit_when_folded(self, folded)
 
     def _on_title(self, event):

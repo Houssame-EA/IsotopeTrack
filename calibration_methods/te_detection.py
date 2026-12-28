@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from core.detection.background import dwell_of, local_background
 from core.detection.exclusions import peaks_outside, without_regions
 
 
@@ -38,6 +39,8 @@ def detect_sample(peak_detector, signal, time_array, params, regions=()):
         use_window_size=params.get('use_window_size', False),
         window_size=params.get('window_size', 5000),
     )
+    if not np.ndim(background) and not np.ndim(threshold):
+        background = local_background(searched, background, threshold, dwell_of(time_array))
     particles = peak_detector.find_particles(
         time_array, searched, background, threshold,
         min_continuous_points=params['min_continuous'],

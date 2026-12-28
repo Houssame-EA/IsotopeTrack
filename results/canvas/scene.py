@@ -77,6 +77,7 @@ class CanvasScene(QGraphicsScene):
         self.parent_window = parent_window
         self.workflow_nodes, self.workflow_links = [], []
         self.node_items, self.link_items = {}, {}
+        self._notes = []
         self._drag = LinkDrag(self)
         self._done = deque(maxlen=50)
         self._undoing = self._restoring = self._held = False
@@ -177,7 +178,8 @@ class CanvasScene(QGraphicsScene):
         for node in self.workflow_nodes:
             flow.let_go(node)
         flow.forget_findings()
-        for held in (self._done, self.workflow_nodes, self.workflow_links, self.node_items, self.link_items):
+        for held in (self._done, self.workflow_nodes, self.workflow_links, self.node_items, self.link_items,
+                     self._notes):
             held.clear()
         self.clear()
 
@@ -548,6 +550,18 @@ class CanvasScene(QGraphicsScene):
         undo.triggered.connect(lambda: self.undo())
         undo.setEnabled(bool(self._done))
         menu.exec(event.screenPos())
+
+    def addItem(self, item):
+        """Draw something. A note is kept here too, because Qt lets go of one that nobody holds."""
+        super().addItem(item)
+        if isinstance(item, StickyNoteItem):
+            self._notes.append(item)
+
+    def removeItem(self, item):
+        """Take away what is drawn."""
+        super().removeItem(item)
+        if item in self._notes:
+            self._notes.remove(item)
 
     def add_note(self, place):
         """Put an empty note on the canvas."""

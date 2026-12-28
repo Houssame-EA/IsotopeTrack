@@ -22,7 +22,7 @@ KIND_ICONS = {
     'timeline': 'chart-timeline', 'corr_matrix': 'matrix', 'heatmap': 'view-grid',
     'cooccurrence': 'checkerboard', 'ordered_map': 'chart-gantt', 'cluster_tree': 'family-tree',
     'ternary': 'triangle-outline', 'text': 'format-text', 'code': 'code-tags', 'spectrum': 'barcode',
-    'image': 'image-outline',
+    'image': 'image-outline', 'drawn': 'chart-box-outline',
 }
 """Material Design icon of each kind of chart; a box and a violin are drawn here."""
 

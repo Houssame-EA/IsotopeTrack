@@ -109,6 +109,11 @@ class FigureSettingsDialog(QDialog):
             self.label_style.addItem(label, k)
         self.label_style.setCurrentIndex(max(0, self.label_style.findData(self.cfg.get('label_style', 'isotope'))))
         form.addRow('Isotope labels', self.label_style)
+        self.short_names = QCheckBox('Shorten long sample names')
+        self.short_names.setToolTip('Leaves out the date and what all names have in common. A name that you type for a '
+                                    'group is written as it is.')
+        self.short_names.setChecked(bool(self.cfg.get('short_names', True)))
+        form.addRow('', self.short_names)
         self.bg = ColorButton(self.cfg.get('background') or '#ffffff')
         form.addRow('Background', self.bg)
         self.ink = ColorButton(self.cfg.get('ink') or '', allow_none=True)
@@ -149,7 +154,7 @@ class FigureSettingsDialog(QDialog):
                    panel_letters=self.letters.isChecked(),
                    letter_style=self.letter_style.currentData(),
                    letter_size=self.letter_size.value(),
-                   label_style=self.label_style.currentData(),
+                   label_style=self.label_style.currentData(), short_names=self.short_names.isChecked(),
                    background=self.bg.color() or '#ffffff', dpi=self.dpi.value(),
                    ink=self.ink.color() or '', sketchy=self.sketchy.isChecked())
         return out

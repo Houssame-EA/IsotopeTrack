@@ -94,6 +94,8 @@ def _count(jobs):
 class DetectionPanel(FoldableBox):
     """The detection settings of the open sample, and the buttons of the detection."""
 
+    gets_room = True
+
     def __init__(self, window):
         """Build the panel, still without isotopes.
 

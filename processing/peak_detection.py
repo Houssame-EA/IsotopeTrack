@@ -4,6 +4,7 @@ from scipy.stats import poisson
 from scipy.signal import find_peaks
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.processing.peak_detection")
+from core.detection.background import dwell_of, local_background
 from tools.logging_utils import log_context
 from processing import detection_registry
 
@@ -2311,13 +2312,19 @@ class PeakDetection:
 
         Returns:
             dict[str, list[dict]]: The peaks of each isotope, without the
-            isotopes that failed.
+            isotopes that failed. Its thresholds get ``local_background`` when
+            the background was not the same during the whole run, see
+            :mod:`core.detection.background`.
         """
-        found = {}
+        found, dwell = {}, dwell_of(time)
         for name, (signal, settings, levels) in searches.items():
             try:
+                background = levels['background']
+                if not np.ndim(background) and not np.ndim(levels['threshold']):
+                    background = local_background(signal, background, levels['threshold'], dwell)
+                    levels['local_background'] = bool(np.ndim(background))
                 found[name] = self.find_particles_safe(
-                    time, signal, levels['background'], levels['threshold'],
+                    time, signal, background, levels['threshold'],
                     min_continuous_points=int(settings['min_continuous']),
                     integration_method=settings.get('integration_method', 'Background'),
                     split_method=settings.get('split_method', '1D Watershed'),

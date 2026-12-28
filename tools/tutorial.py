@@ -395,9 +395,9 @@ class UserGuideDialog(QDialog):
             The calibration windows get them too.</p>
 
             <h3>3 · Look at the warnings</h3>
-            <p>A blue button at the top right says when a signal drifts, when
+            <p>A small blue button at the top right says when a signal drifts, when
             particles are too high for the detector, or when a mass was closed for
-            some time. Each message has a suggestion. Nothing is changed by itself.</p>
+            some time. Click it to read the message and its suggestion. Nothing is changed by itself.</p>
 
             <h3>4 · Ionic calibration (Sensitivity)</h3>
             <p>Load the standards and type their concentrations. The app fits three

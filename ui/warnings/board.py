@@ -62,9 +62,9 @@ class WarningBoard(QObject):
     """The warnings of one window.
 
     The button of a kind stays as long as there is something to say. The card
-    comes by itself when something is left to do. A click anywhere else in the
-    window hides it, until there is something new, such as in another sample.
-    Closing it hides it until the user clicks a button. Nothing is removed.
+    never comes by itself: a click on a button opens it. Its ✕, a click
+    anywhere else in the window or another sample hides it again. Nothing is
+    removed.
 
     Attributes:
         card (WarningCard): The card.
@@ -84,13 +84,12 @@ class WarningBoard(QObject):
     def __init__(self, window, toasts, add_button, kinds, behind=None):
         super().__init__(window)
         self._toasts = weakref.ref(toasts)
-        self._closed = self._opened = False
         self._place, self._key = None, None
-        self._messages, self._seen = {}, frozenset()
+        self._messages = {}
         self.shown = None
         self.card = WarningCard(window, behind)
         self._elsewhere = ClickAway(self.card, lambda: (self.card, *self.buttons.values()))
-        self._elsewhere.clicked.connect(self.put_away)
+        self._elsewhere.clicked.connect(self.close)
         self.buttons = {}
         for kind in kinds:
             button = self.buttons[kind] = WarningButton()
@@ -108,27 +107,21 @@ class WarningBoard(QObject):
 
     def clear(self):
         """Start again, such as when the project is closed."""
-        self._closed = self._opened = False
         self._place = self._key = self.shown = None
-        self._seen = frozenset()
         self.refresh()
 
     def refresh(self):
         """Ask every kind what is wrong now, and show it."""
         place = tuple(kind.place() for kind in self.buttons)
         if place != self._place:
-            self._place, self._key, self._opened, self._seen = place, None, False, frozenset()
+            self._place, self._key, self.shown = place, None, None
         self._messages = {kind: found for kind in self.buttons if (found := kind.messages())}
         self._choose()
 
     def _choose(self):
-        """Decide which kind the card shows, and update the buttons."""
-        left = self._left_to_do()
-        to_do = [kind for kind in self._messages if any(one[0] is kind for one in left - self._seen)]
-        if self._closed:
-            self.shown = None
-        elif not (self._opened and self.shown in self._messages) and self.shown not in to_do:
-            self.shown, self._key = (to_do[0] if to_do else None), None
+        """Update the buttons, and the card when the user has opened it."""
+        if self.shown not in self._messages:
+            self.shown = self._key = None
         for kind, button in self.buttons.items():
             found = self._messages.get(kind)
             button.setVisible(bool(found))
@@ -145,11 +138,6 @@ class WarningBoard(QObject):
             toasts.pin(self.card)
         else:
             toasts.arrange()
-
-    def _left_to_do(self):
-        """set[tuple[Kind, str]]: Every message that something can be done about, by its kind and key."""
-        return {(kind, one.key) for kind, found in self._messages.items()
-                for one in found if not one.solved and not one.calm}
 
     def message(self):
         """The one in the card.
@@ -185,18 +173,12 @@ class WarningBoard(QObject):
             kind (Kind): What it shows, when there is something to say.
         """
         if kind in self._messages:
-            self._closed, self._opened = False, True
             self.shown, self._key = kind, None
             self._choose()
 
-    def put_away(self):
-        """Hide the card because the user goes on with something else, until there is something new."""
-        self._seen, self._opened, self.shown = self._seen | self._left_to_do(), False, None
-        self._choose()
-
     def close(self):
         """Hide the card until the user asks for it. Its buttons stay."""
-        self._closed, self._opened = True, False
+        self.shown = None
         self._choose()
 
     def step(self, by):
@@ -207,7 +189,6 @@ class WarningBoard(QObject):
         """
         found = self._messages[self.shown]
         self._key = found[(found.index(self.message()) + by) % len(found)].key
-        self._opened = True
         self._choose()
 
     def _show_in_window(self):
@@ -218,5 +199,4 @@ class WarningBoard(QObject):
     def _act(self, typed):
         message = self.message()
         if message is not None and message.act is not None:
-            self._opened = True
             message.act(typed)

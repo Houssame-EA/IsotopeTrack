@@ -1123,29 +1123,41 @@ class FigureBubble(QFrame):
         super().resizeEvent(event)
         self._fit()
 
-    def panel(self):
-        """The figure in its white publication version, as a panel of the Figure Builder.
+    def _white(self):
+        """The figure in its publication version, as a PNG file and its pixels per inch."""
+        from results.ai.figures import render_png
+        if self._fig is None:
+            return self._png, self.PICTURE_DPI
+        return render_png(self._fig, dpi=self.PAGE_DPI), self.PAGE_DPI
+
+    def panels(self):
+        """The figure for the Figure Builder: a panel for each plot, whose parts can be changed.
 
         Returns:
-            dict | None: Its settings, or None when the figure cannot be drawn.
+            list[dict]: Their settings. One panel with a finished picture when the figure has something that the
+            Figure Builder cannot draw, and none when it cannot be drawn at all.
         """
-        from results.ai.figures import render_png
+        import matplotlib
+        from results.ai.figures import figure_rc
+        from results.figure_builder.core.from_matplotlib import panels_of
         from results.figure_builder.core.images import picture_panel
         try:
-            if self._fig is None:
-                return picture_panel(self._png, self.PICTURE_DPI)
-            return picture_panel(render_png(self._fig, dpi=self.PAGE_DPI), self.PAGE_DPI)
+            if self._fig is not None:
+                with matplotlib.rc_context(figure_rc(self._fig)):
+                    panels = panels_of(self._fig)
+                if panels:
+                    return panels
+            return [picture_panel(*self._white())]
         except Exception:
             _itk_log.exception("Could not draw the figure for another window")
-            return None
+            return []
 
     def _copy_image(self):
         """Copy the figure for other programs, and for the Figure Builder."""
-        from results.figure_builder.core.images import picture_bytes
         from results.figure_builder.ui.clipboard import copy_images
-        panel, picture = self.panel(), QPixmap()
-        if panel is not None and picture.loadFromData(picture_bytes(panel['image'])):
-            copy_images([panel], picture)
+        panels, picture = self.panels(), QPixmap()
+        if panels and picture.loadFromData(self._white()[0]):
+            copy_images(panels, picture)
             self._say(1, "✓ Copied")
 
     def _to_builder(self):

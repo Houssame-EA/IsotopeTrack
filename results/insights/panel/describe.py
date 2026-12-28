@@ -128,12 +128,12 @@ def describe_samples(s: Suggestion, scope: AnalysisScope | None) -> str:
     if scope is not None and len(units) > 4 and (
             {m for _label, members in units for m in members} >= set(scope.sample_names)):
         return f"All {len(scope.sample_names)} samples"
-    parts = []
+    parts, names = [], scope.short if scope is not None else {}
     for label, members in units[:4]:
         if len(members) > 1:
-            parts.append(f"{label} ({len(members)} replicates)")
+            parts.append(f"{names.get(label, label)} ({len(members)} replicates)")
         else:
-            parts.append(members[0])
+            parts.append(names.get(members[0], members[0]))
     text = ", ".join(parts)
     if len(units) > 4:
         text += f" and {len(units) - 4} more"
@@ -177,12 +177,17 @@ def describe_scope(scope: AnalysisScope) -> tuple[str, str]:
                   "selector nodes.")
     else:
         first += "; all loaded samples."
+    names = scope.short
+    if scope.blanks:
+        first += (f" Not searched, blank{'s' if len(scope.blanks) != 1 else ''} by name: "
+                  f"{', '.join(names[blank] for blank in scope.blanks[:4])}"
+                  f"{' and more' if len(scope.blanks) > 4 else ''}.")
     count = len(scope.groups)
     groups = f"{count} group{'s' if count != 1 else ''}"
     replicated = [g for g in scope.groups if g.is_replicated]
     if not replicated:
         return first, f"{groups}, no replicates found."
-    shown = ", ".join(f"{g.name} ({len(g.members)})" for g in replicated[:4])
+    shown = ", ".join(f"{names.get(g.name, g.name)} ({len(g.members)})" for g in replicated[:4])
     if len(replicated) > 4:
         shown += f" and {len(replicated) - 4} more"
     sources = {g.source for g in replicated}

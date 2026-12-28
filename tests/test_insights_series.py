@@ -85,12 +85,15 @@ def test_the_detector_is_registered():
     assert "series" in category_keys()
 
 
+ISOTOPES = ("56Fe", "55Mn", "63Cu", "66Zn", "60Ni", "59Co", "52Cr", "51V", "48Ti", "27Al")
+
+
 def _card(title, category, confidence, **extra):
     return Suggestion(title, "r", category, confidence, "figure_builder", **extra)
 
 
 def test_every_kind_of_finding_keeps_a_place():
-    splits = [_card(f"split {i}", "ratio_split", 0.9, elements=(f"{i}Fe",)) for i in range(10)]
+    splits = [_card(f"split {i}", "ratio_split", 0.9, elements=(ISOTOPES[i],)) for i in range(10)]
     others = [_card("series", "series", 0.5), _card("types", "types", 0.4),
               _card("types 2", "types", 0.3)]
     kept = [s.title for s in best_findings(splits + others)]
@@ -101,7 +104,7 @@ def test_every_kind_of_finding_keeps_a_place():
 def test_data_warnings_are_never_cut():
     bursts = [_card(f"bursts {i}", "time", 0.2) for i in range(6)]
     flag = _card("disagree", "replicate", 0.1, explain_key="replicate_flag")
-    splits = [_card(f"split {i}", "ratio_split", 0.9, elements=(f"{i}Fe",)) for i in range(10)]
+    splits = [_card(f"split {i}", "ratio_split", 0.9, elements=(ISOTOPES[i],)) for i in range(10)]
     kept = best_findings(splits + bursts + [flag])
     assert all(s in kept for s in bursts + [flag])
     assert sum(s.category == "ratio_split" for s in kept) == _NODE_TYPE_CARD_LIMITS["figure_builder"]

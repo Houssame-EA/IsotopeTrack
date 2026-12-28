@@ -40,7 +40,8 @@ from results.ai.widgets import (
 from results.canvas.scene import CanvasScene
 from results.figure_builder.core import engine as E
 from results.figure_builder.core.expressions import ParticleTable
-from results.figure_builder.core.images import picture_panel, picture_shape
+from results.figure_builder.core.drawn import shape_of
+from results.figure_builder.core.images import picture_panel
 from results.figure_builder.ui.clipboard import copied_images
 from tests.test_ai_dialog import ScriptedWorker, _of, _pump, dialog  # noqa: F401
 
@@ -188,7 +189,7 @@ def test_a_figure_is_kept_as_a_figure_or_as_a_picture(monkeypatch):
     figure.unfit = lambda: None
     assert pack_figure(figure) is None
     bubble = FigureBubble(None, "Old", png=render_png(figure))
-    assert not bubble._pix.isNull() and bubble._btns[0].isHidden() and bubble.panel()["image"]["size"] == pytest.approx([6.0, 4.0], rel=0.2)
+    assert not bubble._pix.isNull() and bubble._btns[0].isHidden() and bubble.panels()[0]["image"]["size"] == pytest.approx([6.0, 4.0], rel=0.2)
     bubble.apply_theme()
 
 
@@ -265,8 +266,8 @@ def test_a_figure_goes_to_a_new_figure_builder(on_canvas):
     builder = next(other for other in scene.workflow_nodes if other.node_type == "figure_builder")
     assert bubble._btns[3].text() == "✓ Sent"
     panel, = builder.config["panels"]
-    assert panel["image"]["size"] == pytest.approx([6.0, 4.0], rel=0.2) and panel["rect"] == [0.0, 0.0, 1.0, 1.0]
-    assert [builder.config["figure"]["width"], builder.config["figure"]["height"]] == panel["image"]["size"]
+    assert panel["drawn"]["size"] == [6.0, 4.0] and panel["rect"] == [0.0, 0.0, 1.0, 1.0]
+    assert [builder.config["figure"]["width"], builder.config["figure"]["height"]] == [6.0, 4.0]
     links = [link.ends() for link in scene.workflow_links if link.sink_node is builder]
     assert len(links) == 1 and links[0][0] is scene.workflow_nodes[0]
     assert builder.position.y() > node.position.y() and builder._figure_dialog.isVisible()
@@ -282,7 +283,7 @@ def test_a_second_figure_joins_the_page_that_is_chosen(on_canvas, monkeypatch):
     assert len(builders) == 1 and len(builders[0].config["panels"]) == 2 and len(offered) == 2
     first, second = (panel["rect"] for panel in builders[0].config["panels"])
     assert first[1] + first[3] <= second[1] + 1e-6 and builders[0].config["figure"]["height"] == pytest.approx(
-        2 * builders[0].config["panels"][0]["image"]["size"][1], abs=0.01)
+        2 * 4.0, abs=0.01)
     monkeypatch.setattr(window, "_ask_builder", lambda *_: None)
     bubble._to_builder()
     assert len(builders[0].config["panels"]) == 2
@@ -292,7 +293,7 @@ def test_a_copied_figure_can_be_pasted_in_the_figure_builder(on_canvas):
     bubble = on_canvas[3]
     bubble._copy_image()
     panel, = copied_images()
-    assert picture_shape(panel) == pytest.approx(1.5, abs=0.02) and QApplication.clipboard().mimeData().hasImage()
+    assert shape_of(panel) == 1.5 and QApplication.clipboard().mimeData().hasImage()
 
 
 def test_a_picture_is_drawn_in_its_own_shape():

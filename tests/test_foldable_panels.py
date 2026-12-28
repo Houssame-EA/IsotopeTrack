@@ -31,15 +31,35 @@ def test_a_click_on_the_title_hides_the_panel(project_window, name):
     before, plot = panel.height(), window.plot_panel.height()
     click(panel)
     QApplication.processEvents()
-    assert was_folded(name) and panel.height() < 60 < before
-    assert window.plot_panel.height() > plot + (before - panel.height()) / 2
+    assert was_folded(name) and panel.height() < 50 < before
+    assert abs(window.plot_panel.height() - plot) <= 30, "the plot does not jump"
     window.on_sample_selected(window.sample_table.item(1, 0))
     window.detect_particles()
     QApplication.processEvents()
-    assert panel.height() < 60
+    assert panel.height() < 50
     click(panel)
     QApplication.processEvents()
-    assert not was_folded(name) and abs(panel.height() - before) <= 2
+    assert not was_folded(name) and abs(panel.height() - before) <= 6
+
+
+def test_the_results_get_the_room_of_hidden_panels(project_window):
+    window = project_window
+    window.resize(1300, 1000)
+    window.show()
+    QApplication.processEvents()
+    plot, results = window.plot_panel.height(), window.results_panel.height()
+    for panel in (window.summary_panel, window.detection_panel):
+        panel.fold(True)
+    QApplication.processEvents()
+    assert window.plot_panel.height() == plot and window.results_panel.height() > results + 50
+    click(window.results_panel)
+    QApplication.processEvents()
+    assert window.plot_panel.height() == plot and window.results_panel.height() < 50
+    for panel in (window.summary_panel, window.detection_panel):
+        panel.fold(False)
+    click(window.results_panel)
+    QApplication.processEvents()
+    assert (window.plot_panel.height(), window.results_panel.height()) == (plot, results)
 
 
 def test_only_a_click_on_the_title_counts(project_window):

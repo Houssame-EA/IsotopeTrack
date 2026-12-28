@@ -99,7 +99,9 @@ def test_a_standard_that_is_not_on_the_line(sensitivity):
     window = sensitivity(gold=(0, 1, 2, 3.5, 10))
     warnings, card = window.warnings, window.warnings.board.card
     (message,), visible = shown(warnings, warnings.lines)
-    assert visible and card.isVisible() and card.title.text() == "Not linear"
+    assert visible and not card.isVisible(), "it never comes by itself"
+    warnings.board.buttons[warnings.lines].click()
+    assert card.isVisible() and card.title.text() == "Not linear"
     assert message.isotope == "¹⁹⁷Au" and message.place == "in 5 ppb" and message.value == "−30 %"
     assert message.fact == "5 ppb is below the line" and "leave out 5 ppb" in message.advice
     assert window.fits.left_out == {} and card.action_button.text() == "Leave out 5 ppb"
@@ -121,6 +123,7 @@ def test_a_standard_that_is_wrong_in_both_isotopes_is_one_message(sensitivity):
     window.calculate_calibration()
     (message,), _ = shown(window.warnings, window.warnings.lines)
     assert "with 1 more isotope" in message.fact and "107Ag  −40 %" in message.more
+    window.warnings.board.open(window.warnings.lines)
     window.warnings.board.card.action_button.click()
     assert window.fits.left_out == {"197Au": {path}, "107Ag": {path}}
 
@@ -129,6 +132,7 @@ def test_show_goes_to_the_isotope(sensitivity):
     window = sensitivity(gold=(0, 1, 2, 3.5, 10))
     window.results_tab.show_isotope("107Ag")
     window.tab_widget.setCurrentIndex(0)
+    window.warnings.board.open(window.warnings.lines)
     window.warnings.board.card.show_button.click()
     assert window.tab_widget.currentWidget() is window.results_tab and window.results_tab.isotope == "197Au"
     assert not window.warnings.board.card.isVisible()
@@ -172,6 +176,7 @@ def test_repeats_that_changed_are_corrected(sensitivity):
     warnings, card = window.warnings, window.warnings.board.card
     message = warnings.drift.messages()[0]
     assert message.place == "5 ppb, 2 times" and message.value == "−20 %" and "1 more isotope" in message.fact
+    warnings.board.open(warnings.drift)
     assert card.title.text() == "Signal drift" and card.action_button.text() == "Correct drift"
     card.action_button.click()
     wait_for(warnings)
@@ -191,12 +196,13 @@ def test_a_hidden_window_waits(sensitivity):
     assert not window.warnings.is_looking and not window.warnings.board.buttons[window.warnings.lines].isVisibleTo(window)
     window.show()
     wait_for(window.warnings)
-    assert window.warnings.lines.messages() and window.warnings.board.card.isVisible()
+    assert window.warnings.lines.messages() and window.warnings.board.buttons[window.warnings.lines].isVisible()
 
 
 def test_the_card_leaves_the_toolbar_free(sensitivity):
     window = sensitivity(gold=(0, 1, 2, 3.5, 10))
     card = window.warnings.board.card
+    window.warnings.board.open(window.warnings.lines)
     until = time.monotonic() + 1.0
     while time.monotonic() < until:
         QApplication.processEvents()
@@ -254,12 +260,14 @@ def test_drift_in_samples_and_standards(transport):
     of_sample, of_standard = warnings.drift.messages()
     assert of_sample.place == "in 60 nm" and of_sample.action == "Apply window"
     assert of_standard.place == "in 10 ppb" and of_standard.action == "Leave out"
+    warnings.board.open(warnings.drift)
     card.action_button.click()
     settings = mass.detection_params_table.settings_of("/60 nm")
     assert settings["use_window_size"] and settings["window_size"] == 10_000
     assert warnings.drift.messages()[0].solved and card.action_button.text() == "Remove window"
     calculated(dialog, mass)
     rate, found = mass._rate, mass.samples["/60 nm"].found
+    warnings.board.open(warnings.drift)
     card.action_button.click()
     assert not mass.detection_params_table.settings_of("/60 nm")["use_window_size"]
     assert mass.samples["/60 nm"].found is not found

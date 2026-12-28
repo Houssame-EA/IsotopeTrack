@@ -40,7 +40,13 @@ PARTICLE_FORMATS = [(None, "d"), (None, ".6f"), (None, ".6f")]
 
 
 class ResultsPanel(QWidget):
-    """The peaks of the open isotope and the particles of the open sample."""
+    """The peaks of the open isotope and the particles of the open sample.
+
+    Attributes:
+        gets_room (bool): It uses the room of hidden panels, see :class:`ui.page.Page`.
+    """
+
+    gets_room = True
 
     def __init__(self, window):
         """Build the panel, still without results.
@@ -53,7 +59,6 @@ class ResultsPanel(QWidget):
         self._filled_with = {}
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(15, 10, 15, 10)
         layout.setSpacing(8)
         layout.addWidget(self._build_tabs())
         self.peaks_table = self._build_table(self._peak_chosen)
@@ -141,7 +146,19 @@ class ResultsPanel(QWidget):
             tab.setHidden(folded)
         self.peaks_table.setHidden(folded or not peaks)
         self.particles_table.setHidden(folded or peaks)
+        around = 4 if folded else 10
+        self.layout().setContentsMargins(15, around, 15, around)
         fit_when_folded(self, folded)
+
+    @property
+    def folded(self):
+        """bool: Whether only the title is left."""
+        return self._title.folded
+
+    @property
+    def open_room(self):
+        """int: The least height when it is open, in pixels."""
+        return self._bar.minimumSizeHint().height() + self.peaks_table.minimumHeight() + 28
 
     def _tab_changed(self, peaks):
         """Show the other table.

@@ -32,6 +32,7 @@ from results.figure_builder.core import engine as E
 from results.figure_builder.core import massbias as MB
 from results.figure_builder.core import styles as S
 from results.figure_builder.core.axes import TICK_FORMATS
+from results.figure_builder.core.drawn import ALL_MARKERS
 from results.figure_builder.core.expressions import DATA_TYPES
 from results.figure_builder.core.groups import GROUP_SORTS
 from results.figure_builder.core.marks import BANDS, HATCHES, SHAPE_TYPES
@@ -45,7 +46,7 @@ VALUED = {'histogram', 'box', 'violin', 'bar', 'pie', 'strip', 'ridgeline', 'ecd
           'estimate'}
 SUMMARISED = {'histogram', 'box', 'violin', 'strip', 'ridgeline'}
 MATRIX = {'corr_matrix', 'heatmap', 'cooccurrence'}
-CBAR = {'scatter', 'density', 'hexbin', 'ternary', 'ordered_map', 'image'} | MATRIX
+CBAR = {'scatter', 'density', 'hexbin', 'ternary', 'ordered_map', 'image', 'drawn'} | MATRIX
 MARKABLE = {'histogram', 'ecdf', 'ridgeline', 'box', 'violin', 'strip', 'scatter', 'bar'}
 SORTABLE = {'box', 'violin', 'strip', 'ridgeline', 'histogram', 'ecdf'}
 PER_ML = {'histogram', 'bar', 'pie'}
@@ -58,13 +59,13 @@ GROUPING = {'scatter', 'line', 'histogram', 'box', 'violin', 'bar', 'pie', 'tern
             'strip', 'ridgeline', 'contour', 'hexbin', 'ecdf', 'timeline', 'estimate'} | ITEMS
 ALL = set(E.PANEL_KINDS)
 
-STORED = {'text', 'spectrum', 'cluster_tree', 'image'}
+STORED = {'text', 'spectrum', 'cluster_tree', 'image', 'drawn'}
 """Kinds drawn from what the panel itself stores, not from the particles."""
 
 MARKED = {'scatter', 'ternary', 'line', 'pairs', 'strip', 'timeline', 'lollipop'}
 LEGENDED = ALL - {'ordered_map', 'text', 'code', 'box', 'violin', 'density', 'hexbin', 'strip', 'ridgeline'} - MATRIX
 SHAPED = set(E.SHAPE_KINDS)
-IMAGED = PLOTS | {'image'}
+IMAGED = PLOTS | {'image', 'drawn'}
 TICKED = IMAGED | {'ridgeline', 'parallel', 'combinations', 'composition'}
 RENAMEABLE = ITEMS | {'bar', 'pie', 'ordered_map'}
 AGG = {'mean': 'Mean', 'median': 'Median', 'sum': 'Sum', 'count': 'Particle count'}
@@ -99,6 +100,21 @@ SHAPE_COLUMNS = [
     ('layer', 'Layer', 'combo', {'back': 'Behind data', 'front': 'In front'}, 100),
     ('text', 'Write label', 'check', None, 70),
 ]
+PART_COLUMNS = [
+    ('show', 'Show', 'check', None, 46),
+    ('color', 'Colour', 'color', None, 58),
+    ('name', 'Name', 'text', None, 0),
+    ('what', 'Part', 'label', None, 74),
+    ('alpha', 'Opacity', 'float', (0, 1, 0.05), 64),
+    ('size', 'Size', 'float', (0, 200, 0.5), 64),
+    ('line', 'Line width', 'float', (0, 50, 0.2), 72),
+    ('style', 'Line', 'combo', S.LINE_STYLES, 84),
+    ('marker', 'Marker', 'combo', ALL_MARKERS, 96),
+]
+SCALED = ('colormap', 'reverse_cmap', 'log_color', 'c_min', 'c_max', 'cbar_label', 'cbar_loc', 'cbar_length', 'cbar_width',
+          'cbar_pad')
+"""What a figure of the assistant has only when values give it its colours."""
+
 ANNOTATION_COLUMNS = [
     ('text', 'Text', 'text', None, 0),
     ('x', 'x', 'text', None, 48),
@@ -122,6 +138,7 @@ FIELDS = [
     ('Data', 'Chart', 'data_type', 'Quantity (unit)', 'combo', ALL - STORED,
      {'': 'Figure default', **{k: k for k in DATA_TYPES}}),
     ('Data', 'Chart', 'title', 'Panel title', 'text', ALL, 'optional'),
+    ('Data', 'Parts of the figure', 'parts', '', 'parts', {'drawn'}, None),
     ('Data', 'What to plot', 'x', 'X', 'expr', XLINE, 'e.g. Fe   or   log(Ag)'),
     ('Data', 'What to plot', 'y', 'Y', 'expr', XLINE, 'e.g. Fe/Cu'),
     ('Data', 'What to plot', 'y2', 'Right Y axis', 'expr', {'scatter'}, 'optional, e.g. mass:Fe'),
@@ -251,12 +268,12 @@ FIELDS = [
     ('Style', 'Colour scale', 'missing_color', 'Their colour', 'color', {'scatter', 'image'}, None),
     ('Style', 'Colour scale', 'missing_label', 'Their legend name', 'text', {'scatter'}, 'e.g. no 27Al'),
     ('Style', 'Colour scale', 'colormap', 'Colour map', 'combo',
-     {'scatter', 'density', 'heatmap', 'cooccurrence', 'hexbin', 'ternary', 'ordered_map', 'image'},
+     {'scatter', 'density', 'heatmap', 'cooccurrence', 'hexbin', 'ternary', 'ordered_map', 'image', 'drawn'},
      {k: k for k in S.COLORMAPS}),
     ('Style', 'Colour scale', 'div_cmap', 'Colour map', 'combo', {'corr_matrix'},
      {k: k for k in ('RdBu_r', 'coolwarm', 'bwr', 'seismic', 'PiYG', 'PRGn', 'BrBG', 'RdYlBu_r')}),
     ('Style', 'Colour scale', 'reverse_cmap', 'Reverse colour map', 'check',
-     {'scatter', 'density', 'hexbin', 'image'} | MATRIX, None),
+     {'scatter', 'density', 'hexbin', 'image', 'drawn'} | MATRIX, None),
     ('Style', 'Colour bar', 'cbar_loc', 'Position', 'combo', CBAR, E.CBAR_LOCATIONS),
     ('Style', 'Colour bar', 'cbar_length', 'Length (0 = auto)', 'float', CBAR, (0, 1, 0.05)),
     ('Style', 'Colour bar', 'cbar_width', 'Thickness (inches)', 'float', CBAR, (0.04, 1, 0.02)),
@@ -290,7 +307,7 @@ FIELDS = [
      {'cluster_tree'}, None),
     ('Style', 'Chart options', 'edge_pos_color', 'Positive links', 'color', {'network'}, None),
     ('Style', 'Chart options', 'edge_neg_color', 'Negative links', 'color', {'network'}, None),
-    ('Style', 'Chart options', 'log_color', 'Log colour scale', 'check', {'heatmap', 'hexbin', 'image'}, None),
+    ('Style', 'Chart options', 'log_color', 'Log colour scale', 'check', {'heatmap', 'hexbin', 'image', 'drawn'}, None),
     ('Style', 'Chart options', 'smooth', 'Smooth', 'check', {'image'}, None),
     ('Style', 'Chart options', 'scale_bar', 'Scale bar', 'text', {'image'}, 'its length, e.g. 200'),
     ('Style', 'Chart options', 'transpose', 'Swap rows and columns', 'check', {'heatmap'}, None),
@@ -363,20 +380,20 @@ FIELDS = [
     ('Style', 'Chart options', 'stacked', 'Stack the values', 'check', {'bar'}, None),
     ('Style', 'Chart options', 'donut', 'Donut', 'check', {'pie'}, None),
     ('Style', 'Background', 'panel_bg', 'Panel background', 'color', ALL - {'pairs'}, None),
-    ('Axes', 'Labels', 'x_label', 'X label', 'text', XLINE | {'image', 'spectrum', 'ordered_map', 'histogram', 'heatmap', 'combinations', 'composition', 'ridgeline'}, 'automatic'),
+    ('Axes', 'Labels', 'x_label', 'X label', 'text', XLINE | {'image', 'drawn', 'spectrum', 'ordered_map', 'histogram', 'heatmap', 'combinations', 'composition', 'ridgeline'}, 'automatic'),
     ('Axes', 'Labels', 'y_label', 'Y label', 'text', IMAGED | {'heatmap', 'combinations', 'composition', 'parallel'}, 'automatic'),
     ('Axes', 'Labels', 'y2_label', 'Right Y label', 'text', {'scatter'}, 'automatic'),
     ('Axes', 'Labels', 'a_label', 'Top corner', 'text', {'ternary'}, 'automatic'),
     ('Axes', 'Labels', 'b_label', 'Left corner', 'text', {'ternary'}, 'automatic'),
     ('Axes', 'Labels', 'c_label', 'Right corner', 'text', {'ternary'}, 'automatic'),
-    ('Axes', 'Labels', 'cbar_label', 'Colour bar label', 'text', {'scatter', 'density', 'hexbin', 'image'} | MATRIX, 'automatic'),
+    ('Axes', 'Labels', 'cbar_label', 'Colour bar label', 'text', {'scatter', 'density', 'hexbin', 'image', 'drawn'} | MATRIX, 'automatic'),
     ('Axes', 'Labels', 'styles_button', '', 'button', ALL, 'Text styles: bold, italic, size, colour…'),
     ('Axes', 'Labels', 'rename_button', '', 'button', RENAMEABLE, 'Rename isotopes / items…'),
-    ('Axes', 'Scale', 'log_x', 'Log X', 'check', XLINE | {'histogram', 'ridgeline', 'ecdf'}, None),
-    ('Axes', 'Scale', 'log_y', 'Log Y', 'check', PLOTS - {'ecdf'} | {'combinations'}, None),
+    ('Axes', 'Scale', 'log_x', 'Log X', 'check', XLINE | {'histogram', 'ridgeline', 'ecdf', 'drawn'}, None),
+    ('Axes', 'Scale', 'log_y', 'Log Y', 'check', PLOTS - {'ecdf'} | {'combinations', 'drawn'}, None),
     ('Axes', 'Scale', 'log_y2', 'Log right Y', 'check', {'scatter'}, None),
-    ('Axes', 'Range', 'x_min', 'X from', 'text', XLINE | {'histogram', 'spectrum', 'image'}, 'auto'),
-    ('Axes', 'Range', 'x_max', 'X to', 'text', XLINE | {'histogram', 'spectrum', 'image'}, 'auto'),
+    ('Axes', 'Range', 'x_min', 'X from', 'text', XLINE | {'histogram', 'spectrum', 'image', 'drawn'}, 'auto'),
+    ('Axes', 'Range', 'x_max', 'X to', 'text', XLINE | {'histogram', 'spectrum', 'image', 'drawn'}, 'auto'),
     ('Axes', 'Range', 'y_min', 'Y from', 'text', IMAGED, 'auto'),
     ('Axes', 'Range', 'y_max', 'Y to', 'text', IMAGED, 'auto'),
     ('Axes', 'Ticks and frame', 'frame', 'Frame', 'combo', IMAGED,
@@ -387,7 +404,7 @@ FIELDS = [
     ('Axes', 'Ticks and frame', 'sci_x', 'Scientific X', 'check', XLINE | {'histogram'}, None),
     ('Axes', 'Ticks and frame', 'sci_y', 'Scientific Y', 'check', PLOTS, None),
     ('Axes', 'Ticks and frame', 'xtick_rotation', 'Rotate X labels (°)', 'int',
-     PLOTS | MATRIX | {'combinations', 'parallel', 'ordered_map'}, (-90, 90)),
+     PLOTS | MATRIX | {'combinations', 'parallel', 'ordered_map', 'drawn'}, (-90, 90)),
     ('Axes', 'Ticks and frame', 'x_ticks', 'X ticks', 'text', TICKED, 'step (e.g. 50) or values (1, 10, 100)'),
     ('Axes', 'Ticks and frame', 'y_ticks', 'Y ticks', 'text', TICKED, 'step or values'),
     ('Axes', 'Ticks and frame', 'x_format', 'X numbers', 'combo', TICKED, TICK_FORMATS),
@@ -395,15 +412,15 @@ FIELDS = [
     ('Axes', 'Ticks and frame', 'invert_x', 'Reverse X', 'check', TICKED, None),
     ('Axes', 'Ticks and frame', 'invert_y', 'Reverse Y', 'check', TICKED, None),
     ('Axes', 'Ticks and frame', 'axis_color', 'Axis colour', 'color', TICKED, None),
-    ('Axes', 'Grid', 'grid', 'Grid', 'check', PLOTS | {'ternary', 'combinations'}, None),
+    ('Axes', 'Grid', 'grid', 'Grid', 'check', PLOTS | {'drawn', 'ternary', 'combinations'}, None),
     ('Axes', 'Grid', 'grid_axis', 'Grid lines on', 'combo', TICKED,
      {'both': 'X and Y', 'x': 'X only', 'y': 'Y only'}),
     ('Axes', 'Grid', 'grid_minor', 'Minor grid', 'check', TICKED, None),
     ('Axes', 'Grid', 'grid_color', 'Grid colour', 'color', TICKED, None),
-    ('Axes', 'Ticks and frame', 'aspect_equal', 'Equal X/Y scale', 'check', XY | {'image'}, None),
-    ('Axes', 'Ticks and frame', 'no_axes', 'Hide the axes', 'check', {'image'}, None),
-    ('Axes', 'Guide lines', 'hlines', 'Horizontal lines at', 'text', PLOTS, 'e.g. 1, 10'),
-    ('Axes', 'Guide lines', 'vlines', 'Vertical lines at', 'text', XLINE | {'histogram'}, 'e.g. 100'),
+    ('Axes', 'Ticks and frame', 'aspect_equal', 'Equal X/Y scale', 'check', XY | {'image', 'drawn'}, None),
+    ('Axes', 'Ticks and frame', 'no_axes', 'Hide the axes', 'check', {'image', 'drawn'}, None),
+    ('Axes', 'Guide lines', 'hlines', 'Horizontal lines at', 'text', PLOTS | {'drawn'}, 'e.g. 1, 10'),
+    ('Axes', 'Guide lines', 'vlines', 'Vertical lines at', 'text', XLINE | {'histogram', 'drawn'}, 'e.g. 100'),
     ('Axes', 'Guide lines', 'diagonal', 'y = x line', 'check', {'scatter'}, None),
     ('Axes', 'Legend', 'legend', 'Show legend', 'check', LEGENDED, None),
     ('Axes', 'Legend', 'legend_frame', 'Frame behind the legend', 'check', LEGENDED, None),

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 import matplotlib
 
+from core.sample_names import short_names
 from results.figure_builder.core import references, textstyle
 from results.figure_builder.core.report import RenderReport
 from results.figure_builder.core.spec import normalise_spec
@@ -98,11 +99,11 @@ class Drawing:
                 for child in part.children:
                     child.remove()
                 del self._parts[name]
-        colors = palette_colors(spec['figure'].get('palette'))
+        colors, names = palette_colors(spec['figure'].get('palette')), sample_names(spec['figure'], table)
         for index, panel in enumerate(spec['panels']):
             if panel['id'] in self._parts:
                 continue
-            panel['_palette'] = colors
+            panel['_palette'], panel['_names'] = colors, names
             there, report = set(map(id, self.fig.get_children())), RenderReport()
             self._draw_panel(self.fig, index, panel, spec, table, report)
             children = [child for child in self.fig.get_children() if id(child) not in there]
@@ -130,6 +131,22 @@ class Drawing:
             for name in ('errors', 'counts', 'axes', 'artists'):
                 getattr(report, name).update(getattr(found, name))
         return report
+
+
+def sample_names(settings, table):
+    """What is written for the samples whose names are too long.
+
+    Args:
+        settings (dict): Settings of the figure. ``sample_names`` are names that came with the design.
+        table (ParticleTable): The particles.
+
+    Returns:
+        dict[str, str]: Name to short name; empty when the user wants the whole names.
+    """
+    if not settings.get('short_names', True) or not len(table):
+        return {}
+    given = settings.get('sample_names') or {}
+    return {**short_names(name for name in table.samples() if name not in given), **given}
 
 
 def _written(design):

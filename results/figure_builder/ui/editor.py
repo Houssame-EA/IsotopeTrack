@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from results.figure_builder.core import engine as E
+from results.figure_builder.core.drawn import KEPT
 from results.figure_builder.core.expressions import (
     QUANTITY_PREFIXES,
     split_list,
@@ -39,7 +40,9 @@ from results.figure_builder.ui.fields import (
     GROUPING,
     LABELS,
     MASS_BIAS,
+    PART_COLUMNS,
     RULE_COLUMNS,
+    SCALED,
     SERIES_COLUMNS,
     SHAPE_COLUMNS,
     SHARES,
@@ -188,7 +191,7 @@ class PanelEditor(QWidget):
             box, form = self.sections[(tab, section)]
             w = self._make(key, kind, opts)
             self.widgets[key] = (kind, w)
-            if kind in ('rules', 'series', 'annotations', 'shapes', 'groups', 'code', 'longtext', 'button'):
+            if kind in ('rules', 'series', 'annotations', 'shapes', 'parts', 'groups', 'code', 'longtext', 'button'):
                 form.addRow(w)
                 self.rows[key] = (None, w)
             else:
@@ -269,10 +272,14 @@ class PanelEditor(QWidget):
                          lambda i: {'type': 'xband', 'color': '#9ca3af', 'alpha': 0.25,
                                     'hatch': '', 'style': '--', 'layer': 'back'})
             w.changed.connect(lambda ww=w: self._set('shapes', ww.rows()))
+        elif kind == 'parts':
+            w = RowTable(PART_COLUMNS, None, keep=KEPT)
+            w.changed.connect(lambda ww=w: self._set('parts', ww.rows()))
         elif kind == 'annotations':
             w = RowTable(ANNOTATION_COLUMNS, '+ Add text',
                          lambda i: {'text': 'Note', 'x': '0.05', 'y': f'{0.92 - 0.08 * i:.2f}',
-                                    'coords': 'axes', 'size': 10.0, 'color': '#222222'})
+                                    'coords': 'axes', 'size': 10.0, 'color': '#222222'},
+                         keep=('ha', 'va', 'turn'))
             w.changed.connect(lambda ww=w: self._set('annotations', ww.rows()))
         elif kind == 'groups':
             w = GroupsTable()
@@ -393,7 +400,8 @@ class PanelEditor(QWidget):
             return
         self._loading = True
         kinds = self.widgets['kind'][1]
-        kinds.view().setRowHidden(kinds.findData('image'), panel.get('kind') != 'image')
+        for stored in ('image', 'drawn'):
+            kinds.view().setRowHidden(kinds.findData(stored), panel.get('kind') != stored)
         for key, (kind, w) in self.widgets.items():
             v = panel.get(key, E.PANEL_DEFAULTS.get(key))
             if kind == 'combo':
@@ -408,7 +416,7 @@ class PanelEditor(QWidget):
                 w.setValue(int(v or 0))
             elif kind == 'color':
                 w.set_color(v)
-            elif kind in ('rules', 'series', 'annotations', 'shapes'):
+            elif kind in ('rules', 'series', 'annotations', 'shapes', 'parts'):
                 w.set_rows(v)
             elif kind in ('groups', 'button'):
                 pass
@@ -569,6 +577,8 @@ class PanelEditor(QWidget):
             return True
         if key in ('c_min', 'c_max') and kind in ('scatter', 'ternary'):
             return bool((p.get('color_by') or '').strip())
+        if kind == 'drawn' and key in SCALED:
+            return bool((p.get('drawn') or {}).get('scale'))
         if kind == 'image':
             return kind in kinds and self._visible_for_image(key)
         if key == 'show_missing':

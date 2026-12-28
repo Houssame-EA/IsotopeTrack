@@ -137,6 +137,50 @@ def _components(X):
     return sizes, components
 
 
+SHORT_ARROW = 0.3
+"""Arrows shorter than this share of the longest one get no name: their names would lie on each other."""
+
+
+def arrow_labels(ax, loadings, names, scale, box):
+    """Arrows from the centre to each loading, with names on those long enough to tell them apart.
+
+    Args:
+        ax: The plot.
+        loadings: One row for each isotope, with its two values.
+        names: What is written at each arrow.
+        scale: How long the arrows are.
+        box: The colour behind the names.
+    """
+    lengths = np.hypot(*np.asarray(loadings, dtype=float).T)
+    for (lx, ly), name, length in zip(loadings, names, lengths):
+        ax.annotate('', xy=(lx * scale, ly * scale), xytext=(0, 0),
+                    arrowprops={'arrowstyle': '-|>', 'color': ink('#111827'), 'lw': 1.2}, zorder=5)
+        if length < SHORT_ARROW * lengths.max():
+            continue
+        text = ax.text(lx * scale * 1.1, ly * scale * 1.1, name, ha='center', va='center', fontsize='small',
+                       zorder=6, color=ink('#111827'),
+                       bbox={'boxstyle': 'round,pad=0.15', 'fc': box, 'ec': 'none', 'alpha': 0.75})
+        text._fb_cell = True
+
+
+def arrow_scale(loadings: np.ndarray, points: np.ndarray) -> float:
+    """Length that keeps every loading arrow, and its label, inside the points' extent.
+
+    Each arrow is held within the extent of the points on the side it
+    points to, so arrows stay inside the map when the points spread further
+    one way than the other.
+    """
+    if not len(points):
+        return 1.0
+    high = np.maximum(points.max(axis=0), 1e-12)
+    low = np.maximum(-points.min(axis=0), 1e-12)
+    room = np.where(loadings > 0, high, low)
+    with np.errstate(divide='ignore'):
+        fits = np.where(np.abs(loadings) > 1e-12, room / np.abs(loadings), np.inf)
+    best = float(np.min(fits)) if np.isfinite(fits).any() else 1.0
+    return 0.8 * best
+
+
 def draw_pca(fig, ax, panel, table, report, style):
     """Principal components of particle compositions, with loadings drawn as arrows.
 
@@ -189,15 +233,7 @@ def draw_pca(fig, ax, panel, table, report, style):
     if panel.get('pca_loadings', True):
         names = [item_label(panel, e, table, style, short=True) for e in exprs]
         L = Vt[:2].T
-        span = np.abs(scores).max(axis=0)
-        scale = 0.85 * float(np.min(span / np.maximum(np.abs(L).max(axis=0), 1e-12)))
-        for (lx, ly), name in zip(L, names):
-            ax.annotate('', xy=(lx * scale, ly * scale), xytext=(0, 0),
-                        arrowprops={'arrowstyle': '-|>', 'color': ink('#111827'), 'lw': 1.2}, zorder=5)
-            t = ax.text(lx * scale * 1.1, ly * scale * 1.1, name, ha='center', va='center',
-                        fontsize='small', zorder=6, color=ink('#111827'),
-                        bbox={'boxstyle': 'round,pad=0.15', 'fc': 'white', 'ec': 'none', 'alpha': 0.75})
-            t._fb_cell = True
+        arrow_labels(ax, L, names, arrow_scale(L, scores), panel.get('panel_bg') or 'white')
     ax.axhline(0, color='#9ca3af', lw=0.7, zorder=1)
     ax.axvline(0, color='#9ca3af', lw=0.7, zorder=1)
     hd = handles(report, panel)

@@ -37,13 +37,16 @@ from results.insights.figures.samples import share_size_sentence
 MATRIX_ELEMENTS = 8
 """Most elements shown in a matrix about two elements: the two and their closest company."""
 
+MOST_SHOWN = 12
+"""Most elements shown in a matrix about all elements."""
+
 
 def _company(ctx: FigureContext, focus, limit: int = MATRIX_ELEMENTS) -> str:
     """The elements most often found in the particles carrying the *focus* elements.
 
     A matrix of every measured isotope is unreadable and mostly empty; the
     ones that matter to a finding about two elements are those two and what
-    travels with them.
+    travels with them. Without a focus, the elements found most often come back.
 
     Returns:
         A comma-separated list for a panel's ``isotopes``, the focus elements
@@ -55,9 +58,7 @@ def _company(ctx: FigureContext, focus, limit: int = MATRIX_ELEMENTS) -> str:
     if table is None or len(labels) <= limit:
         return ""
     focus = [f for f in focus if f in labels]
-    if not focus:
-        return ""
-    held = np.zeros(len(table), dtype=bool)
+    held = np.full(len(table), not focus)
     for f in focus:
         held |= ev._eval(table, f) > 0
     counts = {lab: int(np.sum(held & (ev._eval(table, lab) > 0))) for lab in labels
@@ -276,8 +277,10 @@ def composition_story(s, ctx):
                           "corners mean mixing."))
     else:
         story.append((figure_panel("cooccurrence", "How often elements share particles",
-                                   cooc_mode="joint", **picked),
-                      "Elements that often share particles belong to the same particle type."))
+                                   cooc_mode="joint", isotopes=_company(ctx, tuple(els), MOST_SHOWN)),
+                      "Elements that often share particles belong to the same particle type."
+                      + (f" The {MOST_SHOWN} elements found most often are shown."
+                         if ctx.table is not None and len(ctx.table.labels) > MOST_SHOWN else "")))
     if "mass" in ctx.quantities:
         story.append((figure_panel("pie", "Main element and its companions", pie_mode="sunburst",
                                    top_n=6, sun_outer=4),

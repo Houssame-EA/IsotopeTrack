@@ -128,7 +128,7 @@ Sample
 | Add a kind of node to the canvas | the node, a `WorkflowNode` (`results/canvas/node.py`), what is drawn of it, a `NodeItem` (`node_item.py`), and a line for each in `NODE_KINDS` and `NODE_ITEMS` (`kinds.py`). What it takes in and gives out is in `IN_AND_OUT` (`rules.py`) |
 | Change the canvas | `results/canvas/`: `scene.py` has the nodes, links and undo, `rules.py` which nodes can be linked, `flow.py` how the data goes over the links and who lets go of it, `link_drag.py` links drawn with the mouse, `view.py` zoom and scrolling, `palette.py` the list on the left, `window.py` the window, `style.py` its colours. Several links change inside `with scene.data_held():`, then `scene.flush_data_flow()` sends the data once |
 | Change how figure windows open, close, show their small picture or are saved | `results/canvas/figure_windows.py`. A setting of a figure keeps its name, as projects are read by older versions too |
-| Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly. A panel that a click on its title hides is a `FoldableBox`, or has a `FoldTitle` (`ui/widgets/foldable.py`). A dialog is a `PageWindow` (`widget/page_window.py`), which gives the title, the cards, the note, the buttons and the table their look in both themes |
+| Add a panel or dialog | `ui/panels/` or `ui/dialogs/`; it talks to `app/`, never to `core/` data directly. A panel that a click on its title hides is a `FoldableBox`, or has a `FoldTitle` (`ui/widgets/foldable.py`); `ui/page.py` gives the room of a hidden panel to those with `gets_room`, and the plot keeps its height. A dialog is a `PageWindow` (`widget/page_window.py`), which gives the title, the cards, the note, the buttons and the table their look in both themes |
 | Add a command to a menu, or a button to the sidebar | `MENUS` (`ui/menu_bar.py`); `CALIBRATION` or `SAMPLES` (`ui/sidebar.py`). Each entry has a name, an icon and what is called with the window |
 | Tell the user something | `window.set_status(text)` and `window.set_progress(percent)` for the status bar, `window.notify(text)` for a message that goes away by itself |
 | Change what counts as signal drift | `core/checks/drift.py` finds it in the background of a run, `app/drift.py` goes through a project and lets the detection follow a drift (Window Size). The runs of a calibration are looked at by the same search |
@@ -137,10 +137,12 @@ Sample
 | Change what counts as "not linear" | `core/checks/linearity.py`, for the standards and for the particle sizes. The orange ring on the plot of a calibration is the same point |
 | Change which peaks make one particle | `core/detection/particles.py` puts peaks together that overlap, `core/detection/coincidence.py` those with close centres: it learns the usual distance of each isotope and the allowed one from the peaks of the project. `app/coincidence.py` holds the choice of the user and what was learned, `ui/panels/coincidence.py` is the setting above the parameters table |
 | Change a help page | `tools/guide_content.py` has the texts and the click areas of the User Guide (0 to 1 of the picture, in `images/`); `tools/interactive_guide.py` shows them. Pages of Detection Methods: `tools/help_dialogs.py`, `tools/help_coincidence.py` with real events in `help_coincidence_data.py`, and `tools/help_warnings.py`, which runs the checks of `core/checks/` on a simulated run. Equations: the texts are in `tools/equations_reference.py`; the pictures are in `tools/equations_figures.py` (drawn from the worked example for the Sensitivity, files in `images/` for the Transport Rate) |
-| Add a warning about the data | the check in `core/checks/`, without a window; then a `Kind` (`ui/warnings/board.py`) that gives a `Message` (`ui/warnings/card.py`) for each problem: what it is, a small drawing, what helps, and a button that does it. A long search is a generator that runs in `InSteps` (`ui/warnings/steps.py`). The kinds of the main window are in `ui/warnings/main_window.py`, those of the calibrations in `calibration_methods/ionic_warnings.py` and `te_warnings.py`, with their shared part in `run_warnings.py`. Nothing is changed before the user clicks, and everything can be taken back |
-| Add a search to Insights | a file in `results/insights/searches/` with a function that gets the context (`context.py`) and returns findings (`suggestion.py`); a line in the list of `search.py`; its text in `explain.py`; its explained figure in `figures/`, with a line in `figures/designs.py`. The heading of the panel is in `panel/describe.py`. A search has no window and is tested without one |
-| Change what a project keeps of the AI assistant | `results/ai/saved_chats.py` has the form of the conversations, without a window: plain values and packed figures only, so that every version of the app can open the project. `reopen_chats.py` shows them again, a little at a time; whatever is written in a conversation has to be recorded there (`_record()`, `_remark()`) or it is lost. `to_builder.py` puts a figure of the assistant on a page of the Figure Builder, as a finished picture |
+| Add a warning about the data | the check in `core/checks/`, without a window; then a `Kind` (`ui/warnings/board.py`) that gives a `Message` (`ui/warnings/card.py`) for each problem: what it is, a small drawing, what helps, and a button that does it. A long search is a generator that runs in `InSteps` (`ui/warnings/steps.py`). The kinds of the main window are in `ui/warnings/main_window.py`, those of the calibrations in `calibration_methods/ionic_warnings.py` and `te_warnings.py`, with their shared part in `run_warnings.py`. No card opens by itself. Nothing is changed before the user clicks, and everything can be taken back |
+| Add a search to Insights | a file in `results/insights/searches/` with a function that gets the context (`context.py`) and returns findings (`suggestion.py`); a line in the list of `search.py`; its text in `explain.py`; its explained figure in `figures/`, with a line in `figures/designs.py`. The heading of the panel is in `panel/describe.py`. Write the whole names of samples: the search and the figures make them shorter (`core/sample_names.py`, also for blanks and for the date behind a name). A search has no window and is tested without one |
+| Change what a project keeps of the AI assistant | `results/ai/saved_chats.py` has the form of the conversations, without a window: plain values and packed figures only, so that every version of the app can open the project. `reopen_chats.py` shows them again, a little at a time; whatever is written in a conversation has to be recorded there (`_record()`, `_remark()`) or it is lost. `to_builder.py` puts a figure of the assistant on a page of the Figure Builder |
 | Add a kind of chart to the Figure Builder | a function in `results/figure_builder/charts/`, a line in `core/spec.py` and in `core/engine.py`, its settings in `ui/fields.py` and its icon in `ui/icons.py`. Groups, axes, legends, marks and color scales are shared: `core/groups.py`, `axes.py`, `legends.py`, `marks.py`, `colorbars.py` |
+| Change what can be edited in a figure of the AI assistant | `results/figure_builder/core/from_matplotlib.py` reads a Matplotlib figure and returns a panel of the kind `drawn` for each of its plots, or None for what it cannot read: the page then gets a picture. `core/drawn.py` has the form of the parts and what the user changed on them, `charts/drawn.py` draws them |
+| Change the background of a particle | the detection limit comes from the whole run or its moving window (`processing/peak_detection.py`). The counts are taken above the background around the particle, `local_background()` in `core/detection/background.py`, which returns the same number as before when the signal is steady |
 | Make a chart of the Figure Builder fast | After a change only the panels that changed are drawn again (`core/drawing.py`), so a chart may only depend on its panel, the settings of the figure, the variables and the table. What takes long and does not depend on the panel goes through `table.remembered()`. Many values: `density_on()` (`core/density.py`), `combinations_of()` (`charts/matrices.py`), `table.having("sample", name)` instead of comparing texts |
 | Change the single-ion distribution (SIA) | `loading/sia_reader.py` reads it and works out σ, without a window. `SIAManager` (`loading/SIA_manager.py`) keeps the one that is loaded and gives σ to the detection. The windows are in `ui/dialogs/sia/`: `window.py`, `plots.py` and `history.py` |
 | Change an equation of the isobaric correction | the table is `utils/isobaric_correction.py`; `Equations` (`app/isobaric_equations.py`) has what the user wrote or switched off and says what an isotope still needs; `app/isobaric.py` corrects the signals |
@@ -223,7 +225,7 @@ Each step keeps the app working, is tested, and is committed on its own.
 
 ### Files still to split
 
-The files with more than 1,000 lines, without the tests: 23 on 27 December 2026,
+The files with more than 1,000 lines, without the tests: 23 on 28 December 2026,
 48 before V16. They are split one at a time, with the same results before
 and after. When one is done, take it off this list.
 
@@ -231,7 +233,7 @@ and after. When one is done, take it off this list.
 
 | File | Lines | How to split it |
 |---|---|---|
-| `tools/help_dialogs.py` | 3,719 | one file for each help window and each animation |
+| `tools/help_dialogs.py` | 3,615 | one file for each help window and each animation |
 
 **Then**
 
@@ -242,21 +244,21 @@ and after. When one is done, take it off this list.
 | `results/ai/dialog.py` | 2,092 | one class: the chat, running the code, the exploration, the toolbar. The model side is in `model_side.py` already, the next ones are the exploration and the toolbar |
 | `widget/periodic_table_widget.py`, `results/results_periodic.py` | 2,006 and 1,309 | two periodic tables: see together what they can share |
 | `results/cluster/live.py` | 1,847 | the data of the view, the workers, the controller |
-| `tools/theme.py` | 1,861 | the colors, and one file for each style sheet |
+| `tools/theme.py` | 1,864 | the colors, and one file for each style sheet |
 | `tools/particle_classifier_simple_dialog.py` | 1,650 | one class of 1,477 lines: a file for each part of the window |
 | `tools/logging_utils.py` | 1,573 | the logging, the log window |
-| `save_export/export_utils.py` | 1,287 | three long functions: the data, the sample file, the summary file |
-| `save_export/project_manager.py` | 1,167 | saving, loading |
+| `save_export/export_utils.py` | 1,281 | three long functions: the data, the sample file, the summary file |
+| `save_export/project_manager.py` | 1,173 | saving, loading |
 
 **After the release, with care**
 
 | File | Lines | How to split it |
 |---|---|---|
-| `processing/peak_detection.py` | 2,341 | thresholds, peak finding, compound Poisson, into `core/detection/`. All results depend on it: compare on real runs |
+| `processing/peak_detection.py` | 2,348 | thresholds, peak finding, compound Poisson, into `core/detection/`. All results depend on it: compare on real runs |
 
 **Can stay**: a little over the limit and about one topic, or mostly text.
-`tools/guide_content.py` (3,936, text), `tools/equations_reference.py` (1,458,
-text), `results/ai/benchmark.py` (1,849), `results/ai/widgets.py` (1,589),
+`tools/guide_content.py` (3,960, text), `tools/equations_reference.py` (1,457,
+text), `results/ai/benchmark.py` (1,849), `results/ai/widgets.py` (1,601),
 `results/ai/analysis.py` (1,139), `results/cluster/live_qt/panel.py` (1,464) and
 `scatter.py` (1,319), `loading/csv/preview_model.py` (1,415),
 `results/classifier_view.py` (1,089), `core/model/particles.py` (1,012). Split

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from core.sample_names import shortened
 from results.insights import evidence as ev
 from results.insights.figures.between import (
     between_groups,
@@ -119,7 +120,7 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
                  else []) + [window_note(s, ctx)]
     else:
         notes.append(limits_sentence(ctx))
-    legend = legend_text(s, body, notes, ctx.checks)
+    legend = shortened(legend_text(s, body, notes, ctx.checks), ctx.names)
     if names:
         rects, caption_rect, width, height = rows_layout(rows, len(names), legend, pair_all=short)
     elif design is series_story:
@@ -130,7 +131,9 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
     spec["figure"].update({"width": width, "height": height, "panel_letters": True})
     spec["data_type"] = ((s.config or {}).get("data_type") or "Counts"
                          if design in (types_overview_story, particle_type_story) else "Counts")
-    panels = [make_panel(rect=list(rects[i]), **panel) for i, panel in enumerate(flat)]
+    spec["figure"]["sample_names"] = {name: short for name, short in ctx.names.items() if name != short}
+    panels = [make_panel(rect=list(rects[i]), **{**panel, "title": shortened(panel.get("title") or "", ctx.names)})
+              for i, panel in enumerate(flat)]
     panels.append(make_panel(rect=list(caption_rect), kind="text", caption=True,
                              text=legend,
                              text_size=CAPTION_SIZE, panel_bg="#ffffff"))

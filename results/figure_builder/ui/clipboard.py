@@ -36,8 +36,9 @@ def copied_images() -> list[dict]:
         return []
     try:
         panels = json.loads(bytes(data.data(MIME)).decode('utf-8'))
-        return [{key: value for key, value in panel.items() if key in PANEL_DEFAULTS and key not in ('id', 'rect')}
-                for panel in panels if (panel.get('kind') == 'image' and panel.get('image')) or panel.get('spectra')]
+        return [{key: value for key, value in panel.items() if key in PANEL_DEFAULTS
+                 and key != 'id' and (key != 'rect' or panel.get('kind') == 'drawn')}
+                for panel in panels if (panel.get('kind') in ('image', 'drawn') and panel.get(panel['kind'])) or panel.get('spectra')]
     except (ValueError, AttributeError, TypeError):
         _itk_log.exception('The copied image could not be read')
         return []
