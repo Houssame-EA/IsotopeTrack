@@ -15,17 +15,16 @@ from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
-    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
+from app import coincidence
 from app.calibration import (
     install_window_attributes as install_calibration_attributes,
 )
@@ -40,13 +39,14 @@ from core.calibration.amounts import sphere_diameter
 from core.detection.settings import DEFAULT_SIGMA
 from core.model import (
     Calibration,
+    MassRules,
     install_legacy_attributes,
     isotopes_by_name,
     isotopes_of,
 )
 from loading.SIA_manager import SingleIonDistributionManager
 from processing.peak_detection import PeakDetection
-from results.insights.engine import invalidate_context_cache
+from results.insights.context import invalidate_context_cache
 from save_export.autosave import AutosaveManager
 from save_export.export_utils import export_data
 from save_export.project_manager import ProjectManager
@@ -65,7 +65,9 @@ from ui import importing, session
 from ui.busy_lock import when_free
 from ui.dialogs import calibration as calibration_ui
 from ui.isotope_chooser import IsotopeChooser
+from ui.laser import entry as laser
 from ui.menu_bar import MenuBar
+from ui.page import Page
 from ui.panels.detection import DetectionPanel
 from ui.panels.detection import (
     install_window_attributes as install_detection_attributes,
@@ -80,8 +82,10 @@ from ui.sidebar import Sidebar
 from ui.sidebar import install_window_attributes as install_sidebar_attributes
 from ui.status_bar import StatusBar
 from ui.status_bar import install_window_attributes as install_status_attributes
+from ui.warnings.main_window import MainWarnings
 from utils import dilution
 from utils.unit import units
+from widget.plot_look import redraw_axes
 
 
 @install_legacy_attributes
@@ -104,11 +108,13 @@ class MainWindow(QMainWindow):
             analysed, as masses by element.
         open_isotope (Isotope | None): The one that the plot and the tables show.
         all_masses (list[float] | None): Every mass that was measured.
+        mass_rules (MassRules): Which measured mass each isotope takes.
         calibration (Calibration): Transport rate and sensitivities.
         unsaved_changes (bool): Something changed since the project was saved.
     """
 
     isotope_chooser = None
+    laser_window = None
     _isotopes_waiting = None
     _glass_active = False
     _was_shown = False
@@ -140,6 +146,7 @@ class MainWindow(QMainWindow):
         self._autosave.start()
         self._undo_manager = UndoManager(self)
         self._undo_manager.start()
+        laser.listen(self)
         self._update_checker = UpdateChecker(self)
         if hasattr(app, "flush_pending_opens"):
             QTimer.singleShot(0, app.flush_pending_opens)
@@ -155,7 +162,10 @@ class MainWindow(QMainWindow):
         self.all_masses = None
         self._global_sigma = DEFAULT_SIGMA
         self._sigma_mode = "global"
-        self.overlap_threshold_percentage = 75.0
+        self.coincidence_method = coincidence.DEFAULT_METHOD
+        self.coincidence_rules = {}
+        self.overlap_threshold_percentage = coincidence.DEFAULT_PERCENTAGE
+        self.mass_rules = MassRules()
         self.transport_rate_methods = calibration_registry.default_transport_labels()
         self.calibration = Calibration()
         self.periodic_table_info = PeriodicTableInfo()
@@ -194,18 +204,10 @@ class MainWindow(QMainWindow):
         self.detection_panel.refresh()
         self.results_panel = ResultsPanel(self)
 
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        for panel, stretch in ((self.plot_panel, 3), (self.summary_panel, 0),
-                               (self.detection_panel, 1), (self.results_panel, 1)):
-            layout.addWidget(panel, stretch)
-        scroll_area = QScrollArea()
-        scroll_area.setFrameShape(QFrame.Shape.NoFrame)
-        scroll_area.setWidgetResizable(True)
-        scroll_area.setWidget(page)
         content = QWidget()
         self._content_layout = QVBoxLayout(content)
-        self._content_layout.addWidget(scroll_area)
+        self._content_layout.addWidget(
+            Page(self.plot_panel, self.summary_panel, self.detection_panel, self.results_panel))
         self._title = None
 
         row = QHBoxLayout(central)
@@ -219,6 +221,7 @@ class MainWindow(QMainWindow):
         self.status_bar = StatusBar(self)
         self.setStatusBar(self.status_bar)
         self.toasts = ToastManager(self)
+        self.warnings = MainWarnings(self)
         self.help_manager = HelpManager(self)
         self.home_panel = HomePanel(
             self.plot_widget, on_open_project=self.load_project,
@@ -387,6 +390,7 @@ class MainWindow(QMainWindow):
             self.results_panel.show_peaks()
             self.summary_panel.refresh()
             self.plot_panel.refresh()
+            self.warnings.refresh()
 
     def clear_all_displays(self):
         """Show nothing any more, after the last sample was removed."""
@@ -472,6 +476,7 @@ class MainWindow(QMainWindow):
         self.results_panel.show_peaks()
         self.summary_panel.refresh()
         self.plot_panel.refresh()
+        self.warnings.refresh()
 
     def detect_particles(self):
         """Detect the isotopes that wait, see :meth:`ui.panels.detection.DetectionPanel.detect`."""
@@ -502,12 +507,12 @@ class MainWindow(QMainWindow):
     def show_calibration_info(self):
         """Show the results of every calibration, and use the methods chosen there."""
         if calibration_ui.show_information(self):
-            self._calibration_changed()
+            self.amounts_changed()
 
     def handle_calibration_result(self, method, calibration_data):
         """Use the result of a calibration window (see :func:`app.calibration.take_result`)."""
         take_result(self, method, calibration_data)
-        self._calibration_changed()
+        self.amounts_changed()
 
     def handle_mass_fractions_updated(self, data):
         """Use the compounds of the calculator (see :func:`app.calibration.take_compounds`)."""
@@ -516,17 +521,31 @@ class MainWindow(QMainWindow):
         used_for = "all samples" if data["apply_to_all"] else f"{len(samples)} selected samples"
         self.set_status(
             f"Mass fractions of {len(data['mass_fractions'])} elements updated for {used_for}")
-        self._calibration_changed()
+        self.amounts_changed()
 
-    def _calibration_changed(self):
+    @property
+    def unsaved_changes(self):
+        """bool: Something changed since the project was saved."""
+        return self._unsaved_changes
+
+    @unsaved_changes.setter
+    def unsaved_changes(self, changed):
+        self._unsaved_changes = changed
+        if changed:
+            self._undo_manager.look_soon()
+
+    def amounts_changed(self):
         """Show what depends on the calibration again, and ask to save it."""
         self.summary_panel.refresh()
         self.results_canvas.mark()
         self.unsaved_changes = True
 
     def _units_changed(self, *_):
-        """Show the summary in the units that were chosen."""
+        """Show the numbers in the units and with the decimals that were chosen."""
         self.summary_panel.refresh()
+        self.results_panel.show_peaks()
+        self.results_panel.show_particles()
+        redraw_axes()
 
     mass_to_diameter = staticmethod(sphere_diameter)
     get_sample_dilution = dilution.get_sample_dilution
@@ -568,6 +587,7 @@ class MainWindow(QMainWindow):
         self.user_action_logger.log_file_operation("Project Load", "project file", success=opened)
         if opened:
             self.notify("Project loaded", "success")
+            self.warnings.look()
         return opened
 
     def take_project_file(self, path):
@@ -587,8 +607,12 @@ class MainWindow(QMainWindow):
         self.selected_isotopes = {}
         self.samples.clear()
         self.all_masses = None
+        self.mass_rules = MassRules()
         self.current_sample = None
         self.saturation_limit_overrides = {}
+        self.saturation_sample_limits = {}
+        self.saturation_calculated_limits = {}
+        self.saturation_filter.measured.forget()
         self.saturation_remove = True
         self.mass_fraction_service.reset()
         self._calibration_snapshot = None
@@ -604,6 +628,7 @@ class MainWindow(QMainWindow):
                 window.deleteLater()
                 setattr(self, name, None)
         invalidate_context_cache()
+        self.warnings.clear()
         self.sample_table.setRowCount(0)
         self.parameters_table.setRowCount(0)
         self._show_results()

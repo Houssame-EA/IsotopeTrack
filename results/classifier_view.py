@@ -2,8 +2,8 @@
 
 Pure Python, **no Qt** -- importable and unit-testable headless from
 anywhere. The matching UI piece (the role picker) lives beside the other
-reusable settings-group builders in ``results/shared_plot_utils.py``
-(``ClassifierViewGroup``), because that is where every settings dialog
+boxes of the settings windows in ``results/figures/base/boxes.py``
+(``ClassifierBox``), because that is where every settings dialog
 already looks for them.
 
 Why this module exists
@@ -88,7 +88,7 @@ ROLE_OFF = 'off'
 #: allow-list in ``save_export/project_manager.py`` that includes ``config``
 #: but would silently drop a new node *attribute*, and a nested dict in a
 #: class-level ``DEFAULT_CONFIG`` is exactly the shape that caused the
-#: shared-mutable config leak (see ``shared_plot_utils.deep_copy_config``).
+#: shared-mutable config leak (see ``results.canvas.node.deep_copy_config``).
 ROLE_CONFIG_KEY = 'classifier_role'
 
 #: Human-readable labels for the role picker (per-node manual QA pass,
@@ -404,7 +404,7 @@ def bucket_caption(input_data, label, max_len=80):
     exprs = expressions_for(input_data, label)
     if not exprs:
         return label
-    joined = ' | '.join(exprs)
+    joined = ' | '.join(dict.fromkeys(exprs))
     if len(joined) > max_len:
         joined = joined[:max_len - 1] + '…'
     return f"{label} ({joined})"
@@ -1074,7 +1074,7 @@ def adopt_declassified(node, input_data):
     """``process_data`` helper for a node whose classifier support is WIP.
 
     Records on the node whether classifier structure was actually stripped
-    (so ``shared_plot_utils.maybe_warn_classifier_wip`` can tell the user
+    (so ``results.canvas.figure_windows`` can tell the user
     once, and only when a classifier really is upstream), then returns the
     stream with that structure undone.
 

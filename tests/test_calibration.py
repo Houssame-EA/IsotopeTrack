@@ -166,7 +166,7 @@ def test_the_summary_shows_the_new_masses(window):
                                              (["Mass Method"], True)])
 def test_looking_at_the_information_window(window, monkeypatch, ticked, changed):
     """Only another choice of methods counts as a change."""
-    from widget.calibration_info import CalibrationInfoDialog
+    from ui.dialogs.calibration_info import CalibrationInfoDialog
     calibrate(window)
     window.handle_calibration_result("Mass Method", 0.03)
     window.unsaved_changes = False
@@ -174,12 +174,9 @@ def test_looking_at_the_information_window(window, monkeypatch, ticked, changed)
     shown = []
 
     def use(dialog):
-        table = dialog.transport_rate_table
-        for row in range(table.rowCount()):
-            table.cellWidget(row, 4).setChecked(table.item(row, 0).text() in ticked)
-        limits = dialog.ionic_calibration_table
-        titles = [limits.horizontalHeaderItem(c).text() for c in range(limits.columnCount())]
-        shown.extend(limits.item(r, titles.index("MDL\n(fg)")).text() for r in range(limits.rowCount()))
+        for method, tick in dialog.ticks.items():
+            tick.setChecked(method in ticked)
+        shown.extend(row["MDL"] for row in dialog.model.rows)
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(CalibrationInfoDialog, "exec", use)
@@ -187,7 +184,7 @@ def test_looking_at_the_information_window(window, monkeypatch, ticked, changed)
     assert window.average_transport_rate == pytest.approx(0.03 if changed else 0.02)
     assert window.unsaved_changes is changed and window.results_canvas.is_outdated is changed
     limits = window.element_limits[window.current_sample]
-    assert shown == [f"{limits[key]['MDL']:.2e}" for key in (FE, AU)]
+    assert shown == [limits[key]["MDL"] for key in (FE, AU)]
 
 
 def test_compounds_for_all_or_some_samples(window):

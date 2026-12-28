@@ -43,6 +43,41 @@ def _base_units(monkeypatch):
     monkeypatch.setattr(unit_mod.units, "_current", unit_mod.ExportUnits())
 
 
+@pytest.fixture(autouse=True)
+def kept_looks(monkeypatch):
+    """Run every test with the usual look of the plots, and keep what it changes away from the user's settings.
+
+    Returns:
+        dict: What was kept for the next start of the app.
+    """
+    import types
+
+    from widget import plot_look
+    kept = {}
+    monkeypatch.setattr(plot_look, "_settings", lambda: types.SimpleNamespace(
+        value=kept.get, setValue=kept.__setitem__))
+    monkeypatch.setattr(plot_look, "_kept", {})
+    return kept
+
+
+@pytest.fixture(autouse=True)
+def folded_panels(monkeypatch):
+    """Run every test with all panels of the main window open, whatever the user has folded.
+
+    Returns:
+        dict: What was kept for the next start of the app.
+    """
+    import types
+
+    from ui import page
+    from ui.widgets import foldable
+    kept = {}
+    for module in (foldable, page):
+        monkeypatch.setattr(module, "_settings", lambda: types.SimpleNamespace(
+            value=lambda name, usual, type: kept.get(name, usual), setValue=kept.__setitem__))
+    return kept
+
+
 @pytest.fixture
 def project_window(monkeypatch):
     """A main window with two detected samples, on the iron of the first one.
@@ -140,3 +175,25 @@ def pytest_unconfigure(config):
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(_SESSION_EXIT_STATUS[0])
+
+
+@pytest.fixture(autouse=True)
+def _close_figure_windows():
+    """Close the figure windows that a test leaves open, as the canvas does.
+
+    Python would free the plots of a forgotten window in any order, which Qt
+    does not survive. The windows are held before anything is imported, because
+    an import can start that cleaning.
+    """
+    yield
+    window_module = sys.modules.get("results.figures.base.window")
+    if window_module is None:
+        return
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+    windows = [widget for widget in QApplication.topLevelWidgets()
+               if isinstance(widget, window_module.FigureWindow)]
+    from results.canvas.figure_windows import close_for_good
+    for widget in windows:
+        close_for_good(widget)
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

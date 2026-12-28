@@ -9,9 +9,26 @@ from matplotlib.figure import Figure
 
 from results.figure_builder.core.engine import make_panel, normalise_spec, render
 from results.figure_builder.core.expressions import ParticleTable
-from results.insights import discovery as disc
-from results.insights import engine as rr
-from results.insights import figures as F
+from results.insights.context import build_context, invalidate_context_cache
+from results.insights.figures.build import figure_for
+from results.insights.figures.context import FigureContext
+from results.insights.figures.isotope_panels import (
+    cut_line,
+    cut_sentence,
+    used_particles,
+)
+from results.insights.figures.layout import _lines
+from results.insights.search import analyse
+from results.insights.searches.isotope_combinations import (
+    combination_name,
+    combination_rule,
+)
+from results.insights.searches.isotope_values import (
+    RATIO_TOP_BINS,
+    ratio_cut,
+    ratio_top,
+)
+from results.insights.suggestion import Suggestion, is_warning
 
 OTHER = {'Zn': '66Zn', 'Fe': '56Fe', 'Cu': '63Cu'}
 
@@ -58,13 +75,13 @@ def findings(parts):
     for p in parts:
         pool.setdefault(p['source_sample'], []).append(
             {k: v for k, v in p.items() if k != 'source_sample'})
-    rr.invalidate_context_cache()
-    ctx = rr.build_context(_Scene(), _Window(pool))
+    invalidate_context_cache()
+    ctx = build_context(_Scene(), _Window(pool))
     try:
-        return [s for s in rr.analyse(ctx, categories=['isotope'])
+        return [s for s in analyse(ctx, categories=['isotope'])
                 if s.explain_key == 'isotope_combo']
     finally:
-        rr.invalidate_context_cache()
+        invalidate_context_cache()
 
 
 SHIFTED = {(): 1.16, ('Zn',): 1.10, ('Fe',): 1.16, ('Cu', 'Zn'): 1.08}
@@ -101,9 +118,9 @@ def test_finding_seen_on_every_stage_keeps_its_facts():
 
 def test_combination_name_and_rule():
     """Names read Pb only, Pb + Zn; rules ask for each element present or absent."""
-    assert disc.combination_name('Pb', []) == 'Pb only'
-    assert disc.combination_name('Pb', ['Zn', 'Cu']) == 'Pb + Zn + Cu'
-    rule = disc.combination_rule('206Pb', '207Pb', [('Zn', '66Zn'), ('Fe', '56Fe')], {'Zn'})
+    assert combination_name('Pb', []) == 'Pb only'
+    assert combination_name('Pb', ['Zn', 'Cu']) == 'Pb + Zn + Cu'
+    rule = combination_rule('206Pb', '207Pb', [('Zn', '66Zn'), ('Fe', '56Fe')], {'Zn'})
     assert rule == '206Pb > 0 and 207Pb > 0 and 66Zn > 0 and 56Fe == 0'
 
 
@@ -112,9 +129,9 @@ def story(stages=('Stage 6',)):
     s = findings(parts)[0]
     table = ParticleTable.from_input({'type': 'multiple_sample_data', 'particle_data': parts,
                                       'sample_names': list(stages)})
-    ctx = F.FigureContext({'counts'}, {}, {}, len(stages) > 1, len(stages),
-                          present={'206Pb', '207Pb', '208Pb'}, table=table)
-    return F.figure_for(s, ctx), table
+    ctx = FigureContext({'counts'}, {}, {}, len(stages) > 1, len(stages),
+                        present={'206Pb', '207Pb', '208Pb'}, table=table)
+    return figure_for(s, ctx), table
 
 
 @pytest.mark.parametrize('stages', [('Stage 6',), ('Stage 4', 'Stage 6', 'Stage 8')])
@@ -180,34 +197,34 @@ def _ctx(parts):
     for p in parts:
         pool.setdefault(p['source_sample'], []).append(
             {k: v for k, v in p.items() if k != 'source_sample'})
-    rr.invalidate_context_cache()
-    return rr.build_context(_Scene(), _Window(pool))
+    invalidate_context_cache()
+    return build_context(_Scene(), _Window(pool))
 
 
 def test_saturating_biggest_particles_are_left_out():
     """A ratio falling at high signal gets an upper cut; a steady one does not."""
     try:
-        cut = disc.ratio_cut(_ctx(saturating()), '206Pb', '207Pb')
+        cut = ratio_cut(_ctx(saturating()), '206Pb', '207Pb')
         assert cut[0] == '206Pb' and cut[2] is not None and cut[2] > cut[1]
-        top = disc.ratio_top(_ctx(saturating()), '206Pb', '207Pb')
+        top = ratio_top(_ctx(saturating()), '206Pb', '207Pb')
         assert top[1] < -0.02
-        steady = disc.ratio_cut(_ctx(saturating(loss=0.0)), '206Pb', '207Pb')
+        steady = ratio_cut(_ctx(saturating(loss=0.0)), '206Pb', '207Pb')
         assert steady[2] is None
     finally:
-        rr.invalidate_context_cache()
+        invalidate_context_cache()
 
 
 def test_window_reaches_the_figure_filter():
     """The explained figure keeps only the particles inside the window."""
-    s = rr.Suggestion('t', 'r', 'isotope', 0.5, 'x', elements=('206Pb', '207Pb'),
-                      facts={'ratio_cut': ('206Pb', 100.0, 850.0), 'ratio_top_shift': -0.036})
-    assert F._used(s, '206Pb', '207Pb') == ('206Pb > 0 and 207Pb > 0 and 206Pb >= 100 '
+    s = Suggestion('t', 'r', 'isotope', 0.5, 'x', elements=('206Pb', '207Pb'),
+                   facts={'ratio_cut': ('206Pb', 100.0, 850.0), 'ratio_top_shift': -0.036})
+    assert used_particles(s, '206Pb', '207Pb') == ('206Pb > 0 and 207Pb > 0 and 206Pb >= 100 '
                                            'and 206Pb < 850')
-    assert '-3.6% off' in F._cut_sentence(s)
-    assert F._cut_line(s, '206Pb') == {'vlines': '100, 850'}
-    old = rr.Suggestion('t', 'r', 'isotope', 0.5, 'x', elements=('206Pb', '207Pb'),
-                        facts={'ratio_cut': ('206Pb', 100.0)})
-    assert F._used(old, '206Pb', '207Pb') == '206Pb > 0 and 207Pb > 0 and 206Pb >= 100'
+    assert '-3.6% off' in cut_sentence(s)
+    assert cut_line(s, '206Pb') == {'vlines': '100, 850'}
+    old = Suggestion('t', 'r', 'isotope', 0.5, 'x', elements=('206Pb', '207Pb'),
+                     facts={'ratio_cut': ('206Pb', 100.0)})
+    assert used_particles(old, '206Pb', '207Pb') == '206Pb > 0 and 207Pb > 0 and 206Pb >= 100'
 
 
 
@@ -216,11 +233,11 @@ def _found(parts, categories):
     for p in parts:
         pool.setdefault(p['source_sample'], []).append(
             {k: v for k, v in p.items() if k != 'source_sample'})
-    rr.invalidate_context_cache()
+    invalidate_context_cache()
     try:
-        return rr.analyse(rr.build_context(_Scene(), _Window(pool)), categories=categories)
+        return analyse(build_context(_Scene(), _Window(pool)), categories=categories)
     finally:
-        rr.invalidate_context_cache()
+        invalidate_context_cache()
 
 
 def test_saturation_gets_its_own_card_beside_the_ratio_cards():
@@ -232,9 +249,9 @@ def test_saturation_gets_its_own_card_beside_the_ratio_cards():
     s = next(x for x in sat if x.elements == ('206Pb', '207Pb'))
     assert s.title == "206Pb/207Pb: the biggest particles exceed the detector's linear range"
     assert set(s.samples) == {'S', 'T'} and 'ADC' in s.reasoning
-    assert s.node_type == 'figure_builder' and rr.is_warning(s)
+    assert s.node_type == 'figure_builder' and is_warning(s)
     classes = s.facts['saturation_classes']
-    assert len(classes) == disc.RATIO_TOP_BINS and classes[-1]['color'] == '#dc2626'
+    assert len(classes) == RATIO_TOP_BINS and classes[-1]['color'] == '#dc2626'
     assert classes[0]['color'] == '#6b7280'
 
 
@@ -252,9 +269,9 @@ def test_saturation_figure_is_a_grid_with_a_short_legend():
     s = next(x for x in _found(parts, ['isotope_saturation']) if x.elements == ('206Pb', '207Pb'))
     table = ParticleTable.from_input({'type': 'multiple_sample_data', 'particle_data': parts,
                                       'sample_names': ['S', 'T']})
-    ctx = F.FigureContext({'counts'}, {}, {}, True, 2, present={'206Pb', '207Pb', '208Pb'},
-                          table=table)
-    spec = F.figure_for(s, ctx)
+    ctx = FigureContext({'counts'}, {}, {}, True, 2, present={'206Pb', '207Pb', '208Pb'},
+                        table=table)
+    spec = figure_for(s, ctx)
     plots, legend = spec['panels'][:-1], spec['panels'][-1]['text']
     assert [p['kind'] for p in plots] == ['estimate', 'histogram', 'bar', 'estimate']
     tops = sorted({round(p['rect'][1], 3) for p in plots})
@@ -269,5 +286,5 @@ def test_saturation_figure_is_a_grid_with_a_short_legend():
 def test_isotope_figures_pair_their_wide_panels():
     """Many groups no longer stack an isotope story's full-width panels one per line."""
     rows = [([{'kind': 'estimate', 'group_by': 'sample'}], '', 'wide') for _ in range(4)]
-    assert F._lines(rows, 10) == [[0], [1], [2], [3]]
-    assert F._lines(rows, 10, pair_all=True) == [[0, 1], [2, 3]]
+    assert _lines(rows, 10) == [[0], [1], [2], [3]]
+    assert _lines(rows, 10, pair_all=True) == [[0, 1], [2, 3]]

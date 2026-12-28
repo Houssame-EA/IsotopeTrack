@@ -39,10 +39,11 @@ from calibration_methods.te_common import (
     panel_header,
     remove_menu_icon,
     remove_menu_label,
+    row_of,
+    scroll_to,
     section_stylesheet,
     show_status,
     style_remove_button,
-    theme_plot,
 )
 from calibration_methods.te_detection import detect_sample
 from calibration_methods.te_parameters import DetectionSettingsTable
@@ -60,11 +61,15 @@ from core.model import Isotope, element_data, isotopes_of
 from processing import detection_registry
 from processing.peak_detection import PeakDetection
 from tools.theme import theme
+from ui import icons
 from ui.busy_lock import busy_while
 from ui.dialogs.open_data import show_not_read
+from ui.widgets.amounts import UnitFollower
+from ui.widgets.closed_bands import show_closed
 from ui.widgets.collapsible import CollapsibleSection
 from ui.widgets.no_wheel import NoWheelComboBox
 from ui.widgets.signal_curves import add_legend, add_line, draw_detection, label_plot
+from utils.unit import units
 from widget.custom_plot_widget import EnhancedPlotWidget
 from widget.periodic_table_widget import PeriodicTableWidget
 from widget.results_table_view import ResultsTableView
@@ -97,6 +102,12 @@ class ParticleMethod(QMainWindow):
 
     calibration_completed = Signal(str, float)
     """Name of the method and transport rate in µL/s, after a calculation."""
+
+    signals_changed = Signal()
+    """There are other signals, or other time ranges are left out of them."""
+
+    fits_changed = Signal()
+    """Particles were detected again, or a line was calculated again."""
 
     NAME = ""
     """Name of the method, in the progress while a project opens."""
@@ -161,7 +172,6 @@ class ParticleMethod(QMainWindow):
         p = theme.palette
         self.setStyleSheet(base_stylesheet(p) + section_stylesheet(p))
         style_remove_button(self.remove_samples_btn, p)
-        theme_plot(self.plot_widget)
 
     def _build_page(self):
         page = QWidget()
@@ -176,6 +186,7 @@ class ParticleMethod(QMainWindow):
         self._build_detection(layout)
         self._build_plot()
         self._build_results()
+        UnitFollower(self, self._show_particles)
         self._page.addStretch()
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -222,7 +233,7 @@ class ParticleMethod(QMainWindow):
         self.remove_samples_btn = make_remove_button(self.remove_selected_samples, tip)
         self.folder_status_label = QLabel()
         show_status(self.folder_status_label, "No folders selected", False)
-        return action_button(text, self.select_folders, width=210), self.remove_samples_btn, self.folder_status_label
+        return action_button(text, self.select_folders, width=230, icon=icons.IMPORT), self.remove_samples_btn, self.folder_status_label
 
     def _use_sample_view(self, view, lowest, highest):
         """Take a widget as the list of the samples.
@@ -241,7 +252,8 @@ class ParticleMethod(QMainWindow):
         view.setMaximumHeight(highest)
 
     def _build_element(self, layout):
-        self.element_button = action_button("Open Periodic Table", self.show_periodic_table, width=200)
+        self.element_button = action_button("Open Periodic Table", self.show_periodic_table, width=210,
+                                            icon=icons.ELEMENTS)
         self.element_button.setEnabled(False)
         self.element_selection_label = QLabel()
         show_status(self.element_selection_label, "Selected Element: None", False)
@@ -272,9 +284,10 @@ class ParticleMethod(QMainWindow):
         layout.addLayout(row)
         layout.addWidget(self.detection_params_table)
         self.detect_button = action_button(
-            "Detect Particles for All Samples", self.detect_particles_all_samples, main=True, height=40)
+            "Detect Particles for All Samples", self.detect_particles_all_samples, main=True, height=36,
+            icon=icons.DETECT)
         self.detect_button.setEnabled(False)
-        layout.addWidget(self.detect_button)
+        layout.addLayout(row_of(self.detect_button))
 
     def _build_plot(self):
         group = QGroupBox("Signal Visualization")
@@ -319,7 +332,7 @@ class ParticleMethod(QMainWindow):
         self.results_table.selectionModel().selectionChanged.connect(lambda *_: self._show_particle())
         self.results_table.setMinimumHeight(height)
         layout.addWidget(self.results_table)
-        layout.addWidget(action_button(export, self.export_results_to_csv),
+        layout.addWidget(action_button(export, self.export_results_to_csv, icon=icons.EXPORT),
                          alignment=Qt.AlignmentFlag.AlignRight)
         return panel
 
@@ -413,6 +426,17 @@ class ParticleMethod(QMainWindow):
         self._show_samples()
         self._show_signals()
 
+    def masses_changed(self, isotopes):
+        """Read the signals again when the chosen isotope takes another measured mass now.
+
+        Args:
+            isotopes (Container[Isotope]): Those that take another one.
+        """
+        for run in self._runs():
+            run.stored = None
+        if self.isotope in isotopes:
+            self.use_isotope(self.selected_element)
+
     def _new_isotope(self, before):
         """Take away what was typed for another isotope.
 
@@ -432,6 +456,7 @@ class ParticleMethod(QMainWindow):
         if self._shown() is None or self._shown().signal is None:
             self._choose(next(iter(self._ready()), None))
         self.show_sample()
+        self.signals_changed.emit()
 
     def fill_calibration_table(self):
         """Show what the calculation starts from: the particles of each sample."""
@@ -474,6 +499,7 @@ class ParticleMethod(QMainWindow):
             self._choose(next((run for run in samples if run.found), None))
         self.fill_calibration_table()
         self.show_sample()
+        self.fits_changed.emit()
         if problems:
             show_not_read(self, problems, "Detection Error",
                           "The particles of these samples could not be detected:")
@@ -481,6 +507,35 @@ class ParticleMethod(QMainWindow):
     def _detect(self, run, settings):
         """Detect the particles of a sample outside the ranges that are left out."""
         run.found = detect_sample(self._peak_detector, run.signal, run.time, settings, run.regions)
+
+    def show_run(self, path):
+        """Show a sample, and scroll to its plot.
+
+        Args:
+            path (str): Path of its run.
+
+        Returns:
+            EnhancedPlotWidget: The plot.
+        """
+        self._choose(self.samples[path])
+        self.show_sample()
+        scroll_to(self.plot_widget)
+        return self.plot_widget
+
+    def use_settings(self, path, settings):
+        """Change detection settings of a sample, and detect it again when it was detected before.
+
+        Args:
+            path (str): Path of its run.
+            settings (dict): The new values.
+        """
+        self.detection_params_table.change(path, settings)
+        mark_project_unsaved(self)
+        run = self.samples[path]
+        if run.found is not None:
+            self._detect(run, self.detection_params_table.settings_of(path))
+            self.fill_calibration_table()
+        self._draw_again()
 
     def show_sample(self):
         """Show the sample above the plot: its signal, and its particles once they were detected."""
@@ -504,13 +559,14 @@ class ParticleMethod(QMainWindow):
         if run.found:
             draw_detection(plot, run.time, run.signal, run.particles, run.found["lambda_bkgd"],
                            run.found["threshold"], "Raw Signal")
-            label_plot(plot, f"Particle Detection Results – {run.name}", legend_size="20pt")
+            label_plot(plot, f"Particle Detection Results – {run.name}", legend_size=20)
         else:
             add_line(plot, run.time, run.signal, "Raw Signal")
             add_legend(plot)
             label_plot(plot, f"Raw Signal Preview - {run.name}")
         plot.enableAutoRange()
         self._show_regions(run.regions)
+        show_closed(plot, run.time, run.signal)
 
     def _show_regions(self, regions):
         """Show the time ranges that are left out of the sample above the plot."""
@@ -527,6 +583,7 @@ class ParticleMethod(QMainWindow):
         run.regions = [{"bounds": (start, end), "scope": "sample", "element_key": None}
                        for start, end, _scope in self.plot_widget.get_exclusion_regions()]
         mark_project_unsaved(self)
+        self.signals_changed.emit()
         if run.found is None:
             return
         self._detect(run, run.found["params"])
@@ -550,6 +607,10 @@ class ParticleMethod(QMainWindow):
         """list[str]: The titles of the table with the particles."""
         return ["Sample Name", "Peak Start (s)", "Peak End (s)", *self.MEASURED]
 
+    def _formats(self):
+        """list[str | None]: How the numbers of each column of that table are written."""
+        return [None, ".4f", ".4f", *(units.form("counts", ".0f") for _ in self.MEASURED)]
+
     def _rows(self, runs):
         """The rows of the table with the particles; behind each row is its particle.
 
@@ -568,8 +629,7 @@ class ParticleMethod(QMainWindow):
         run = self._shown()
         detected = [other for other in self.samples.values() if other.found]
         rows = self._rows([run] if run else [])
-        formats = [None, ".4f", ".4f", *(".0f" for _ in self.MEASURED)]
-        self.results_table.set_table(self._titles(), rows, formats)
+        self.results_table.set_table(self._titles(), rows, self._formats())
         if self.results_table.horizontalHeader().sortIndicatorSection() < 0:
             self.results_table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         if not detected:
@@ -604,7 +664,7 @@ class ParticleMethod(QMainWindow):
         """Export the particles of all samples to a CSV file."""
         table = ResultsTableView()
         table.set_table(self._titles(), self._rows(self.samples.values()),
-                        [None, ".4f", ".4f", *(".0f" for _ in self.MEASURED)])
+                        self._formats())
         table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         export_table_to_csv(table, self)
         table.deleteLater()
@@ -648,6 +708,7 @@ class ParticleMethod(QMainWindow):
         self._show_samples()
         self.fill_calibration_table()
         self.show_sample()
+        self.signals_changed.emit()
         mark_project_unsaved(self)
 
     def attach_project_store(self, project_path, index):

@@ -101,7 +101,11 @@ class TestMassFractionService(unittest.TestCase):
         self.assertEqual(self.mass_fraction_service.get_element_density("H"), 4)
         self.assertEqual(self.mass_fraction_service.get_molecular_weight("H"), 4)
 
+        # What is not given keeps its values
+        self.assertEqual(self.mass_fraction_service.get_mass_fraction("C"), 2)
+
         # Assert for periodic table level
+        self.mass_fraction_service.reset()
         self.assertEqual(self.mass_fraction_service.get_mass_fraction("C"), 1)
         self.assertAlmostEqual(self.mass_fraction_service.get_element_density("C"), 2.267)
         self.assertAlmostEqual(self.mass_fraction_service.get_molecular_weight("C"), 12.011)

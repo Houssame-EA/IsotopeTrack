@@ -19,7 +19,8 @@ import numpy as np
 import pytest
 
 from results.cluster import prep
-from results.cluster import tools
+from results.cluster.options import DIM_REDUCTION_OPTIONS
+from results.cluster.prep import DR_PARAM_SPECS, KEEP_ALL, apply_reduction
 
 
 @pytest.fixture
@@ -33,12 +34,12 @@ def blobs():
 # --------------------------------------------------------------------------- #
 class TestSharedDefinitions:
     def test_tools_reexports_prep_and_does_not_copy_it(self):
-        assert tools.DR_PARAM_SPECS is prep.DR_PARAM_SPECS
-        assert tools.apply_reduction is prep.apply_reduction
-        assert tools.KEEP_ALL is prep.KEEP_ALL
+        assert DR_PARAM_SPECS is prep.DR_PARAM_SPECS
+        assert apply_reduction is prep.apply_reduction
+        assert KEEP_ALL is prep.KEEP_ALL
 
     def test_every_reduction_option_has_a_spec(self):
-        for name in tools.DIM_REDUCTIONS:
+        for name in DIM_REDUCTION_OPTIONS:
             assert name in prep.DR_PARAM_SPECS
 
     def test_defaults_are_single_values_not_lists(self):
@@ -155,7 +156,7 @@ class TestFitFingerprint:
         return base
 
     def test_parameters_are_part_of_the_fingerprint(self):
-        from results.cluster.live import fit_fingerprint, FIT_CONFIG_KEYS
+        from results.cluster.live import FIT_CONFIG_KEYS, fit_fingerprint
         assert 'dim_reduction_params' in FIT_CONFIG_KEYS
         a = fit_fingerprint(self._cfg(), 'K-Means', 3)
         b = fit_fingerprint(
@@ -180,7 +181,7 @@ class TestRoundTrip:
         """What the sweep clustered and what the ② Cluster tab now builds from
         the same config must be the same matrix."""
         params = {'perplexity': 8.0, 'random_state': 3, 'n_components': 2}
-        pre = tools.apply_reduction('t-SNE', blobs, params)
+        pre = apply_reduction('t-SNE', blobs, params)
         post = prep.apply_reduction('t-SNE', blobs, params)
         assert np.allclose(pre, post)
 

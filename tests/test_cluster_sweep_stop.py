@@ -9,7 +9,10 @@ import numpy as np
 import pytest
 
 from results.cluster import helper as fit_helper
-from results.cluster import tools
+from results.cluster.fits import Fits
+from results.cluster.sweep.fit import make_host_som_runner
+from results.cluster.sweep.known_samples import parse_components
+from results.cluster.sweep.run import SOM_QUALITY_COLS, HelperRunner, run_sweep
 
 
 def _particles(n, seed=0):
@@ -27,7 +30,7 @@ def _kwargs(n=200, **over):
     base = dict(
         particle_data=_particles(n),
         elements=['107Ag', '197Au'],
-        components=tools.parse_components("107Ag, 107Ag+197Au"),
+        components=parse_components("107Ag, 107Ag+197Au"),
         data_types=['Counts', 'Element Mass %'],
         scalings=['CLR', 'None'],
         dr_selections={'None': {}, 'PCA': {}},
@@ -46,7 +49,7 @@ def _kwargs(n=200, **over):
 def runner():
     """A sweep runner on its own helper process."""
     h = fit_helper.Helper()
-    r = tools.HelperRunner(h, threading.Event())
+    r = HelperRunner(h, threading.Event())
     yield r
     h.kill()
 
@@ -58,8 +61,8 @@ def _rows(out):
 
 def test_sweep_in_the_helper_gives_the_same_table(runner):
     """Every row, and every score in it, matches the sweep run in the app."""
-    plain = tools.run_sweep(**_kwargs())
-    helped = tools.run_sweep(runner=runner, **_kwargs())
+    plain = run_sweep(**_kwargs())
+    helped = run_sweep(runner=runner, **_kwargs())
     a, b = _rows(plain), _rows(helped)
     assert a.keys() == b.keys() and a
     for key, row in a.items():
@@ -73,7 +76,7 @@ def test_stop_ends_the_sweep_at_once_and_keeps_finished_rows():
     """Stop during a slow fit ends the sweep within a second; earlier rows stay."""
     stop = threading.Event()
     h = fit_helper.Helper()
-    runner = tools.HelperRunner(h, stop)
+    runner = HelperRunner(h, stop)
     rows_seen = []
 
     def progress(done, total, msg):
@@ -85,7 +88,7 @@ def test_stop_ends_the_sweep_at_once_and_keeps_finished_rows():
                  algo_selections={'K-Means': {'k': [2, 3]}, 'Mean Shift': {}},
                  internal_metrics=[])
     t0 = time.perf_counter()
-    out = tools.run_sweep(runner=runner, cancel_event=stop, progress_cb=progress, **kw)
+    out = run_sweep(runner=runner, cancel_event=stop, progress_cb=progress, **kw)
     elapsed = time.perf_counter() - t0
     assert out['cancelled']
     assert len(out['results']) == 2
@@ -111,25 +114,22 @@ def test_projection_runs_in_the_helper_and_matches():
 def test_som_rows_carry_qe_and_te_in_the_app_and_the_helper():
     """A sweep with SOM fills SOM QE and SOM TE for SOM rows only, the same in both places."""
     import types
-    from results.cluster import dialog as D
     cfg = {"som_rounds": 4}
-    host = types.SimpleNamespace(node=types.SimpleNamespace(config=dict(cfg)),
-                                 _som_obj=None, _som_neuron_labels=None)
-    host._run_som = types.MethodType(D.ClusteringDisplayDialog._run_som, host)
+    host = Fits(types.SimpleNamespace(config=dict(cfg)))
     kw = dict(data_types=['Counts'], scalings=['CLR'], dr_selections={'None': {}},
               algo_selections={'K-Means': {'k': [2]}, 'SOM': {'k': [2]}},
-              som_runner=tools.make_host_som_runner(host))
-    plain = tools.run_sweep(**_kwargs(**kw))
+              som_runner=make_host_som_runner(host))
+    plain = run_sweep(**_kwargs(**kw))
     h = fit_helper.Helper()
     try:
-        helped = tools.run_sweep(runner=tools.HelperRunner(h, threading.Event(), cfg),
+        helped = run_sweep(runner=HelperRunner(h, threading.Event(), cfg),
                                  **_kwargs(**kw))
     finally:
         h.kill()
     for out in (plain, helped):
         by_algo = {r['algorithm']: r for r in out['results']}
-        assert set(tools.SOM_QUALITY_COLS) <= set(by_algo['SOM'])
-        assert not set(tools.SOM_QUALITY_COLS) & set(by_algo['K-Means'])
+        assert set(SOM_QUALITY_COLS) <= set(by_algo['SOM'])
+        assert not set(SOM_QUALITY_COLS) & set(by_algo['K-Means'])
         assert 0.0 <= by_algo['SOM']['SOM TE'] <= 1.0 and by_algo['SOM']['SOM QE'] > 0
     a = {r['algorithm']: r for r in plain['results']}['SOM']
     b = {r['algorithm']: r for r in helped['results']}['SOM']

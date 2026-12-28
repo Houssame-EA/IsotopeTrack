@@ -27,6 +27,7 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 
@@ -245,6 +246,20 @@ class ParticleTable:
         other.default_prefix = prefix
         return other
 
+    def remembered(self, name, work_out):
+        """What was worked out from the particles before, or work it out now.
+
+        Args:
+            name (tuple): What it is; it may not depend on the variables.
+            work_out (callable): Works it out.
+
+        Returns:
+            What *work_out* gave, not to be changed.
+        """
+        if name not in self._cache:
+            self._cache[name] = work_out()
+        return self._cache[name]
+
     def set_variables(self, variables) -> dict:
         """Install user-defined variables and return ``{name: error}`` for bad ones.
 
@@ -400,22 +415,43 @@ class ParticleTable:
         out.extend(self.factors)
         return out
 
+    def _kinds(self, name):
+        """The different texts of a column in the order of the particles, and which one each particle has."""
+        def work_out():
+            column = self.column(name).tolist()
+            place = {text: number for number, text in enumerate(dict.fromkeys(column))}
+            return list(place), np.fromiter(map(place.__getitem__, column), np.int32, len(column))
+        return self.remembered(('kinds', name), work_out)
+
+    def having(self, name, text) -> np.ndarray:
+        """Particles with a text in a column.
+
+        Args:
+            name (str): ``'sample'``, ``'class'`` or ``'cluster'``.
+            text (str): The text.
+
+        Returns:
+            np.ndarray: One bool for each particle.
+        """
+        texts, which = self._kinds(name)
+        return which == texts.index(text) if text in texts else np.zeros(len(self), dtype=bool)
+
     def samples(self) -> list[str]:
         """Sample names present, in upstream order."""
-        present = list(dict.fromkeys(self.column('sample').tolist())) if len(self) else []
+        present = self._kinds('sample')[0] if len(self) else []
         ordered = [s for s in self.sample_order if s in present]
         return ordered + [s for s in present if s not in ordered]
 
     def clusters(self) -> list[str]:
         """Clusters present, in the order the Clustering node named them."""
-        present = [c for c in dict.fromkeys(self.column('cluster').tolist()) if c] if len(self) else []
+        present = [c for c in self._kinds('cluster')[0] if c] if len(self) else []
         named = [str(c) for c in (self.cluster_source or {}).get('names') or []]
         ordered = [c for c in named if c in present]
         return ordered + [c for c in present if c not in ordered]
 
     def classes(self) -> list[str]:
         """Classifier buckets present, in registry order."""
-        present = list(dict.fromkeys(self.column('class').tolist())) if len(self) else []
+        present = self._kinds('class')[0] if len(self) else []
         ordered = [c for c in self.class_order if c in present]
         return ordered + [c for c in present if c not in ordered]
 
@@ -445,6 +481,13 @@ def _as_float(v) -> float:
 _STRING_RE = re.compile(r'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')')
 
 
+@lru_cache(maxsize=16)
+def _any_of(names: frozenset) -> re.Pattern:
+    """A pattern that finds the names in an expression, the longest first."""
+    alt = '|'.join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    return re.compile(rf'(?<![{_IDENT_CHARS}:.])(?:{alt})(?![{_IDENT_CHARS}])')
+
+
 def _substitute(expr: str, names: list[str]) -> tuple[str, dict[str, str]]:
     """Replace column names with safe identifiers outside string literals."""
     mapping: dict[str, str] = {}
@@ -457,11 +500,7 @@ def _substitute(expr: str, names: list[str]) -> tuple[str, dict[str, str]]:
             mapping[vid] = name
         return reverse[name]
 
-    ordered = sorted(set(names), key=len, reverse=True)
-    pattern = None
-    if ordered:
-        alt = '|'.join(re.escape(n) for n in ordered)
-        pattern = re.compile(rf'(?<![{_IDENT_CHARS}:.])(?:{alt})(?![{_IDENT_CHARS}])')
+    pattern = _any_of(frozenset(names)) if names else None
     pieces = _STRING_RE.split(expr)
     out = []
     for i, piece in enumerate(pieces):
@@ -689,6 +728,15 @@ def _shown_unit(unit: str) -> str:
     """A base unit (fg, fmol, nm) as the app's chosen unit; other units unchanged."""
     from utils.unit import units
     return units.relabel(unit)
+
+
+def kind_of_values(expr: str, table: ParticleTable) -> str | None:
+    """What an expression gives, for the decimals and the notation of the Settings.
+
+    See :func:`utils.notation.kind_of_name`; ratios and shares give None.
+    """
+    from utils.notation import kind_of_name
+    return kind_of_name(pretty(expr, table))
 
 
 def pretty(expr: str, table: ParticleTable, style: str = 'isotope', with_unit: bool = True) -> str:

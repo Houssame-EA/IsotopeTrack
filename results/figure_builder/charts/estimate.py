@@ -5,8 +5,12 @@ from __future__ import annotations
 import numpy as np
 
 from results.figure_builder.core import estimates
-from results.figure_builder.core.common import add_legend, handles, ink, resolve_groups, style_axes
+from results.figure_builder.core.axes import style_axes
+from results.figure_builder.core.colors import ink
 from results.figure_builder.core.expressions import ExpressionError, evaluate, pretty
+from results.figure_builder.core.groups import resolve_groups
+from results.figure_builder.core.legends import add_legend
+from results.figure_builder.core.report import handles
 
 MAX_PAIRS = 6
 """Most pairs of groups whose difference is reported."""

@@ -85,7 +85,7 @@ def test_isotopes_that_a_standard_was_not_measured_with(window, runs, tmp_path, 
     assert "not measured" in window.table.item(1, 3).toolTip()
     window.table.cellClicked.emit(1, 3)
     plot = window.count_vs_time_widget
-    assert plot.plotItem.titleLabel.text == "197Au was not measured in Std 1 ppb" and not plot.listDataItems()
+    assert plot.plotItem.titleLabel.text == "¹⁹⁷Au was not measured in Std 1 ppb" and not plot.listDataItems()
     window.calculate_calibration()
     assert window.fits.results["197Au"]["folders"] == [runs[0], *runs[2:]]
     assert slopes(window)["197Au"] == pytest.approx(40000, rel=0.02)
@@ -338,7 +338,7 @@ def test_the_fits_of_an_old_project(new_window, no_errors):
     main.open_ionic_calibration()
     shown = main.ionic_calibration_window
     table = shown.results_tab.results_table
-    assert [table.item(0, column).text() for column in range(3)] == ["56Fe", "Weighted", "1.000000e+02 cps/ppb"]
+    assert [table.item(0, column).text() for column in range(3)] == ["56Fe", "Weighted", "100.0000"]
     shown.manual_tab._rows["56Fe"][0].setChecked(True)
     shown.manual_tab._rows["56Fe"][1].setValue(200.0)
     assert main.calibration.fit("56Fe")[1]["slope"] == 200.0 and table.item(0, 1).text() == "Manual"

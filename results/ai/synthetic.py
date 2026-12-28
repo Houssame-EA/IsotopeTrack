@@ -31,6 +31,11 @@ LA_CE_SHIFTED = 1.0
 LA_CE_SLOPE_SHIFTED = 0.7
 """How La scales with Ce in those particles (1.0 elsewhere)."""
 
+SATURATED_PART = 0.12
+"""Part of the particles of the saturated element that is too high for the detector."""
+BACKGROUND_FALLS = -0.35
+"""How much the background of the drifting element changes."""
+
 
 @dataclass
 class Truth:
@@ -48,6 +53,10 @@ class Truth:
         cela_shift_sample (str): Sample whose Ce-La particles have another
             La/Ce ratio and La growing more slowly than Ce.
         pb_sample (str): Sample whose lead has a non-natural 206Pb/207Pb ratio.
+        saturated (tuple): Element with particles that are too high for the
+            detector, and its sample; iron in the last sample when empty.
+        drifting (tuple): Element whose background changes, and its sample;
+            aluminium in the first sample when empty.
     """
 
     samples: list = field(default_factory=list)
@@ -60,6 +69,40 @@ class Truth:
     chance_pair: tuple = ('48Ti', '56Fe')
     cela_shift_sample: str = ''
     pb_sample: str = ''
+    saturated: tuple = ()
+    drifting: tuple = ()
+
+
+def planted_quality(truth, particles):
+    """What the checks of the app would say about a synthetic stream.
+
+    One element is too high for the detector in one sample, and the
+    background of one falls during a run.
+
+    Args:
+        truth (Truth): What was planted.
+        particles (list): The particles.
+
+    Returns:
+        list[dict]: Rows for :func:`results.ai.acquisition.quality_frame`.
+    """
+    truth.saturated = tuple(truth.saturated) or ('56Fe', truth.samples[-1])
+    truth.drifting = tuple(truth.drifting) or ('27Al', truth.samples[0])
+    rows = []
+    for sample in truth.samples:
+        own = [p for p in particles if p.get('source_sample') == sample]
+        for element in truth.lod_mass_fg:
+            count = sum(1 for p in own if (p.get('elements') or {}).get(element))
+            if not count:
+                continue
+            high = round(SATURATED_PART * count) if (element, sample) == truth.saturated else 0
+            row = {'sample': sample, 'run': sample, 'element': element, 'particles': count, 'limit_counts': 750.0,
+                   'limit_from': 'measured', 'above_limit': high, 'above_limit_pct': 100.0 * high / count,
+                   'removed_by_filter': False}
+            if (element, sample) == truth.drifting:
+                row.update(background_change_pct=100.0 * BACKGROUND_FALLS, change_from_s=0.0, change_to_s=truth.span_s)
+            rows.append(row)
+    return rows
 
 
 def planted_defaults(samples, alloy_sample):
@@ -222,7 +265,8 @@ def make_dataset(seed=11, scale=1.0):
     dc = {'type': 'multiple_sample_data', 'sample_names': list(truth.samples),
           'particle_data': particles,
           'concentration_meta': {s: {'volume_ml': 0.5, 'dilution_factor': 10.0,
-                                     'te_available': True} for s in truth.samples}}
+                                     'te_available': True} for s in truth.samples},
+          'quality': planted_quality(truth, particles)}
     limits = {}
     for el, lod in truth.lod_mass_fg.items():
         limits[el] = {'mass_fg': {s: lod for s in truth.samples},

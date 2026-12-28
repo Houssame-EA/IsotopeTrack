@@ -24,12 +24,13 @@ def particles(n, seed):
 @pytest.fixture
 def canvas():
     app = QApplication.instance() or QApplication([])
-    from widget.canvas_widgets import CanvasResultsDialog, _NODE_FACTORIES
+    from results.canvas.kinds import NODE_KINDS
+    from results.canvas.window import CanvasResultsDialog
     owner = QMainWindow()
     owner.sample_particle_data = {"A": particles(300, 1), "B": particles(200, 2)}
     owner.selected_isotopes = {}
     dlg = CanvasResultsDialog(owner)
-    yield app, dlg, owner, _NODE_FACTORIES
+    yield app, dlg, owner, NODE_KINDS
     dlg.done(0)
 
 

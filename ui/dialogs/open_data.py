@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from loading.vitesse_loading import expand_nu_run_folders
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from tools.logging_utils import logging_manager
 from tools.theme import dialog_qss, theme
 
@@ -72,7 +72,7 @@ def choose_paths(window):
     log = logging_manager.get_user_action_logger()
     log.log_action("FILE_OP", f"Open {NAMES[kind]} dialog")
     if kind == "nu":
-        paths = expand_nu_run_folders(_choose_folders(window))
+        paths = expand_nu_run_folders(choose_folders(window))
     else:
         title, filters = FILE_FILTERS[kind]
         paths, _ = QFileDialog.getOpenFileNames(window, title, "", filters)
@@ -134,7 +134,7 @@ def _answers(dialog, text):
     return row
 
 
-def _choose_folders(window):
+def choose_folders(window):
     """Several folders at once, which only the dialog of Qt can do.
 
     Returns:

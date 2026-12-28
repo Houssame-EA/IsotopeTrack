@@ -134,19 +134,6 @@ def test_opening_a_project_leaves_the_sidebar_as_it_is(window, tmp_path):
     assert window.sidebar.body.isVisible() and window.sidebar.body.width() == width
 
 
-def test_the_results_button_stands_out_until_the_results_are_opened(window):
-    button = window.sidebar.buttons["Results"]
-    window.results_canvas.mark()
-    assert not button.styleSheet() and not window.results_canvas.is_outdated
-    window.sample_detected_peaks["A"] = {"56Fe": [{}]}
-    window.results_canvas.mark(["A"])
-    assert "background" in button.styleSheet() and "update" in button.toolTip()
-    window.apply_theme()
-    assert "background" in button.styleSheet()
-    assert window.results_canvas.take_changed() == {"A"}
-    assert not button.styleSheet() and not button.toolTip()
-
-
 def test_the_button_moves_into_a_merged_title_bar(new_window, monkeypatch):
     """As on macOS: it lies next to the buttons of the window, also while the sidebar is closed."""
     def glass(window, _dark):

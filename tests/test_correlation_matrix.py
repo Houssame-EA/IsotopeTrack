@@ -1,4 +1,4 @@
-"""Tests for ``results/results_matrix.py`` (Correlation Matrix).
+"""Tests for ``results/figures/matrix`` (Correlation Matrix).
 
 Currently covers the **triviality marker** (2026-08-26): a correlation that
 is arithmetic rather than evidence is marked with ``TRIVIALITY_MARKER``
@@ -19,7 +19,7 @@ The point of the marker is inverted from what it looks like: it exists so a
 *genuine* r = 1 between two things that are NOT definitionally linked reads as
 a finding instead of blending into a wall of guaranteed 1s.
 
-Dialogs are built through a ``_FigureView``, never the bare node -- that is
+Dialogs are built through a ``FigureView``, never the bare node -- that is
 the path the app actually uses for multi-figure viz nodes, and testing the
 node directly is how a whole day of heatmap work shipped broken while the
 suite stayed green (see the classifier review notes).
@@ -29,11 +29,20 @@ import pytest
 
 from results import classifier_view as cv
 from results.particle_reader import join_particles
-from results.results_matrix import (
-    CorrelationMatrixNode, CorrelationMatrixDisplayDialog, TRIVIALITY_MARKER,
-    ZERO_MODE_BOTH, ZERO_MODE_EITHER, ZERO_MODE_ALL,
-    PANEL_GROUP_CONFIG_KEY, PART_WHOLE_IN_STATS_KEY)
-from results.shared_plot_utils import _FigureView
+from results.figures.matrix.data import (
+    PANEL_GROUP_CONFIG_KEY, PART_WHOLE_IN_STATS_KEY, TRIVIALITY_MARKER, ZERO_MODE_CONFIG_KEY,
+    build_mixed_columns, copies_by_particle, effective_zero_mode)
+from results.figures.matrix.node import CorrelationMatrixNode
+from results.figures.matrix.settings import MatrixSettings
+from results.figures.matrix.window import CorrelationMatrixWindow
+from results.figures.pairs import (
+    ZERO_MODE_ALL, ZERO_MODE_BOTH, ZERO_MODE_EITHER, clean_value, correlate_columns, isotope_columns, pair_mask)
+from results.canvas.figure_windows import FigureView
+
+
+def _matrix(particles, labels, key, min_particles=5, zero_mode=ZERO_MODE_BOTH):
+    """The matrix of the isotopes in a list of particles."""
+    return correlate_columns(isotope_columns(particles, labels, key), labels, min_particles, zero_mode)
 
 
 def _stream(n=60, seed=0):
@@ -68,13 +77,13 @@ def qapp():
 def view_and_dialog(qapp):
     node = CorrelationMatrixNode()
     node.process_data(_stream())
-    view = _FigureView(node, CorrelationMatrixDisplayDialog, None)
-    dlg = CorrelationMatrixDisplayDialog(view, None)
+    view = FigureView(node, CorrelationMatrixWindow, None)
+    dlg = CorrelationMatrixWindow(view, None)
     return view, dlg
 
 
 def _cell_texts(dlg):
-    """Cell labels in (i, j) order -- ``_draw_matrix_ax`` adds them row-major
+    """Cell labels in (i, j) order -- they are added row-major
     and skips NaN cells, so callers that disable cells must not index."""
     ax = [a for a in dlg.figure.get_axes() if a.get_xticklabels()][0]
     return [t.get_text() for t in ax.texts]
@@ -133,9 +142,9 @@ def classified(qapp):
     """(view, dialog) on a classifier stream, through the real proxy path."""
     node = CorrelationMatrixNode()
     node.process_data(_classified_stream())
-    view = _FigureView(node, CorrelationMatrixDisplayDialog, None)
+    view = FigureView(node, CorrelationMatrixWindow, None)
     view.config['min_particles'] = 2
-    return view, CorrelationMatrixDisplayDialog(view, None)
+    return view, CorrelationMatrixWindow(view, None)
 
 
 class TestZeroHandling:
@@ -149,8 +158,7 @@ class TestZeroHandling:
                  {'elements': {'60Ni': 8.0}}]
 
     def test_default_is_unchanged_from_before_the_option_existed(self):
-        from results.results_matrix import _compute_correlation_matrix
-        mat, _, counts = _compute_correlation_matrix(
+        mat, _, counts = _matrix(
             self.PARTICLES, ['56Fe', '60Ni'], 'elements', min_particles=2)
         assert abs(mat[0, 1] - 1.0) < 1e-9
         # Only the 2 particles carrying both -- the historical rule.
@@ -162,23 +170,20 @@ class TestZeroHandling:
         """``min_particles`` and the header's pair-count line must describe
         the rule in force, not a co-detection rule the matrix may no longer
         be using."""
-        from results.results_matrix import _compute_correlation_matrix
-        _, _, counts = _compute_correlation_matrix(
+        _, _, counts = _matrix(
             self.PARTICLES, ['56Fe', '60Ni'], 'elements', 2, zero_mode=mode)
         assert counts[0, 1] == expected_n
 
     def test_including_zeros_changes_r(self):
-        from results.results_matrix import _compute_correlation_matrix
-        both, _, _ = _compute_correlation_matrix(
+        both, _, _ = _matrix(
             self.PARTICLES, ['56Fe', '60Ni'], 'elements', 2,
             zero_mode=ZERO_MODE_BOTH)
-        allp, _, _ = _compute_correlation_matrix(
+        allp, _, _ = _matrix(
             self.PARTICLES, ['56Fe', '60Ni'], 'elements', 2,
             zero_mode=ZERO_MODE_ALL)
         assert both[0, 1] != allp[0, 1]
 
     def test_effective_mode_falls_back_on_garbage(self):
-        from results.results_matrix import effective_zero_mode
         assert effective_zero_mode({}) == ZERO_MODE_BOTH
         assert effective_zero_mode({'zero_handling': 'nonsense'}) == ZERO_MODE_BOTH
         assert effective_zero_mode({'zero_handling': ZERO_MODE_ALL}) == ZERO_MODE_ALL
@@ -188,7 +193,7 @@ class TestGroupsRoleMixedVocabulary:
     def test_axes_are_isotopes_then_groups(self, classified):
         view, _ = classified
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         # Blocked, not interleaved, so the three regions stay separable.
         assert data['elements'] == ['27Al', '49Ti', '56Fe', '63Cu',
                                     'common', 'carney', 'Unclassified']
@@ -198,7 +203,7 @@ class TestGroupsRoleMixedVocabulary:
         definitions, so they work under plain ``priority``."""
         view, _ = classified
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         e = data['elements']
         assert not np.isnan(data['matrix'][e.index('56Fe'), e.index('common')])
         assert not np.isnan(data['matrix'][e.index('27Al'), e.index('common')])
@@ -209,16 +214,16 @@ class TestGroupsRoleMixedVocabulary:
         blank grid."""
         view, dlg = classified
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         e = data['elements']
         assert np.isnan(data['matrix'][e.index('common'), e.index('carney')])
         dlg._refresh()
-        assert 'priority' in dlg._header.text()
+        assert 'priority' in dlg.info.text()
 
     def test_off_role_is_the_plain_isotope_matrix(self, classified):
         view, _ = classified
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_OFF
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         assert data['elements'] == ['27Al', '49Ti', '56Fe', '63Cu']
         assert 'exact_trivial' not in data
 
@@ -229,11 +234,11 @@ class TestGroupsRoleMixedVocabulary:
         view, dlg = classified
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
         view.config['data_type_display'] = 'Element Diameter (nm)'
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         assert 'common' not in data['elements']
         assert data['groups_dropped'] is True
         dlg._refresh()
-        assert 'diameter' in dlg._header.text()
+        assert 'diameter' in dlg.info.text()
 
 
 class TestDoubleCountRecombination:
@@ -253,7 +258,7 @@ class TestDoubleCountRecombination:
     def _dc_view(self, qapp, scope=None):
         node = CorrelationMatrixNode()
         node.process_data(_classified_stream(overlap='double_count'))
-        view = _FigureView(node, CorrelationMatrixDisplayDialog, None)
+        view = FigureView(node, CorrelationMatrixWindow, None)
         view.config['min_particles'] = 2
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
         if scope:
@@ -262,16 +267,15 @@ class TestDoubleCountRecombination:
 
     def test_group_by_group_populates_under_double_count(self, qapp):
         view = self._dc_view(qapp)
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         e = data['elements']
         r = data['matrix'][e.index('common'), e.index('carney')]
         assert not np.isnan(r), "group x group must populate under double_count"
 
     def test_one_row_per_real_particle(self, qapp):
-        from results.results_matrix import build_mixed_columns, _merge_copies_by_identity
         stream = _classified_stream(overlap='double_count')
         particles = stream['particle_data']
-        n_real = len(_merge_copies_by_identity(particles))
+        n_real = len(copies_by_particle(particles))
         assert n_real < len(particles), "fixture must actually double-count"
         cols, _ = build_mixed_columns(
             particles, ['27Al', '49Ti', '56Fe', '63Cu'],
@@ -283,7 +287,7 @@ class TestDoubleCountRecombination:
         count once no matter how many buckets claimed it."""
         view = self._dc_view(qapp)
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_OFF
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         e = data['elements']
         n_used = data['pair_counts'][e.index('27Al'), e.index('56Fe')]
         # 40 Ti+Al+Fe particles + 12 Al+Fe particles, each counted ONCE.
@@ -296,7 +300,7 @@ class TestDoubleCountRecombination:
         is asking -- so two groups sharing a particle hold identical numbers
         and correlate at exactly 1. Marked, not reported as a finding."""
         view = self._dc_view(qapp, cv.SCOPE_TOTAL_PARTICLE)
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         e = data['elements']
         i, j = e.index('common'), e.index('carney')
         assert abs(data['matrix'][i, j] - 1.0) < 1e-9
@@ -306,7 +310,7 @@ class TestDoubleCountRecombination:
         """Different isotope sets are summed, so the same cell IS a real
         correlation and must NOT be marked."""
         view = self._dc_view(qapp, cv.SCOPE_DEFINITION)
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         e = data['elements']
         i, j = e.index('common'), e.index('carney')
         assert not data['exact_trivial'][i, j]
@@ -316,15 +320,15 @@ class TestDoubleCountRecombination:
         """The fix must not paper over the case the warning describes."""
         node = CorrelationMatrixNode()
         node.process_data(_classified_stream(overlap='priority'))
-        view = _FigureView(node, CorrelationMatrixDisplayDialog, None)
+        view = FigureView(node, CorrelationMatrixWindow, None)
         view.config['min_particles'] = 2
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         e = data['elements']
         assert np.isnan(data['matrix'][e.index('common'), e.index('carney')])
-        dlg = CorrelationMatrixDisplayDialog(view, None)
+        dlg = CorrelationMatrixWindow(view, None)
         dlg._refresh()
-        assert 'priority' in dlg._header.text()
+        assert 'priority' in dlg.info.text()
 
 
 class TestGroupByGroupTrivialityFollowsZeroMode:
@@ -339,10 +343,9 @@ class TestGroupByGroupTrivialityFollowsZeroMode:
     """
 
     def _view(self, qapp, overlap, zero_mode, scope=cv.SCOPE_TOTAL_PARTICLE):
-        from results.results_matrix import ZERO_MODE_CONFIG_KEY
         node = CorrelationMatrixNode()
         node.process_data(_classified_stream(overlap=overlap))
-        view = _FigureView(node, CorrelationMatrixDisplayDialog, None)
+        view = FigureView(node, CorrelationMatrixWindow, None)
         view.config['min_particles'] = 2
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
         view.config[cv.SCOPE_CONFIG_KEY] = scope
@@ -350,7 +353,7 @@ class TestGroupByGroupTrivialityFollowsZeroMode:
         return view
 
     def _gxg(self, view):
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         e = data['elements']
         i, j = e.index('common'), e.index('carney')
         return data, i, j
@@ -389,7 +392,7 @@ class TestGroupByGroupTrivialityFollowsZeroMode:
         assert not np.isnan(r)
         assert r < -0.3, r
         assert not data['exact_trivial'][i, j]
-        dlg = CorrelationMatrixDisplayDialog(view, None)
+        dlg = CorrelationMatrixWindow(view, None)
         dlg._refresh()
         # Read what is DRAWN, not just the mask -- masks have been right here
         # while the screen was wrong.
@@ -410,7 +413,7 @@ class TestGroupByGroupTrivialityFollowsZeroMode:
         particles the pair is correlated over -- it must not move."""
         for zm in (ZERO_MODE_BOTH, ZERO_MODE_EITHER, ZERO_MODE_ALL):
             view = self._view(qapp, 'double_count', zm)
-            data = view.extract_matrix_data()
+            data = view.extract_plot_data()
             e = data['elements']
             assert data['partial_trivial'][e.index('27Al'), e.index('common')], zm
 
@@ -419,27 +422,26 @@ class TestGroupByGroupTrivialityFollowsZeroMode:
         zeros included it is not empty, so the note would contradict the grid
         the user is looking at."""
         view = self._view(qapp, 'priority', ZERO_MODE_EITHER)
-        dlg = CorrelationMatrixDisplayDialog(view, None)
+        dlg = CorrelationMatrixWindow(view, None)
         dlg._refresh()
-        header = dlg._header.text()
+        header = dlg.info.text()
         assert 'is empty' not in header, header
         assert 'mutual' in header or 'anti-correlate' in header, header
 
     def test_empty_note_is_still_shown_under_both_present(self, qapp):
         """And the original note must survive where it is still true."""
         view = self._view(qapp, 'priority', ZERO_MODE_BOTH)
-        dlg = CorrelationMatrixDisplayDialog(view, None)
+        dlg = CorrelationMatrixWindow(view, None)
         dlg._refresh()
-        assert 'empty' in dlg._header.text()
+        assert 'empty' in dlg.info.text()
 
     def test_non_classifier_matrices_are_untouched(self, view_and_dialog):
         """No groups means no masks at all, in any zero mode -- this fix must
         not reach an ordinary isotope matrix."""
-        from results.results_matrix import ZERO_MODE_CONFIG_KEY
         view, _ = view_and_dialog
         for zm in (ZERO_MODE_BOTH, ZERO_MODE_EITHER, ZERO_MODE_ALL):
             view.config[ZERO_MODE_CONFIG_KEY] = zm
-            data = view.extract_matrix_data()
+            data = view.extract_plot_data()
             assert 'exact_trivial' not in data, zm
 
 
@@ -447,7 +449,7 @@ class TestPartWholeMasks:
     def test_total_particle_marks_every_contributing_isotope(self, classified):
         view, _ = classified
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         e = data['elements']
         partial = data['partial_trivial']
         assert partial[e.index('27Al'), e.index('common')]
@@ -459,7 +461,7 @@ class TestPartWholeMasks:
         view, _ = classified
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
         view.config[cv.SCOPE_CONFIG_KEY] = cv.SCOPE_DEFINITION
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         e = data['elements']
         assert not data['partial_trivial'][e.index('56Fe'), e.index('common')]
         # carney's expression names 27Al alone, so its column IS Al ->
@@ -488,7 +490,7 @@ class TestPartWholeMasks:
         linked -- that number must stay clean."""
         view, dlg = classified
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
-        data = view.extract_matrix_data()
+        data = view.extract_plot_data()
         e = data['elements']
         i, j = e.index('27Al'), e.index('49Ti')
         assert not data['exact_trivial'][i, j]
@@ -499,18 +501,18 @@ class TestPartWholeMasks:
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
         view.config[PART_WHOLE_IN_STATS_KEY] = False
         dlg._refresh()
-        excluded = dlg._header.text()
+        excluded = dlg.info.text()
         view.config[PART_WHOLE_IN_STATS_KEY] = True
         dlg._refresh()
-        included = dlg._header.text()
+        included = dlg.info.text()
         assert excluded != included
 
 
 class TestMatrixPanelsRole:
-    def test_extract_matrix_data_defers_to_panel_data(self, classified):
+    def test_extract_plot_data_defers_to_panel_data(self, classified):
         view, _ = classified
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_FACET
-        assert view.extract_matrix_data() is None
+        assert view.extract_plot_data() is None
         assert view.extract_panel_data()
 
     def test_single_sample_gives_one_matrix_per_group(self, classified):
@@ -529,15 +531,15 @@ class TestMatrixPanelsRole:
                       'particle_data': join_particles([a['particle_data'], b['particle_data']])})
         node = CorrelationMatrixNode()
         node.process_data(multi)
-        view = _FigureView(node, CorrelationMatrixDisplayDialog, None)
+        view = FigureView(node, CorrelationMatrixWindow, None)
         view.config['min_particles'] = 2
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_FACET
         view.config[PANEL_GROUP_CONFIG_KEY] = 'common'
-        dlg = CorrelationMatrixDisplayDialog(view, None)
+        dlg = CorrelationMatrixWindow(view, None)
         dlg._refresh()
         titles = [a_.get_title() for a_ in dlg.figure.get_axes() if a_.get_title()]
         assert len(titles) == 2, titles
-        assert 'common' in dlg._header.text()
+        assert 'common' in dlg.info.text()
 
     def test_stale_panel_group_falls_back(self, classified):
         view, _ = classified
@@ -547,15 +549,14 @@ class TestMatrixPanelsRole:
 
 class TestMatrixSettingsWiring:
     def _dialog(self, input_data, cfg=None):
-        from results.results_matrix import MatrixSettingsDialog
-        return MatrixSettingsDialog(dict(cfg or {}), input_data, scope='quantities')
+        return MatrixSettings(dict(cfg or {}), input_data, scope='quantities')
 
     def test_matrix_has_its_own_arity_offering_groups(self, qapp):
         """Own constant, not a widened ARITY_MULTI_KEY -- otherwise network,
         the ratio nodes and ternary would inherit GROUPS and degenerate."""
         sd = self._dialog(_classified_stream())
-        offered = [sd._classifier_group.role_combo.itemData(i)
-                   for i in range(sd._classifier_group.role_combo.count())]
+        offered = [sd.classifier.role_combo.itemData(i)
+                   for i in range(sd.classifier.role_combo.count())]
         assert set(offered) == {cv.ROLE_SERIES, cv.ROLE_FACET,
                                 cv.ROLE_ENCODE, cv.ROLE_OFF}
         assert cv.ROLE_SERIES not in cv.available_roles(cv.ARITY_MULTI_KEY)
@@ -564,7 +565,7 @@ class TestMatrixSettingsWiring:
         """Shown-and-explained beats silently missing: a matrix cell is an
         aggregate, so there is no per-particle mark to colour."""
         sd = self._dialog(_classified_stream())
-        combo = sd._classifier_group.role_combo
+        combo = sd.classifier.role_combo
         idx = combo.findData(cv.ROLE_ENCODE)
         assert idx >= 0
         assert not combo.model().item(idx).isEnabled()
@@ -575,20 +576,19 @@ class TestMatrixSettingsWiring:
         multi.update({'type': 'multiple_sample_data', 'sample_names': ['A'],
                       'particle_data': a['particle_data']})
         sd = self._dialog(multi)
-        rc = sd._classifier_group.role_combo
+        rc = sd.classifier.role_combo
         rc.setCurrentIndex(rc.findData(cv.ROLE_FACET))
-        assert sd.panel_group_combo.isEnabled()
-        assert not sd.mode_combo.isEnabled()
+        assert sd.field(PANEL_GROUP_CONFIG_KEY).isEnabled()
+        assert not sd.field('display_mode').isEnabled()
         rc.setCurrentIndex(rc.findData(cv.ROLE_OFF))
-        assert not sd.panel_group_combo.isEnabled()
-        assert sd.mode_combo.isEnabled()
+        assert not sd.field(PANEL_GROUP_CONFIG_KEY).isEnabled()
+        assert sd.field('display_mode').isEnabled()
 
     def test_collect_round_trips_the_new_keys(self, qapp):
-        from results.results_matrix import ZERO_MODE_CONFIG_KEY
         sd = self._dialog(_classified_stream())
-        sd.zero_mode_combo.setCurrentIndex(
-            sd.zero_mode_combo.findData(ZERO_MODE_ALL))
-        sd.part_whole_cb.setChecked(True)
+        sd.field(ZERO_MODE_CONFIG_KEY).setCurrentIndex(
+            sd.field(ZERO_MODE_CONFIG_KEY).findData(ZERO_MODE_ALL))
+        sd.field(PART_WHOLE_IN_STATS_KEY).setChecked(True)
         out = sd.collect()
         assert out[ZERO_MODE_CONFIG_KEY] == ZERO_MODE_ALL
         assert out[PART_WHOLE_IN_STATS_KEY] is True
@@ -598,7 +598,7 @@ class TestMatrixSettingsWiring:
         and must resolve against the FIGURE's config, not the node's."""
         node = CorrelationMatrixNode()
         node.process_data(_classified_stream())
-        view = _FigureView(node, CorrelationMatrixDisplayDialog, None)
+        view = FigureView(node, CorrelationMatrixWindow, None)
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_FACET
         view.config[cv.SCOPE_CONFIG_KEY] = cv.SCOPE_DEFINITION
         view.config[PANEL_GROUP_CONFIG_KEY] = 'carney'
@@ -673,9 +673,9 @@ class TestDiagonalTrivialityMarker:
         }
         node = CorrelationMatrixNode()
         node.process_data(multi)
-        view = _FigureView(node, CorrelationMatrixDisplayDialog, None)
+        view = FigureView(node, CorrelationMatrixWindow, None)
         view.config['display_mode'] = 'Difference Matrix'
-        dlg = CorrelationMatrixDisplayDialog(view, None)
+        dlg = CorrelationMatrixWindow(view, None)
         dlg._refresh()
         texts = _cell_texts(dlg)
         assert texts.count(TRIVIALITY_MARKER) == 3, texts
@@ -693,8 +693,8 @@ class TestExplicitTrivialityMasks:
     def _draw(self, dlg, exact=None, partial=None):
         dlg.figure.clear()
         ax = dlg.figure.add_subplot(111)
-        dlg._draw_matrix_ax(ax, self.MAT, ['A', 'B', 'C'], {},
-                            exact_trivial=exact, partial_trivial=partial)
+        dlg._draw_matrix(ax, {'elements': ['A', 'B', 'C'], 'matrix': self.MAT, 'exact_trivial': exact,
+                              'partial_trivial': partial}, {})
         return [t.get_text() for t in ax.texts]
 
     def test_partial_mask_annotates_without_destroying_the_value(self, view_and_dialog):
@@ -726,15 +726,14 @@ class TestFastPathMatchesReadingEveryLabel:
     def _slow(particles, labels, key, min_pairs, mode):
         """The matrix worked out the direct way, one pair at a time."""
         from scipy.stats import pearsonr
-        from results.results_matrix import _clean_value, _pair_mask
         cols = [np.nan_to_num(np.array(
-            [_clean_value(p[key].get(e, 0), key) for p in particles], dtype=float), nan=0.0)
+            [clean_value(p[key].get(e, 0), key) for p in particles], dtype=float), nan=0.0)
             for e in labels]
         n = len(labels)
         r, pv, used = np.full((n, n), np.nan), np.full((n, n), np.nan), np.zeros((n, n), int)
         for i in range(n):
             for j in range(n):
-                mask = _pair_mask(cols[i], cols[j], mode)
+                mask = pair_mask(cols[i], cols[j], mode)
                 used[i, j] = mask.sum()
                 if used[i, j] >= min_pairs:
                     r[i, j], pv[i, j] = pearsonr(cols[i][mask], cols[j][mask])
@@ -744,7 +743,6 @@ class TestFastPathMatchesReadingEveryLabel:
     @pytest.mark.parametrize("mode", [ZERO_MODE_BOTH, ZERO_MODE_EITHER, ZERO_MODE_ALL])
     @pytest.mark.parametrize("key", ["elements", "element_mass_fg"])
     def test_same_numbers(self, key, mode):
-        from results.results_matrix import _compute_correlation_matrix
         rng = np.random.default_rng(1)
         labels = [f"{i}X" for i in range(12)] + ["absent"]
         particles = []
@@ -755,6 +753,6 @@ class TestFastPathMatchesReadingEveryLabel:
             values[rng.random(len(mine)) < 0.05] = -4.0
             values[rng.random(len(mine)) < 0.05] = 0.0
             particles.append({key: dict(zip(mine.tolist(), values.tolist()), other=5.0)})
-        fast = _compute_correlation_matrix(particles, labels, key, 5, mode)
+        fast = _matrix(particles, labels, key, 5, mode)
         for got, expected in zip(fast, self._slow(particles, labels, key, 5, mode)):
             assert np.array_equal(got, expected, equal_nan=True)

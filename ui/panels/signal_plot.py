@@ -5,19 +5,31 @@ import weakref
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QColor
 
 from app.signals import trace_of
 from core.detection.exclusions import after_editing, regions_of
 from core.detection.points import highest_points, integrated_points, peaks_in
-from tools.theme import theme
-from ui.widgets.signal_curves import add_line, add_points, draw_detection, label_plot
+from ui.widgets.closed_bands import look_closed, show_closed
+from ui.widgets.overlay import draw_overlays
+from ui.widgets.signal_curves import (
+    PROBLEM,
+    PROBLEM_MS,
+    add_line,
+    add_points,
+    draw_detection,
+    fill_points,
+    flash,
+    label_plot,
+    show_level,
+)
+from utils.contrast import visible_on
+from utils.unit import units
 from widget.colors import element_colors
 from widget.custom_plot_widget import EnhancedPlotWidget
 
 NO_TIME_AXIS = "No time axis is loaded for this sample yet; select the sample again to plot it."
-FLASH_MS = 1500
 
 
 class SignalPlot(EnhancedPlotWidget):
@@ -37,7 +49,10 @@ class SignalPlot(EnhancedPlotWidget):
     """Start and end of the peak that was chosen last."""
     _shown = None
     """Sample and isotope of the signal, with the ranges of its times and counts."""
+    _closed = ()
+    """The ranges that leave out what the autoblanker closed."""
     shows_particle = False
+    title_kind = "signal"
 
     def __init__(self, window):
         """Build the plot, still empty.
@@ -61,8 +76,8 @@ class SignalPlot(EnhancedPlotWidget):
             window.status_label.setText(NO_TIME_AXIS)
             trace = None
         if trace is not None:
-            self._draw(trace)
             self._shown = sample, isotope, _range_of(trace.time), _range_of(trace.signal)
+            self._draw(trace)
             self.enableAutoRange()
             self.getPlotItem().getViewBox().autoRange()
             if across is not None:
@@ -70,7 +85,9 @@ class SignalPlot(EnhancedPlotWidget):
                 self._place = place
             if up is not None:
                 self.setYRange(*up, padding=0)
-        self._show_regions()
+        self.show_regions()
+        if trace is not None:
+            self._closed = show_closed(self, trace.time, trace.signal)
 
     def _zoomed_part(self, sample, isotope):
         """What stays in view when an isotope of a sample is shown next.
@@ -98,6 +115,7 @@ class SignalPlot(EnhancedPlotWidget):
         self._peak = None
         self._place = None
         self._shown = None
+        self._closed = ()
         self.shows_particle = False
 
     def _draw(self, trace):
@@ -105,11 +123,12 @@ class SignalPlot(EnhancedPlotWidget):
         if trace.peaks is None:
             add_line(self, trace.time, trace.signal,
                      f"Raw Signal {trace.isotope.superscript}", "b")
+            self.wear_look()
             return
         draw_detection(self, trace.time, trace.signal, trace.peaks, trace.background,
                        trace.threshold, f"Mass {trace.isotope.superscript}")
         self._mark_out_of_range(trace)
-        label_plot(self, legend_size="20pt")
+        label_plot(self, legend_size=20)
 
     def _mark_out_of_range(self, trace):
         """Mark the peaks that the linear-range filter found."""
@@ -185,7 +204,6 @@ class SignalPlot(EnhancedPlotWidget):
         part = slice(first, last + 1)
         self._mark_particle(start, end)
         self.legend = self.addLegend(offset=(15, 120))
-        self._style_legend(self.legend)
 
         low, high = np.inf, -np.inf
         shown = [(window.isotope_named(name), value) for name, value in counts.items() if value > 0]
@@ -195,13 +213,15 @@ class SignalPlot(EnhancedPlotWidget):
                 continue
             dark, light, _ = element_colors[number % len(element_colors)]
             signal = trace.signal[part]
-            self.plot(trace.time[part], signal, pen=pg.mkPen(dark, width=1),
-                      name=f"{isotope.superscript} ({value:.0f} counts)", antialias=False)
+            name = f"{isotope.superscript} ({units.text(value, 'counts', '.0f')} counts)"
+            line = self.plot(trace.time[part], signal, pen=_pen_on(self.ground, dark), name=name, antialias=False)
+            line.part = f"Particle {isotope.superscript}"
+            line.by_ground = lambda ground, dark=dark: {"pen": _pen_on(ground, dark)}
             signal = signal[np.isfinite(signal)]
             if len(signal):
                 low, high = min(low, float(signal.min())), max(high, float(signal.max()))
             if trace.peaks is not None:
-                self._draw_peaks(trace, trace.peaks_between(start, end), dark, light)
+                self._draw_peaks(trace, trace.peaks_of(start, end, value), dark, light)
                 self._draw_threshold(trace, part, view, dark)
 
         self.setXRange(*view, padding=0)
@@ -212,7 +232,7 @@ class SignalPlot(EnhancedPlotWidget):
         self.showGrid(x=False, y=False)
         label_plot(self)
         self.enableAutoRange(enable=False)
-        self._flash(start, end)
+        flash(self, start, end)
 
     def _mark_particle(self, start, end):
         """Show where a particle starts and ends."""
@@ -223,21 +243,61 @@ class SignalPlot(EnhancedPlotWidget):
         for edge in self._edges:
             self.addItem(edge)
 
-    def _flash(self, start, end):
-        """Make a particle light up for a moment."""
-        flash = pg.LinearRegionItem([start, end], movable=False, brush=pg.mkBrush(255, 215, 0, 80))
-        self.addItem(flash)
-        QTimer.singleShot(FLASH_MS, self, lambda: self.removeItem(flash))
+    def show_together(self, signals):
+        """Show signals of several isotopes and samples on top of each other.
+
+        The open isotope is shown again as soon as one is opened.
+
+        Args:
+            signals (list[ui.widgets.overlay.Overlay]): The signals.
+        """
+        self._empty()
+        self.showGrid(x=False, y=False)
+        draw_overlays(self, self._window(), signals)
+        self.enableAutoRange()
+        self.getPlotItem().getViewBox().autoRange()
+        self.show_regions()
+
+    def show_heights(self, limit=None):
+        """Show the whole run from zero counts, and light up what is above a limit.
+
+        Args:
+            limit (float | None): In counts.
+        """
+        self.leave_particle()
+        window = self._window()
+        trace = trace_of(window, window.current_sample, window.open_isotope)
+        if trace is None or trace.time is None or not len(trace.signal):
+            return
+        highest = 1.05 * float(np.nanmax(trace.signal))
+        self.setXRange(float(trace.time[0]), float(trace.time[-1]), padding=0.01)
+        self.setYRange(0, highest, padding=0)
+        if limit is not None and limit < highest:
+            flash(self, limit, highest, PROBLEM, PROBLEM_MS, "horizontal")
+
+    def show_time(self, start, end, level, marked=None):
+        """Zoom to a part of the run in which the background can be seen well.
+
+        Args:
+            start (float): Start of the part, in seconds.
+            end (float): End of the part.
+            level (float): Highest background there, in counts.
+            marked (tuple[float, float] | None): Start and end of what lights
+                up for a moment.
+        """
+        self.leave_particle()
+        show_level(self, start, end, level, marked)
 
     def _draw_peaks(self, trace, peaks, dark, light):
         """Draw the points of an isotope's peaks in a particle, and say what each peak is."""
-        brush = QColor(light)
-        brush.setAlpha(180)
+        color = QColor(light)
+        color.setAlpha(210)
         summed = integrated_points(trace.signal, peaks, trace.background, trace.threshold)
         if len(summed):
-            self.addItem(pg.ScatterPlotItem(
-                x=trace.time[summed], y=trace.signal[summed], symbol="o", size=5,
-                brush=pg.mkBrush(brush), pen=pg.mkPen(None)))
+            points = pg.ScatterPlotItem(
+                x=trace.time[summed], y=trace.signal[summed], symbol="o", size=5, pen=pg.mkPen(None))
+            fill_points(self, points, color)
+            self.addItem(points)
         if peaks:
             tops = highest_points(trace.signal, peaks)
             self.addItem(pg.ScatterPlotItem(
@@ -249,16 +309,23 @@ class SignalPlot(EnhancedPlotWidget):
 
     def _draw_threshold(self, trace, part, view, color):
         """Draw the detection threshold of an isotope next to a particle."""
-        pen = pg.mkPen(color, width=1, style=Qt.PenStyle.DotLine)
+        pen = pg.mkPen(visible_on(color, self.ground), width=1, style=Qt.PenStyle.DotLine)
         if np.ndim(trace.threshold):
             self.plot(trace.time[part], trace.threshold[part], pen=pen, antialias=False)
         elif trace.threshold > 0:
             self.plot(list(view), [trace.threshold] * 2, pen=pen, antialias=False)
 
-    def apply_theme(self, *args):
-        """Use the colours of the current theme, also for the edges of a particle."""
-        super().apply_theme(*args)
-        color = QColor(theme.palette.plot_fg)
+    def names_now(self):
+        """The open sample and isotope while their signal is shown."""
+        if self._shown is None:
+            return {}
+        sample, isotope = self._shown[:2]
+        return {"isotope": isotope.superscript, "sample": sample}
+
+    def wear_look(self):
+        """Look as the user wants, also the edges of a particle."""
+        super().wear_look()
+        color = QColor(self.text_style().color)
         color.setAlpha(150)
         for edge in self._edges:
             edge.setPen(pg.mkPen(color, width=1.5, style=Qt.PenStyle.DashLine))
@@ -267,12 +334,13 @@ class SignalPlot(EnhancedPlotWidget):
         isotope = self._window().open_isotope
         return isotope.name if isotope else None
 
-    def _show_regions(self):
+    def show_regions(self):
         """Draw the exclusion regions of the open sample that count for the open isotope."""
         window = self._window()
         regions = window._exclusion_regions_by_sample.get(window.current_sample)
         with QSignalBlocker(self):
             self.set_exclusion_regions(regions_of(regions, self._open_isotope()))
+        look_closed(self, self._closed)
 
     def _keep_regions(self):
         """Give the sample its exclusion regions, after the user changed one on the plot."""
@@ -291,6 +359,11 @@ class SignalPlot(EnhancedPlotWidget):
 def _range_of(values):
     """The lowest and the highest of some values; every range has that of no values."""
     return float(np.nanmin(values, initial=np.inf)), float(np.nanmax(values, initial=-np.inf))
+
+
+def _pen_on(ground, color):
+    """The line of an isotope, in a colour that can be seen on the background."""
+    return pg.mkPen(visible_on(color, ground), width=1)
 
 
 def _closest(time, moment):
@@ -319,7 +392,7 @@ def _about(trace, peak, top):
     height = trace.signal[top]
     ratio = peak.get("SNR", height / peak.get("threshold", 1))
     return (f"Element: {trace.isotope.superscript}\n"
-            f"Peak Height: {height:.0f} counts\n"
+            f"Peak Height: {units.text(height, 'counts', '.0f')} counts\n"
             f"SNR: {ratio:.2f}\n"
-            f"Background: {background:.1f} counts\n"
-            f"Threshold: {threshold:.1f} counts")
+            f"Background: {units.text(background, 'counts', '.1f')} counts\n"
+            f"Threshold: {units.text(threshold, 'counts', '.1f')} counts")

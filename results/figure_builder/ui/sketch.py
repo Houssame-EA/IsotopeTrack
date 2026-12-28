@@ -14,24 +14,15 @@ skipped or dismissed. The context menu offers every match at any time.
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPen, QBrush
+from PySide6.QtGui import QAction, QBrush, QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QMenu, QSizePolicy, QWidget
 
 from results.figure_builder.core import engine as E
+from results.figure_builder.ui.icons import kind_icon, kind_name
 
 _SNAP = 1.0 / 48.0
 _MIN = 0.06
 _HANDLE = 10.0
-
-KIND_GLYPHS = {
-    'scatter': '⁘', 'line': '⟋', 'histogram': '▁▃▆', 'box': '⊟', 'violin': '◊', 'bar': '▌▌',
-    'pie': '◔', 'density': '▦', 'ternary': '△', 'text': 'T', 'code': '</>',
-    'corr_matrix': '▚', 'heatmap': '▦', 'cooccurrence': '◫', 'combinations': '☰',
-    'composition': '▤', 'pairs': '⊞', 'strip': '⁞', 'ridgeline': '≋', 'hexbin': '⬢',
-    'contour': '◎', 'radar': '✳', 'parallel': '⫴', 'ecdf': '⌐', 'estimate': '⊢⊣',
-    'ordered_map': '▤▸', 'cluster_tree': '⑂', 'lollipop': '⊸', 'treemap': '▣', 'timeline': '⏱', 'network': '⬡', 'pca': '↗',
-}
-
 
 def _theme_colors():
     """Pick sketch colours from the application theme, with fallbacks."""
@@ -341,20 +332,19 @@ class LayoutSketch(QWidget):
             qp.setBrush(QBrush(fill))
             qp.setPen(QPen(edge, 2.2 if sel else 1.2, Qt.SolidLine if sel else Qt.DashLine))
             qp.drawRoundedRect(r, 6, 6)
-            f = QFont(self.font())
-            f.setBold(True)
-            f.setPointSizeF(max(8.0, min(16.0, r.height() / 5)))
-            qp.setFont(f)
-            qp.setPen(QColor(c['text']))
-            glyph = KIND_GLYPHS.get(p.get('kind'), '?')
-            qp.drawText(r, Qt.AlignCenter, glyph)
-            f2 = QFont(self.font())
-            f2.setPointSizeF(8.5)
-            qp.setFont(f2)
-            qp.setPen(QColor(c['muted']))
-            name = E.PANEL_KINDS.get(p.get('kind'), p.get('kind', ''))
-            if r.height() > 46:
-                qp.drawText(r.adjusted(4, 0, -4, -4), Qt.AlignHCenter | Qt.AlignBottom, name)
+            side = max(14.0, min(30.0, r.height() / 2.6, r.width() / 2.6))
+            named = r.height() > 46 and r.width() > 44
+            center = r.center() - QPointF(0, 6 if named else 0)
+            kind_icon(p.get('kind'), c['accent'] if sel else c['muted']).paint(
+                qp, QRectF(center.x() - side / 2, center.y() - side / 2, side, side).toRect())
+            if named:
+                font = QFont(self.font())
+                font.setPointSizeF(8.5)
+                qp.setFont(font)
+                qp.setPen(QColor(c['muted']))
+                room = r.adjusted(5, 0, -5, -4)
+                qp.drawText(room, Qt.AlignHCenter | Qt.AlignBottom, qp.fontMetrics().elidedText(
+                    kind_name(p.get('kind')), Qt.ElideRight, int(room.width())))
             f3 = QFont(self.font())
             f3.setBold(True)
             qp.setFont(f3)
@@ -531,7 +521,7 @@ class LayoutSketch(QWidget):
         self.select(panel['id'])
         menu = QMenu(self)
         kinds = menu.addMenu('Chart type')
-        for key, label in E.PANEL_KINDS.items():
+        for key, label in E.KINDS_TO_ADD.items():
             act = QAction(label, kinds)
             act.setCheckable(True)
             act.setChecked(panel.get('kind') == key)

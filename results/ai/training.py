@@ -41,16 +41,19 @@ import numpy as np
 
 from results.ai.benchmark import ask, build_questions, build_variant, complete, reference_model
 from results.ai.data import Dataset
-from results.ai.prompts import EMPTY_PREFIX, NO_CODE_PREFIX, estimate_tokens
+from results.ai.prompts import CUT_PREFIX, EMPTY_PREFIX, NO_CODE_PREFIX, estimate_tokens
 from results.ai.sandbox import floats_in_text, unverified_numbers
 from results.ai.theme import cut_after_code, strip_thinking
 
 HELDOUT_TEMPLATES = frozenset({
     'count_above', 'p90_ce', 'ti_differ', 'fig_ecdf', 'fig_annotate', 'table_pct',
-    'edit_bars', 'explore_compare',
+    'edit_bars', 'explore_compare', 'quality_drift',
 })
 
-FIX_PREFIXES = ('[SANDBOX ERROR]', '[FIGURE CHECK]', NO_CODE_PREFIX, EMPTY_PREFIX, 'Write one line naming the hypothesis')
+QUALITY_ELEMENTS = ('48Ti', '56Fe', '27Al')
+"""In every sample, so any of them can be too high or have a background that changes."""
+
+FIX_PREFIXES = ('[SANDBOX ERROR]', '[FIGURE CHECK]', NO_CODE_PREFIX, EMPTY_PREFIX, CUT_PREFIX, 'Write one line naming the hypothesis')
 TAKEAWAY_PREFIX = 'Here are the EXACT results your code just produced:'
 ELEMENT_WORDS = {'Ti': 'titanium', 'Fe': 'iron', 'Ce': 'cerium', 'La': 'lanthanum',
                  'Ag': 'silver', 'Au': 'gold', 'Al': 'aluminium'}
@@ -120,10 +123,13 @@ def random_spec(seed):
     with_cela = [s for s in names if s != alloy]
     shift = with_cela[int(rng.integers(1, len(with_cela)))] if len(with_cela) > 1 else ''
     pb = names[int(rng.integers(n))]
+    saturated, drifting = ((QUALITY_ELEMENTS[int(rng.integers(len(QUALITY_ELEMENTS)))], names[int(rng.integers(n))])
+                           for _ in range(2))
     return {'seed': seed, 'samples': names, 'ti_median_nm': ti,
             'burst': (burst_sample, t0, t0 + 2.0), 'alloy_sample': alloy,
             'cela_shift_sample': shift, 'pb_sample': pb,
-            'scale': float(np.round(rng.uniform(0.6, 1.3), 2))}
+            'scale': float(np.round(rng.uniform(0.6, 1.3), 2)),
+            'saturated': saturated, 'drifting': drifting}
 
 
 def training_questions(seed, categories=None):

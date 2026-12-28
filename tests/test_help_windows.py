@@ -58,20 +58,21 @@ def test_a_page_that_fails_shows_a_message():
 def test_detection_methods_open_without_the_other_pages(show, monkeypatch):
     """Only the simulator is made at first; the other pages follow on a click."""
     built = []
-    for name in ("_tab_simulator", "_tab_integration", "_tab_iterative", "_tab_watershed", "_tab_lut"):
+    for name in ("_tab_simulator", "_tab_integration", "_tab_iterative", "_tab_watershed",
+                 "_tab_coincidence", "_tab_drift", "_tab_saturation", "_tab_lut"):
         real = getattr(help_dialogs.DetectionMethodsDialog, name)
         monkeypatch.setattr(help_dialogs.DetectionMethodsDialog, name,
                             lambda self, n=name, f=real: built.append(n) or f(self))
     window = show(help_dialogs.DetectionMethodsDialog)
     assert built == ["_tab_simulator"]
     width = window.width()
-    for index in (3, 1, 4, 2, 0, 3):
+    for index in (3, 1, 4, 2, 0, 3, 7):
         window.show_page(index)
         QApplication.processEvents()
         assert window._help_stack.currentIndex() == index
         assert window.width() == width
     assert sorted(built) == sorted({"_tab_simulator", "_tab_integration", "_tab_iterative",
-                                    "_tab_watershed", "_tab_lut"})
+                                    "_tab_watershed", "_tab_coincidence", "_tab_lut"})
 
 
 def test_equations_are_drawn_page_by_page(show, monkeypatch):
@@ -101,7 +102,7 @@ def test_the_guide_searches_pages_that_are_not_built(show):
         item.setData(Qt.ItemDataRole.UserRole, entry)
         window._on_result_clicked(item)
         QApplication.processEvents()
-        assert window._tabs.tabText(window._tabs.currentIndex()) == section
+        assert window._tabs.tabText(window._tabs.currentIndex()).replace("&&", "&") == section
         page = window._tabs.currentWidget().content()
         if isinstance(page, QTabWidget):
             page = page.currentWidget().content()
@@ -123,7 +124,7 @@ def test_detection_methods_fit_a_laptop_screen(show):
     """No page makes the window larger, and none needs a scroll bar."""
     window = show(help_dialogs.DetectionMethodsDialog)
     window.resize(1200, 720)
-    for index in range(5):
+    for index in range(len(window._help_nav)):
         window.show_page(index)
         _settle()
         assert (window.width(), window.height()) == (1200, 720)
@@ -246,6 +247,22 @@ def test_the_coloured_area_follows_the_signal(show, method):
     assert (bottom == level).all()
     assert top[0] == top[-1] == level
     np.testing.assert_allclose(top, np.maximum(np.interp(xs, x, signal), level), atol=1e-9)
+
+
+@pytest.mark.parametrize("method", help_dialogs.PeakIntegrationVisualizer.METHODS)
+def test_a_background_with_waves_can_be_shown(show, method):
+    """The real counts are known: Background comes close, the others leave counts out, and the old way adds some."""
+    from tools.help_waves import WITHOUT, wavy_event
+    page = show(help_dialogs.PeakIntegrationVisualizer)
+    page._method_combo.setCurrentText(method)
+    page._waves_combo.setCurrentIndex(1)
+    assert "really 4,000" in page._res_head.text() and WITHOUT in page._rows[-1][0].text()
+    assert not page._before_card.isHidden() and not page._bg_spin.isEnabled() and not page._bg_spin.linked.isEnabled()
+    errors = wavy_event().errors
+    assert abs(errors["Background"]) < 0.03 < 0.1 < errors[WITHOUT]
+    assert errors["Threshold"] < errors["Midpoint"] < -0.3
+    page._waves_combo.setCurrentIndex(0)
+    assert page._before_card.isHidden() and page._bg_spin.isEnabled() and not page._rows[-1][0].text() and "really" not in page._res_head.text()
 
 
 def test_the_area_meets_the_level_between_two_dwells():

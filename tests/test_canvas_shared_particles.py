@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from core.model import ParticleTable
 from tests.test_canvas_memory import LABELS, canvas, particles, plot_on  # noqa: F401
-from widget.canvas_widgets import MultipleSampleSelectorNode, SampleSelectorNode
+from results.canvas.selectors import MultipleSampleSelectorNode, SampleSelectorNode
 
 ISOTOPES = [{"label": lab, "symbol": lab[2:], "mass": float(lab[:2]), "key": lab} for lab in LABELS]
 

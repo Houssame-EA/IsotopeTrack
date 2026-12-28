@@ -3,8 +3,14 @@
 import numpy as np
 import pytest
 
+from results.cluster.node import ClusteringPlotNode
 from results.cluster.output import (
-    UNCLASSIFIED, cluster_output, cluster_views, matches, reduction_info, tree_info,
+    UNCLASSIFIED,
+    cluster_output,
+    cluster_views,
+    matches,
+    reduction_info,
+    tree_info,
 )
 from results.particle_reader import as_dicts
 
@@ -152,7 +158,7 @@ def test_split_samples_follow_the_input_order():
 
 def test_per_ml_is_right_for_every_split_sample():
     from results.figure_builder.core.expressions import ParticleTable
-    from results.shared_plot_utils import per_ml_factor
+    from results.figures.base.per_ml import per_ml_factor
     source = data()
     source["concentration_meta"] = {"A": {"volume_ml": 1.0, "dilution_factor": 4.0},
                                     "B": {"volume_ml": 2.0, "dilution_factor": 1.0}}
@@ -165,8 +171,8 @@ def test_per_ml_is_right_for_every_split_sample():
 
 def test_figure_builder_groups_by_cluster_or_by_cluster_and_sample():
     from results.figure_builder.charts.clusters import _cluster_colours
-    from results.figure_builder.core.common import resolve_groups
     from results.figure_builder.core.expressions import ParticleTable
+    from results.figure_builder.core.groups import resolve_groups
     table = ParticleTable.from_input(cluster_output(data(), state(), {}))
     by_cluster = resolve_groups({"group_by": "cluster"}, table)
     assert [g.key for g in by_cluster] == ["Cluster 1 (Al, Fe)", "Cluster 2 (Fe, Cu)",
@@ -192,8 +198,7 @@ class _Node:
 def test_the_node_has_an_output_and_pushes_it_to_connected_nodes(qapp):
     from PySide6.QtWidgets import QGraphicsScene
 
-    from results.cluster.dialog import ClusteringPlotNode
-    from widget.canvas_widgets import ClusteringPlotNodeItem
+    from results.canvas.figure_items import ClusteringPlotNodeItem
 
     class Sink:
         def __init__(self):
@@ -225,20 +230,19 @@ def test_the_node_has_an_output_and_pushes_it_to_connected_nodes(qapp):
 def test_deleting_the_node_frees_its_clustering_and_window(qapp):
     from PySide6.QtWidgets import QDialog
 
-    from results.cluster.dialog import ClusteringPlotNode
-    from widget.canvas_widgets import EnhancedCanvasScene
+    from results.canvas.flow import let_go
 
     node = ClusteringPlotNode()
     node.input_data = data()
     node.saved_cluster_state = state()
     node._insights_pool = (("key",), {"Cluster 1 · A": []})
     window = QDialog()
-    node._active_dialog = window
-    EnhancedCanvasScene._release_node_data(node)
+    node._figure_dialog = window
+    let_go(node)
     assert node.input_data is None
     assert node.saved_cluster_state is None
     assert node._insights_pool is None
-    assert node._active_dialog is None and not window.isVisible()
+    assert node._figure_dialog is None and not window.isVisible()
     assert node.get_output_data() is None
 
 
@@ -317,7 +321,11 @@ def qapp():
 
 
 def test_insights_compares_every_cluster_in_every_sample():
-    from results.insights.engine import cluster_count, cluster_groups, cluster_pool
+    from results.insights.canvas_nodes import (
+        cluster_count,
+        cluster_groups,
+        cluster_pool,
+    )
     node = _Node(cluster_output(data(), state(), {}))
     pool = cluster_pool(node)
     assert list(pool) == node.out["sample_names"]
@@ -326,7 +334,7 @@ def test_insights_compares_every_cluster_in_every_sample():
 
 
 def test_insights_keeps_replicates_apart_inside_a_group():
-    from results.insights.engine import cluster_groups, cluster_pool
+    from results.insights.canvas_nodes import cluster_groups, cluster_pool
     node = _Node(cluster_output(data(), state(labels=(0, 0, 0, 1)), {}))
     first = node.out["sample_names"][0]
     assert first.endswith(" · A")

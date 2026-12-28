@@ -3,14 +3,28 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_colorbar, base_mask, bin_edges, cmap_name, finite_mask, handles, item_exprs, item_label,
-    resolve_groups, xtick_rotation)
+from results.figure_builder.core.axes import xtick_rotation
+from results.figure_builder.core.colorbars import add_colorbar
+from results.figure_builder.core.colors import cmap_name
 from results.figure_builder.core.expressions import (
-    ExpressionError, _format_label, evaluate, plain, split_symbol)
+    ExpressionError,
+    _format_label,
+    evaluate,
+    plain,
+    split_symbol,
+)
+from results.figure_builder.core.groups import (
+    base_mask,
+    item_exprs,
+    item_label,
+    resolve_groups,
+)
+from results.figure_builder.core.report import handles
+from results.figure_builder.core.values import bin_edges, finite_mask
 
 METHOD_NAMES = {'pearson': 'Pearson r', 'spearman': 'Spearman ρ', 'kendall': 'Kendall τ'}
 
@@ -240,20 +254,59 @@ def combination_codes(values, mask):
     return codes, patterns, counts
 
 
-def combination_keys(table, exprs, mask):
-    """Per-particle combination labels (bare symbols joined by ' + ').
+NOTHING = 'none'
+"""Name of the combination of a particle in which none of the elements was found."""
 
-    An element listed through several isotopes is named once.
+
+@dataclass(frozen=True)
+class Combinations:
+    """Which elements were found together in each particle.
+
+    Attributes:
+        labels: The combinations by name, bare symbols joined by ' + '. An
+            element listed through several isotopes is named once.
+        codes: For each particle the place of its combination in *labels*, -1
+            for the particles that are not looked at.
+        values: The amounts, one array for each expression.
+    """
+
+    labels: list
+    codes: np.ndarray
+    values: list
+
+    def kept(self, which='all'):
+        """The particles with a combination, or only those with one element or with several.
+
+        Args:
+            which (str): ``'all'``, ``'single'`` or ``'multi'``.
+
+        Returns:
+            np.ndarray: One bool for each particle.
+        """
+        parts = np.array([0 if label == NOTHING else label.count(' + ') + 1 for label in self.labels] + [0])
+        parts = parts[self.codes]
+        return parts == 1 if which == 'single' else parts >= 2 if which == 'multi' else parts > 0
+
+    def count(self, mask):
+        """How many of some particles have each combination."""
+        return np.bincount(self.codes[mask], minlength=len(self.labels))
+
+
+def combinations_of(table, exprs, mask) -> Combinations:
+    """The combination of elements of each particle.
+
+    Args:
+        table: The particles.
+        exprs: The isotopes or expressions; one is there when it is above zero.
+        mask: The particles to look at.
     """
     values = [np.nan_to_num(evaluate(e, table), nan=0.0) for e in exprs]
     names = _symbol_names(exprs)
     codes, patterns, _counts = combination_codes(values, mask)
-    labels = [' + '.join(dict.fromkeys(names[c] for c in np.flatnonzero(p))) or 'none'
-              for p in patterns]
-    lookup = np.empty(len(labels) + 1, dtype=object)
-    lookup[:len(labels)] = labels
-    lookup[-1] = ''
-    return lookup[codes], values
+    written = [' + '.join(dict.fromkeys(names[c] for c in np.flatnonzero(p))) or NOTHING for p in patterns]
+    labels = sorted(set(written))
+    place = {label: number for number, label in enumerate(labels)}
+    return Combinations(labels, np.array([place[label] for label in written] + [-1])[codes], values)
 
 
 def _by_mass(exprs, cols):
@@ -726,7 +779,8 @@ def draw_cooccurrence(fig, ax, panel, table, report, style):
     base = base_mask(panel, table)
     det = np.vstack([(np.nan_to_num(evaluate(e, table), nan=0.0) > 0) & base for e in exprs])
     n = max(1, int(base.sum()))
-    both = det.astype(int) @ det.T.astype(int)
+    hits = det.astype(float)
+    both = np.rint(hits @ hits.T).astype(int)
     mode = panel.get('cooc_mode', 'joint')
     with np.errstate(all='ignore'):
         if mode == 'conditional':

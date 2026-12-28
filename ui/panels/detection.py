@@ -14,7 +14,6 @@ from PySide6.QtGui import QBrush, QColor, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -29,7 +28,6 @@ from PySide6.QtWidgets import (
 from app import detection
 from app.window_attributes import forward_attributes
 from core.detection.settings import DEFAULT_SIGMA, OFTEN_MISSING, default_settings
-from results.shared_plot_utils import release_window
 from tools.parameters_table import (
     COL_ALPHA,
     COL_METHOD,
@@ -40,7 +38,6 @@ from tools.parameters_table import (
     ParametersModel,
     ParametersTableView,
 )
-from tools.signal_selector_dialog import SignalSelectorDialog
 from tools.theme import (
     groupbox_qss,
     parameters_table_qss,
@@ -49,11 +46,16 @@ from tools.theme import (
     theme,
     tier_colors,
 )
+from ui import icons
 from ui.attention import set_attention
 from ui.busy_lock import busy
+from ui.dialogs.batch_settings import BatchSettingsDialog
 from ui.dialogs import saturation as saturation_ui
+from ui.dialogs.multi_signal import MultiSignalDialog
+from ui.panels.coincidence import CoincidenceChoice
+from ui.widgets.foldable import FoldableBox
 from ui.widgets.no_wheel import NoWheelSpinBox
-from widget.batch_parameters import BatchElementParametersDialog
+from widget.windows import release_window
 from widget.wrap_row import EqualButtonRow, WrapRow
 
 _itk_log = logging.getLogger("IsotopeTrack.ui.panels.detection")
@@ -89,8 +91,10 @@ def _count(jobs):
     return sum(map(len, jobs.values()))
 
 
-class DetectionPanel(QGroupBox):
+class DetectionPanel(FoldableBox):
     """The detection settings of the open sample, and the buttons of the detection."""
+
+    gets_room = True
 
     def __init__(self, window):
         """Build the panel, still without isotopes.
@@ -98,13 +102,15 @@ class DetectionPanel(QGroupBox):
         Args:
             window (MainWindow): Window that the panel is part of; held weakly.
         """
-        super().__init__("Particle peak detection parameters")
+        super().__init__("Particle peak detection parameters", "detection")
         self._window = weakref.ref(window)
+        self._together = None
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
         layout.setContentsMargins(10, 15, 10, 10)
         layout.addWidget(WrapRow([self._build_search(), self._build_sigma(),
-                                  self._build_single_ion(window)], spacing=20))
+                                  self._build_single_ion(window), self._build_coincidence(window)],
+                                 spacing=20))
         layout.addWidget(self._build_table(window))
         layout.addWidget(self._build_buttons())
 
@@ -112,6 +118,7 @@ class DetectionPanel(QGroupBox):
         self._timer.setInterval(ATTENTION_MS)
         self._timer.timeout.connect(self.update_attention)
         self._timer.start()
+        self.restore_fold()
 
     @staticmethod
     def _group():
@@ -166,6 +173,10 @@ class DetectionPanel(QGroupBox):
         window.sia_manager.create_sia_buttons(layout)
         return group
 
+    def _build_coincidence(self, window):
+        self.coincidence = CoincidenceChoice(window)
+        return self.coincidence
+
     def _build_table(self, window):
         self.table = ParametersTableView()
         self.table.setMinimumHeight(180)
@@ -209,7 +220,7 @@ class DetectionPanel(QGroupBox):
         self._icons = {
             self.batch_edit_button: "fa6s.list-check",
             self.show_all_signals_button: "fa6s.chart-column",
-            self.detect_button: "fa6s.bolt",
+            self.detect_button: icons.DETECT,
             self.saturation_filter_button: "fa6s.filter",
         }
         return EqualButtonRow(list(self._icons))
@@ -223,6 +234,7 @@ class DetectionPanel(QGroupBox):
             main = button is self.detect_button
             button.setStyleSheet(primary_button_qss(p) if main else secondary_action_button_qss(p))
             button.setIcon(qta.icon(icon, color=p.text_inverse if main else p.text_primary))
+        self.coincidence.apply_theme()
         ParametersModel.sigma_hl_color = (
             SIGMA_HIGHLIGHT_DARK if theme.is_dark else SIGMA_HIGHLIGHT_LIGHT)
         self._color_rows()
@@ -250,6 +262,7 @@ class DetectionPanel(QGroupBox):
         self.table.show_rows(rows)
         self._color_rows()
         self._filter_rows()
+        self.coincidence.refresh()
 
         names = [row["element_key"] for row in rows]
         window.element_picker.set_elements([(name, name) for name in names])
@@ -300,9 +313,10 @@ class DetectionPanel(QGroupBox):
                 detection.choose_alphas(window, sample, [window.isotope_named(name)])
         self._show_rows()
         self.update_attention()
+        window.warnings.refresh()
 
     def show_choices(self):
-        """Show the sigma, its mode and the linear-range filter of the project.
+        """Show the sigma, its mode, the coincidence method and the linear-range filter.
 
         To be called when they changed elsewhere, such as in a project that was
         opened.
@@ -313,6 +327,7 @@ class DetectionPanel(QGroupBox):
             self.sigma_spinbox.setValue(window._global_sigma)
             (self.sigma_per_isotope_radio if own else self.sigma_global_radio).setChecked(True)
         window.sia_manager.refresh_source_label()
+        self.coincidence.refresh()
         saturation_ui.sync_button(window)
 
     def use_sigma(self, sigma):
@@ -362,41 +377,38 @@ class DetectionPanel(QGroupBox):
         if not window.selected_isotopes:
             QMessageBox.warning(window, "No Elements", "Please select elements first.")
             return
-        dialog = BatchElementParametersDialog(
-            window, {isotope.name: isotope.name for isotope in window.isotopes},
-            window.sample_parameters.get(window.current_sample, {}),
-            list(window.sample_to_folder_map))
+        dialog = BatchSettingsDialog(
+            window, sorted(window.isotopes), window.samples.names(), window.sample_parameters,
+            window.current_sample, window.open_isotope and window.open_isotope.name)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        (samples, isotopes), values = dialog.chosen(), dialog.values()
         release_window(dialog)
         if not accepted:
             return
-        isotopes, values = dialog.selected_elements, dialog.get_parameters()
-        samples = dialog.get_selected_samples()
-        if not samples and window.current_sample:
-            samples = [window.current_sample]
         window.user_action_logger.log_action(
             "PARAMETER_CHANGE", "Batch parameters applied",
-            {"elements": list(isotopes), "sample_count": len(samples), "method": values["method"]})
-        for sample in samples:
-            for name in isotopes:
-                detection.change_settings(window, sample, name, values)
+            {"elements": isotopes, "sample_count": len(samples), "settings": sorted(values)})
+        changed = sum(detection.change_settings(window, sample, name, values)
+                      for sample in samples for name in isotopes)
         self.refresh()
         self.update_attention()
-        QMessageBox.information(
-            window, "Parameters Updated",
-            f"Updated parameters for {len(isotopes)} elements across {len(samples)} samples.")
+        window.warnings.refresh()
+        window.set_status(f"Changed {len(isotopes)} isotopes in {len(samples)} samples. Run Detect Peaks."
+                          if changed else "The chosen isotopes have these settings already.")
 
     def show_all_signals(self):
         """Let the user choose signals of several isotopes and samples to look at together."""
         window = self._window()
-        window.user_action_logger.log_dialog_open("Signal Selector", "Multi-Signal View")
+        window.user_action_logger.log_dialog_open("Multi-Signal Display", "Multi-Signal View")
         if not window.selected_isotopes:
             QMessageBox.warning(window, "No Elements", "Please select elements first.")
         elif not window.data:
             QMessageBox.warning(window, "No Data", "Please load data first.")
         else:
-            dialog = SignalSelectorDialog(window, window)
-            dialog.exec()
+            dialog = MultiSignalDialog(window, self._together)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self._together = dialog.choice()
+                window.plot_panel.show_together(dialog.signals())
             release_window(dialog)
 
     def eventFilter(self, table, event):
@@ -475,6 +487,10 @@ class DetectionPanel(QGroupBox):
             window.set_status(f"Processed {done} of {total} elements")
             QApplication.processEvents()
 
+        def show_percent(percent):
+            window.set_progress(percent)
+            QApplication.processEvents()
+
         text = f"Processing {total} changed elements across {len(jobs)} samples"
         with busy(window, "Detecting particles", text=text):
             window.set_progress(0, visible=True)
@@ -485,6 +501,9 @@ class DetectionPanel(QGroupBox):
             self.refresh()
             window.show_open_sample()
             window.results_canvas.mark(changed)
+            window.set_status("Updating the results")
+            QApplication.processEvents()
+            window.results_canvas.update(show_percent)
             window.set_progress(visible=False)
         failed = _count(detection.waiting(window))
         if failed:
@@ -496,6 +515,7 @@ class DetectionPanel(QGroupBox):
         window.status_label.setText(text)
         saturation_ui.update_button_text(window)
         self.update_attention()
+        window.warnings.look()
 
     def update_attention(self):
         """Let Detect Peaks blink while an isotope waits for a detection.

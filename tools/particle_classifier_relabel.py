@@ -188,7 +188,7 @@ def suggested_label_colors(definitions, groups, unmatched_mode, unclassified_col
     """Build the ``{label: hex}`` map for every synthetic label this node
     can produce, so downstream viz nodes can seed their own default bar/
     legend colors from the color the user already chose in this dialog
-    (see :func:`results.shared_plot_utils.seed_suggested_element_colors`).
+    (see :func:`results.figures.base.palette.isotope_colors`).
 
     Args:
         definitions (list): The node's definitions (any/all samples).

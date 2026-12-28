@@ -6,11 +6,21 @@ import numpy as np
 import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QHBoxLayout, QLabel, QPushButton, QTableView,
-    QVBoxLayout, QWidget,
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QTableView,
+    QVBoxLayout,
+    QWidget,
 )
 
-from results.figure_builder.core.expressions import ExpressionError, ParticleTable, evaluate
+from results.figure_builder.core.expressions import (
+    ExpressionError,
+    ParticleTable,
+    evaluate,
+)
 from results.particle_reader import take_particles
 
 

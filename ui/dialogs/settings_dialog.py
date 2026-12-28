@@ -552,9 +552,9 @@ class SettingsWindow(QDialog):
 
     def _build_units(self) -> _Page:
         page = _Page("Units & Format",
-                     "Units shown everywhere: results, figures, Insights, clusters, "
-                     "AI and exported files. Data is still computed and saved in "
-                     "fg, fmol, nm and ppb, so only what you see changes.")
+                     "Used in the whole app: tables, figures, Insights, clusters, "
+                     "AI, calibrations and exported files. Data is still computed and "
+                     "saved in fg, fmol, nm and ppb, so only what you see changes.")
         card = page.section("Units")
         self._unit_combos = {}
         self._unit_decimals = {}
@@ -568,15 +568,9 @@ class SettingsWindow(QDialog):
             combo = QComboBox()
             combo.addItems(list(choices.keys()))
             combo.setFixedWidth(104)
-            spin = QSpinBox()
-            spin.setRange(0, 12)
-            spin.setSuffix(" decimals")
-            spin.setFixedWidth(112)
             combo.currentIndexChanged.connect(self._schedule_units)
-            spin.valueChanged.connect(self._schedule_units)
             self._unit_combos[key] = combo
-            self._unit_decimals[key] = spin
-            card.add_row(title, hint, combo, spin)
+            card.add_row(title, hint, combo, self._decimals_field(key))
 
         card = page.section("Number format")
         self._format_combo = QComboBox()
@@ -584,7 +578,9 @@ class SettingsWindow(QDialog):
         self._format_combo.addItem("Scientific  (1.2e-4)", "scientific")
         self._format_combo.setFixedWidth(232)
         self._format_combo.currentIndexChanged.connect(self._schedule_units)
-        card.add_row("Notation", "How numbers are written", self._format_combo)
+        card.add_row("Notation", "How amounts are written. Numbers of particles, times, ratios and "
+                     "percentages stay as they are", self._format_combo)
+        card.add_row("Counts", "Counts, and particles per mL", self._decimals_field("counts"))
 
         card = page.section("Preview")
         prev = QWidget()
@@ -596,7 +592,8 @@ class SettingsWindow(QDialog):
         self._preview_values = {}
         for r, (key, title) in enumerate((("mass", "Mass"), ("moles", "Moles"),
                                           ("diameter", "Diameter"),
-                                          ("concentration", "Concentration"))):
+                                          ("concentration", "Concentration"),
+                                          ("counts", "Counts"))):
             pgrid.addWidget(_label(title, "settingsPreviewName"), r, 0)
             val = _label("", "settingsPreviewValue")
             val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -625,11 +622,21 @@ class SettingsWindow(QDialog):
             diameter_unit=self._unit_combos["diameter"].currentText(),
             concentration_unit=self._unit_combos["concentration"].currentText(),
             number_format=self._format_combo.currentData(),
-            mass_decimals=self._unit_decimals["mass"].value(),
-            moles_decimals=self._unit_decimals["moles"].value(),
-            diameter_decimals=self._unit_decimals["diameter"].value(),
-            concentration_decimals=self._unit_decimals["concentration"].value(),
+            **{f"{kind}_decimals": None if spin.value() < 0 else spin.value()
+               for kind, spin in self._unit_decimals.items()},
         )
+
+    def _decimals_field(self, kind):
+        """The field for the decimals of a kind of number. Its lowest value leaves them to the app."""
+        spin = QSpinBox()
+        spin.setRange(-1, 12)
+        spin.setSpecialValueText("Automatic")
+        spin.setSuffix(" decimals")
+        spin.setFixedWidth(116)
+        spin.setToolTip("Automatic: as many digits as each table and figure needs")
+        spin.valueChanged.connect(self._schedule_units)
+        self._unit_decimals[kind] = spin
+        return spin
 
     def _load_units(self, u: ExportUnits, commit: bool = False) -> None:
         widgets = (list(self._unit_combos.values()) + list(self._unit_decimals.values())
@@ -640,10 +647,8 @@ class SettingsWindow(QDialog):
         self._unit_combos["moles"].setCurrentText(u.moles_unit)
         self._unit_combos["diameter"].setCurrentText(u.diameter_unit)
         self._unit_combos["concentration"].setCurrentText(u.concentration_unit)
-        self._unit_decimals["mass"].setValue(u.mass_decimals)
-        self._unit_decimals["moles"].setValue(u.moles_decimals)
-        self._unit_decimals["diameter"].setValue(u.diameter_decimals)
-        self._unit_decimals["concentration"].setValue(u.concentration_decimals)
+        for kind, spin in self._unit_decimals.items():
+            spin.setValue(-1 if u.decimals(kind) is None else u.decimals(kind))
         self._format_combo.setCurrentIndex(0 if u.number_format == "decimal" else 1)
         for w in widgets:
             w.blockSignals(False)
@@ -657,12 +662,10 @@ class SettingsWindow(QDialog):
 
     def _update_preview(self) -> None:
         u = self._chosen_units()
-        self._preview_values["mass"].setText(f"{u.fmt_mass(1234.5)} {u.mass_label}")
-        self._preview_values["moles"].setText(f"{u.fmt_moles(0.678)} {u.moles_label}")
-        self._preview_values["diameter"].setText(
-            f"{u.fmt_diameter(45.67)} {u.diameter_label}")
-        self._preview_values["concentration"].setText(
-            f"{u.fmt_concentration(1.234)} {u.concentration_label}")
+        for kind, value in (("mass", 1234.5), ("moles", 0.678), ("diameter", 45.67),
+                            ("concentration", 1.234), ("counts", 1234.5)):
+            self._preview_values[kind].setText(
+                f"{format(u.convert(value, kind), u.form(kind, '.6g'))} {u.unit(kind)}".strip())
 
     def _commit_units(self) -> None:
         self._units_timer.stop()

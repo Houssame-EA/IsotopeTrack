@@ -13,6 +13,7 @@ from tools.bug_report_dialog import ask_crash_consent_once
 from tools.theme import theme
 from tools.update_checker import auto_check_enabled
 from utils.unit import units
+from widget.windows import release_window
 
 _itk_log = logging.getLogger("IsotopeTrack.ui.session")
 
@@ -114,6 +115,7 @@ def recover(window, path):
     window.unsaved_changes = True
     window.set_status("Recovered unsaved session")
     window.notify("Recovered unsaved session", "success")
+    window.warnings.look()
     return True
 
 
@@ -140,7 +142,11 @@ def may_close(window):
         bool: False when it has to stay open, because the user wants that or
         because the project could not be saved.
     """
-    if not window.unsaved_changes or window not in main_windows():
+    if window not in main_windows():
+        return True
+    if window.laser_window is not None and not window.laser_window.may_go():
+        return False
+    if not window.unsaved_changes:
         return True
     button = QMessageBox.StandardButton
     answer = QMessageBox.question(
@@ -184,6 +190,10 @@ def end(window):
         if calibration is not None:
             calibration.close()
             setattr(window, name, None)
+    if window.laser_window is not None:
+        window.laser_window.close()
+        release_window(window.laser_window)
+        window.laser_window = None
     window.results_canvas.close()
 
     windows.remove(window)

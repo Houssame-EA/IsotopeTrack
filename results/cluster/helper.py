@@ -6,7 +6,7 @@ process can be ended instantly: the process is killed, its memory is freed at
 once, and the app carries on exactly as before the run started.
 
 The helper runs the app's own fitting code
-(:meth:`results.cluster.dialog.ClusteringDisplayDialog._fit_one` and
+(:meth:`results.cluster.fits.Fits.fit_one` and
 :func:`results.cluster.prep.apply_reduction`) with the same settings and data,
 so results are the same as fitting in the app. Each fit sends back the labels
 and the fitted model, which the ③ Clusters tab reads.
@@ -56,16 +56,13 @@ def _child_main(conn):
     """
     os.environ.setdefault("NUMBA_THREADING_LAYER", "workqueue")
     try:
-        from results.cluster import dialog as D
+        from results.cluster.fits import Fits
+        from results.cluster.metrics import CVI_FUNCS
         from results.cluster.prep import apply_reduction
     except BaseException:
         conn.send(("error", traceback.format_exc()))
         return
-    host = types.SimpleNamespace(node=types.SimpleNamespace(config={}),
-                                 _fit_estimators={}, _last_gmm=None,
-                                 _som_obj=None, _som_neuron_labels=None)
-    for name in ("_keep_fit", "_fit_one", "_run_som"):
-        setattr(host, name, types.MethodType(getattr(D.ClusteringDisplayDialog, name), host))
+    fits = Fits(types.SimpleNamespace(config={}))
     stored = [None]
 
     def data_of(x):
@@ -84,18 +81,18 @@ def _child_main(conn):
             if kind == "fit":
                 name, k, data, cfg = payload
                 data = data_of(data)
-                host.node.config = cfg
-                host._fit_estimators = {}
-                host._last_gmm = None
-                labels = host._fit_one(name, k, data)
-                reply = (labels, host._fit_estimators.get(name), host._last_gmm)
+                fits.node.config = cfg
+                fits.fitted = {}
+                fits.gmm = None
+                labels = fits.fit_one(name, k, data)
+                reply = (labels, fits.fitted.get(name), fits.gmm)
             elif kind == "metric":
                 key, data, labels, drop_noise = payload
                 data = data_of(data)
                 if drop_noise:
                     mask = labels >= 0
                     data, labels = data[mask], labels[mask]
-                reply = (D.CVI_FUNCS[key](data, labels),)
+                reply = (CVI_FUNCS[key](data, labels),)
             elif kind == "reduce":
                 method, matrix, params, kw = payload
                 matrix = data_of(matrix)
@@ -104,18 +101,21 @@ def _child_main(conn):
                 reply = (out, fitted)
             elif kind == "som":
                 k, data, cfg = payload
-                host.node.config = cfg
-                host._som_obj = None
-                host._som_neuron_labels = None
-                labels = host._run_som(k, data_of(data), cfg)
-                reply = (labels, host._som_obj, host._som_neuron_labels)
+                fits.node.config = cfg
+                fits.som = None
+                fits.som_labels = None
+                labels = fits.run_som(k, data_of(data), cfg)
+                reply = (labels, fits.som, fits.som_labels)
             elif kind == "sweep_fit":
-                from results.cluster.tools import make_host_som_runner, run_algorithm
+                from results.cluster.sweep.fit import (
+                    make_host_som_runner,
+                    run_algorithm,
+                )
                 algo, params, data, cfg = payload
                 som_runner = None
                 if algo == "SOM" and cfg is not None:
-                    host.node.config = cfg
-                    som_runner = make_host_som_runner(host)
+                    fits.node.config = cfg
+                    som_runner = make_host_som_runner(fits)
                 captured = {}
                 labels = run_algorithm(algo, params, data_of(data), som_runner=som_runner,
                                        capture=captured)
@@ -203,7 +203,7 @@ class Helper:
         return self.call("som", (k, self._pack(data), cfg), stop_event)
 
     def sweep_fit(self, algo, params, data, stop_event=None, cfg=None, capture=None):
-        """Fit one sweep pipeline with :func:`results.cluster.tools.run_algorithm`.
+        """Fit one sweep pipeline with :func:`results.cluster.sweep.fit.run_algorithm`.
 
         Args:
             cfg (dict or None): The clustering window's settings, which a SOM

@@ -18,7 +18,7 @@ def open_dialog(window):
     if not window.selected_isotopes or not window.data_by_sample:
         QMessageBox.warning(window, "Isobaric Correction", "Load data and select elements first.")
         return
-    from widget.isobaric_correction_dialog import IsobaricCorrectionDialog
+    from ui.dialogs.isobaric_window import IsobaricCorrectionDialog
     dlg = getattr(window, '_isobaric_dialog', None)
     if dlg is None:
         dlg = IsobaricCorrectionDialog(window)

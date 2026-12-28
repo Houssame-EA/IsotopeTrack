@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from core.detection.exclusions import kept_points, regions_of
-from core.model import SAME_MASS
+from core.model import MassRules
 
 
 @dataclass(eq=False)
@@ -22,6 +22,7 @@ class Standard:
             run uses.
         regions (list[dict]): The time ranges that are left out, see
             :mod:`core.detection.exclusions`.
+        rules (MassRules): Which measured mass each isotope takes.
     """
 
     path: str
@@ -29,6 +30,7 @@ class Standard:
     signals: np.ndarray
     info: dict
     regions: list = field(default_factory=list)
+    rules: MassRules = MassRules()
 
     @property
     def name(self):
@@ -55,8 +57,7 @@ class Standard:
         Returns:
             float | None: None when the run was not measured with this isotope.
         """
-        closest = float(self.masses[np.argmin(np.abs(self.masses - isotope.mass))])
-        return closest if abs(closest - isotope.mass) <= SAME_MASS else None
+        return self.rules.measured(isotope.name, isotope.mass, self.masses)
 
     def signal_of(self, isotope):
         """The signal of an isotope.

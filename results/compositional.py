@@ -1,7 +1,7 @@
 """Compositional data transforms shared by the clustering modules.
 
 Single home for the zero-replacement, log-ratio and robust scaling helpers
-used by both ``cluster/dialog.py`` and ``cluster/tools.py``, so the
+used by both the clustering window and its sweep, so the
 statistical behaviour of every pipeline is defined exactly once. The module
 depends only on NumPy and is importable without Qt, matplotlib or scikit-learn.
 """
@@ -70,23 +70,34 @@ def multiplicative_replacement(matrix, frac=0.65, threshold=None):
     delta = np.clip(float(frac), 1e-9, 1.0 - 1e-9) * floor
 
     totals = X.sum(axis=1)
-    out = X.copy()
-    for i in range(X.shape[0]):
-        row = X[i]
-        zero = row <= 0
-        if not zero.any():
-            continue
-        if totals[i] <= 0:
-            out[i] = delta
-            continue
-        removed = delta[zero].sum()
-        scale = 1.0 - removed / totals[i]
-        if scale <= 0:
-            out[i, zero] = delta[zero]
-            continue
-        out[i, ~zero] = row[~zero] * scale
-        out[i, zero] = delta[zero]
+    zero = X <= 0
+    removed = _sums_of_zeros(zero, delta)
+    empty = totals <= 0
+    with np.errstate(divide='ignore', invalid='ignore'):
+        scale = 1.0 - removed / totals
+    scale[empty | ~zero.any(axis=1) | (scale <= 0)] = 1.0
+    out = np.where(zero, delta, X * scale[:, None])
+    out[empty & zero.any(axis=1)] = delta
     return out
+
+
+def _sums_of_zeros(zero, delta):
+    """The sum of what replaces the zeros of each row.
+
+    Most rows of single-particle data have zeros in the same few patterns, so
+    each pattern is added up once.
+
+    Args:
+        zero (np.ndarray): Where the matrix is zero, ``(n_samples, n_parts)``.
+        delta (np.ndarray): What replaces a zero of each column.
+
+    Returns:
+        np.ndarray: One sum for each row.
+    """
+    packed = np.packbits(zero, axis=1)
+    rows = np.ascontiguousarray(packed).view(np.dtype((np.void, packed.shape[1]))).ravel()
+    _, first, which = np.unique(rows, return_index=True, return_inverse=True)
+    return np.array([delta[zero[row]].sum() for row in first])[which.reshape(-1)]
 
 
 def _apply_clr(matrix, zero_replacement='additive'):

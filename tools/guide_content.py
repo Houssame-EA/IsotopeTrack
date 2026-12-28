@@ -10,310 +10,417 @@ Rendering is done by tools/interactive_guide.py.
 
 SECTION_MAIN_WINDOW = dict(
     title="Main Window",
-    pages=[dict(
-        title="Main Window",
-        image="mainwindow.png",
-        intro="""
-        <p>The main window is organised around the <b>sidebar</b>
-        (calibration and sample management), the <b>data visualization</b>
-        plot, the <b>particle summary statistics</b> panel, and the
-        <b>particle peak detection parameters</b>.</p>
-        """,
-        hotspots=[
-            dict(
-                id="transport_rate",
-                title="Transport Rate",
-                rect=(0.003, 0.063, 0.127, 0.028),
-                body="""
-                <p>Opens the <b>Transport Rate calibration</b> window, which
-                determines the efficiency with which the aerosol is
-                transported into the plasma. Three methods are available:
-                <b>Liquid weight</b>, <b>Mass based</b>, and
-                <b>Number based</b> (see the Calibration section of this
-                guide).</p>
-                <p>The chosen transport rate is applied to all subsequent
-                particle mass and number-concentration calculations.</p>
-                <p><i>Reference:</i> Pace, H. E., et al. (2011).
-                <i>Analytical Chemistry</i>, 83, 9361–9369.</p>
-                """),
-            dict(
-                id="sensitivity",
-                title="Sensitivity",
-                rect=(0.003, 0.091, 0.127, 0.028),
-                body="""
-                <p>Opens the <b>Ionic Calibration Analysis</b> window, which
-                establishes the relationship between elemental concentration
-                and instrument response — converting raw counts into mass.</p>
-                <p>Load calibration standards, enter concentrations, and the
-                software fits calibration curves per isotope. Enter
-                <code>-1</code> to exclude a sample from a calibration set.
-                The model with the best R² is selected automatically, with
-                manual override available.</p>
-                """),
-            dict(
-                id="show_calibration_info",
-                title="Show Calibration Info",
-                rect=(0.003, 0.118, 0.127, 0.028),
-                body="""
-                <p>Opens the <b>Calibration Information</b> dialog summarising
-                the current calibration state: which transport-rate methods
-                are calibrated and in use, and the full ionic-calibration
-                table per isotope (slope, R², LOD, size detection limits…).</p>
-                <p>Use it to verify at a glance which calibration values will
-                be applied before running detection or exporting.</p>
-                """),
-            dict(
-                id="import_data",
-                title="Import Data",
-                rect=(0.000, 0.176, 0.133, 0.028),
-                body="""
-                <p>Loads raw data (also in the <i>File</i> menu, shortcut
-                <b>⌘I</b>). Supported sources: <b>Nu Vitesse folders</b>
-                (containing <code>run.info</code>), <b>TOFWERK</b>
-                <code>.h5</code> files, and <b>delimited data files</b>
-                (csv, txt, xls, xlsx, xlsm, xlsb).</p>
-                <p>Load all samples for the session at once so they share
-                consistent parameters; loaded samples appear in the
-                <b>Sample List</b>.</p>
-                """),
-            dict(
-                id="add_edit_elements",
-                title="Add/Edit Elements",
-                rect=(0.000, 0.203, 0.133, 0.028),
-                body="""
-                <p>Opens the <b>interactive periodic table</b>:
-                <b>left-click</b> an element to select its most abundant
-                low-interference isotope, <b>right-click</b> to choose
-                specific isotopes, right-click again to deselect.
-                Gray elements are not present in the loaded dataset.
-                Click <b>Confirm</b> to apply.</p>
-                <p>Selected isotopes populate the parameters table and are
-                carried into the calibration panels automatically.</p>
-                """),
-            dict(
-                id="results_button",
-                title="Results",
-                rect=(0.000, 0.231, 0.133, 0.029),
-                body="""
-                <p>Opens the <b>Workflow Builder</b> results canvas — a
-                node-based environment where you connect samples to
-                visualizations (histograms, correlations, clustering…).</p>
-                <p>This button is <b>highlighted</b> when parameters or the
-                signal changed since the last run, reminding you the stored
-                results are out of date.</p>
-                """),
-            dict(
-                id="export_button",
-                title="Export",
-                rect=(0.000, 0.260, 0.133, 0.028),
-                body="""
-                <p>Opens <b>Export Options</b> (also <b>⌘E</b>). Export
-                <b>sample files</b> (particle-by-particle data per sample)
-                and/or a <b>summary file</b> (statistics, concentrations and
-                calibration info for all samples), for element or particle
-                data types.</p>
-                """),
-            dict(
-                id="sample_list",
-                title="Sample List",
-                rect=(0.000, 0.311, 0.133, 0.254),
-                body="""
-                <p>Every loaded sample appears here with its <b>name</b> and
-                <b>status</b>. <b>Click</b> a sample to make it active — the
-                plot, summary statistics and parameters follow.
-                <b>Right-click</b> a sample for <b>Show Method
-                Information</b> (run info, method, tuning, blanking or notch filter, and
-                acquisition date), <b>Remove Sample</b> or <b>Remove All
-                Samples</b>; navigate with the arrow keys.</p>
-                """),
-            dict(
-                id="plot_toolbar",
-                title="Plot Toolbar (Time / Count / Spectrum, theme)",
-                rect=(0.769, 0.013, 0.216, 0.018),
-                body="""
-                <p>Controls at the top-right of the plot header:</p>
-                <ul>
-                  <li><b>◀ / ▶</b> — step through the selected isotopes.</li>
-                  <li><b>Grid button</b> — element picker for the displayed
-                      isotope.</li>
-                  <li><b>Time</b> — raw time trace (default view).</li>
-                  <li><b>Count</b> — mean counts of each selected isotope.</li>
-                  <li><b>Spectrum</b> — resolved mass spectrum from the
-                      instrument's raw snapshots, with the integration window
-                      of the selected isotope.</li>
-                  <li><b>☀ / 🌙</b> — toggle light / dark mode.</li>
-                </ul>
-                """),
-            dict(
-                id="plot_area",
-                title="Data Visualization",
-                rect=(0.160, 0.043, 0.823, 0.386),
-                body="""
-                <p>Shows the raw signal of the selected isotope — counts per
-                dwell time vs. acquisition time. Scroll to zoom, drag to pan.
-                After <b>Detect Peaks</b>, the background level, detection
-                threshold, integrated points and peak maxima are drawn on the
-                signal (see the Elements &amp; Signals section).</p>
-                <p>Exclusion regions can be drawn directly on the plot to
-                remove time windows from the analysis. Before any data is
-                loaded, the <i>Get started</i> card lists importable
-                formats.</p>
-                """),
-            dict(
-                id="summary_stats",
-                title="Particle Summary Statistics",
-                rect=(0.153, 0.441, 0.837, 0.125),
-                body="""
-                <p>After detection, shows a per-element summary for the
-                active sample: number of detected particles, background,
-                threshold, and key statistics of the particle signals
-                (with masses and concentrations when calibration is
-                applied). Select an element to display its statistics.</p>
-                """),
-            dict(
-                id="search_box",
-                title="Search / Filter Elements",
-                rect=(0.194, 0.609, 0.222, 0.018),
-                body="""
-                <p>Filters the rows of the parameters table. Typing
-                <code>Ag</code> shows only silver isotopes — useful when many
-                isotopes are selected.</p>
-                """),
-            dict(
-                id="sigma_controls",
-                title="Sigma (Global / Per-Isotope)",
-                rect=(0.433, 0.607, 0.165, 0.021),
-                body="""
-                <p><b>Sigma</b> is the log-normal shape parameter of the
-                single-ion signal distribution used by the Compound Poisson
-                LogNormal method. <b>Global</b> applies one value (default
-                0.55) to every isotope; <b>Per-Isotope</b> uses each
-                isotope's sigma from the loaded Single-Ion Distribution,
-                falling back to the global value when no SIA data matches.
-                Sigma can also be edited per row in the table.</p>
-                """),
-            dict(
-                id="sid_buttons",
-                title="Single-Ion Distribution (SIA)",
-                rect=(0.614, 0.607, 0.142, 0.021),
-                body="""
-                <p>Manages the single-ion area distribution used for
-                per-isotope sigma: <b>📁 upload</b> from Nu Vitesse or
-                TOFWERK data, <b>ⓘ</b> inspect the loaded distribution, and
-                <b>🗑</b> clear it. See the Detection section of this guide
-                for the full SIA workflow.</p>
-                """),
-            dict(
-                id="parameters_table",
-                title="Detection Parameters Table",
-                rect=(0.164, 0.635, 0.814, 0.118),
-                body="""
-                <p>One row per selected isotope:</p>
-                <ul>
-                  <li><b>Element</b> — the isotope (e.g. ¹⁰⁷Ag).</li>
-                  <li><b>Include</b> — enable/disable in the analysis.</li>
-                  <li><b>Detection Method</b> — <i>Automatic</i> (the
-                      default: <i>Gaussian</i> when the background is above
-                      about 10 counts, <i>CPLN table</i> below),
-                      <i>Gaussian</i>, <i>Manual</i>,
-                      <i>Compound Poisson LogNormal</i>, or
-                      <i>CPLN table</i>. With <i>Automatic</i>, the summary
-                      under the plot shows the method that was applied.</li>
-                  <li><b>Sigma</b> — per-isotope CPLN sigma.</li>
-                  <li><b>Manual Threshold</b> — counts threshold for the
-                      Manual method.</li>
-                  <li><b>Min Points</b> — minimum consecutive points above
-                      threshold to accept a particle.</li>
-                  <li><b>Alpha (Error Rate)</b> — false-positive rate for the
-                      threshold (e.g. 1×10⁻⁶).</li>
-                  <li><b>Iterative</b> — iterative background calculation
-                      (recommended).</li>
-                  <li><b>Window Size</b> — rolling window for local
-                      background.</li>
-                  <li><b>Integration Method</b> — <i>Background</i>,
-                      <i>Threshold</i>, or <i>Midpoint</i>.</li>
-                  <li><b>Split Method</b> — <i>No Splitting</i>,
-                      <i>1D Watershed</i> or <i>Auto Watershed (Dev new)</i>
-                      for overlapping events. Auto Watershed splits when the
-                      valley dip is larger than the counting noise, then
-                      shares each dwell's counts between the particles with
-                      fitted peak shapes.</li>
-                  <li><b>Valley Ratio</b> — how deep the valley between two
-                      maxima must be for a 1D Watershed split (not used by
-                      Auto Watershed).</li>
-                  <li><b>Split Correction</b> — when an event is split, each
-                      particle also gets the counts hidden under its
-                      neighbour, shared with fitted peak shapes (on by
-                      default; the event total does not change).</li>
-                </ul>
-                <p><i>Tip:</i> Help → Detection Methods offers interactive
-                visualizations of each algorithm.</p>
-                """),
-            dict(
-                id="batch_edit",
-                title="Batch Edit Parameters",
-                rect=(0.164, 0.760, 0.199, 0.022),
-                body="""
-                <p>Applies identical parameters to multiple elements and
-                samples at once — see the Detection section for the full
-                dialog.</p>
-                """),
-            dict(
-                id="multi_signal",
-                title="Multi-Signal View",
-                rect=(0.369, 0.760, 0.199, 0.022),
-                body="""
-                <p>Opens the <b>Multi-Signal Display</b> selector to plot
-                several isotope traces together with detection overlaid —
-                ideal for spotting multi-element particles.</p>
-                """),
-            dict(
-                id="detect_peaks",
-                title="Detect Peaks",
-                rect=(0.574, 0.761, 0.199, 0.021),
-                body="""
-                <p>Runs particle detection with the current parameters: the
-                background and threshold are computed per isotope, events
-                above threshold with at least <i>Min Points</i> consecutive
-                points are integrated, and optional watershed splitting
-                separates overlapping events. Results feed the summary
-                panel, the plot overlay, the Workflow Builder and exports.
-                Re-run after any parameter or calibration change.</p>
-                """),
-            dict(
-                id="nonlinearity_filter",
-                title="Linear-range Filter",
-                rect=(0.779, 0.760, 0.199, 0.022),
-                body="""
-                <p>Excludes particles above the detector's linear range:
-                when one point of a particle is higher than its isotope's
-                limit, the event is removed for all isotopes. <b>Left-click</b>
-                toggles the filter; <b>right-click</b> opens the menu with the
-                limits per isotope. The button shows the state and how many
-                events were removed, e.g. <i>ON (7,518 removed)</i>. See the
-                Detection section for details.</p>
-                """),
-            dict(
-                id="results_panel",
-                title="Results",
-                rect=(0.153, 0.800, 0.837, 0.172),
-                body="""
-                <p>The detected peaks of the selected element
-                (<b>Single Element</b>) or the particles containing several
-                elements (<b>Multi-Element Particles</b>) in the selected
-                sample. Each tab shows its count; the right side names the
-                element and sample shown.</p>
-                """),
-            dict(
-                id="status_bar",
-                title="Status Bar",
-                rect=(0.000, 0.984, 1.000, 0.016),
-                body="""
-                <p>Shows the application state (<i>Ready</i>, loading,
-                detecting…) and a progress bar during long operations.</p>
-                """),
-        ],
-    )],
+    pages=[
+        dict(
+            title="Main Window",
+            image="mainwindow.png",
+            intro="""
+            <p>The main window is organised around the <b>sidebar</b>
+            (calibration and sample management), the <b>data visualization</b>
+            plot, the <b>particle summary statistics</b> panel, and the
+            <b>particle peak detection parameters</b>.</p>
+            """,
+            hotspots=[
+                dict(
+                    id="menus",
+                    title="Menus",
+                    rect=(0.000, 0.000, 1.000, 0.019),
+                    body="""
+                    <p><b>File</b>, <b>Edit</b>, <b>Tools</b>, <b>View</b> and
+                    <b>Help</b>. On macOS they are at the top of the screen. Each
+                    menu has its own page in this guide.</p>
+                    """),
+                dict(
+                    id="transport_rate",
+                    title="Transport Rate",
+                    rect=(0.001, 0.088, 0.134, 0.037),
+                    body="""
+                    <p>Opens the <b>Transport Rate calibration</b> window, which
+                    determines the efficiency with which the aerosol is
+                    transported into the plasma. Three methods are available:
+                    <b>Liquid weight</b>, <b>Mass based</b>, and <b>Number
+                    based</b> (see the Calibration section of this guide).</p>
+                    <p>The chosen transport rate is applied to all subsequent
+                    particle mass and number-concentration calculations.</p>
+                    <p><i>Reference:</i> Pace, H. E., et al. (2011). <i>Analytical
+                    Chemistry</i>, 83, 9361–9369.</p>
+                    """),
+                dict(
+                    id="sensitivity",
+                    title="Sensitivity",
+                    rect=(0.001, 0.121, 0.134, 0.037),
+                    body="""
+                    <p>Opens the <b>Ionic Calibration</b> window, which converts
+                    counts into mass: it finds how many counts per second each
+                    isotope gives for a concentration.</p>
+                    <p>Load the standards, enter their concentrations, and the app
+                    fits a line for each isotope. Enter <code>-1</code> to leave a
+                    standard out. The line through zero is used until you
+                    choose another fit, or <b>Auto (Best R²)</b>.</p>
+                    """),
+                dict(
+                    id="show_calibration_info",
+                    title="Show Calibration Info",
+                    rect=(0.001, 0.153, 0.134, 0.037),
+                    body="""
+                    <p>Opens <b>Calibration Info</b>: the transport rate with
+                    the methods it uses, and for each isotope the slope, R²,
+                    LOD and the detection limits.</p>
+                    <p>Look here before the detection or an export to see
+                    which values the app uses.</p>
+                    """),
+                dict(
+                    id="import_data",
+                    title="Import Data",
+                    rect=(0.000, 0.221, 0.138, 0.037),
+                    body="""
+                    <p>Loads raw data (also in the <i>File</i> menu, shortcut
+                    <b>⌘I</b>). Supported sources: <b>Nu Vitesse folders</b>
+                    (containing <code>run.info</code>), <b>TOFWERK</b>
+                    <code>.h5</code> files, and <b>delimited data files</b> (csv,
+                    txt, xls, xlsx, xlsm, xlsb).</p>
+                    <p>Load all samples for the session at once so they share
+                    consistent parameters; loaded samples appear in the <b>Sample
+                    List</b>.</p>
+                    """),
+                dict(
+                    id="add_edit_elements",
+                    title="Add/Edit Elements",
+                    rect=(0.000, 0.253, 0.138, 0.037),
+                    body="""
+                    <p>Opens the <b>periodic table</b>: <b>left-click</b> an
+                    element to select its most abundant isotope with little
+                    interference, <b>right-click</b> to choose the isotopes
+                    yourself. Gray elements were not measured in the open sample.
+                    Click <b>Confirm</b> to apply.</p>
+                    <p>The selected isotopes are in the parameters table and in
+                    the calibration windows too.</p>
+                    """),
+                dict(
+                    id="results_button",
+                    title="Results",
+                    rect=(0.000, 0.286, 0.138, 0.037),
+                    body="""
+                    <p>Opens the <b>Workflow Builder</b>, the results canvas,
+                    where you connect samples to figures (histograms,
+                    correlations, clustering…).</p>
+                    <p>An open canvas follows by itself: after <b>Detect
+                    Peaks</b> and after every other change, the figures show
+                    the new particles. With many particles a bar shows how far
+                    it is.</p>
+                    """),
+                dict(
+                    id="export_button",
+                    title="Export",
+                    rect=(0.000, 0.319, 0.138, 0.037),
+                    body="""
+                    <p>Opens <b>Export Options</b> (also <b>⌘E</b>). Export
+                    <b>sample files</b> (particle-by-particle data per sample)
+                    and/or a <b>summary file</b> (statistics, concentrations and
+                    calibration info for all samples), for element or particle
+                    data types.</p>
+                    """),
+                dict(
+                    id="sample_list",
+                    title="Sample List",
+                    rect=(0.000, 0.351, 0.138, 0.236),
+                    body="""
+                    <p>Every loaded sample appears here with its <b>name</b> and
+                    <b>status</b>. <b>Click</b> a sample to make it active — the
+                    plot, summary statistics and parameters follow.
+                    <b>Right-click</b> a sample for <b>Show Method Information</b>
+                    (run info, method, tuning, blanking or notch filter, and
+                    acquisition date), <b>Remove Sample</b> or <b>Remove All
+                    Samples</b>; navigate with the arrow keys.</p>
+                    """),
+                dict(
+                    id="warnings",
+                    title="Warnings",
+                    rect=(0.710, 0.029, 0.067, 0.026),
+                    body="""
+                    <p>A blue button appears when the app sees a problem in the
+                    <b>open sample</b>: <b>Signal drift</b>, <b>Saturation</b> or
+                    <b>Autoblanker</b>. Click it to open the message, with a
+                    suggestion. The number is how many particles it is about.</p>
+                    <p>Nothing is changed by itself. See the next page of this
+                    guide.</p>
+                    """),
+                dict(
+                    id="plot_toolbar",
+                    title="Plot Toolbar (Time / Count / Spectrum)",
+                    rect=(0.778, 0.028, 0.202, 0.028),
+                    body="""
+                    <p>At the top right of the plot:</p>
+                    <ul>
+                    <li><b>‹ ›</b> — go to the isotope before or after.</li>
+                    <li><b>Grid button</b> — choose the isotope that is
+                    shown.</li>
+                    <li><b>Time</b> — the signal over time.</li>
+                    <li><b>Count</b> — the mean counts of each selected
+                    isotope.</li>
+                    <li><b>Spectrum</b> — the mass spectrum of the run, with the
+                    integration window of the isotope.</li>
+                    </ul>
+                    """),
+                dict(
+                    id="plot_area",
+                    title="Data Visualization",
+                    rect=(0.164, 0.064, 0.813, 0.315),
+                    body="""
+                    <p>The signal of the selected isotope: counts per dwell time
+                    over the time of the run. Scroll to zoom, drag to move. After
+                    <b>Detect Peaks</b> it also shows the background, the
+                    threshold, the integrated points and the peak maxima (see
+                    Elements &amp; Signals).</p>
+                    <p>Right-click → <b>Add exclusion region here</b> leaves a
+                    time range out, for this element or for the whole sample. Move
+                    its edges with the mouse; right-click it to edit or remove it.
+                    Before any data is loaded, the <i>Get started</i> card lists
+                    the formats that can be imported.</p>
+                    <p>Drag the short line below the plot to make it higher or
+                    lower. A double click on it goes back to the automatic
+                    height. The app keeps the height for the next start.</p>
+                    """),
+                dict(
+                    id="summary_stats",
+                    title="Particle Summary Statistics",
+                    rect=(0.156, 0.389, 0.829, 0.172),
+                    body="""
+                    <p>After detection, shows a per-element summary for the active
+                    sample: number of detected particles, background, threshold,
+                    and key statistics of the particle signals (with masses and
+                    concentrations when calibration is applied). Select an element
+                    to display its statistics.</p>
+                    <p>A click on a title with an arrow (<b>Particle summary
+                    statistics</b>, <b>Particle peak detection parameters</b>
+                    or <b>Results</b>) hides that part, and the tables that stay
+                    open get its room. The plot keeps its height. Click again
+                    to show it. The app keeps it for the next start.</p>
+                    """),
+                dict(
+                    id="search_box",
+                    title="Search / Filter Elements",
+                    rect=(0.169, 0.605, 0.130, 0.029),
+                    body="""
+                    <p>Filters the rows of the parameters table. Typing
+                    <code>Ag</code> shows only silver isotopes — useful when many
+                    isotopes are selected.</p>
+                    """),
+                dict(
+                    id="sigma_controls",
+                    title="Sigma (Global / Per-Isotope)",
+                    rect=(0.307, 0.605, 0.175, 0.029),
+                    body="""
+                    <p><b>Sigma</b> is the log-normal shape parameter of the
+                    single-ion signal distribution used by the Compound Poisson
+                    LogNormal method. <b>Global</b> applies one value (default
+                    0.55) to every isotope; <b>Per-Isotope</b> uses each isotope's
+                    sigma from the loaded Single-Ion Distribution, falling back to
+                    the global value when no SIA data matches. Sigma can also be
+                    edited per row in the table.</p>
+                    """),
+                dict(
+                    id="sid_buttons",
+                    title="Single-Ion Distribution (SIA)",
+                    rect=(0.491, 0.605, 0.151, 0.029),
+                    body="""
+                    <p>Manages the single-ion area distribution used for
+                    per-isotope sigma: <b>📁 upload</b> from Nu Vitesse or TOFWERK
+                    data, <b>ⓘ</b> inspect the loaded distribution, and <b>🗑</b>
+                    clear it. See the Detection section of this guide for the full
+                    SIA workflow.</p>
+                    """),
+                dict(
+                    id="coincidence",
+                    title="Coincidence",
+                    rect=(0.650, 0.605, 0.227, 0.029),
+                    body="""
+                    <p>How peaks of different isotopes are put together in one
+                    particle. A change is used at once, without a new
+                    detection.</p>
+                    <ul>
+                    <li><b>Peak centre (Dev new)</b> — two peaks are one particle
+                    when their centres are close enough. The allowed distance is
+                    learned from your own samples and shown beside it, such as
+                    <i>± 0.51 ms, learned</i>. New projects start with it.</li>
+                    <li><b>Overlap</b> — two peaks are one particle when they
+                    share at least this percentage of their time, usually 70 %.
+                    Use it when there are fewer than about 15 particles with two
+                    elements, too few to learn from. Older projects have it.</li>
+                    </ul>
+                    <p>The <b>blue i</b> opens an explanation with real events.
+                    The project keeps the choice.</p>
+                    """),
+                dict(
+                    id="parameters_table",
+                    title="Detection Parameters Table",
+                    rect=(0.169, 0.637, 0.804, 0.144),
+                    body="""
+                    <p>One row per selected isotope:</p>
+                    <ul>
+                    <li><b>Element</b> — the isotope (e.g. ¹⁰⁷Ag).</li>
+                    <li><b>Include</b> — use it in the analysis or not.</li>
+                    <li><b>Detection Method</b> — <i>Automatic</i> (the default:
+                    <i>Gaussian</i> when the background is above about 10 counts,
+                    <i>CPLN table</i> below), <i>Gaussian</i>, <i>Manual</i>,
+                    <i>Compound Poisson LogNormal</i> or <i>CPLN table</i>. With
+                    <i>Automatic</i>, the summary under the plot shows the method
+                    that was used.</li>
+                    <li><b>Sigma</b> — the CPLN sigma of the isotope.</li>
+                    <li><b>Manual Threshold</b> — the threshold in counts for the
+                    Manual method.</li>
+                    <li><b>Min Points</b> — points in a row above the threshold
+                    that a particle needs.</li>
+                    <li><b>Alpha (Error Rate)</b> — how often a point of the
+                    background may be above the threshold (e.g. 1×10⁻⁶).</li>
+                    <li><b>Iterative</b> — work out the background again without
+                    the particles (recommended).</li>
+                    <li><b>Window Size</b> — a moving window, so that the
+                    background follows a signal that drifts. <b>Apply window</b>
+                    in the Signal drift message sets it for you.</li>
+                    <li><b>Integration Method</b> — <i>Background</i>,
+                    <i>Threshold</i> or <i>Midpoint</i>. When the
+                    background goes up and down, a particle ends where the
+                    signal is back in the standard deviation of the
+                    background. <i>Midpoint</i> and
+                    <i>Threshold</i> leave counts out, most of all for small
+                    particles.</li>
+                    <li><b>Split Method</b> — <i>No Splitting</i>, <i>1D
+                    Watershed</i> or <i>Auto Watershed (Dev new)</i> for particles
+                    that overlap. Auto Watershed splits when the valley is deeper
+                    than the counting noise, then shares the counts of each dwell
+                    between the particles with fitted peak shapes. New samples
+                    start with it.</li>
+                    <li><b>Valley Ratio</b> — how deep the valley between two
+                    maxima must be for 1D Watershed.</li>
+                    <li><b>Split Correction</b> — when an event is split, each
+                    particle also gets the counts that are hidden under its
+                    neighbour (on by default; the total does not change).</li>
+                    </ul>
+                    <p><i>Tip:</i> Help → Detection Methods shows each method with
+                    an example that you can change.</p>
+                    """),
+                dict(
+                    id="batch_edit",
+                    title="Batch Edit Parameters",
+                    rect=(0.169, 0.784, 0.200, 0.031),
+                    body="""
+                    <p>Changes the same settings for many isotopes and samples
+                    at once. Only the settings you tick are changed (see the
+                    Detection section).</p>
+                    """),
+                dict(
+                    id="multi_signal",
+                    title="Multi-Signal View",
+                    rect=(0.370, 0.784, 0.200, 0.031),
+                    body="""
+                    <p>Opens the <b>Multi-Signal Display</b> selector to plot
+                    several isotope traces together with detection overlaid —
+                    ideal for spotting multi-element particles.</p>
+                    """),
+                dict(
+                    id="detect_peaks",
+                    title="Detect Peaks",
+                    rect=(0.571, 0.785, 0.200, 0.029),
+                    body="""
+                    <p>Finds the particles with the settings of the table: the
+                    background and the threshold of each isotope, then every event
+                    above the threshold with at least <i>Min Points</i> points,
+                    and the splitting of events that overlap. Peaks of different
+                    isotopes are put together with the <b>Coincidence</b> setting.
+                    The summary, the plot, the results and the exports use what is
+                    found. Run it again after a change of the parameters.</p>
+                    """),
+                dict(
+                    id="nonlinearity_filter",
+                    title="Linear-range Filter",
+                    rect=(0.772, 0.784, 0.200, 0.031),
+                    body="""
+                    <p>Leaves out the particles that are too high for the
+                    detector: when one point of a particle is above the limit of
+                    its isotope, the event is removed for all isotopes. The limit
+                    is measured in each sample. <b>Left-click</b> switches the
+                    filter on or off, without a new detection; <b>right-click</b>
+                    opens the menu with the limits. The button says whether it is
+                    on and how many events were removed. See the Detection
+                    section.</p>
+                    """),
+                dict(
+                    id="results_panel",
+                    title="Results",
+                    rect=(0.156, 0.832, 0.829, 0.145),
+                    body="""
+                    <p>The detected peaks of the selected element (<b>Single
+                    Element</b>) or the particles containing several elements
+                    (<b>Multi-Element Particles</b>) in the selected sample. Each
+                    tab shows its count; the right side names the element and
+                    sample shown.</p>
+                    <p>A click on the title <b>Results</b> hides the
+                    tables.</p>
+                    """),
+                dict(
+                    id="status_bar",
+                    title="Status Bar",
+                    rect=(0.000, 0.979, 1.000, 0.021),
+                    body="""
+                    <p>Shows the application state (<i>Ready</i>, loading,
+                    detecting…) and a progress bar during long operations.</p>
+                    """),
+            ],
+        ),
+        dict(
+            title="Warnings",
+            image="warning_card.png",
+            intro="""
+            <p>The app looks at every sample by itself. When something may be
+            wrong with the <b>open sample</b>, a small blue button appears at
+            the top right. No message opens by itself: click the button to
+            read it. Tools → <b>Check the Signals</b> looks
+            again. The same messages are in the Ionic Calibration and
+            Transport Rate windows, where <b>Not linear</b> is one more.</p>
+            """,
+            hotspots=[
+                dict(
+                    id="buttons",
+                    title="One button for each kind",
+                    rect=(0.370, 0.034, 0.171, 0.105),
+                    body="""
+                    <ul>
+                    <li><b>Autoblanker</b> — the instrument closed a mass for
+                    a while, so no particles can be found there. Suggestion:
+                    <b>Leave out</b> these times.</li>
+                    <li><b>Signal drift</b> — the background changes during
+                    the run. Suggestion: <b>Apply window</b>, a moving window
+                    for the background.</li>
+                    <li><b>Saturation</b> — particles are too high for the
+                    detector and look too small. Suggestion: <b>Apply
+                    filter</b>. When no limit can be measured, you can type
+                    one with <b>Set limit</b>.</li>
+                    <li><b>Not linear</b> (calibration windows) — a standard
+                    is not on the line of the others. Suggestion: leave it
+                    out.</li>
+                    </ul>
+                    <p>Click a button to open or close its message. The button
+                    stays as long as there is something to say.</p>
+                    """),
+                dict(
+                    id="card",
+                    title="The message",
+                    rect=(0.532, 0.000, 0.462, 0.870),
+                    body="""
+                    <p>What was found, with a small picture and a suggestion.
+                    <b>Show</b> zooms the plot to it. The other button does
+                    what is suggested, and takes it back when you click it
+                    again.</p>
+                    <p><b>‹ ›</b> go through the messages of this sample,
+                    <b>✕</b> or a click anywhere else in the app only hides
+                    the card. Nothing changes until you click.</p>
+                    <p>Help → Detection Methods has a page about <b>Signal
+                    Drift</b> and one about <b>Saturation</b>.</p>
+                    """),
+            ],
+        ),
+    ],
 )
 
 SECTION_GETTING_STARTED = dict(
@@ -330,17 +437,17 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="import_card",
                     title="Import Data",
-                    rect=(0.050, 0.185, 0.286, 0.185),
+                    rect=(0.045, 0.177, 0.296, 0.194),
                     body="""
-                    <p>Starts a new analysis by importing raw data — a
-                    Nu Vitesse folder, a TOFWERK <code>.h5</code> file, or
-                    delimited data files. Equivalent to the sidebar
-                    <b>Import Data</b> button.</p>
+                    <p>Starts a new analysis by importing raw data — a Nu
+                    Vitesse folder, a TOFWERK <code>.h5</code> file, or
+                    delimited data files. Equivalent to the sidebar <b>Import
+                    Data</b> button.</p>
                     """),
                 dict(
                     id="load_card",
                     title="Load Project",
-                    rect=(0.357, 0.185, 0.286, 0.185),
+                    rect=(0.352, 0.177, 0.296, 0.194),
                     body="""
                     <p>Opens a saved <code>.itproj</code> project file,
                     restoring samples, selected isotopes, parameters,
@@ -349,7 +456,7 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="new_window_card",
                     title="New Window",
-                    rect=(0.664, 0.185, 0.286, 0.185),
+                    rect=(0.659, 0.177, 0.296, 0.194),
                     body="""
                     <p>Starts a fresh, independent session in a new window —
                     useful for working on two datasets side by side.</p>
@@ -357,7 +464,7 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="recent",
                     title="Recent Projects",
-                    rect=(0.050, 0.404, 0.900, 0.421),
+                    rect=(0.045, 0.394, 0.911, 0.438),
                     body="""
                     <p>Lists the projects you saved or opened recently; click
                     one to reopen it.</p>
@@ -365,7 +472,7 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="links",
                     title="Documentation · Paper · GitHub",
-                    rect=(0.050, 0.840, 0.616, 0.054),
+                    rect=(0.045, 0.836, 0.627, 0.065),
                     body="""
                     <p>Quick links to the online documentation, the
                     IsotopeTrack publication (Ahabchane et&nbsp;al.,
@@ -375,7 +482,7 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="startup_checkbox",
                     title="Show this screen on startup",
-                    rect=(0.050, 0.915, 0.334, 0.042),
+                    rect=(0.045, 0.910, 0.345, 0.053),
                     body="""
                     <p>Untick to skip the welcome screen next time; it stays
                     available under Help → Welcome Screen.</p>
@@ -393,17 +500,17 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="radio_nu",
                     title="NU Folders (with run.info files)",
-                    rect=(0.022, 0.154, 0.956, 0.069),
+                    rect=(0.016, 0.146, 0.968, 0.086),
                     body="""
                     <p>Raw data from a Nu Instruments Vitesse: select one or
-                    more folders each containing a <code>run.info</code>
-                    file. Multiple folders are loaded as separate samples
-                    for batch processing.</p>
+                    more folders each containing a <code>run.info</code> file.
+                    Multiple folders are loaded as separate samples for batch
+                    processing.</p>
                     """),
                 dict(
                     id="radio_files",
                     title="Data Files (csv, txt, xls, xlsx, xlsm, xlsb)",
-                    rect=(0.022, 0.240, 0.956, 0.069),
+                    rect=(0.016, 0.231, 0.968, 0.086),
                     body="""
                     <p>Delimited or spreadsheet time-series data. After
                     choosing files you configure column mappings and time
@@ -413,7 +520,7 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="radio_tofwerk",
                     title="TOFWERK Files (*.h5)",
-                    rect=(0.022, 0.326, 0.956, 0.069),
+                    rect=(0.016, 0.317, 0.968, 0.086),
                     body="""
                     <p>TofDAQ acquisitions in HDF5 format. Multiple files are
                     supported for batch processing.</p>
@@ -421,17 +528,17 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="notes",
                     title="Format notes",
-                    rect=(0.022, 0.411, 0.956, 0.274),
+                    rect=(0.016, 0.403, 0.968, 0.291),
                     body="""
                     <p>Reminders for each source type — folders must contain
-                    <code>run.info</code>; data files let you configure
-                    column mappings and time settings; TOFWERK files come
-                    from TofDAQ acquisitions.</p>
+                    <code>run.info</code>; data files let you configure column
+                    mappings and time settings; TOFWERK files come from TofDAQ
+                    acquisitions.</p>
                     """),
                 dict(
                     id="continue_cancel",
                     title="Continue / Cancel",
-                    rect=(0.514, 0.874, 0.464, 0.094),
+                    rect=(0.508, 0.866, 0.476, 0.111),
                     body="""
                     <p><b>Continue</b> opens the file/folder picker for the
                     chosen source type; <b>Cancel</b> closes without
@@ -457,7 +564,7 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="remove_restore",
                     title="Remove selected · Restore all",
-                    rect=(0.013, 0.068, 0.165, 0.032),
+                    rect=(0.011, 0.064, 0.169, 0.039),
                     body="""
                     <p>Select cells in the preview, or click a column or row
                     header to take a whole one, then press <b>Remove
@@ -472,7 +579,7 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="previous_setup",
                     title="Previous setup…",
-                    rect=(0.181, 0.068, 0.089, 0.032),
+                    rect=(0.179, 0.064, 0.093, 0.039),
                     body="""
                     <p>Recalls one of your last five imports: the header row,
                     the isotope mappings, the removed columns and the time
@@ -482,56 +589,55 @@ SECTION_GETTING_STARTED = dict(
                     columns moved. Anything that no longer exists is reported
                     rather than guessed at.</p>
                     <p>A setup is remembered when you press <b>Import
-                    data</b>, so an import you abandoned is not saved.
-                    Until then the button reads <b>No previous
-                    setup</b>.</p>
+                    data</b>, so an import you abandoned is not saved. Until
+                    then the button reads <b>No previous setup</b>.</p>
                     """),
                 dict(
                     id="detect_isotopes",
                     title="Detect isotopes",
-                    rect=(0.275, 0.068, 0.079, 0.032),
+                    rect=(0.273, 0.064, 0.083, 0.039),
                     body="""
                     <p>Reads the column names of the file on screen and
                     assigns the isotopes they look like — <code>Cd111 -&gt;
-                    111</code> becomes <b>111Cd</b>, and <code>107Ag</code>
-                    or <code>Ag107</code> both become <b>107Ag</b>.</p>
+                    111</code> becomes <b>111Cd</b>, and <code>107Ag</code> or
+                    <code>Ag107</code> both become <b>107Ag</b>.</p>
                     <p>It only ever runs because you pressed it, and it only
-                    touches the open file. Use <b>Apply to files…</b> to
-                    carry the result to the rest of the batch.</p>
+                    touches the open file. Use <b>Apply to files…</b> to carry
+                    the result to the rest of the batch.</p>
                     """),
                 dict(
                     id="load_all_rows",
                     title="Load all rows",
-                    rect=(0.669, 0.068, 0.073, 0.032),
+                    rect=(0.667, 0.064, 0.077, 0.039),
                     body="""
-                    <p>The preview opens on a small window and pulls more
-                    from disk as you scroll, so a multi-gigabyte time series
-                    opens as quickly as a short one. This reads the rest of
-                    the file straight away instead of waiting for
-                    scrolling, and reveals every column at the same time.</p>
+                    <p>The preview opens on a small window and pulls more from
+                    disk as you scroll, so a multi-gigabyte time series opens
+                    as quickly as a short one. This reads the rest of the file
+                    straight away instead of waiting for scrolling, and
+                    reveals every column at the same time.</p>
                     """),
                 dict(
                     id="badge_bar",
                     title="Isotope badges",
-                    rect=(0.013, 0.104, 0.730, 0.033),
+                    rect=(0.011, 0.101, 0.734, 0.040),
                     body="""
-                    <p>One badge sits above each column. A mapped column
-                    shows its isotope (<b>111Cd</b>); the <b>✕</b> unmaps it.
-                    An unmapped column shows <b>+ assign</b> — click it to
-                    pick an isotope from the periodic table.</p>
+                    <p>One badge sits above each column. A mapped column shows
+                    its isotope (<b>111Cd</b>); the <b>✕</b> unmaps it. An
+                    unmapped column shows <b>+ assign</b> — click it to pick
+                    an isotope from the periodic table.</p>
                     <p>Mapping a column by hand is always available; you do
                     not have to use detection at all.</p>
                     """),
                 dict(
                     id="header_row",
                     title="Header row",
-                    rect=(0.013, 0.251, 0.722, 0.024),
+                    rect=(0.038, 0.248, 0.699, 0.031),
                     body="""
                     <p>The row holding the column names, found automatically
-                    and marked in bold with an accent wash. The row numbers
-                    on the left show which section you are in: <b>·</b> for
-                    the metadata above the header, <b>▸</b> for the header
-                    itself, then <b>1, 2, 3…</b> counting data rows.</p>
+                    and marked in bold with an accent wash. The row numbers on
+                    the left show which section you are in: <b>·</b> for the
+                    metadata above the header, <b>▸</b> for the header itself,
+                    then <b>1, 2, 3…</b> counting data rows.</p>
                     <p>If the guess is wrong, right-click any row and choose
                     <b>Use this row as the column names</b>. The columns
                     relabel instantly — the whole file is already loaded, so
@@ -541,23 +647,22 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="preview_table",
                     title="Preview",
-                    rect=(0.013, 0.142, 0.730, 0.609),
+                    rect=(0.011, 0.139, 0.734, 0.616),
                     body="""
-                    <p>The file as it is on disk, metadata lines included.
-                    The grid keeps a full shape even for a narrow file, so a
+                    <p>The file as it is on disk, metadata lines included. The
+                    grid keeps a full shape even for a narrow file, so a
                     two-column export still looks like a table rather than a
                     pair of stripes.</p>
                     <p>Rows arrive as you scroll down and columns as you
-                    scroll right, so a wide instrument export does not have
-                    to render hundreds of channels before you can look at
-                    it.</p>
+                    scroll right, so a wide instrument export does not have to
+                    render hundreds of channels before you can look at it.</p>
                     <p>Mapped columns are tinted green. Removed rows and
                     columns are struck through.</p>
                     """),
                 dict(
                     id="status_line",
                     title="Status line",
-                    rect=(0.013, 0.756, 0.730, 0.021),
+                    rect=(0.011, 0.752, 0.734, 0.028),
                     body="""
                     <p>Reports what has just happened, and how the file was
                     read: how many rows are loaded, which line the column
@@ -570,59 +675,59 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="effective_line",
                     title="What will be imported",
-                    rect=(0.013, 0.928, 0.730, 0.017),
+                    rect=(0.011, 0.924, 0.734, 0.023),
                     body="""
                     <p>A running summary of what this file contributes once
                     removals are taken into account: how many rows, how many
                     signal columns, the dwell in use and where it came from,
                     and the resulting acquisition duration.</p>
-                    <p>Worth a glance before importing — a duration that
-                    looks wrong usually means the wrong time unit.</p>
+                    <p>Worth a glance before importing — a duration that looks
+                    wrong usually means the wrong time unit.</p>
                     """),
                 dict(
                     id="time_format",
                     title="Time and data format",
-                    rect=(0.007, 0.791, 0.742, 0.161),
+                    rect=(0.005, 0.788, 0.746, 0.168),
                     body="""
                     <ul>
-                      <li><b>Time column</b> — the column holding time, or
-                          <i>None — generate from dwell</i> to build the time
-                          axis from the dwell instead.</li>
-                      <li><b>Time unit</b> — seconds, milliseconds,
-                          microseconds or nanoseconds.</li>
-                      <li><b>Dwell time</b> — <i>Calculate from time data</i>
-                          reads the spacing between readings and shows it in
-                          the Dwell box, which becomes read-only so it is
-                          clear the number is derived. <i>Manual entry</i>
-                          lets you type it.</li>
-                      <li><b>Data type</b> — whether the signal is in
-                          <i>Counts</i> or <i>Counts per second</i>.</li>
+                    <li><b>Time column</b> — the column holding time, or
+                    <i>None — generate from dwell</i> to build the time axis
+                    from the dwell instead.</li>
+                    <li><b>Time unit</b> — seconds, milliseconds, microseconds
+                    or nanoseconds.</li>
+                    <li><b>Dwell time</b> — <i>Calculate from time data</i>
+                    reads the spacing between readings and shows it in the
+                    Dwell box, which becomes read-only so it is clear the
+                    number is derived. <i>Manual entry</i> lets you type
+                    it.</li>
+                    <li><b>Data type</b> — whether the signal is in
+                    <i>Counts</i> or <i>Counts per second</i>.</li>
                     </ul>
                     <p>These settings belong to the file on screen. Moving to
-                    another sample shows that sample's own values, so a
-                    survey run and a long acquisition in the same batch can
-                    keep different dwells.</p>
+                    another sample shows that sample's own values, so a survey
+                    run and a long acquisition in the same batch can keep
+                    different dwells.</p>
                     """),
                 dict(
                     id="files_panel",
                     title="Files",
-                    rect=(0.751, 0.009, 0.242, 0.469),
+                    rect=(0.749, 0.006, 0.246, 0.476),
                     body="""
                     <p>The batch, one file at a time. Each card carries a
-                    miniature of that file's own first rows, so a
-                    two-column rinse and a six-column run are told apart
-                    without reading anything.</p>
+                    miniature of that file's own first rows, so a two-column
+                    rinse and a six-column run are told apart without reading
+                    anything.</p>
                     <p>Page through with the <b>‹ ›</b> arrows, the mouse
-                    wheel, the arrow keys, or by clicking a neighbouring
-                    card. The dots below show your position. Selecting a
-                    file loads it into the preview.</p>
-                    <p>The heading counts how many files are ready:
-                    <i>12 of 12 mapped</i>.</p>
+                    wheel, the arrow keys, or by clicking a neighbouring card.
+                    The dots below show your position. Selecting a file loads
+                    it into the preview.</p>
+                    <p>The heading counts how many files are ready: <i>12 of
+                    12 mapped</i>.</p>
                     """),
                 dict(
                     id="mappings_panel",
                     title="Mappings",
-                    rect=(0.751, 0.484, 0.242, 0.468),
+                    rect=(0.749, 0.481, 0.246, 0.474),
                     body="""
                     <p>The column → isotope assignments for the file on
                     screen. A mapping whose column has been removed is shown
@@ -633,7 +738,7 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="apply_to_files",
                     title="Apply to files…",
-                    rect=(0.007, 0.959, 0.077, 0.032),
+                    rect=(0.005, 0.956, 0.081, 0.039),
                     body="""
                     <p>Gives other files this file's whole setup: the header
                     row, the removed columns and rows, and the isotope
@@ -653,7 +758,7 @@ SECTION_GETTING_STARTED = dict(
                 dict(
                     id="import_cancel",
                     title="Cancel · Import data",
-                    rect=(0.843, 0.959, 0.151, 0.032),
+                    rect=(0.841, 0.956, 0.155, 0.039),
                     body="""
                     <p><b>Import data</b> loads the files as samples and
                     remembers this setup for <b>Previous setup…</b>. If any
@@ -687,13 +792,19 @@ SECTION_GETTING_STARTED = dict(
                     """),
                 dict(
                     id="save",
-                    title="Save Project (⌘S) / Save Project As (⇧⌘S)",
-                    rect=(0.000, 0.291, 1.000, 0.278),
+                    title="Save Project (⌘S)",
+                    rect=(0.000, 0.291, 1.000, 0.139),
                     body="""
-                    <p>Saves the whole session — samples, isotope selection,
-                    parameters, calibrations and results — to an
-                    <code>.itproj</code> file. <b>Save As…</b> picks a new
-                    location.</p>
+                    <p>Saves the whole session — samples, isotopes,
+                    parameters, calibrations and results — in an
+                    <code>.itproj</code> file.</p>
+                    """),
+                dict(
+                    id="save_as",
+                    title="Save Project As… (⇧⌘S)",
+                    rect=(0.000, 0.430, 1.000, 0.139),
+                    body="""
+                    <p>Saves the session in another file.</p>
                     """),
                 dict(
                     id="load",
@@ -708,8 +819,8 @@ SECTION_GETTING_STARTED = dict(
                     title="Export (⌘E)",
                     rect=(0.000, 0.709, 1.000, 0.139),
                     body="""
-                    <p>Opens the Export Options dialog (see the Export
-                    section of this guide).</p>
+                    <p>Opens the Export Options dialog (see the Export section
+                    of this guide).</p>
                     """),
                 dict(
                     id="exit",
@@ -737,39 +848,46 @@ SECTION_MENUS = dict(
                     title="Undo (⌘Z)",
                     rect=(0.000, 0.000, 1.000, 0.500),
                     body="""
-                    <p>Takes back the last change to your settings: isotope
-                    selection, detection parameters, calibrations, dilution,
-                    mass fractions and the linear-range filter with its
-                    limits. Particle results are not stored: run Detect Peaks
-                    again after an undo. Greyed out when there is nothing to
-                    undo; the history restarts when samples are added or
+                    <p>Takes back the last change of your settings: the chosen
+                    isotopes, detection parameters, sigma, time that was left
+                    out, calibrations, dilution, mass fractions, the
+                    coincidence method and the linear-range filter. A short
+                    message says what was undone.</p>
+                    <p>The filter and the coincidence method change the
+                    results at once. After the others, click <b>Detect
+                    Peaks</b> again. It is gray when there is nothing to undo;
+                    the history starts again when samples are added or
                     removed.</p>
                     """),
                 dict(
                     id="redo",
                     title="Redo (⇧⌘Z)",
                     rect=(0.000, 0.500, 1.000, 0.500),
-                    body="<p>Puts back a change you undid.</p>"),
+                    body="""
+                    <p>Puts back a change you undid.</p>
+                    """),
             ],
         ),
         dict(
             title="View Menu",
             image="view.png",
-            intro="<p>Window layout and appearance.</p>",
+            intro="""
+            <p>What the main window shows. Light and dark mode are in Tools →
+            Settings… → Appearance.</p>
+            """,
             hotspots=[
                 dict(
                     id="toggle_sidebar",
                     title="Toggle Sidebar (⌘\\)",
-                    rect=(0.000, 0.000, 1.000, 0.193),
+                    rect=(0.000, 0.000, 1.000, 0.324),
                     body="""
                     <p>Collapses or expands the sidebar to give the plot more
-                    room; the button in the sidebar header does the
-                    same.</p>
+                    room; the button in the sidebar header does the same.</p>
                     """),
                 dict(
                     id="results",
                     title="Results (⌘R)",
-                    rect=(0.000, 0.193, 1.000, 0.193),
+                    rect=(0.000, 0.324, 1.000, 0.324),
                     body="""
                     <p>Opens the Workflow Builder results canvas, like the
                     sidebar Results button.</p>
@@ -777,21 +895,11 @@ SECTION_MENUS = dict(
                 dict(
                     id="show_log",
                     title="Show Application Log (⇧⌘L)",
-                    rect=(0.000, 0.403, 1.000, 0.193),
+                    rect=(0.000, 0.676, 1.000, 0.324),
                     body="""
                     <p>Opens the log window with every user action, debug
-                    message and error of the session (see the Application
-                    Log page).</p>
-                    """),
-                dict(
-                    id="theme_items",
-                    title="Switch to Dark Mode / System Theme",
-                    rect=(0.000, 0.613, 1.000, 0.387),
-                    body="""
-                    <p>Switches between light and dark palettes, or follows
-                    the operating-system theme automatically. The sun/moon
-                    switch in the plot toolbar is a shortcut. On macOS the
-                    system adds <b>Enter Full Screen</b> below.</p>
+                    message and error of the session (see the Application Log
+                    page).</p>
                     """),
             ],
         ),
@@ -803,17 +911,25 @@ SECTION_MENUS = dict(
                 dict(
                     id="isobaric",
                     title="Isobaric Correction (⇧⌘B)",
-                    rect=(0.000, 0.000, 1.000, 0.141),
+                    rect=(0.000, 0.000, 1.000, 0.124),
                     body="""
-                    <p>Opens the Isobaric Correction dialog to subtract
-                    isobaric interferences from analyte signals with
-                    per-analyte correction equations (see the Calibration
-                    section).</p>
+                    <p>Takes the signal of another element with the same mass
+                    away from an isotope, with one equation for each isotope
+                    (see the Calibration section).</p>
+                    """),
+                dict(
+                    id="isotope_masses",
+                    title="Isotope Masses",
+                    rect=(0.000, 0.124, 1.000, 0.124),
+                    body="""
+                    <p>Shows the measured mass that each isotope uses, and
+                    lets you choose another one (see the Elements &amp;
+                    Signals section).</p>
                     """),
                 dict(
                     id="add_edit_pt",
                     title="Add/Edit Element PT (⌘T)",
-                    rect=(0.000, 0.141, 1.000, 0.141),
+                    rect=(0.000, 0.247, 1.000, 0.124),
                     body="""
                     <p>Opens the periodic table to change the selected
                     isotopes — same as the sidebar button.</p>
@@ -821,45 +937,46 @@ SECTION_MENUS = dict(
                 dict(
                     id="mass_fraction",
                     title="Mass Fraction Calculator (⇧⌘M)",
-                    rect=(0.000, 0.282, 1.000, 0.141),
+                    rect=(0.000, 0.371, 1.000, 0.124),
                     body="""
-                    <p>Computes the mass fraction of each element from a
-                    compound formula, with molecular weight and density from
-                    the built-in materials database (see the Calibration
-                    section).</p>
+                    <p>The compound of each element, such as TiO2 for Ti. It
+                    gives the mass fraction and the density (see the
+                    Calibration section).</p>
                     """),
                 dict(
                     id="sensitivity_item",
                     title="Sensitivity (⇧⌘I)",
-                    rect=(0.000, 0.423, 1.000, 0.141),
+                    rect=(0.000, 0.495, 1.000, 0.124),
                     body="""
-                    <p>Opens the Ionic Calibration Analysis window — same as
-                    the sidebar Sensitivity button.</p>
+                    <p>Opens the Ionic Calibration window — same as the
+                    sidebar Sensitivity button.</p>
                     """),
                 dict(
                     id="dilution_item",
                     title="Dilution Factor (⇧⌘D)",
-                    rect=(0.000, 0.564, 1.000, 0.141),
+                    rect=(0.000, 0.618, 1.000, 0.124),
                     body="""
                     <p>Sets a dilution factor per sample so reported
                     particles/mL are corrected for sample dilution (see the
                     Calibration section).</p>
                     """),
                 dict(
-                    id="units_item",
-                    title="Units… (⌘,)",
-                    rect=(0.000, 0.718, 1.000, 0.141),
+                    id="check_signals",
+                    title="Check the Signals",
+                    rect=(0.000, 0.742, 1.000, 0.124),
                     body="""
-                    <p>Chooses the units shown everywhere in the app (see the
-                    Units page).</p>
+                    <p>Looks at all samples again for signal drift, saturation
+                    and times that the autoblanker closed, and opens the
+                    message about the open sample. It says so when the sample
+                    is fine. The app also does this by itself.</p>
                     """),
                 dict(
-                    id="autosave_item",
-                    title="Auto Save Settings (⇧⌘S)",
-                    rect=(0.000, 0.859, 1.000, 0.141),
+                    id="settings_item",
+                    title="Settings… (⌘,)",
+                    rect=(0.000, 0.876, 1.000, 0.124),
                     body="""
-                    <p>Configures automatic project saving (see the Auto Save
-                    Settings page).</p>
+                    <p>Light or dark mode, the units, auto save, updates and
+                    privacy (see the Settings pages).</p>
                     """),
             ],
         ),
@@ -871,153 +988,214 @@ SECTION_MENUS = dict(
                 dict(
                     id="welcome_screen",
                     title="Welcome Screen",
-                    rect=(0.000, 0.000, 1.000, 0.107),
-                    body="<p>Reopens the startup welcome screen.</p>"),
+                    rect=(0.000, 0.000, 1.000, 0.136),
+                    body="""
+                    <p>Reopens the startup welcome screen.</p>
+                    """),
                 dict(
                     id="user_guide",
                     title="User Guide",
-                    rect=(0.000, 0.116, 1.000, 0.107),
+                    rect=(0.000, 0.148, 1.000, 0.136),
                     body="""
-                    <p>Opens this guide — including the interactive
-                    screenshots you are reading now.</p>
+                    <p>Opens this guide, with its pictures that you can
+                    click.</p>
                     """),
                 dict(
                     id="detection_methods",
                     title="Detection Methods",
-                    rect=(0.000, 0.223, 1.000, 0.107),
+                    rect=(0.000, 0.284, 1.000, 0.136),
                     body="""
-                    <p>Interactive explanations of the detection algorithms:
-                    a signal simulator, peak integration, iterative
-                    threshold, watershed splitting and the CPLN lookup
-                    table.</p>
+                    <p>Explains how the app finds particles, with examples
+                    that you can change: Signal Simulator, Peak Integration,
+                    Iterative Threshold, Watershed Splitting, Coincidence,
+                    Signal Drift, Saturation and the CPLN Lookup Table.</p>
                     """),
                 dict(
                     id="calibration_methods",
                     title="Equations",
-                    rect=(0.000, 0.330, 1.000, 0.107),
+                    rect=(0.000, 0.420, 1.000, 0.136),
                     body="""
                     <p>Opens the <b>Equations</b> window: every equation used
                     in the project rendered in LaTeX, grouped into
                     Sensitivity, Transport Rate, Detection &amp; SIA,
-                    Quantification and Clustering. Each equation comes with
-                    a description, a definition of every parameter, a worked
+                    Quantification and Clustering. Each equation comes with a
+                    description, a definition of every parameter, a worked
                     numerical example, and clickable citations that jump to
                     full references with links to the studies.</p>
                     """),
                 dict(
                     id="updates",
-                    title="Check for Updates… / on Startup",
-                    rect=(0.000, 0.447, 1.000, 0.213),
+                    title="Check for Updates…",
+                    rect=(0.000, 0.568, 1.000, 0.136),
                     body="""
-                    <p><b>Check for Updates…</b> checks online whether a newer
-                    IsotopeTrack version is available. <b>Check for Updates
-                    on Startup</b> (ticked by default) does the same each time
-                    the app opens; untick it to keep a validated version
-                    without prompts. The manual check always works.</p>
+                    <p>Looks online for a newer version. Tools → Settings… →
+                    Updates &amp; Privacy sets whether this is also done when
+                    the app starts.</p>
                     """),
                 dict(
                     id="bug_report",
-                    title="Report a Bug… / Send Anonymous Crash Reports",
-                    rect=(0.000, 0.670, 1.000, 0.214),
+                    title="Report a Bug…",
+                    rect=(0.000, 0.716, 1.000, 0.136),
                     body="""
-                    <p><b>Report a Bug…</b> opens a short form to describe a
-                    problem and send it anonymously. <b>Send Anonymous Crash
-                    Reports</b> (off unless you allow it) sends unexpected
-                    errors automatically. Only the error type, a cleaned
-                    message and the code path are sent, with the app version
-                    and operating system — never your name, computer, file
-                    or sample names, paths or data.</p>
+                    <p>Opens a short form to describe a problem and send it
+                    without your name. Whether errors are sent by themselves
+                    is set in Tools → Settings… → Updates &amp; Privacy.</p>
                     """),
                 dict(
                     id="about",
                     title="About IsotopeTrack",
-                    rect=(0.000, 0.893, 1.000, 0.107),
-                    body="<p>Shows the version and links of IsotopeTrack.</p>"),
+                    rect=(0.000, 0.864, 1.000, 0.136),
+                    body="""
+                    <p>Shows the version and links of IsotopeTrack.</p>
+                    """),
             ],
         ),
         dict(
-            title="Units",
-            image="units.png",
+            title="Settings — Appearance",
+            image="settings_appearance.png",
             intro="""
-            <p>Tools → <b>Units…</b> (⌘,): one choice of units for the whole
-            app. It applies to every open window and is kept for the next
-            sessions.</p>
+            <p>Tools → <b>Settings…</b> (⌘,).</p>
             """,
             hotspots=[
                 dict(
-                    id="units_intro",
-                    title="What changes",
-                    rect=(0.036, 0.024, 0.927, 0.090),
+                    id="nav",
+                    title="Pages of the Settings",
+                    rect=(0.010, 0.087, 0.227, 0.231),
                     body="""
-                    <p>Results, figures, Insights, the cluster window, the AI
-                    assistant and exported files all use these units. Data is
-                    still computed and saved in fg, fmol, nm and ppb, so only
-                    what you see changes.</p>
+                    <p>Appearance, Units &amp; Format, Auto Save, and Updates
+                    &amp; Privacy. Every change is used and kept at once;
+                    there is no OK button.</p>
                     """),
                 dict(
-                    id="units_group",
+                    id="card0",
+                    title="Theme",
+                    rect=(0.287, 0.200, 0.674, 0.245),
+                    body="""
+                    <p><b>Light</b>, <b>Dark</b>, or <b>Match system</b> to
+                    follow the computer. All open windows change at once.</p>
+                    """),
+            ],
+        ),
+        dict(
+            title="Settings — Units & Format",
+            image="settings_units.png",
+            intro="""
+            <p>Tools → <b>Settings…</b> → <b>Units &amp; Format</b>: the
+            units, the decimals and the notation of the whole app. This is the
+            only place where they are changed.</p>
+            """,
+            hotspots=[
+                dict(
+                    id="nav",
+                    title="Pages of the Settings",
+                    rect=(0.010, 0.087, 0.227, 0.231),
+                    body="""
+                    <p>Appearance, Units &amp; Format, Auto Save, and Updates
+                    &amp; Privacy. Every change is used and kept at once;
+                    there is no OK button.</p>
+                    """),
+                dict(
+                    id="card0",
                     title="Units",
-                    rect=(0.036, 0.136, 0.927, 0.282),
+                    rect=(0.287, 0.225, 0.663, 0.373),
                     body="""
                     <p><b>Mass</b> (ag to g), <b>Moles</b> (amol to mol),
                     <b>Diameter</b> (nm or µm) and <b>Mass concentration</b>
-                    (ppt, ppb, ppm, ng/L, µg/L or mg/L).</p>
+                    (ppt, ppb, ppm, ng/L, µg/L or mg/L), each with its number
+                    of decimals. <b>Automatic</b> means as many digits as each
+                    table and figure needs.</p>
+                    <p>Results, figures, Insights, clusters, the AI assistant,
+                    the calibration windows, the Particle Filter and exported
+                    files all use them. The data itself stays in fg, fmol, nm
+                    and ppb, so only what you see changes.</p>
                     """),
                 dict(
-                    id="number_format",
-                    title="Number Format",
-                    rect=(0.036, 0.439, 0.927, 0.311),
+                    id="card1",
+                    title="Number format",
+                    rect=(0.287, 0.667, 0.663, 0.216),
                     body="""
-                    <p>Decimal or scientific notation, and the number of
-                    decimals for each quantity.</p>
+                    <p>Decimal or scientific <b>Notation</b>, and the
+                    decimals of the <b>Counts</b>. They are used in the tables,
+                    the axes and the texts of the figures, Insights, the
+                    calibration windows and the exported files.</p>
+                    <p>Numbers of particles, times, ratios and percentages stay
+                    as they are.</p>
                     """),
                 dict(
-                    id="units_preview",
+                    id="card2",
                     title="Preview",
-                    rect=(0.036, 0.771, 0.927, 0.140),
-                    body="<p>Shows example values in the chosen units and format as you change them.</p>"),
-                dict(
-                    id="units_reset",
-                    title="Reset to defaults",
-                    rect=(0.036, 0.932, 0.300, 0.044),
-                    body="<p>Goes back to fg, fmol, nm and ppb in decimal format.</p>"),
-                dict(
-                    id="units_buttons",
-                    title="OK / Cancel",
-                    rect=(0.432, 0.932, 0.532, 0.044),
-                    body="<p><b>OK</b> applies the choice everywhere; <b>Cancel</b> keeps the current units.</p>"),
+                    rect=(0.287, 0.952, 0.663, 0.048),
+                    body="""
+                    <p>Example values in the units and the format that you
+                    chose. <b>Reset to defaults</b> below goes back to fg,
+                    fmol, nm and ppb.</p>
+                    """),
             ],
         ),
         dict(
-            title="Auto Save Settings",
-            image="auto-save.png",
+            title="Settings — Auto Save",
+            image="settings_autosave.png",
             intro="""
-            <p>Automatic background saving of the current project
-            (Tools → Auto Save Settings).</p>
+            <p>Tools → <b>Settings…</b> → <b>Auto Save</b>: a recovery copy of
+            every open project, made in the background.</p>
             """,
             hotspots=[
                 dict(
-                    id="enable",
-                    title="Enable automatic saving",
-                    rect=(0.053, 0.096, 0.894, 0.080),
+                    id="nav",
+                    title="Pages of the Settings",
+                    rect=(0.010, 0.087, 0.227, 0.231),
                     body="""
-                    <p>Turns auto-save on. The project must have been saved
-                    once so IsotopeTrack knows the target file.</p>
+                    <p>Appearance, Units &amp; Format, Auto Save, and Updates
+                    &amp; Privacy. Every change is used and kept at once;
+                    there is no OK button.</p>
                     """),
                 dict(
-                    id="interval",
-                    title="Save every (h / min)",
-                    rect=(0.053, 0.342, 0.894, 0.353),
+                    id="card0",
+                    title="Save automatically · Save every",
+                    rect=(0.287, 0.178, 0.674, 0.192),
                     body="""
-                    <p>The saving interval in hours and minutes. The minimum
-                    interval is 30 seconds; zero hours and zero minutes
-                    defaults to 30 s.</p>
+                    <p>Switch it on and choose the time between two copies, 30
+                    seconds at least. Your own project file is not changed:
+                    the copy is used when the app was closed by a crash, and
+                    you are asked at the next start whether to open it.</p>
+                    """),
+            ],
+        ),
+        dict(
+            title="Settings — Updates & Privacy",
+            image="settings_updates.png",
+            intro="""
+            <p>Tools → <b>Settings…</b> → <b>Updates &amp; Privacy</b>.</p>
+            """,
+            hotspots=[
+                dict(
+                    id="nav",
+                    title="Pages of the Settings",
+                    rect=(0.010, 0.087, 0.227, 0.231),
+                    body="""
+                    <p>Appearance, Units &amp; Format, Auto Save, and Updates
+                    &amp; Privacy. Every change is used and kept at once;
+                    there is no OK button.</p>
                     """),
                 dict(
-                    id="ok_cancel",
-                    title="OK / Cancel",
-                    rect=(0.576, 0.770, 0.371, 0.155),
-                    body="<p>Applies or discards the auto-save settings.</p>"),
+                    id="card0",
+                    title="Updates",
+                    rect=(0.287, 0.200, 0.674, 0.192),
+                    body="""
+                    <p><b>Check for updates on startup</b> can be switched
+                    off, to stay on a version that you validated a method
+                    with. <b>Check now</b> looks right away.</p>
+                    """),
+                dict(
+                    id="card1",
+                    title="Privacy",
+                    rect=(0.287, 0.461, 0.674, 0.125),
+                    body="""
+                    <p><b>Send anonymous crash reports</b> is off unless you
+                    allow it. Only the error and the versions of the app and
+                    the system are sent: no names, file paths, samples or
+                    data.</p>
+                    """),
             ],
         ),
         dict(
@@ -1030,41 +1208,58 @@ SECTION_MENUS = dict(
             """,
             hotspots=[
                 dict(
-                    id="filters",
-                    title="Level / Action / Module filters",
-                    rect=(0.117, 0.008, 0.349, 0.026),
+                    id="counters",
+                    title="Session",
+                    rect=(0.011, 0.039, 0.119, 0.023),
                     body="""
-                    <p>Restrict the list by severity (USER, DEBUG, ERROR…),
-                    action type, or the module that emitted the message.</p>
+                    <p>How long the app is open, and the number of
+                    messages.</p>
+                    """),
+                dict(
+                    id="filters",
+                    title="Level · Actions · Modules",
+                    rect=(0.011, 0.069, 0.536, 0.044),
+                    body="""
+                    <p>Show only one level (Debug, Info, Warnings, Errors or
+                    User, with how many there are), one kind of action, or one
+                    part of the app.</p>
                     """),
                 dict(
                     id="search",
                     title="Search messages",
-                    rect=(0.471, 0.008, 0.133, 0.026),
-                    body="<p>Free-text filter over the log messages.</p>"),
+                    rect=(0.550, 0.071, 0.290, 0.040),
+                    body="""
+                    <p>Shows only the messages with this text.</p>
+                    """),
                 dict(
                     id="next_error",
-                    title="Next Error",
-                    rect=(0.659, 0.008, 0.070, 0.027),
+                    title="Next error",
+                    rect=(0.773, 0.019, 0.076, 0.038),
                     body="""
-                    <p>Jumps to the next ERROR entry; the window title shows
-                    how many new errors were recorded.</p>
+                    <p>Goes to the next error. The title of the window says
+                    how many new ones there are.</p>
                     """),
                 dict(
                     id="toolbar_right",
-                    title="Copy · Auto-scroll · Wrap · clear/save/export",
-                    rect=(0.735, 0.006, 0.259, 0.031),
+                    title="Copy · Clear · Save · Export",
+                    rect=(0.851, 0.018, 0.138, 0.040),
                     body="""
-                    <p><b>Copy</b> puts the visible log on the clipboard;
-                    <b>Auto-scroll</b> follows new entries; <b>Wrap</b>
-                    wraps long lines. The icon buttons clear the log, save
-                    it as <code>.txt</code>, export it as
-                    <code>.jsonl</code>, and toggle the theme.</p>
+                    <p><b>Copy</b> puts the selected text on the clipboard.
+                    The icons clear the log, save it as <code>.txt</code>, and
+                    export it as <code>.jsonl</code>.</p>
+                    """),
+                dict(
+                    id="follow",
+                    title="Auto-scroll · Wrap",
+                    rect=(0.848, 0.069, 0.141, 0.044),
+                    body="""
+                    <p><b>Auto-scroll</b> stays at the newest message;
+                    <b>Wrap</b> breaks long lines.</p>
                     """),
                 dict(
                     id="log_list",
                     title="Log entries",
-                    rect=(0.000, 0.042, 1.000, 0.732),
+                    rect=(0.013, 0.147, 0.976, 0.636),
                     body="""
                     <p>Timestamped entries: user actions (clicks, menu
                     choices, sample selections), file operations, analysis
@@ -1073,20 +1268,11 @@ SECTION_MENUS = dict(
                     """),
                 dict(
                     id="stack_trace",
-                    title="Context / Stack Trace",
-                    rect=(0.000, 0.779, 1.000, 0.190),
+                    title="Details",
+                    rect=(0.009, 0.794, 0.983, 0.191),
                     body="""
-                    <p>Selecting an error shows its full context and Python
-                    stack trace here — copy it into bug reports.</p>
-                    """),
-                dict(
-                    id="counters",
-                    title="Session counters",
-                    rect=(0.000, 0.969, 1.000, 0.031),
-                    body="""
-                    <p>Totals per category (debug, info, warnings, errors,
-                    critical errors, user actions) plus the session
-                    duration.</p>
+                    <p>Everything about the message that you click. For an
+                    error this is the traceback: add it to a bug report.</p>
                     """),
             ],
         ),
@@ -1107,39 +1293,166 @@ SECTION_ELEMENTS_SIGNALS = dict(
                 dict(
                     id="table",
                     title="Element grid",
-                    rect=(0.006, 0.012, 0.988, 0.902),
+                    rect=(0.002, 0.004, 0.996, 0.931),
                     body="""
                     <p><b>Left-click</b> an element to select its most
-                    abundant isotope with minimal interferences.
-                    <b>Right-click</b> to list all isotopes present in the
-                    dataset and pick specific ones; right-click again to
-                    deselect. <b>Gray</b> elements are not present in the
-                    loaded data. Colors mark selected elements, and each
-                    tile shows the atomic number and mass.</p>
+                    abundant isotope with little interference, among those
+                    that were measured; click again to take it away.
+                    <b>Right-click</b> shows its isotopes, to choose them one
+                    by one. The colours belong to the groups of elements, and
+                    the filled part of a button is the share of the element
+                    that the selected isotopes have. Elements in white were
+                    not measured in the open sample: they cannot be clicked.
+                    Each button shows the atomic number and mass.</p>
+                    <p>Radioactive elements, such as Tc and Pm, cannot be
+                    selected.</p>
+                    """),
+                dict(
+                    id="legend",
+                    title="What the marks mean",
+                    rect=(0.124, 0.004, 0.567, 0.213),
+                    body="""
+                    <ul>
+                    <li><b>Blanked by the method</b> — red stripes: the mass
+                    was closed during the whole run. You can still select
+                    it.</li>
+                    <li><b>Autoblanked for part of the run</b> — orange
+                    corner: the mass was closed for some time (see the
+                    Autoblanker warning).</li>
+                    <li><b>Attenuated by the notch filter</b> — yellow
+                    stripes, or an orange corner when only some isotopes are;
+                    only for TOFWERK files.</li>
+                    <li><b>Not measured in this sample</b> — white.</li>
+                    <li><b>Selected for other samples</b> — blue frame: this
+                    sample does not have the mass, the selection is kept for
+                    the ones that have it.</li>
+                    </ul>
                     """),
                 dict(
                     id="preset",
                     title="Preset list",
-                    rect=(0.006, 0.918, 0.225, 0.070),
+                    rect=(0.012, 0.931, 0.183, 0.061),
                     body="""
-                    <p>Name the current selection to save it as a preset,
-                    then reload it in any session with <b>Load</b>.</p>
+                    <p>Selects the elements of a common standard solution at
+                    once, such as <i>71A</i>, <i>EPA200.7</i> or
+                    <i>QCS-27</i>.</p>
                     """),
                 dict(
                     id="preset_buttons",
                     title="Clear All / Save / Load",
-                    rect=(0.234, 0.918, 0.226, 0.070),
+                    rect=(0.191, 0.927, 0.190, 0.069),
                     body="""
-                    <p><b>Clear All</b> deselects everything; <b>Save</b> /
-                    <b>Load</b> store and restore named isotope presets.</p>
+                    <p><b>Clear All</b> takes every selection away.
+                    <b>Save</b> writes the selected isotopes in a text file;
+                    <b>Load</b> selects them again in any project.</p>
+                    """),
+                dict(
+                    id="masses",
+                    title="Masses…",
+                    rect=(0.377, 0.927, 0.085, 0.069),
+                    body="""
+                    <p>Opens <b>Isotope Masses</b>: which measured mass each
+                    isotope uses. You only need it when an isotope takes the
+                    wrong peak.</p>
                     """),
                 dict(
                     id="confirm",
                     title="Confirm",
-                    rect=(0.462, 0.918, 0.087, 0.070),
+                    rect=(0.458, 0.927, 0.077, 0.069),
                     body="""
                     <p>Applies the selection: the parameters table, plot
                     element picker and calibration panels are updated.</p>
+                    """),
+                dict(
+                    id="sample_label",
+                    title="The open sample",
+                    rect=(0.550, 0.927, 0.448, 0.069),
+                    body="""
+                    <p>Its name, the range of masses, the dwell time, the
+                    accumulations, the cycles and the length of the run. Hold
+                    the mouse on it for more.</p>
+                    """),
+            ],
+        ),
+        dict(
+            title="Isotope Masses",
+            image="isotope_masses.png",
+            intro="""
+            <p>Periodic table → <b>Masses…</b>, or Tools → Isotope Masses.
+            Each isotope takes the measured mass that is closest to its mass
+            in the periodic table. This is right for most runs, so you can
+            leave this window alone.</p>
+            """,
+            hotspots=[
+                dict(
+                    id="largest",
+                    title="Largest difference",
+                    rect=(0.019, 0.101, 0.260, 0.050),
+                    body="""
+                    <p>How far the measured mass may be from the mass in the
+                    periodic table. An isotope has no signal when the closest
+                    measured mass is farther away. The default is 0.5 u.</p>
+                    """),
+                dict(
+                    id="show",
+                    title="Show / Search",
+                    rect=(0.567, 0.101, 0.414, 0.050),
+                    body="""
+                    <p>The isotopes you chose, or all measured ones. Type
+                    <i>Fe</i> or <i>56Fe</i> to find an isotope.</p>
+                    """),
+                dict(
+                    id="suggested",
+                    title="Suggested mass",
+                    rect=(0.123, 0.165, 0.416, 0.669),
+                    body="""
+                    <p>The mass in the periodic table, the closest measured
+                    mass and the difference between them in mu (0.001 u).</p>
+                    """),
+                dict(
+                    id="used",
+                    title="Used mass",
+                    rect=(0.532, 0.165, 0.216, 0.669),
+                    body="""
+                    <p>The measured mass that gives the signal. Click it to
+                    choose another one near it; the difference to the
+                    suggested mass is shown beside it.</p>
+                    """),
+                dict(
+                    id="remark",
+                    title="Remark",
+                    rect=(0.741, 0.165, 0.223, 0.669),
+                    body="""
+                    <p>Says when you changed a mass, when the measured mass is
+                    far away and which ion it can be, when two isotopes use
+                    the same signal, and when an isotope has none.</p>
+                    """),
+                dict(
+                    id="note",
+                    title="What Apply will do",
+                    rect=(0.019, 0.850, 0.961, 0.079),
+                    body="""
+                    <p>With another mass, the isotope has another signal. All
+                    samples then look as after a new import: the detected
+                    particles are removed. Your parameters and calibrations
+                    stay, but the sensitivity of the changed isotope must be
+                    calculated again.</p>
+                    """),
+                dict(
+                    id="reset",
+                    title="Back to suggested",
+                    rect=(0.019, 0.935, 0.159, 0.049),
+                    body="""
+                    <p>Every isotope takes its closest measured mass
+                    again.</p>
+                    """),
+                dict(
+                    id="apply",
+                    title="Cancel / Apply",
+                    rect=(0.766, 0.935, 0.215, 0.049),
+                    body="""
+                    <p>Nothing changes before you click <b>Apply</b>. The
+                    project keeps your choice.</p>
                     """),
             ],
         ),
@@ -1154,29 +1467,28 @@ SECTION_ELEMENTS_SIGNALS = dict(
                 dict(
                     id="trace",
                     title="Signal trace with detected particles",
-                    rect=(0.071, 0.002, 0.929, 0.852),
+                    rect=(0.066, 0.000, 0.934, 0.823),
                     body="""
-                    <p>The blue line is the raw counts-per-dwell signal.
-                    Detected particle events are marked by <b>green peak
-                    maxima</b> and <b>orange integrated points</b> (the dwell
-                    points summed into the particle signal). Scroll to zoom
-                    in on any region; the threshold and background lines
-                    become visible at closer zoom.</p>
+                    <p>The blue line is the signal, in counts for each dwell
+                    time; here ¹⁹⁷Au of Ag@Au particles. Every particle has a
+                    <b>green point</b> at its maximum and <b>orange points</b>
+                    where its counts are added up. Scroll to zoom in; the
+                    background and the threshold are easier to see then.</p>
                     """),
                 dict(
                     id="legend",
                     title="Legend",
-                    rect=(0.770, 0.059, 0.210, 0.436),
+                    rect=(0.763, 0.068, 0.217, 0.537),
                     body="""
                     <ul>
-                      <li><b>Mass trace</b> — the raw isotope signal.</li>
-                      <li><b>Background Level</b> — estimated baseline.</li>
-                      <li><b>Detection Threshold</b> — computed from the
-                          chosen method and alpha.</li>
-                      <li><b>Integrated points</b> — dwell points counted
-                          into each particle.</li>
-                      <li><b>Peak Maximum</b> — the apex of each detected
-                          particle.</li>
+                    <li><b>Mass trace</b> — the raw isotope signal.</li>
+                    <li><b>Background Level</b> — estimated baseline.</li>
+                    <li><b>Detection Threshold</b> — computed from the chosen
+                    method and alpha.</li>
+                    <li><b>Integrated points</b> — dwell points counted into
+                    each particle.</li>
+                    <li><b>Peak Maximum</b> — the apex of each detected
+                    particle.</li>
                     </ul>
                     """),
             ],
@@ -1192,28 +1504,30 @@ SECTION_ELEMENTS_SIGNALS = dict(
                 dict(
                     id="count_bars",
                     title="Mean signal",
-                    rect=(0.055, 0.000, 0.940, 0.860),
+                    rect=(0.041, 0.000, 0.959, 0.860),
                     body="""
                     <p>Each bar is the mean counts per point of the isotope
-                    over the analysed part of the trace (excluded regions
-                    left out); the line above it is one standard deviation.
-                    A quick way to compare backgrounds and spot isotopes
-                    with many particles.</p>
+                    over the analysed part of the trace (excluded regions left
+                    out); the line above it is one standard deviation. A quick
+                    way to compare backgrounds and spot isotopes with many
+                    particles.</p>
                     """),
                 dict(
                     id="count_labels",
                     title="Isotopes",
-                    rect=(0.040, 0.880, 0.950, 0.115),
+                    rect=(0.041, 0.840, 0.959, 0.160),
                     body="""
                     <p>Double-click a bar to change its colour, the axis
-                    titles to rename them, or the background; right-click
-                    for <b>Plot Settings…</b>.</p>
+                    titles to rename them, or the background; right-click for
+                    <b>Plot Settings…</b>.</p>
                     """),
                 dict(
                     id="count_fit",
                     title="⤢ View all",
-                    rect=(0.975, 0.008, 0.022, 0.055),
-                    body="<p>Fits every bar back into view after zooming.</p>"),
+                    rect=(0.975, 0.007, 0.022, 0.075),
+                    body="""
+                    <p>Fits every bar back into view after zooming.</p>
+                    """),
             ],
         ),
         dict(
@@ -1229,7 +1543,7 @@ SECTION_ELEMENTS_SIGNALS = dict(
                 dict(
                     id="spec_window",
                     title="Integration window",
-                    rect=(0.292, 0.000, 0.431, 0.854),
+                    rect=(0.293, 0.000, 0.435, 0.823),
                     body="""
                     <p>Green: the mass range the instrument integrates for
                     this isotope. The peak should sit inside it.</p>
@@ -1237,7 +1551,7 @@ SECTION_ELEMENTS_SIGNALS = dict(
                 dict(
                     id="spec_baseline",
                     title="Baseline windows",
-                    rect=(0.169, 0.000, 0.094, 0.854),
+                    rect=(0.171, 0.000, 0.099, 0.823),
                     body="""
                     <p>Orange, on both sides: the ranges used for the
                     baseline.</p>
@@ -1245,7 +1559,7 @@ SECTION_ELEMENTS_SIGNALS = dict(
                 dict(
                     id="spec_expected",
                     title="Expected mass",
-                    rect=(0.505, 0.000, 0.030, 0.230),
+                    rect=(0.508, 0.000, 0.038, 0.240),
                     body="""
                     <p>Where the isotope's ion is expected. Other ions that
                     could overlap — isobars, oxides (MO⁺) and doubly charged
@@ -1255,23 +1569,81 @@ SECTION_ELEMENTS_SIGNALS = dict(
                 dict(
                     id="spec_check",
                     title="Peak check",
-                    rect=(0.822, 0.068, 0.173, 0.290),
+                    rect=(0.805, 0.085, 0.190, 0.372),
                     body="""
                     <p>Whether the peak lies in the integration window, how
-                    much of the peak belongs to the isotope, the best
-                    matching ion with its mass difference, and a verdict:
-                    <b>Clean</b> (green), or a minor or major interference
-                    (orange or red).</p>
+                    much of the peak belongs to the isotope, the best matching
+                    ion with its mass difference, and a verdict: <b>Clean</b>
+                    (green), or a minor or major interference (orange or
+                    red).</p>
                     """),
                 dict(
                     id="spec_full",
                     title="⤢ Full spectrum",
-                    rect=(0.975, 0.008, 0.022, 0.055),
+                    rect=(0.975, 0.007, 0.022, 0.075),
                     body="""
                     <p>Shows the whole spectrum; right-click → <b>Zoom to
-                    isotope</b> goes back. Projects saved without the
-                    spectrum show a button to read it again from the run
-                    folder.</p>
+                    selected isotope</b> goes back. A project that was saved
+                    without the spectrum shows a button to read it again from
+                    the run folder.</p>
+                    """),
+            ],
+        ),
+        dict(
+            title="Plot Settings",
+            image="signal_plot_settings.png",
+            intro="""
+            <p>Right-click a plot → <b>Plot Settings…</b>, or double-click a
+            line of it. A change shows at once. It stays when you open another
+            sample or isotope, and when you start the app again.</p>
+            """,
+            hotspots=[
+                dict(
+                    id="names",
+                    title="Title and axes",
+                    rect=(0.026, 0.108, 0.936, 0.226),
+                    body="""
+                    <p>The title and the names of the axes. When a text has the name of the sample or of the isotope, it
+                    changes with the plot.</p>
+                    """),
+                dict(
+                    id="text",
+                    title="Text",
+                    rect=(0.026, 0.338, 0.936, 0.151),
+                    body="""
+                    <p>The font, the sizes and the colour of all texts, and
+                    the legend.</p>
+                    """),
+                dict(
+                    id="back",
+                    title="Background and grid",
+                    rect=(0.026, 0.495, 0.936, 0.146),
+                    body="""
+                    <p>The colour of the background, and the lines of the
+                    grid.</p>
+                    """),
+                dict(
+                    id="parts",
+                    title="Lines and points",
+                    rect=(0.026, 0.646, 0.936, 0.290),
+                    body="""
+                    <p>Each part of the plot: show it or not, its colour, its
+                    name in the legend, its width or size, and its style.</p>
+                    """),
+                dict(
+                    id="reset",
+                    title="Back to default",
+                    rect=(0.026, 0.944, 0.182, 0.042),
+                    body="""
+                    <p>Takes back everything that you changed here.</p>
+                    """),
+                dict(
+                    id="done",
+                    title="Cancel / Done",
+                    rect=(0.688, 0.944, 0.286, 0.042),
+                    body="""
+                    <p><b>Done</b> keeps the changes, <b>Cancel</b> takes back
+                    the ones since you opened the window.</p>
                     """),
             ],
         ),
@@ -1286,25 +1658,25 @@ SECTION_ELEMENTS_SIGNALS = dict(
                 dict(
                     id="peak",
                     title="A single particle event",
-                    rect=(0.297, 0.078, 0.477, 0.746),
+                    rect=(0.347, 0.015, 0.272, 0.765),
                     body="""
-                    <p>Here a large Fe particle lasts about 3&nbsp;ms. The
-                    orange points are the dwells summed into the particle's
-                    total counts: with the default <b>Background</b>
-                    integration the particle runs from where the signal
-                    leaves the background to where it returns, so points
-                    below the threshold on its edges are counted too
-                    (<b>Threshold</b> and <b>Midpoint</b> integration keep
-                    only points above their level). The green dot is the
-                    peak maximum used for peak-height statistics.</p>
+                    <p>A gold particle that lasts about 2&nbsp;ms. The orange
+                    points are added up to the counts of the particle. With
+                    <b>Background</b> integration, the default, the particle
+                    goes from where the signal leaves the background to where
+                    it comes back, so the points below the threshold at its
+                    sides count too. <b>Threshold</b> and <b>Midpoint</b> use
+                    only the points above their level. The green point is the
+                    maximum, the peak height in the results.</p>
                     """),
                 dict(
                     id="threshold_lines",
                     title="Background and threshold lines",
-                    rect=(0.073, 0.742, 0.925, 0.076),
+                    rect=(0.056, 0.580, 0.944, 0.200),
                     body="""
                     <p>The gray dashed line is the estimated background; the
-                    red dashed line is the detection threshold. Points must
+                    red dashed line is the detection threshold. With a
+                    <b>Window Size</b> both follow the signal. Points must
                     exceed the threshold for at least <i>Min Points</i>
                     consecutive dwells to count as a particle.</p>
                     """),
@@ -1314,28 +1686,26 @@ SECTION_ELEMENTS_SIGNALS = dict(
             title="Highlighted Peak",
             image="element_signal.png",
             intro="""
-            <p>Selecting a row in the <b>Single Element Results</b> table
-            highlights the corresponding particle in the plot.</p>
+            <p>Click a row in the <b>Single Element</b> table: the plot zooms
+            to this particle and marks it.</p>
             """,
             hotspots=[
                 dict(
                     id="highlighted",
                     title="Highlighted particle",
-                    rect=(0.310, 0.088, 0.451, 0.781),
+                    rect=(0.260, 0.065, 0.538, 0.670),
                     body="""
-                    <p>The red segment marks the particle currently selected
-                    in the results table, so you can visually validate every
-                    detection: its start/end, integrated points and
-                    maximum.</p>
+                    <p>The red line is the particle that is selected in the
+                    table. This way you can check each detection: its start,
+                    its end, its points and its maximum.</p>
                     """),
                 dict(
                     id="legend",
                     title="Legend",
-                    rect=(0.770, 0.059, 0.210, 0.502),
+                    rect=(0.763, 0.068, 0.217, 0.640),
                     body="""
-                    <p>Identical to the signal view, plus
-                    <b>Highlighted Peak</b> — the particle selected in the
-                    results table.</p>
+                    <p>Identical to the signal view, plus <b>Highlighted
+                    Peak</b> — the particle selected in the results table.</p>
                     """),
             ],
         ),
@@ -1344,37 +1714,46 @@ SECTION_ELEMENTS_SIGNALS = dict(
             image="multi_signal_display.png",
             intro="""
             <p>Opened from <b>Multi-Signal View</b> in the main window:
-            choose samples and isotopes to plot together.</p>
+            choose samples and isotopes to look at together. It starts with
+            what you chose the last time.</p>
             """,
             hotspots=[
                 dict(
                     id="samples",
-                    title="Samples panel",
-                    rect=(0.016, 0.021, 0.479, 0.895),
+                    title="Samples",
+                    rect=(0.015, 0.020, 0.481, 0.902),
                     body="""
-                    <p>Tick the samples to display (the counter shows how
-                    many are selected). <b>Select all</b> / <b>Clear</b>
-                    apply to the whole list.</p>
+                    <p>Click a sample to choose it. <b>All</b> and <b>None</b>
+                    count for the rows that are shown. With several samples
+                    each one has its own colour: the filled circles are the
+                    colours of the plot, and a click on one changes it.</p>
                     """),
                 dict(
                     id="elements",
-                    title="Elements panel",
-                    rect=(0.505, 0.021, 0.479, 0.895),
+                    title="Isotopes",
+                    rect=(0.503, 0.020, 0.481, 0.902),
                     body="""
-                    <p>Tick the isotopes to plot; each has its own trace
-                    colour, shown in its swatch — click the swatch to change
-                    it. The filter box narrows long lists. With several
-                    samples ticked, traces take the sample colours
-                    instead.</p>
+                    <p>Click the isotopes to show. With one sample each isotope
+                    has its own colour. With several samples the isotopes of a
+                    sample go from dark to light, so the circles here are
+                    empty.</p>
+                    """),
+                dict(
+                    id="search",
+                    title="Search",
+                    rect=(0.030, 0.084, 0.940, 0.053),
+                    body="""
+                    <p>Type a part of a name to find it in a long list. What
+                    is chosen stays chosen.</p>
                     """),
                 dict(
                     id="buttons",
-                    title="Plot Signals",
-                    rect=(0.752, 0.934, 0.232, 0.050),
+                    title="Show signals",
+                    rect=(0.015, 0.931, 0.970, 0.052),
                     body="""
-                    <p>Opens the combined plot with particle detection
-                    overlaid on every selected trace — ideal for comparing
-                    isotopes and spotting coincident particles.</p>
+                    <p>Draws the signals on top of each other, with the points
+                    of their peaks. The legend has one line for each sample.
+                    Open an isotope to go back to a single signal.</p>
                     """),
             ],
         ),
@@ -1382,29 +1761,28 @@ SECTION_ELEMENTS_SIGNALS = dict(
             title="Multi-Element Particle",
             image="particle_signal.png",
             intro="""
-            <p>Select a row in the <b>Multi-Element Particles</b> results
-            table: the plot shows every isotope of that particle around its
-            time window. Here a tin particle carrying indium and antimony
-            (Test Accu_8). Zoom further with the mouse wheel.</p>
+            <p>Click a row in the <b>Multi-Element Particles</b> table: the
+            plot shows every isotope of this particle around its time.</p>
             """,
             hotspots=[
                 dict(
                     id="particle_window",
                     title="Coincident particle window",
-                    rect=(0.378, 0.002, 0.129, 0.852),
+                    rect=(0.520, 0.000, 0.028, 0.823),
                     body="""
-                    <p>The shaded band and dashed lines mark the particle's
-                    time window. Every isotope peaking inside it belongs to
-                    the same physical particle — here five Sn isotopes with
-                    In and Sb. Each trace has its own colour, its peak
-                    maximum as a dot and its detection threshold as a dotted
-                    line; hover a dot for its peak height, signal-to-noise
-                    ratio, background and threshold.</p>
+                    <p>The shaded band is the time of the particle. All
+                    isotopes with a peak in it belong to the same particle —
+                    here ⁵²Cr, ⁵⁵Mn, ⁵⁶Fe and ⁶⁰Ni, a piece of steel. The
+                    <b>Coincidence</b> setting decides which peaks belong
+                    together. Each isotope has its own colour, a dot at its
+                    maximum and a dotted line at its threshold; hold the mouse
+                    on a dot for its height, signal-to-noise ratio, background
+                    and threshold.</p>
                     """),
                 dict(
                     id="legend",
                     title="Legend with counts",
-                    rect=(0.810, 0.059, 0.169, 0.500),
+                    rect=(0.772, 0.068, 0.209, 0.427),
                     body="""
                     <p>Each isotope's trace color with its integrated counts
                     for the selected particle.</p>
@@ -1418,59 +1796,61 @@ SECTION_DETECTION = dict(
     title="Detection",
     pages=[
         dict(
-            title="Batch Edit Parameters",
+            title="Batch Parameters",
             image="Batch_parameters.png",
             intro="""
-            <p>Apply identical detection parameters to many elements and
-            samples at once.</p>
+            <p>Main window → <b>Batch Edit Parameters</b>: change the same
+            settings for many isotopes and samples at once.</p>
             """,
             hotspots=[
                 dict(
                     id="samples",
-                    title="Samples list",
-                    rect=(0.017, 0.012, 0.475, 0.504),
+                    title="Samples",
+                    rect=(0.016, 0.108, 0.232, 0.750),
                     body="""
-                    <p>Tick the samples to modify; <b>Select all</b> targets
-                    the whole session.</p>
+                    <p>Tick the samples to change. <b>All</b> and <b>None</b>
+                    work on the ones that the search shows.</p>
                     """),
                 dict(
                     id="elements",
-                    title="Elements list",
-                    rect=(0.508, 0.012, 0.475, 0.504),
+                    title="Isotopes",
+                    rect=(0.252, 0.108, 0.225, 0.750),
                     body="""
-                    <p>Tick the isotopes whose parameters should change; the
-                    filter box narrows the list.</p>
+                    <p>Tick the isotopes to change. Search with <i>Fe</i> or
+                    <i>56Fe</i>.</p>
                     """),
                 dict(
                     id="param_settings",
-                    title="Parameter Settings",
-                    rect=(0.017, 0.528, 0.966, 0.147),
+                    title="Settings",
+                    rect=(0.481, 0.108, 0.504, 0.750),
                     body="""
-                    <p>The shared values: include/exclude the elements in
-                    the analysis, the <b>Detection Method</b> (Automatic, Manual,
-                    Compound Poisson LogNormal, CPLN table, Gaussian) and <b>iterative thresholding</b>
-                    (recommended).</p>
+                    <p>All chosen isotopes get the settings with a tick. A
+                    setting that has the same value in all of them is ticked
+                    when the window opens. Where they have different values
+                    the tick is off, with a small text such as <i>2 different
+                    values now</i>, so that nothing is lost by accident. A
+                    setting without a tick stays as it is.</p>
+                    <p>Settings that do not work together are gray:
+                    <b>Manual</b> has a threshold that you type, and all other
+                    methods have an <b>alpha</b> and an <b>iterative</b>
+                    threshold. The meaning of each setting is in the Detection
+                    Parameters Table of the main window.</p>
                     """),
                 dict(
-                    id="advanced",
-                    title="Advanced",
-                    rect=(0.017, 0.686, 0.966, 0.259),
+                    id="note",
+                    title="What Apply will do",
+                    rect=(0.016, 0.864, 0.969, 0.061),
                     body="""
-                    <p>The remaining per-element settings: <b>Minimum
-                    Points</b>, <b>Alpha</b>, optional <b>Custom Window
-                    Size</b>, <b>Integration Method</b> (Background /
-                    Threshold / Midpoint), <b>Split Method</b> (No Splitting
-                    / 1D Watershed / Auto Watershed (Dev new)) and
-                    <b>Valley Ratio</b> (1D Watershed only) and <b>Correct split
-                    counts</b>.</p>
+                    <p>What will really change, with the number of isotopes
+                    and samples, before you click.</p>
                     """),
                 dict(
                     id="ok",
-                    title="OK / Cancel",
-                    rect=(0.017, 0.956, 0.966, 0.032),
+                    title="Cancel / Apply",
+                    rect=(0.809, 0.931, 0.175, 0.052),
                     body="""
-                    <p><b>OK</b> writes the settings to every selected
-                    element in every selected sample simultaneously.</p>
+                    <p><b>Apply</b> writes the settings. Then click <b>Detect
+                    Peaks</b> again.</p>
                     """),
             ],
         ),
@@ -1485,7 +1865,7 @@ SECTION_DETECTION = dict(
                 dict(
                     id="text",
                     title="Data type question",
-                    rect=(0.085, 0.090, 0.886, 0.533),
+                    rect=(0.068, 0.066, 0.913, 0.582),
                     body="""
                     <p>The single-ion distribution is measured from a
                     dedicated acquisition: a <b>Nu Vitesse folder</b>
@@ -1495,7 +1875,7 @@ SECTION_DETECTION = dict(
                 dict(
                     id="buttons",
                     title="Nu Vitesse Folder / TOFWERK .h5 File / Cancel",
-                    rect=(0.029, 0.672, 0.941, 0.238),
+                    rect=(0.019, 0.648, 0.962, 0.287),
                     body="""
                     <p>Choose the instrument type; a picker opens and
                     processing runs in the background with progress in the
@@ -1511,13 +1891,13 @@ SECTION_DETECTION = dict(
                 dict(
                     id="info",
                     title="Result summary",
-                    rect=(0.291, 0.211, 0.583, 0.434),
+                    rect=(0.186, 0.035, 0.795, 0.750),
                     body="""
-                    <p>Instrument, source sample, number of distribution
-                    points, the calculated global <b>σ</b> and the mean
-                    signal. The real single-ion distribution is now applied
-                    to the analysis: the ⓘ and 🗑 SIA buttons become
-                    active, and <b>Per-Isotope</b> sigma can be enabled.</p>
+                    <p>The instrument, the sample, the <b>σ</b> of all masses
+                    together and the mean signal of one ion. The last line
+                    compares them with your earlier sessions. The ⓘ and 🗑
+                    buttons are active now, and <b>Per-Isotope</b> sigma can
+                    be chosen.</p>
                     """),
             ],
         ),
@@ -1525,99 +1905,140 @@ SECTION_DETECTION = dict(
             title="SIA — Distribution",
             image="SIA_1.png",
             intro="""
-            <p>The ⓘ button opens Single-Ion Distribution Information —
-            here the <b>Individual Distribution</b> view.</p>
+            <p>The ⓘ button in the main window opens this window. Here it
+            shows the distribution of all masses together.</p>
             """,
             hotspots=[
                 dict(
                     id="info_table",
-                    title="Summary table",
-                    rect=(0.068, 0.119, 0.225, 0.138),
+                    title="Summary",
+                    rect=(0.016, 0.091, 0.969, 0.089),
                     body="""
-                    <p>Sample name, calculated global σ, number of
-                    distribution points, and mean signal of the single-ion
-                    data.</p>
-                    """),
-                dict(
-                    id="toolbar",
-                    title="Export CSV · Export Plot · Q-Q Plot · Overlays · History",
-                    rect=(0.068, 0.271, 0.635, 0.037),
-                    body="""
-                    <p>Export the distribution data or figure, open a Q-Q
-                    plot to judge log-normality, and load/clear an overlay
-                    distribution for comparison. <b>History</b> plots σ and
-                    the mean single-ion area of earlier sessions against
-                    their acquisition date, with the mean and ±2&nbsp;SD /
-                    ±3&nbsp;SD limits: points beyond 2&nbsp;SD are orange,
-                    beyond 3&nbsp;SD red, and the SIA loaded now is ringed.
-                    Sessions can be removed or exported to CSV — a quick
-                    check of detector drift between days.</p>
-                    """),
-                dict(
-                    id="assign",
-                    title="Assign Per-Mass σ",
-                    rect=(0.773, 0.271, 0.160, 0.037),
-                    body="""
-                    <p>Writes each isotope's fitted σ into the parameters
-                    table — the table rows are highlighted to show they now
-                    carry SIA-derived sigma values.</p>
-                    """),
-                dict(
-                    id="mass_select",
-                    title="View individual mass",
-                    rect=(0.068, 0.319, 0.446, 0.037),
-                    body="""
-                    <p>Pick a specific m/z to inspect its own single-ion
-                    distribution instead of the global one.</p>
+                    <p>The σ in use, the σ of this SIA, the average area of a
+                    single ion, how many masses have their own σ, and how many
+                    are outliers.</p>
                     """),
                 dict(
                     id="view_type",
-                    title="View Type / Exclude outliers",
-                    rect=(0.068, 0.367, 0.468, 0.034),
+                    title="What is shown",
+                    rect=(0.030, 0.200, 0.328, 0.045),
                     body="""
-                    <p>Switch between <b>Individual Distribution</b> and
-                    <b>Sigma Comparison</b>; optionally exclude flagged
-                    outlier masses from the global σ.</p>
+                    <p><b>Distribution</b> of all masses together or of one
+                    mass, a <b>Q-Q plot</b> (points on the line mean that the
+                    distribution is log-normal), or the <b>σ of each
+                    mass</b>.</p>
+                    """),
+                dict(
+                    id="outliers",
+                    title="Leave out outliers",
+                    rect=(0.359, 0.205, 0.122, 0.033),
+                    body="""
+                    <p>Calculates the σ in use without the masses that are
+                    outliers.</p>
+                    """),
+                dict(
+                    id="compare",
+                    title="Compare with another SIA",
+                    rect=(0.807, 0.205, 0.163, 0.033),
+                    body="""
+                    <p>Draws a second SIA over this one, from another day for
+                    example. A button beside it takes it away again.</p>
                     """),
                 dict(
                     id="plot",
-                    title="Distribution histogram",
-                    rect=(0.068, 0.410, 0.863, 0.447),
+                    title="Distribution",
+                    rect=(0.030, 0.247, 0.941, 0.672),
                     body="""
-                    <p>The single-ion area histogram with its log-normal fit
-                    (red) and fitted σ. The dashed line marks the
-                    0.9999<sup>th</sup> quantile of the distribution.</p>
+                    <p>How large the signal of one ion is. The red line is the
+                    log-normal fit with its σ; 99.99 % of the ions are below
+                    the dashed line.</p>
+                    """),
+                dict(
+                    id="toolbar",
+                    title="History / Export plot / Export σ",
+                    rect=(0.016, 0.942, 0.267, 0.043),
+                    body="""
+                    <p><b>History</b> shows σ of your earlier sessions (two
+                    pages further). The exports save the picture, or the σ of
+                    each mass as a CSV file.</p>
+                    """),
+                dict(
+                    id="assign",
+                    title="Use σ of each mass",
+                    rect=(0.742, 0.942, 0.135, 0.043),
+                    body="""
+                    <p>Writes the σ of each mass in the parameters table, for
+                    the Compound Poisson LogNormal method.</p>
                     """),
             ],
         ),
         dict(
-            title="SIA — Sigma Comparison",
+            title="SIA — σ of each mass",
             image="SIA_2.png",
             intro="""
-            <p>The <b>Sigma Comparison</b> view plots the fitted σ of every
-            measured mass.</p>
+            <p>The same window with <b>σ of each mass</b> chosen.</p>
             """,
             hotspots=[
                 dict(
                     id="plot",
-                    title="σ vs m/z scatter",
-                    rect=(0.068, 0.410, 0.863, 0.447),
+                    title="σ of each mass",
+                    rect=(0.030, 0.247, 0.941, 0.672),
                     body="""
-                    <p>Each point is one mass's fitted σ. The solid line is
-                    the mean σ, dashed lines mark ±1 SD and dotted lines
-                    ±2 SD (with a Shapiro normality p-value). Masses outside
-                    ±2 SD are flagged red as outliers and can be excluded
-                    from the global σ with the checkbox above.</p>
+                    <p>One point for each mass, with its uncertainty. The
+                    solid line is the mean, the dashed lines are ±1 SD and ±2
+                    SD. Masses outside ±2 SD are red. The trend says whether σ
+                    changes with the mass; it does not when p is large. Hold
+                    the mouse on a point to see its mass.</p>
                     """),
                 dict(
-                    id="view_type",
-                    title="View Type radios",
-                    rect=(0.068, 0.367, 0.468, 0.034),
+                    id="outliers",
+                    title="Leave out outliers",
+                    rect=(0.176, 0.205, 0.122, 0.033),
                     body="""
-                    <p>Return to <b>Individual Distribution</b> or stay in
-                    <b>Sigma Comparison</b>; <b>Exclude outliers from global
-                    σ</b> recomputes the global value without flagged
-                    masses.</p>
+                    <p>Calculates the σ in use without the red masses.</p>
+                    """),
+            ],
+        ),
+        dict(
+            title="SIA — History",
+            image="SIA_history.png",
+            intro="""
+            <p><b>History…</b> in the Single-Ion Distribution window: did the
+            detector change between the days?</p>
+            """,
+            hotspots=[
+                dict(
+                    id="sigma",
+                    title="σ of each session",
+                    rect=(0.026, 0.100, 0.948, 0.294),
+                    body="""
+                    <p>The mean, ±2 SD (dashed) and ±3 SD (dotted) of all
+                    sessions. A point beyond 2 SD is orange, beyond 3 SD red.
+                    The ring is the SIA that is loaded now.</p>
+                    """),
+                dict(
+                    id="area",
+                    title="Single-ion area of each session",
+                    rect=(0.026, 0.419, 0.948, 0.294),
+                    body="""
+                    <p>The mean signal of one ion. It changes when the
+                    detector gets older or its voltage is changed.</p>
+                    """),
+                dict(
+                    id="table",
+                    title="Sessions",
+                    rect=(0.024, 0.733, 0.952, 0.196),
+                    body="""
+                    <p>Every SIA that you load is added here, the newest
+                    first.</p>
+                    """),
+                dict(
+                    id="remove",
+                    title="Export / Remove",
+                    rect=(0.017, 0.944, 0.163, 0.042),
+                    body="""
+                    <p>Saves the sessions as a CSV file, or takes the chosen
+                    ones out of the history.</p>
                     """),
             ],
         ),
@@ -1634,33 +2055,44 @@ SECTION_DETECTION = dict(
                 dict(
                     id="description",
                     title="How the limit is set",
-                    rect=(0.012, 0.015, 0.976, 0.104),
+                    rect=(0.009, 0.011, 0.982, 0.113),
                     body="""
-                    <p>The limit, in counts per point, grows with the mass and
-                    with the width of the isotope's peak in the stored
-                    spectrum: <i>110 · FWHM(m) [ns] · m<sup>0.35</sup></i>,
-                    measured at 8 accumulations per point. Without a
-                    spectrum it comes from the mass only. At another number
-                    of accumulations it is scaled, because the loss happens
-                    in each extraction.</p>
+                    <p>Each element shows its limit in its own sample. The
+                    abundant isotope is compared with the rarer isotopes of
+                    the same element in the same particles: while the detector
+                    counts well their ratio stays the same, and it changes
+                    when the abundant one is counted too little. The limit is
+                    where 5&nbsp;% of the counts are lost.</p>
+                    <p>An element with one isotope, or with too few large
+                    particles, has no limit. Nothing is removed for it, unless
+                    you type one. Help → Detection Methods → <b>Saturation</b>
+                    shows how it works.</p>
                     """),
                 dict(
                     id="table",
                     title="Limits of the current sample",
-                    rect=(0.012, 0.128, 0.976, 0.657),
+                    rect=(0.009, 0.153, 0.982, 0.604),
                     body="""
-                    <p>One row per isotope: the peak width read from the
-                    spectrum, the limit, where it comes from
-                    (<i>spectrum</i>, <i>mass only</i> or <i>typed</i>) and how
-                    many particles are above it. Double-click a limit to
-                    type your own value for that isotope; clear it to go
-                    back to the automatic value. A typed limit applies to
-                    every sample of the project and is saved with it.</p>
+                    <p>One row per isotope: the limit, where it comes from
+                    (<i>measured</i>, <i>typed</i> or <i>not found</i>) and
+                    how many particles are above it. Double-click a limit to
+                    type your own value for that isotope; clear it to go back
+                    to the measured one. A typed limit is for this sample, or
+                    for all samples when you tick the box, and is saved with
+                    the project.</p>
+                    """),
+                dict(
+                    id="everywhere",
+                    title="Use the limits that I type for all samples",
+                    rect=(0.009, 0.757, 0.982, 0.031),
+                    body="""
+                    <p>A typed limit is for the open sample only. Tick this to
+                    use it in every sample.</p>
                     """),
                 dict(
                     id="choice",
                     title="Particles above the limit",
-                    rect=(0.012, 0.793, 0.976, 0.114),
+                    rect=(0.009, 0.787, 0.982, 0.122),
                     body="""
                     <p><b>Remove</b> (default): the whole event is removed for
                     <b>all</b> isotopes, and its time is subtracted from the
@@ -1671,18 +2103,26 @@ SECTION_DETECTION = dict(
                 dict(
                     id="highlight",
                     title="Highlight them in the signal plot",
-                    rect=(0.012, 0.915, 0.976, 0.021),
+                    rect=(0.009, 0.910, 0.982, 0.031),
                     body="""
-                    <p>Marks particles above their isotope's limit in red,
-                    and particles removed because another isotope was above
-                    its limit with a grey circle.</p>
+                    <p>Marks particles above their isotope's limit in red, and
+                    particles removed because another isotope was above its
+                    limit with a grey circle.</p>
                     """),
                 dict(
                     id="reset",
-                    title="Reset all to automatic",
-                    rect=(0.012, 0.944, 0.168, 0.040),
+                    title="Reset all to measured",
+                    rect=(0.009, 0.940, 0.174, 0.049),
                     body="""
-                    <p>Clears every typed limit.</p>
+                    <p>Takes every typed limit away.</p>
+                    """),
+                dict(
+                    id="buttons",
+                    title="OK / Cancel",
+                    rect=(0.853, 0.940, 0.138, 0.049),
+                    body="""
+                    <p><b>OK</b> uses the limits at once; a new detection is
+                    not needed.</p>
                     """),
             ],
         ),
@@ -1697,17 +2137,17 @@ SECTION_DETECTION = dict(
                 dict(
                     id="above_limit",
                     title="Above the linear range",
-                    rect=(0.414, 0.013, 0.175, 0.840),
+                    rect=(0.336, 0.013, 0.129, 0.765),
                     body="""
-                    <p>The highest point of these particles is above the
-                    56Fe limit. They are marked red and removed from
-                    results, summaries and exports for all isotopes, and
-                    their duration is removed from the analysis time.</p>
+                    <p>The highest point of these particles is above the 56Fe
+                    limit. They are marked red and removed from results,
+                    summaries and exports for all isotopes, and their duration
+                    is removed from the analysis time.</p>
                     """),
                 dict(
                     id="removed_other",
                     title="Removed with another isotope",
-                    rect=(0.123, 0.677, 0.050, 0.176),
+                    rect=(0.131, 0.623, 0.048, 0.155),
                     body="""
                     <p>The 56Fe signal of this particle is fine, but another
                     isotope of the same particle (e.g. 28Si) was above its
@@ -1717,7 +2157,7 @@ SECTION_DETECTION = dict(
                 dict(
                     id="accepted",
                     title="Accepted particle",
-                    rect=(0.789, 0.759, 0.050, 0.094),
+                    rect=(0.595, 0.695, 0.045, 0.083),
                     body="""
                     <p>Particles in the linear range keep their green
                     peak-maximum markers and stay in the analysis.</p>
@@ -1725,7 +2165,7 @@ SECTION_DETECTION = dict(
                 dict(
                     id="legend",
                     title="Legend",
-                    rect=(0.684, 0.051, 0.296, 0.520),
+                    rect=(0.662, 0.068, 0.318, 0.728),
                     body="""
                     <p>Adds <b>Above linear range</b> (red) and <b>Removed
                     with another isotope</b> (grey circle).</p>
@@ -1745,8 +2185,7 @@ SECTION_DETECTION = dict(
                     title="Limits and settings…",
                     rect=(0.000, 0.000, 1.000, 0.324),
                     body="""
-                    <p>Opens the Detector linear range dialog (two pages
-                    back).</p>
+                    <p>Opens the settings of the filter (two pages back).</p>
                     """),
                 dict(
                     id="highlight",
@@ -1761,8 +2200,8 @@ SECTION_DETECTION = dict(
                     title="Removed in this sample",
                     rect=(0.000, 0.676, 1.000, 0.324),
                     body="""
-                    <p>Number of particle events removed and the analysis
-                    time taken out, for the current sample.</p>
+                    <p>Number of particle events removed and the analysis time
+                    taken out, for the current sample.</p>
                     """),
             ],
         ),
@@ -1782,77 +2221,158 @@ SECTION_CALIBRATION = dict(
             """,
             hotspots=[
                 dict(
-                    id="toolbar",
-                    title="Toolbar",
-                    rect=(0.007, 0.009, 0.986, 0.036),
+                    id="back",
+                    title="Back to Main",
+                    rect=(0.008, 0.012, 0.084, 0.034),
                     body="""
-                    <p><b>Back to Main</b> hides the window. <b>Load
-                    Folders</b> imports the standard acquisitions;
-                    <b>Elements</b> opens the periodic table to add isotope
-                    columns. <b>Open</b> / <b>Save</b> reload or store the
-                    whole calibration session. <b>Checks</b> reviews the
-                    fits (uncertainty, linearity, abundance, drift, blank,
-                    history) and shows the number of warnings. <b>Drift
-                    correction</b> corrects the standards with a standard
-                    measured more than once. <b>Unit</b> sets the
-                    concentration unit, and <b>Calculate</b> (F5) fits every
-                    isotope.</p>
+                    <p>Hides the window; the calibration is kept and is in
+                    <b>Show Calibration Info</b>.</p>
+                    """),
+                dict(
+                    id="toolbar",
+                    title="Load Folders · Elements · Open · Save",
+                    rect=(0.202, 0.011, 0.276, 0.037),
+                    body="""
+                    <p><b>Load Folders</b> reads the runs of the standards;
+                    <b>Elements</b> opens the periodic table to add isotopes.
+                    <b>Open</b> and <b>Save</b> read or write a whole
+                    calibration as a file.</p>
+                    """),
+                dict(
+                    id="checks",
+                    title="Checks",
+                    rect=(0.484, 0.011, 0.080, 0.037),
+                    body="""
+                    <p>Reviews every fit: the uncertainty of the slope,
+                    whether the standards are on a line (the same as the
+                    message <b>Not linear</b>), the abundance of the isotopes,
+                    standards that were measured twice, the blank, and the
+                    slope of the last day. The number is how many flags there
+                    are.</p>
+                    """),
+                dict(
+                    id="drift",
+                    title="Drift correction",
+                    rect=(0.561, 0.011, 0.095, 0.037),
+                    body="""
+                    <p>Corrects the standards for a sensitivity that changes,
+                    with a standard that was measured more than once. The
+                    signals of that standard are then shown next to each other,
+                    with the drift and the signal after the correction. The
+                    samples are not changed.</p>
+                    """),
+                dict(
+                    id="warnings",
+                    title="Warnings",
+                    rect=(0.847, 0.011, 0.073, 0.036),
+                    body="""
+                    <p>The same blue buttons as in the main window: <b>Signal
+                    drift</b>, <b>Autoblanker</b> and <b>Not linear</b>, for a
+                    standard that is not on the line of the others. Here ¹⁹⁷Au
+                    at 5 ppb is too low. The message suggests to leave it out,
+                    for this isotope only, and says what changes.</p>
+                    """),
+                dict(
+                    id="calculate",
+                    title="Calculate (F5)",
+                    rect=(0.917, 0.011, 0.075, 0.036),
+                    body="""
+                    <p>Fits every isotope, and shows the results in the third
+                    tab.</p>
                     """),
                 dict(
                     id="tabs",
                     title="Data Management / Manual Sensitivity / Calibration Results",
-                    rect=(0.005, 0.053, 0.990, 0.027),
+                    rect=(0.003, 0.053, 0.993, 0.035),
                     body="""
-                    <p>The three stages: enter data and concentrations,
-                    optionally type sensitivities manually, and review the
-                    fitted calibration curves. In <b>Manual Sensitivity</b>,
-                    tick <b>Override</b> for an isotope and type its slope,
-                    or enter a <b>Global Manual Slope</b> and use <b>Override
-                    All</b> or <b>Apply to Overridden</b>; <b>Export
-                    Sensitivity Settings</b> saves them.</p>
+                    <p>Three steps: the data and the concentrations, slopes
+                    that you type yourself if you want to, and the fits.</p>
                     """),
                 dict(
                     id="samples_table",
                     title="Calibration Samples table",
-                    rect=(0.023, 0.172, 0.954, 0.366),
+                    rect=(0.022, 0.179, 0.956, 0.363),
                     body="""
-                    <p>One row per loaded standard, one column per isotope.
-                    Enter each standard's concentration for every isotope.
-                    Enter <code>-1</code> to exclude a sample from that
-                    isotope's calibration. A dash means that the sample was
-                    not measured with that isotope. Right-click for
-                    additional options.</p>
+                    <p>One row for each standard, one column for each isotope.
+                    Type the concentrations. <code>-1</code> leaves a standard
+                    out for that isotope. A dash means that the isotope was
+                    not measured in this run; it is not used then. Right-click
+                    for more.</p>
                     """),
                 dict(
                     id="fill_buttons",
-                    title="Fill with -1 · Auto-Fill · Remove Selected Samples",
-                    rect=(0.022, 0.545, 0.955, 0.027),
+                    title="Fill Selected with -1 · Auto-Fill Concentrations",
+                    rect=(0.022, 0.541, 0.212, 0.035),
                     body="""
-                    <p>Shortcuts for large tables: exclude the selected
-                    cells, or auto-fill concentrations detected from sample
-                    names. <b>Remove Selected Samples</b> deletes every
-                    sample with a selected cell: its data, its
-                    concentrations and its points in the fits.</p>
+                    <p>Leave out the selected cells, or read the
+                    concentrations from the names of the samples.</p>
+                    """),
+                dict(
+                    id="remove",
+                    title="Remove Selected Samples",
+                    rect=(0.841, 0.541, 0.137, 0.034),
+                    body="""
+                    <p>Removes every standard that has a selected cell: its
+                    data, its concentrations and its points in the fits.</p>
                     """),
                 dict(
                     id="plot",
                     title="Count vs Time plot",
-                    rect=(0.012, 0.591, 0.976, 0.372),
+                    rect=(0.011, 0.590, 0.979, 0.373),
                     body="""
-                    <p>Displays the raw counts of the selected standard over
-                    time so you can verify signal stability before
-                    calibrating (dropdown switches the displayed
-                    quantity). Right-click to leave out a time range; the
-                    next calculation is without it.</p>
+                    <p>The signal of the standard and the isotope that you
+                    click, to see whether it is stable. Right-click to leave
+                    out a time range; the next calculation is without it.</p>
+                    <p>The list above it switches what is shown: counts, counts
+                    per second, or <b>Drift and correction</b>. That one shows
+                    the runs of the standard that was measured several times
+                    next to each other: the signal and its mean (blue), the
+                    drift (orange) and the signal after the correction
+                    (green).</p>
+                    """),
+            ],
+        ),
+        dict(
+            title="Ionic Cal. — Manual",
+            image="calibration_manual.png",
+            intro="""
+            <p>The <b>Manual Sensitivity</b> tab: use a slope that you know in
+            place of the fit.</p>
+            """,
+            hotspots=[
+                dict(
+                    id="help",
+                    title="What it does",
+                    rect=(0.011, 0.093, 0.979, 0.041),
+                    body="""
+                    <p>A typed slope replaces the fit of that isotope. LOD and
+                    LOQ follow it.</p>
                     """),
                 dict(
-                    id="back",
-                    title="Back to Main",
-                    rect=(0.009, 0.014, 0.075, 0.026),
+                    id="glob",
+                    title="Global Controls",
+                    rect=(0.011, 0.138, 0.979, 0.093),
                     body="""
-                    <p>Hides this window and returns to the main window; the
-                    calibration is kept and visible via <b>Show Calibration
-                    Info</b>.</p>
+                    <p>Type one slope and give it to every isotope with
+                    <b>Override All</b>, or only to the ones that are ticked
+                    with <b>Apply to Overridden</b>.</p>
+                    """),
+                dict(
+                    id="table",
+                    title="Element Sensitivity Settings",
+                    rect=(0.022, 0.276, 0.956, 0.636),
+                    body="""
+                    <p>Tick <b>Override</b> to use your own slope for an
+                    isotope. It starts from the Simple linear fit and can be
+                    changed in its row, and so can the density. Take the tick
+                    away to go back to the best fit.</p>
+                    """),
+                dict(
+                    id="export",
+                    title="Export Sensitivity Settings",
+                    rect=(0.839, 0.912, 0.139, 0.036),
+                    body="""
+                    <p>Saves the table in a file.</p>
                     """),
             ],
         ),
@@ -1865,38 +2385,72 @@ SECTION_CALIBRATION = dict(
             """,
             hotspots=[
                 dict(
-                    id="controls",
-                    title="Isotope · Method · Apply to All · Include all",
-                    rect=(0.051, 0.125, 0.491, 0.035),
+                    id="isotope",
+                    title="Isotope",
+                    rect=(0.022, 0.133, 0.125, 0.037),
                     body="""
-                    <p>Step through isotopes and choose the fit per isotope:
-                    <b>Force through zero</b>, <b>Simple linear</b> (with
-                    intercept), <b>Weighted</b> or <b>Manual</b>. Manual shows
-                    a slope box (cps/ppb, applied live) and <b>Match fit</b>,
-                    which copies the Simple linear slope into it. <b>Apply to
-                    all</b> sets one method for every isotope, including
-                    <b>Auto (Best R²)</b>. <b>Include all</b> restores
-                    excluded points; clicking a point in the plot excludes
-                    it from the fit.</p>
+                    <p>Step through the isotopes with the arrows, or choose
+                    one in the list.</p>
+                    """),
+                dict(
+                    id="method",
+                    title="Method",
+                    rect=(0.187, 0.133, 0.133, 0.037),
+                    body="""
+                    <p>The fit of this isotope: <b>Force through zero</b>,
+                    <b>Simple linear</b> (with an intercept), <b>Weighted</b>
+                    or <b>Manual</b>. Manual shows a box for the slope, and
+                    <b>Match fit</b>, which copies the slope of the simple
+                    linear fit into it.</p>
+                    """),
+                dict(
+                    id="controls",
+                    title="Apply to all",
+                    rect=(0.332, 0.133, 0.191, 0.037),
+                    body="""
+                    <p>Gives every isotope the same fit. <b>Auto (Best R²)</b>
+                    takes the best one for each.</p>
+                    """),
+                dict(
+                    id="points",
+                    title="Include all",
+                    rect=(0.534, 0.133, 0.187, 0.037),
+                    body="""
+                    <p>Uses every point again.</p>
                     """),
                 dict(
                     id="plot",
                     title="Calibration plot",
-                    rect=(0.022, 0.163, 0.955, 0.455),
+                    rect=(0.022, 0.170, 0.956, 0.451),
                     body="""
-                    <p>Signal (cps) vs concentration with the fitted line,
-                    its equation and R². Error bars show the signal spread;
-                    blue points are included, crossed points excluded.
-                    Click a point to toggle its inclusion.</p>
+                    <p>The signal over the concentration, with the line, its
+                    equation and R². The bars show how much the signal
+                    spreads. Click a point to leave it out or to take it back;
+                    a point that is left out is a cross. An orange ring marks
+                    a point that is not on the line of the others.</p>
+                    """),
+                dict(
+                    id="filter",
+                    title="Filter Results",
+                    rect=(0.022, 0.676, 0.175, 0.036),
+                    body="""
+                    <p>Shows only some of the fits.</p>
+                    """),
+                dict(
+                    id="export",
+                    title="Export Results",
+                    rect=(0.885, 0.676, 0.093, 0.036),
+                    body="""
+                    <p>Saves the table in a file.</p>
                     """),
                 dict(
                     id="results_table",
                     title="Calibration Results table",
-                    rect=(0.022, 0.709, 0.955, 0.239),
+                    rect=(0.022, 0.712, 0.956, 0.236),
                     body="""
-                    <p>Per isotope: method, slope (cps/conc), intercept,
-                    BEC, R², density, LOD and LOQ. <b>Filter Results</b>
-                    narrows the list; <b>Export Results</b> saves it.</p>
+                    <p>For each isotope and fit: the slope, the intercept,
+                    BEC, R², density, LOD and LOQ. The fit that is used is
+                    highlighted.</p>
                     """),
             ],
         ),
@@ -1911,45 +2465,45 @@ SECTION_CALIBRATION = dict(
             hotspots=[
                 dict(
                     id="method_select",
-                    title="Select Method",
-                    rect=(0.332, 0.014, 0.092, 0.031),
+                    title="Method",
+                    rect=(0.276, 0.016, 0.126, 0.055),
                     body="""
-                    <p>Switch between <b>Liquid weight</b>, <b>Mass based</b>
-                    and <b>Number based</b> transport-rate methods — each has
-                    its own workflow page in this guide.</p>
+                    <p><b>Liquid weight</b>, <b>Mass based</b> or <b>Number
+                    based</b>. Each has its own page in this guide. What you
+                    did in one method stays when you look at another.</p>
+                    """),
+                dict(
+                    id="flow_rate",
+                    title="Sample flow rate",
+                    rect=(0.489, 0.016, 0.137, 0.055),
+                    body="""
+                    <p>Type how much sample the pump takes up, if you know it.
+                    The app then shows the transport efficiency: transport
+                    rate ÷ sample flow rate.</p>
                     """),
                 dict(
                     id="step1",
-                    title="1 · Weight Method Calibration",
-                    rect=(0.032, 0.097, 0.937, 0.274),
+                    title="1 · Enter Measurements",
+                    rect=(0.027, 0.237, 0.940, 0.392),
                     body="""
-                    <p>The weight method measures the sample uptake directly:
-                    weigh the sample vial (and optionally the waste
-                    container) before and after a timed aspiration. It gives
-                    the liquid flow to the nebulizer.</p>
+                    <p>Weigh the sample and the waste container before and
+                    after a run. Choose the units, then type the mass of the
+                    sample at the start and at the end, the mass that the
+                    waste got, and the time.</p>
                     """),
                 dict(
                     id="step2",
-                    title="2 · Enter Measurements",
-                    rect=(0.032, 0.388, 0.937, 0.276),
+                    title="2 · Calculate Transport Rate",
+                    rect=(0.027, 0.644, 0.940, 0.303),
                     body="""
-                    <p>Choose the mass and time units, then enter the
-                    initial and final sample mass, the waste-container mass,
-                    and the analysis time.</p>
-                    """),
-                dict(
-                    id="step3",
-                    title="3 · Calculate Transport Rate",
-                    rect=(0.032, 0.680, 0.937, 0.274),
-                    body="""
-                    <p>The preview shows the computed rate from your
-                    measurements; <b>Calculate Transport Rate</b> stores it
-                    as the Weight Method result.</p>
+                    <p>The rate is worked out while you type: (start − end −
+                    waste) / time. <b>Calculate Transport Rate</b> keeps it as
+                    the result of this method.</p>
                     """),
                 dict(
                     id="known_rate",
                     title="Or enter known rate (Submit Direct)",
-                    rect=(0.044, 0.908, 0.320, 0.031),
+                    rect=(0.126, 0.869, 0.214, 0.055),
                     body="""
                     <p>If the transport rate is already known (µL/s), type it
                     and <b>Submit Direct</b> — no measurements needed.</p>
@@ -1965,9 +2519,26 @@ SECTION_CALIBRATION = dict(
             """,
             hotspots=[
                 dict(
+                    id="method_select",
+                    title="Method",
+                    rect=(0.257, 0.004, 0.117, 0.012),
+                    body="""
+                    <p>Change the method here. What you did in the others
+                    stays.</p>
+                    """),
+                dict(
+                    id="warnings",
+                    title="Warnings",
+                    rect=(0.919, 0.004, 0.073, 0.012),
+                    body="""
+                    <p>The same blue buttons as in the main window, for the
+                    method that is shown: <b>Signal drift</b>,
+                    <b>Autoblanker</b> and <b>Not linear</b>.</p>
+                    """),
+                dict(
                     id="step1",
                     title="1 · Sample Data",
-                    rect=(0.021, 0.075, 0.954, 0.314),
+                    rect=(0.020, 0.025, 0.960, 0.015),
                     body="""
                     <p><b>Select Particle Folders</b> — load acquisitions of
                     the reference particle standard; each folder is one
@@ -1976,7 +2547,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="step2",
                     title="2 · Element Selection",
-                    rect=(0.021, 0.395, 0.954, 0.083),
+                    rect=(0.020, 0.040, 0.960, 0.015),
                     body="""
                     <p>Open the periodic table and pick the element of the
                     reference particles (right-click for a specific
@@ -1985,7 +2556,7 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="step3",
                     title="3 · Detection Parameters",
-                    rect=(0.021, 0.484, 0.954, 0.352),
+                    rect=(0.020, 0.055, 0.960, 0.135),
                     body="""
                     <p>Configure detection per sample — the same parameter
                     columns as the main window (method, min points, alpha,
@@ -1996,20 +2567,71 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="detect",
                     title="Detect Particles for All Samples",
-                    rect=(0.028, 0.782, 0.939, 0.040),
+                    rect=(0.028, 0.171, 0.160, 0.015),
                     body="""
-                    <p>Runs detection on every loaded standard; the transport
-                    efficiency is then computed from the known particle mass
-                    and the measured particle signals.</p>
+                    <p>Finds the particles in every sample. Their mean counts
+                    are the points of the particle line.</p>
                     """),
                 dict(
                     id="signal_viz",
                     title="Signal Visualization",
-                    rect=(0.021, 0.842, 0.954, 0.158),
+                    rect=(0.020, 0.190, 0.960, 0.200),
                     body="""
-                    <p>Preview of the selected sample's signal with the
-                    current detection parameters — verify the threshold
-                    before calculating.</p>
+                    <p>The signal of the chosen sample with its background,
+                    threshold and particles. Click a row of the table above to
+                    change the sample. Right-click to leave out a time
+                    range.</p>
+                    """),
+                dict(
+                    id="results",
+                    title="4 · Detection Results",
+                    rect=(0.020, 0.391, 0.960, 0.125),
+                    body="""
+                    <p>Every particle that was found. Click a row to zoom in
+                    on it. <b>Export Data to CSV</b> saves the table.</p>
+                    """),
+                dict(
+                    id="files",
+                    title="File Information",
+                    rect=(0.599, 0.405, 0.373, 0.106),
+                    body="""
+                    <p>The diameter and the density of the particles in each
+                    file; the diameter is read from the name when it is there.
+                    Files with the same diameter make one point (mean ± SD).
+                    Type <code>-1</code> as the diameter to leave a file
+                    out.</p>
+                    """),
+                dict(
+                    id="ionic",
+                    title="5 · Ionic Calibration",
+                    rect=(0.020, 0.516, 0.960, 0.221),
+                    body="""
+                    <p>Load the dissolved standards of the same element, type
+                    their concentrations in the unit of the Settings or use
+                    <b>Auto-Fill</b>, and click
+                    <b>Calculate Calibration</b>. Click a point to leave it
+                    out. An orange ring marks a point that is not on the line
+                    of the others.</p>
+                    """),
+                dict(
+                    id="analysis",
+                    title="6 · Mass Analysis & Transport Rate",
+                    rect=(0.020, 0.737, 0.960, 0.245),
+                    body="""
+                    <p><b>Calculate Mass and Regression</b> draws the counts
+                    of the particles over their mass. <b>Calculate Transport
+                    Rate</b> divides the slope of the standards by this one.
+                    The histogram shows the sizes that follow from it: they
+                    should agree with the certified ones.</p>
+                    """),
+                dict(
+                    id="tiles",
+                    title="Results",
+                    rect=(0.028, 0.950, 0.944, 0.027),
+                    body="""
+                    <p>The transport rate, the efficiency when the sample flow
+                    rate is known, both slopes, and the R² of the
+                    standards.</p>
                     """),
             ],
         ),
@@ -2023,18 +2645,26 @@ SECTION_CALIBRATION = dict(
             """,
             hotspots=[
                 dict(
+                    id="method_select",
+                    title="Method",
+                    rect=(0.257, 0.006, 0.117, 0.022),
+                    body="""
+                    <p>Change the method here. What you did in the others
+                    stays.</p>
+                    """),
+                dict(
                     id="step1",
                     title="1 · Sample Data",
-                    rect=(0.021, 0.060, 0.954, 0.242),
+                    rect=(0.020, 0.047, 0.960, 0.027),
                     body="""
-                    <p><b>Select Sample Folders</b> — each folder is one
-                    measurement of the number-concentration standard; the
-                    table shows name, path and status.</p>
+                    <p><b>Select Sample Folders</b> — each folder is one run
+                    of the particles with a known number concentration. Click
+                    the title of a step to open or close it.</p>
                     """),
                 dict(
                     id="step2",
                     title="2 · Element Selection",
-                    rect=(0.021, 0.307, 0.954, 0.066),
+                    rect=(0.020, 0.074, 0.960, 0.027),
                     body="""
                     <p>Pick the element of the reference particles from the
                     periodic table.</p>
@@ -2042,156 +2672,213 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="step3",
                     title="3 · Detection Parameters",
-                    rect=(0.021, 0.378, 0.954, 0.282),
+                    rect=(0.020, 0.101, 0.960, 0.190),
                     body="""
-                    <p>Same per-sample detection setup as the mass-based
-                    page; click a row to preview its signal.</p>
+                    <p>Same per-sample detection setup as the mass-based page;
+                    click a row to preview its signal.</p>
                     """),
                 dict(
                     id="detect",
                     title="Detect Particles for All Samples",
-                    rect=(0.028, 0.617, 0.939, 0.032),
+                    rect=(0.028, 0.255, 0.160, 0.027),
                     body="""
-                    <p>Counts the detected particles; the transport
-                    efficiency follows from the expected vs. measured
-                    particle number.</p>
+                    <p>Counts the particles in every run. The transport rate
+                    follows from this number, and from how many there should
+                    be.</p>
+                    """),
+                dict(
+                    id="signal_viz",
+                    title="Signal Visualization",
+                    rect=(0.020, 0.291, 0.960, 0.368),
+                    body="""
+                    <p>The signal of the chosen sample with its background,
+                    threshold and particles.</p>
+                    """),
+                dict(
+                    id="detection_results",
+                    title="Detection Results",
+                    rect=(0.028, 0.685, 0.427, 0.251),
+                    body="""
+                    <p>Every particle that was found. Click a row to zoom in
+                    on it.</p>
+                    """),
+                dict(
+                    id="calibration",
+                    title="Transport Rate Calibration",
+                    rect=(0.465, 0.685, 0.507, 0.113),
+                    body="""
+                    <p>For each run: the number of particles, their diameter,
+                    the mass concentration of the sample, the time and the
+                    density. Type the values of your standard, untick
+                    <b>Use</b> to leave a run out, and click <b>Calculate
+                    Transport Rates</b>. <b>Auto-fill from Detection</b> takes
+                    the number of particles and the time from the detection
+                    again.</p>
+                    """),
+                dict(
+                    id="results",
+                    title="Result of each run",
+                    rect=(0.465, 0.825, 0.507, 0.083),
+                    body="""
+                    <p>The transport rate, the particles per mL that there
+                    should be, and the mass and volume of one particle.</p>
+                    """),
+                dict(
+                    id="tiles",
+                    title="Average",
+                    rect=(0.465, 0.908, 0.507, 0.050),
+                    body="""
+                    <p>The average is the result of this method. The spread
+                    shows how well the runs agree.</p>
                     """),
             ],
         ),
         dict(
-            title="Calibration Info — Transport",
-            image="calibration_info_TE.png",
+            title="Calibration Info",
+            image="calibration_info.png",
             intro="""
-            <p><b>Show Calibration Info</b> (sidebar) → Transport Rate tab:
-            review and choose which transport-rate results are used.</p>
+            <p><b>Show Calibration Info</b> in the sidebar: the transport
+            rate, the sensitivities and the detection limits on one page.</p>
             """,
             hotspots=[
                 dict(
-                    id="summary",
-                    title="Header summary",
-                    rect=(0.007, 0.013, 0.986, 0.017),
+                    id="rates",
+                    title="Transport rate",
+                    rect=(0.023, 0.110, 0.257, 0.104),
                     body="""
-                    <p>One-line status: how many methods are calibrated, how
-                    many isotopes have ionic calibration (and with
-                    R² &gt; 0.99), and the average transport rate in use.</p>
+                    <p>The three methods with their rate, and their efficiency
+                    when the sample flow rate is known. <b>Tick the ones to
+                    use</b>; you can use one or several.</p>
                     """),
                 dict(
-                    id="table",
-                    title="Methods table",
-                    rect=(0.015, 0.122, 0.971, 0.767),
+                    id="mean",
+                    title="Mean transport rate",
+                    rect=(0.763, 0.110, 0.214, 0.065),
                     body="""
-                    <p>The three methods (Weight, Particle, Mass) with their
-                    calibrated rate and status. Tick <b>Use in
-                    Calculation</b> for each method to include; the
-                    <b>average of the selected methods</b> is used for all
-                    conversions.</p>
+                    <p>The mean of the ticked methods. Concentrations, masses
+                    and diameters use it.</p>
                     """),
-                dict(
-                    id="avg",
-                    title="Average transport rate",
-                    rect=(0.015, 0.900, 0.971, 0.029),
-                    body="""
-                    <p>The rate applied to concentration and size
-                    calculations, with the number of methods averaged.</p>
-                    """),
-                dict(
-                    id="buttons",
-                    title="Export Data / Refresh",
-                    rect=(0.007, 0.954, 0.105, 0.034),
-                    body="""
-                    <p><b>Export Data</b> saves the calibration summary;
-                    <b>Refresh</b> re-reads the latest calibration
-                    results.</p>
-                    """),
-            ],
-        ),
-        dict(
-            title="Calibration Info — Ionic",
-            image="calibration_info_ionic.png",
-            intro="""
-            <p>The Ionic Calibration tab of Calibration Information: the
-            full per-isotope calibration and detection-limit table.</p>
-            """,
-            hotspots=[
                 dict(
                     id="search",
-                    title="Search / R² filter",
-                    rect=(0.047, 0.092, 0.938, 0.036),
+                    title="Show / Search",
+                    rect=(0.728, 0.253, 0.248, 0.047),
                     body="""
-                    <p>Filter by isotope or element; <b>Show only
-                    (R² &gt; 0.9)</b> hides poorly calibrated isotopes.</p>
+                    <p>All isotopes, only the ones with a low R², or only the
+                    ones without a calibration. Click the title of a column to
+                    sort.</p>
                     """),
                 dict(
-                    id="table",
-                    title="Per-isotope table",
-                    rect=(0.015, 0.138, 0.971, 0.792),
+                    id="fit",
+                    title="Calibration of each isotope",
+                    rect=(0.023, 0.303, 0.577, 0.613),
                     body="""
-                    <p>For every calibrated isotope: fit method and slope,
-                    BEC, LOD, LOQ, R² and a quality grade, the density used,
-                    the detection threshold and <b>LOD_MDL</b> (threshold
-                    minus background) in counts for the sample selected in
-                    the main window, and the derived limits — <b>MDL/MQL</b> (mass detection/quantification
-                    limit, fg) and <b>SDL/SQL</b> (size detection/
-                    quantification limit, nm) — plus a completion status.</p>
+                    <p>The fit, its R², slope, BEC, LOD and LOQ, and the
+                    density. The point is green for a good or acceptable fit
+                    (R² from 0.95), orange for a fair one (from 0.8) and red
+                    below.</p>
                     """),
                 dict(
-                    id="buttons",
-                    title="Export Data / Refresh / Close",
-                    rect=(0.007, 0.954, 0.986, 0.034),
+                    id="limits",
+                    title="Detection limits",
+                    rect=(0.596, 0.303, 0.381, 0.613),
                     body="""
-                    <p><b>Export Data</b> writes this table to a file for
-                    reporting method performance.</p>
+                    <p>For the sample that is open in the main window: the
+                    <b>threshold</b>, <b>LOD_MDL</b> (threshold minus
+                    background), the smallest mass that is detected and
+                    quantified (<b>MDL</b>, <b>MQL</b>), and the same as a
+                    diameter (<b>SDL</b>, <b>SQL</b>).</p>
+                    """),
+                dict(
+                    id="export",
+                    title="Export",
+                    rect=(0.012, 0.939, 0.060, 0.046),
+                    body="""
+                    <p>Saves both tables in one CSV file.</p>
                     """),
             ],
         ),
         dict(
-            title="Mass Fraction Calculator",
+            title="Mass Fractions",
             image="mass_fraction.png",
             intro="""
-            <p>Tools → Mass Fraction Calculator: define what compound each
-            element belongs to, so particle masses convert correctly to
-            particle sizes.</p>
+            <p>Tools → Mass Fraction Calculator: the compound of each element,
+            so that the mass and the diameter of the particles are right.</p>
             """,
             hotspots=[
                 dict(
                     id="sample_panel",
-                    title="Sample Selection",
-                    rect=(0.008, 0.013, 0.200, 0.973),
+                    title="Samples",
+                    rect=(0.013, 0.099, 0.194, 0.771),
                     body="""
-                    <p>Choose which samples the mass fractions apply to, and
-                    whether to apply to the selected samples only or to all
-                    samples (global).</p>
+                    <p>The samples that get these compounds. With all of them
+                    ticked, samples that you add later get them too.</p>
                     """),
                 dict(
-                    id="table",
-                    title="Compound table",
-                    rect=(0.214, 0.080, 0.772, 0.828),
+                    id="formula",
+                    title="Compound",
+                    rect=(0.265, 0.106, 0.148, 0.754),
                     body="""
-                    <p>Per element: type a <b>Compound Formula</b> (e.g.
-                    TiO2 for Ti) and the <b>Mass Fraction</b>, molecular
-                    weight and compound density are computed from the
-                    materials database (the counter shows its size).
-                    <b>Open</b> shows the compound structure options. Pure
-                    elements default to mass fraction 1.0 and elemental
-                    density.</p>
+                    <p>Type the formula, such as <i>TiO2</i> for Ti, or choose
+                    one from the list. Without a compound the element is
+                    pure.</p>
                     """),
                 dict(
-                    id="reset_calc",
-                    title="Reset to Pure Elements / Calculate All",
-                    rect=(0.214, 0.916, 0.564, 0.060),
+                    id="values",
+                    title="Mass fraction",
+                    rect=(0.409, 0.106, 0.177, 0.754),
                     body="""
-                    <p><b>Reset to Pure Elements</b> clears all formulas;
-                    <b>Calculate All Mass Fractions</b> recomputes every row
-                    from its formula.</p>
+                    <p>The part of the compound that is the element: 0.5993
+                    for Ti in TiO2. A total mass is the mass of the element
+                    divided by it.</p>
+                    """),
+                dict(
+                    id="density",
+                    title="Density",
+                    rect=(0.582, 0.106, 0.205, 0.754),
+                    body="""
+                    <p>From the database when the compound is there. Type your
+                    own value to replace it; it is used for the diameters. The
+                    density of the pure element is beside it.</p>
+                    """),
+                dict(
+                    id="structure",
+                    title="Structure",
+                    rect=(0.782, 0.106, 0.062, 0.754),
+                    body="""
+                    <p><b>Open</b> shows the crystal of the compound in your
+                    browser.</p>
+                    """),
+                dict(
+                    id="note",
+                    title="What Apply will do",
+                    rect=(0.013, 0.876, 0.974, 0.056),
+                    body="""
+                    <p>Says which samples will change, or which formula to
+                    correct first: it must be a formula and have the element
+                    in it.</p>
+                    """),
+                dict(
+                    id="reset",
+                    title="All pure elements",
+                    rect=(0.013, 0.937, 0.101, 0.047),
+                    body="""
+                    <p>Takes every compound away.</p>
+                    """),
+                dict(
+                    id="load",
+                    title="Database",
+                    rect=(0.115, 0.937, 0.145, 0.047),
+                    body="""
+                    <p>How many compounds the app knows. When it cannot be
+                    read, a button to choose the file is here.</p>
                     """),
                 dict(
                     id="apply",
-                    title="Apply Changes",
-                    rect=(0.781, 0.916, 0.204, 0.060),
+                    title="Cancel / Apply",
+                    rect=(0.844, 0.937, 0.143, 0.047),
                     body="""
-                    <p>Writes the mass fractions and densities to the chosen
-                    samples — they are used in particle mass and size
-                    calculations.</p>
+                    <p><b>Apply</b> uses the compounds for the ticked samples.
+                    The project keeps them.</p>
                     """),
             ],
         ),
@@ -2206,29 +2893,29 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="rows",
                     title="Per-sample dilution factors",
-                    rect=(0.016, 0.057, 0.969, 0.861),
+                    rect=(0.036, 0.087, 0.808, 0.834),
                     body="""
-                    <p>Each sample has a dilution field (<i>100</i>,
-                    <i>100x</i> or <i>1:100</i>); corrected particles/mL =
-                    measured value × dilution. It is filled in from the sample
-                    name when it says one (e.g. <i>100000x</i>).</p>
+                    <p>Each sample has a dilution (<i>100</i>, <i>100x</i> or
+                    <i>1:100</i>); particles/mL = measured value ×
+                    dilution.</p>
+                    <p><b>Several at once:</b> click, Shift-click or
+                    ⌘/Ctrl-click rows to highlight them. A bar appears under
+                    the list: type a dilution and <b>Apply</b>, or <b>From
+                    Names</b>. Right-click → <b>Fill Down</b> copies a
+                    dilution to the rows below.</p>
                     """),
                 dict(
                     id="autofill",
-                    title="Several samples at once",
-                    rect=(0.016, 0.929, 0.107, 0.052),
+                    title="From the name",
+                    rect=(0.842, 0.087, 0.119, 0.804),
                     body="""
-                    <p>Click, Shift-click or ⌘/Ctrl-click rows to highlight
-                    them. <b>Apply</b> gives them all the typed dilution, and
-                    <b>From Names</b> reads it from each name.</p>
-                    <p>Right-click → <b>Fill Down</b> copies a dilution to
-                    all rows below it, or from the top highlighted row to
-                    the other highlighted ones.</p>
+                    <p>The dilution was read from the name of the sample, such
+                    as <i>100000x</i>. Type another one to replace it.</p>
                     """),
                 dict(
                     id="save",
                     title="Save / Cancel",
-                    rect=(0.801, 0.929, 0.183, 0.052),
+                    rect=(0.613, 0.923, 0.375, 0.062),
                     body="""
                     <p><b>Save</b> stores the dilutions and updates the open
                     figures. The export window shows the same dilutions and
@@ -2247,20 +2934,26 @@ SECTION_CALIBRATION = dict(
                 dict(
                     id="text",
                     title="Reminder text",
-                    rect=(0.273, 0.034, 0.689, 0.738),
+                    rect=(0.150, 0.050, 0.834, 0.503),
                     body="""
                     <p>If your samples were diluted, enter the dilution of
                     each one under Tools → Dilution Factor. The figures then
                     update by themselves.</p>
                     """),
                 dict(
+                    id="hide",
+                    title="Don't show this message again",
+                    rect=(0.150, 0.553, 0.410, 0.137),
+                    body="""
+                    <p>Tick it to never see this question again.</p>
+                    """),
+                dict(
                     id="buttons",
                     title="Later / Open Dilution Factor",
-                    rect=(0.238, 0.791, 0.724, 0.175),
+                    rect=(0.558, 0.733, 0.426, 0.217),
                     body="""
-                    <p><b>Open Dilution Factor</b> jumps straight to the
-                    dialog; <b>Don't show this message again</b> silences
-                    the reminder.</p>
+                    <p><b>Open Dilution Factor</b> opens the window;
+                    <b>Later</b> shows where it is in the menu.</p>
                     """),
             ],
         ),
@@ -2268,74 +2961,68 @@ SECTION_CALIBRATION = dict(
             title="Isobaric Correction",
             image="isobaric_correction.png",
             intro="""
-            <p>Tools → Isobaric Correction: subtract isobaric interferences
-            from analyte signals before detection.</p>
+            <p>Tools → Isobaric Correction: takes away the signal of another
+            element that has the same mass, before the detection.</p>
             """,
             hotspots=[
                 dict(
-                    id="intro_text",
-                    title="How corrections work",
-                    rect=(0.008, 0.013, 0.983, 0.035),
+                    id="ticks",
+                    title="Isotopes to correct",
+                    rect=(0.022, 0.106, 0.115, 0.814),
                     body="""
-                    <p>Each analyte has one correction <b>equation</b>. The
-                    default comes from the reference table; you can replace
-                    it with any calculator-style expression using
-                    <code>raw</code>, channel tokens like
-                    <code>Hg202</code>, numbers, + − × ÷, parentheses and
-                    log / sqrt / exp / abs. Results are clamped at zero and
-                    custom equations are saved automatically. Nothing
-                    changes until you click <b>Apply</b>.</p>
-                    """),
-                dict(
-                    id="preview_sample",
-                    title="Preview sample",
-                    rect=(0.008, 0.055, 0.170, 0.031),
-                    body="""
-                    <p>The sample used for the before/after preview plot on
-                    the right.</p>
+                    <p>Every chosen isotope that shares its mass with another
+                    element. Take its tick away to leave it as it was
+                    measured.</p>
                     """),
                 dict(
                     id="analyte_table",
-                    title="Analyte table",
-                    rect=(0.008, 0.093, 0.338, 0.853),
+                    title="Equation and state",
+                    rect=(0.131, 0.106, 0.317, 0.814),
                     body="""
-                    <p>Analytes with a known interference: the equation, its
-                    source (Table or Custom) and a status —
-                    <b>✓ Ready</b> when all required channels were measured,
-                    or a warning when a channel (e.g. m/z 44 for Ti 48) is
-                    missing from the dataset.</p>
+                    <p><b>ready</b> — every mass of the equation is there.
+                    <b>needs ⁴⁴Ca</b> — the equation uses a mass that is not
+                    chosen or was not measured, so this isotope is not
+                    corrected. When it was measured, a button under the
+                    equation adds it.</p>
                     """),
                 dict(
                     id="plot",
-                    title="Before/after preview",
-                    rect=(0.357, 0.103, 0.628, 0.698),
+                    title="Measured and corrected",
+                    rect=(0.472, 0.114, 0.498, 0.714),
                     body="""
-                    <p>The raw signal (red) and the corrected signal overlaid
-                    for the selected analyte — inspect the effect before
-                    applying.</p>
+                    <p>The signal of the isotope before and after the
+                    correction, in the sample you choose here. Nothing is
+                    changed yet.</p>
                     """),
                 dict(
                     id="equation",
-                    title="Equation editor",
-                    rect=(0.357, 0.808, 0.628, 0.128),
+                    title="Equation",
+                    rect=(0.472, 0.831, 0.498, 0.080),
                     body="""
-                    <p>Edit the correction expression, e.g.
-                    <code>corrected(Ti 48) = max(raw − 0.089645×Ca44, 0)</code>.
-                    <b>Reset to default</b> restores the reference-table
-                    equation.</p>
+                    <p><code>raw</code> is the measured signal, and
+                    <code>Sn118</code> is the signal of ¹¹⁸Sn. So <code>raw -
+                    0.014038*Sn118</code> takes the ¹¹⁵Sn away from ¹¹⁵In. You
+                    can write your own equation with + − × ÷, parentheses,
+                    log, sqrt, exp and abs; <b>Back to default</b> takes it
+                    away. A corrected signal is never below zero.</p>
+                    """),
+                dict(
+                    id="masses",
+                    title="Isotope Masses",
+                    rect=(0.016, 0.936, 0.125, 0.047),
+                    body="""
+                    <p>Shows which measured mass each isotope uses.</p>
                     """),
                 dict(
                     id="apply",
-                    title="Apply / Revert / Close",
-                    rect=(0.840, 0.953, 0.152, 0.034),
+                    title="Apply / Take back",
+                    rect=(0.448, 0.936, 0.536, 0.049),
                     body="""
-                    <p><b>Apply to</b> chooses the samples both buttons act
-                    on: <b>This sample</b> (the preview sample) or <b>All
-                    samples</b>. <b>Apply</b> overwrites their working signal
-                    with the corrected one; applying again first reverts
-                    those samples, so corrections never stack. Only their
-                    particle detection is invalidated and must be re-run.
-                    <b>Revert</b> restores their raw signal.</p>
+                    <p>For this sample or for all samples. <b>Apply</b> uses
+                    the corrected signals; a second Apply starts from the
+                    measured signals again, so nothing is corrected twice.
+                    <b>Take back</b> uses the measured signals again. Then
+                    detect the peaks of these samples again.</p>
                     """),
             ],
         ),
@@ -2357,102 +3044,103 @@ SECTION_RESULTS = dict(
                 dict(
                     id="search_nodes",
                     title="Search nodes",
-                    rect=(0.000, 0.000, 0.125, 0.041),
-                    body="<p>Filters the node palette by name.</p>"),
+                    rect=(0.000, 0.000, 0.127, 0.044),
+                    body="""
+                    <p>Filters the node palette by name.</p>
+                    """),
                 dict(
                     id="data_processing",
                     title="Data Processing nodes",
-                    rect=(0.006, 0.045, 0.109, 0.223),
+                    rect=(0.004, 0.042, 0.113, 0.229),
                     body="""
                     <p><b>Single Sample</b> and <b>Multiple Sample</b> feed
                     particle results into the workflow; <b>Batch Windows</b>
                     pulls results from other open windows; <b>Particle
-                    Filter</b> filters particles by composition, element
-                    count or signal threshold before visualization;
-                    <b>Particle Classifier</b> sorts particles into named
-                    groups with rules you write per sample (still in
-                    development: most plots draw the particles as if no
-                    classifier were attached).</p>
+                    Filter</b> filters particles by composition, element count
+                    or signal threshold before visualization; <b>Particle
+                    Classifier</b> sorts particles into named groups with
+                    rules you write per sample (still in development: most
+                    plots draw the particles as if no classifier were
+                    attached).</p>
                     """),
                 dict(
                     id="visualization",
                     title="Visualization nodes",
-                    rect=(0.006, 0.273, 0.109, 0.727),
+                    rect=(0.004, 0.269, 0.113, 0.668),
                     body="""
                     <p>Connect a sample node to any of these: Histogram,
                     Element Bar Chart, Box Plot, Correlation, Pie Chart,
-                    Composition, Heatmap, Molar Ratio, Isotopic Ratio,
-                    Ternary Plot, Single/Multiple, Clustering, Correlation
-                    Matrix, Concentration, Network and Figure Builder. The
-                    <b>AI &amp; Analytics</b> category below holds the <b>AI
-                    Data Assistant</b>, a chat that answers questions about
-                    the particles by writing and running analysis code on
-                    them.</p>
-                    <p><b>Clustering</b> also has an output: each cluster
-                    then acts as a sample for every node connected to it,
-                    with the particles' real samples as its replicates.
-                    <b>Isotopic Ratio</b> holds the mass-bias correction
-                    used for isotope ratios across the canvas.</p>
+                    Composition, Heatmap, Molar Ratio, Isotopic Ratio, Ternary
+                    Plot, Single / Multiple, Clustering, Corr. Matrix,
+                    Concentration, Network and Figure Builder. <b>AI &amp;
+                    Analytics</b> below has the <b>AI Data Assistant</b>, a
+                    chat that answers questions about the particles by writing
+                    and running analysis code on them. Its conversations are
+                    saved with the project, and <b>→ Figure Builder</b> above a
+                    figure puts it on a page of the Figure Builder, where its
+                    colours, names, lines, axes and texts can be
+                    changed.</p>
+                    <p><b>Clustering</b> also has an output: each cluster is
+                    then a sample for every node connected to it, with the
+                    real samples of its particles as replicates. <b>Isotopic
+                    Ratio</b> holds the mass-bias correction for the isotope
+                    ratios of the whole canvas.</p>
+                    """),
+                dict(
+                    id="hide_list",
+                    title="Show or hide the list",
+                    rect=(0.137, 0.009, 0.021, 0.036),
+                    body="""
+                    <p>Gives the canvas more room. The edge of the list can be
+                    moved with the mouse too.</p>
                     """),
                 dict(
                     id="canvas",
                     title="Canvas",
-                    rect=(0.129, 0.055, 0.871, 0.916),
+                    rect=(0.127, 0.052, 0.873, 0.922),
                     body="""
-                    <p>Drop nodes here and drag between ports to connect a
-                    sample to a visualization. Shortcuts: <b>Del</b> deletes
-                    a node, <b>Ctrl+C</b> duplicates, <b>Ctrl+Z</b> undoes,
-                    <b>Ctrl+L</b> arranges. Double-click a node to configure
-                    or open it. Branches added from Insights stack under each
-                    other beside their source.</p>
+                    <p>Drop nodes here, and drag from the dot of one node to
+                    the dot of another to connect them. Double-click a node to
+                    set it up or to open its figure. <b>Ctrl+C</b> duplicates
+                    a node, <b>Del</b> deletes it, <b>Ctrl+Z</b> undoes,
+                    <b>Ctrl+L</b> arranges (⌘ on macOS). Right-click for a
+                    menu, also to add a note.</p>
                     """),
                 dict(
                     id="zoom",
                     title="Zoom / Fit",
-                    rect=(0.657, 0.000, 0.167, 0.055),
+                    rect=(0.656, 0.000, 0.109, 0.058),
                     body="""
-                    <p>Zoom the canvas in/out, back to 100&nbsp;%, or
-                    <b>Fit</b> everything into view. <b>Arrange</b>, next to
-                    Fit, tidies every node into columns by data flow, each
-                    source centred on its branches; <b>Ctrl+Z</b> puts them
-                    back.</p>
+                    <p>Zoom out and in, or <b>Fit</b> to see every node. You
+                    can also pinch, or scroll with ⌘/Ctrl.</p>
+                    """),
+                dict(
+                    id="arrange",
+                    title="Arrange",
+                    rect=(0.764, 0.008, 0.062, 0.038),
+                    body="""
+                    <p>Puts the nodes in columns, from the samples to the
+                    figures. <b>Ctrl+Z</b> puts them back.</p>
                     """),
                 dict(
                     id="insights",
                     title="Insights",
-                    rect=(0.833, 0.012, 0.055, 0.032),
+                    rect=(0.831, 0.008, 0.059, 0.038),
                     body="""
-                    <p>Searches every loaded sample and element on its own
-                    and lists what stands out: correlations, fixed ratios,
-                    oxide and doubly charged interferences, isotope ratios
-                    off natural abundance, rare particles, drift over time,
-                    detection-limit cut-offs and differences between sample
-                    groups. Tick the plot types to search for. Replicates
-                    are recognised from your selector groups, or from names
-                    such as <i>_1, _2, _3</i>, and are compared as groups,
-                    never against each other. <b>+ Add</b> builds the plot
-                    with a selector holding only the finding's samples and
-                    elements.</p>
-                    <p><b>Node:</b> searches one numbered node instead of
-                    everything, including a <b>Clustering</b> node: its
-                    clusters are then the groups. On clusters, Insights
-                    skips the data-quality checks (search a sample node or
-                    All for those), never clusters the clusters again, and
-                    does not test composition differences between clusters,
-                    since the clustering was built from them. A <b>How the
-                    clusters were made</b> card shows the node's own map,
-                    dendrogram, cluster make-up and size. <b>Add explained
-                    figure</b> draws every cluster in the same panels, one
-                    colour each, and ends with one box per cluster.</p>
+                    <p>Opens a panel that searches your samples by itself and
+                    lists what stands out: correlations, fixed ratios,
+                    interferences, isotope ratios, rare particles, changes
+                    over time and differences between groups. See the Insights
+                    page.</p>
                     """),
                 dict(
                     id="clear_close",
                     title="Clear All / Close",
-                    rect=(0.891, 0.014, 0.099, 0.027),
+                    rect=(0.889, 0.011, 0.102, 0.034),
                     body="""
                     <p><b>Clear All</b> empties the canvas; <b>Close</b>
-                    returns to the main window (the workflow is kept with
-                    the project).</p>
+                    returns to the main window (the workflow is kept with the
+                    project).</p>
                     """),
             ],
         ),
@@ -2460,42 +3148,57 @@ SECTION_RESULTS = dict(
             title="Nodes & Connections",
             image="Canvas_results_2.png",
             intro="""
-            <p>A Sample node and a Histogram node on the canvas, not yet
-            connected.</p>
+            <p>Two branches: one sample with its histogram, and several
+            samples that go through a filter to two figures.</p>
             """,
             hotspots=[
                 dict(
                     id="sample_node",
                     title="Sample node",
-                    rect=(0.410, 0.402, 0.116, 0.169),
+                    rect=(0.368, 0.369, 0.111, 0.160),
                     body="""
-                    <p>Double-click to choose the sample(s) it represents.
-                    The red <b>!</b> badge means it still needs
-                    configuration; the grey number is the node's number,
-                    which Insights uses to refer to it.
-                    The hollow dot on the left is the <b>input</b> (e.g. from
-                    Batch Windows); the filled dot on the right is the
-                    <b>output</b> — drag from it to a visualization's input.
-                    Ports light up in the accent colour when a connection
-                    can be dropped on them.</p>
+                    <p>Double-click it to choose the sample. The green
+                    <b>✓</b> means that this is done, a red <b>!</b> that it
+                    is not. The gray number is the one that Insights uses for
+                    this node. Data comes in at the dot on the left, for
+                    example from Batch Windows, and goes out at the dot on the
+                    right.</p>
                     """),
                 dict(
                     id="histogram_node",
                     title="Visualization node",
-                    rect=(0.620, 0.402, 0.116, 0.169),
+                    rect=(0.563, 0.369, 0.111, 0.160),
                     body="""
-                    <p>A Histogram block waiting for data: drag a connection
-                    from a sample node's output into its input dot on the
-                    left, then double-click to open the histogram
-                    window.</p>
+                    <p>Double-click it to open its figure; every double-click
+                    opens one more, with its own settings. The number says how
+                    many it has.</p>
                     """),
                 dict(
                     id="status",
                     title="Selection status",
-                    rect=(0.937, 0.972, 0.056, 0.028),
+                    rect=(0.935, 0.968, 0.059, 0.032),
                     body="""
                     <p>Shows how many nodes are selected; selected nodes can
                     be deleted (Del) or duplicated (Ctrl+C).</p>
+                    """),
+                dict(
+                    id="link",
+                    title="Connection",
+                    rect=(0.442, 0.425, 0.159, 0.026),
+                    body="""
+                    <p>Drag from the right dot of a node to the left dot of
+                    the next one. The dots light up where a connection can be
+                    made. The small moving points show the direction. Click a
+                    line and press <b>Del</b> to remove it.</p>
+                    """),
+                dict(
+                    id="filter_node",
+                    title="Particle Filter",
+                    rect=(0.518, 0.546, 0.111, 0.160),
+                    body="""
+                    <p>Between the samples and the figures: only the particles
+                    that pass go on. One node can feed several figures, such
+                    as this heatmap and bar chart.</p>
                     """),
             ],
         ),
@@ -2504,77 +3207,109 @@ SECTION_RESULTS = dict(
             image="insights.png",
             intro="""
             <p>The <b>✦ Insights</b> button opens a panel beside the canvas
-            that searches every loaded sample and element on its own and
-            lists what stands out — here 30 findings in the accumulation
-            test project. It searches again when the samples or their
-            groups change.</p>
+            that searches your samples and elements by itself and lists what
+            stands out. It searches again when the samples or their groups
+            change.</p>
             """,
             hotspots=[
                 dict(
                     id="ins_header",
                     title="Findings",
-                    rect=(0.048, 0.013, 0.155, 0.036),
-                    body="<p>How many findings are listed.</p>"),
+                    rect=(0.029, 0.012, 0.171, 0.054),
+                    body="""
+                    <p>How many findings are listed.</p>
+                    """),
                 dict(
                     id="ins_refresh",
                     title="Search again",
-                    rect=(0.903, 0.013, 0.071, 0.030),
-                    body="<p>Runs the whole search again from scratch.</p>"),
+                    rect=(0.892, 0.012, 0.089, 0.046),
+                    body="""
+                    <p>Runs the whole search again from scratch.</p>
+                    """),
                 dict(
                     id="ins_scope",
                     title="What was searched",
-                    rect=(0.048, 0.055, 0.925, 0.036),
+                    rect=(0.029, 0.066, 0.953, 0.073),
                     body="""
                     <p>The samples, particles and elements searched, and the
                     replicate groups found — from your sample nodes' groups,
-                    or from names such as <i>_1, _2, _3</i>. Replicates are
+                    or from names such as <i>_1, _2, _3</i>; a date and time
+                    behind the name do not matter. Replicates are
                     compared as groups, never against each other.</p>
+                    <p>Samples with <i>blank</i>, <i>blk</i> or <i>MQ</i> in
+                    their name are not searched, because everything differs
+                    from a blank. They are named here.</p>
+                    <p>Long sample names are written shorter in the cards and
+                    figures. <b>Shorten long sample names</b> in the settings
+                    of a Figure Builder page brings the whole names back.</p>
+                    """),
+                dict(
+                    id="ins_node",
+                    title="Node",
+                    rect=(0.029, 0.139, 0.237, 0.045),
+                    body="""
+                    <p>Search everything, or only what is in one numbered
+                    node. For a <b>Clustering</b> node its clusters are the
+                    groups; a card then also shows how they were made.</p>
                     """),
                 dict(
                     id="ins_types",
                     title="Showing: plot types",
-                    rect=(0.048, 0.097, 0.416, 0.028),
+                    rect=(0.266, 0.139, 0.429, 0.045),
                     body="""
-                    <p>Choose which kinds of plot to search for. Findings
-                    are listed under headings: Data quality, Clusters,
-                    Interferences, Isotope ratios, Differences between
-                    groups, Series of samples, Replicates, Fixed ratios and
+                    <p>Choose which kinds of plot to search for. Findings are
+                    listed under headings: Data quality, Clusters,
+                    Interferences, Isotope ratios, Differences between groups,
+                    Series of samples, Replicates, Fixed ratios and
                     co-occurrence, Correlations, Composition, Particle types,
                     and Distributions and rare particles.</p>
                     """),
                 dict(
                     id="ins_focus",
                     title="Element",
-                    rect=(0.478, 0.097, 0.270, 0.028),
+                    rect=(0.695, 0.139, 0.287, 0.045),
                     body="""
-                    <p>Keep only the findings about one element. When the
-                    canvas has numbered sample or Clustering nodes, a
-                    <b>Node</b> menu appears too, to search one node instead
-                    of everything.</p>
+                    <p>Keep only the findings about one element.</p>
+                    """),
+                dict(
+                    id="ins_heading",
+                    title="Headings",
+                    rect=(0.013, 0.195, 0.958, 0.100),
+                    body="""
+                    <p>Click a heading to fold its findings or to open them
+                    again. The number says how many there are; it is orange
+                    when they question the data.</p>
                     """),
                 dict(
                     id="ins_card",
                     title="A finding",
-                    rect=(0.035, 0.409, 0.921, 0.287),
+                    rect=(0.013, 0.297, 0.958, 0.308),
                     body="""
-                    <p>Each card names what was found, explains it in plain
-                    words with the numbers behind it, and lists the samples
-                    it is about. The dots give its strength: <b>Strong</b>,
-                    <b>Moderate</b> or <b>Weak</b>. <b>Show details</b>
-                    opens the method and the full statistics.</p>
+                    <p>Each card says what was found, explains it with its
+                    numbers, and lists the samples. The tiles are its isotopes,
+                    in the colours of the periodic table. The dots give its
+                    strength: <b>Strong</b>, <b>Moderate</b> or
+                    <b>Weak</b>.</p>
+                    """),
+                dict(
+                    id="ins_details",
+                    title="Details",
+                    rect=(0.047, 0.550, 0.155, 0.041),
+                    body="""
+                    <p>The method and all statistics of this finding.</p>
                     """),
                 dict(
                     id="ins_add",
-                    title="Add plot",
-                    rect=(0.593, 0.633, 0.332, 0.023),
+                    title="+ plot",
+                    rect=(0.368, 0.550, 0.274, 0.041),
                     body="""
                     <p>Builds the plot on the canvas with a sample node
                     holding only the finding's samples and elements.</p>
                     """),
                 dict(
                     id="ins_figure",
-                    title="Add explained figure",
-                    rect=(0.579, 0.661, 0.345, 0.023),
+                    title="Explained figure",
+                    rect=(0.639, 0.550, 0.297, 0.041),
                     body="""
                     <p>Builds a complete multi-panel figure in the Figure
                     Builder that shows the evidence for the finding, with a
@@ -2592,41 +3327,54 @@ SECTION_RESULTS = dict(
                 dict(
                     id="banner",
                     title="Instruction banner",
-                    rect=(0.016, 0.023, 0.968, 0.071),
+                    rect=(0.012, 0.018, 0.977, 0.078),
                     body="""
-                    <p>Check one sample for individual analysis, or several
-                    to <b>sum/combine</b> them into one dataset.</p>
+                    <p>Check one sample for individual analysis, or several to
+                    <b>sum/combine</b> them into one dataset.</p>
                     """),
                 dict(
                     id="samples",
                     title="Samples panel",
-                    rect=(0.016, 0.111, 0.427, 0.731),
+                    rect=(0.012, 0.104, 0.635, 0.679),
                     body="""
-                    <p>Search and tick the sample(s) to analyze; the banner
-                    below confirms the selection. Each sample shows its
-                    particle count, and the ◀ ▶ buttons step through the
-                    samples one at a time — or through the highlighted ones
-                    (click, Shift-click, ⌘/Ctrl-click) — updating the
-                    connected plots as you go (Cancel goes back to where
-                    you started).</p>
+                    <p>Search and tick the sample. Each one shows its number
+                    of particles; the blue box below says what will be
+                    used.</p>
+                    """),
+                dict(
+                    id="steps",
+                    title="◀ ▶",
+                    rect=(0.550, 0.133, 0.096, 0.332),
+                    body="""
+                    <p>Go through the samples one by one, or through the
+                    highlighted ones (click, Shift-click, ⌘/Ctrl-click). The
+                    connected figures follow at once. <b>Cancel</b> goes back
+                    to where you started.</p>
+                    """),
+                dict(
+                    id="dilution",
+                    title="Dilution",
+                    rect=(0.482, 0.192, 0.079, 0.590),
+                    body="""
+                    <p>The dilution of the sample from Tools → Dilution Factor
+                    or from its name. One that you type here is for this node
+                    only.</p>
                     """),
                 dict(
                     id="isotopes",
                     title="Isotopes panel",
-                    rect=(0.444, 0.111, 0.540, 0.731),
+                    rect=(0.649, 0.104, 0.339, 0.726),
                     body="""
-                    <p>The isotopes available in the selection, shown as
-                    colored chips. Restrict the node to a subset with
-                    <b>Select All</b> / <b>Clear</b> and individual
-                    clicks.</p>
+                    <p>The isotopes that the figures get. Click them one by
+                    one, or use <b>Select All</b> and <b>Clear</b>.</p>
                     """),
                 dict(
                     id="ok",
                     title="OK / Cancel",
-                    rect=(0.016, 0.930, 0.968, 0.047),
+                    rect=(0.756, 0.928, 0.232, 0.054),
                     body="""
-                    <p><b>OK</b> stores the configuration; the node's red
-                    badge disappears and connected visualizations update.</p>
+                    <p><b>OK</b> uses the choice, and the connected figures
+                    follow.</p>
                     """),
             ],
         ),
@@ -2641,40 +3389,48 @@ SECTION_RESULTS = dict(
                 dict(
                     id="banner",
                     title="Instruction banner",
-                    rect=(0.015, 0.022, 0.971, 0.069),
+                    rect=(0.010, 0.017, 0.980, 0.074),
                     body="""
                     <p>Check the samples to include. Give the same
                     <b>Group</b> name to samples that should be combined;
                     leave the group blank for individual analysis.</p>
                     """),
                 dict(
+                    id="samples",
+                    title="Samples panel",
+                    rect=(0.010, 0.099, 0.701, 0.657),
+                    body="""
+                    <p>Search and tick the samples. The blue box below says
+                    which groups and samples will be used.</p>
+                    """),
+                dict(
                     id="group_controls",
                     title="Group name / Group",
-                    rect=(0.335, 0.138, 0.225, 0.049),
+                    rect=(0.516, 0.126, 0.195, 0.054),
                     body="""
-                    <p>Click rows to highlight them (Shift for a range,
-                    ⌘/Ctrl to add one, ⌘/Ctrl+A for all) and press
-                    <b>Group</b> — or use the bar under the list or a
-                    right-click to Include, Exclude, Group or Ungroup them
-                    all at once. With the name field empty, the name they
-                    share is used. Each group gets a colour tag.</p>
+                    <p>Click rows to highlight them (Shift for a range, ⌘/Ctrl
+                    to add one, ⌘/Ctrl+A for all) and press <b>Group</b> — or
+                    use the bar under the list or a right-click to Include,
+                    Exclude, Group or Ungroup them all at once. With the name
+                    field empty, the name they share is used. Each group gets
+                    a colour tag.</p>
                     """),
                 dict(
                     id="group_fields",
                     title="Per-sample Group fields",
-                    rect=(0.443, 0.210, 0.109, 0.244),
+                    rect=(0.599, 0.199, 0.097, 0.539),
                     body="""
                     <p>Each sample's group can also be typed directly —
                     replicates given the same name are merged in the
-                    visualizations. The dilution before it comes from
-                    Tools → Dilution Factor; one typed here is used by this
-                    node only, until the sample's dilution is changed there.
-                    Grouped samples each count with their own dilution.</p>
+                    visualizations. The dilution before it comes from Tools →
+                    Dilution Factor; one typed here is used by this node only,
+                    until the sample's dilution is changed there. Grouped
+                    samples each count with their own dilution.</p>
                     """),
                 dict(
                     id="group_buttons",
                     title="Clear Groups / Auto-Group",
-                    rect=(0.182, 0.808, 0.201, 0.039),
+                    rect=(0.152, 0.755, 0.175, 0.045),
                     body="""
                     <p><b>Auto-Group</b> derives groups from sample names
                     (e.g. replicates <i>_1, _2, _3</i>); <b>Clear Groups</b>
@@ -2683,10 +3439,18 @@ SECTION_RESULTS = dict(
                 dict(
                     id="isotopes",
                     title="Isotopes panel",
-                    rect=(0.561, 0.108, 0.425, 0.739),
+                    rect=(0.713, 0.099, 0.277, 0.701),
                     body="""
-                    <p>Same as the single-sample node: restrict which
-                    isotopes flow into the connected visualizations.</p>
+                    <p>Same as the single-sample node: restrict which isotopes
+                    flow into the connected visualizations.</p>
+                    """),
+                dict(
+                    id="ok",
+                    title="OK / Cancel",
+                    rect=(0.790, 0.932, 0.200, 0.051),
+                    body="""
+                    <p><b>OK</b> uses the choice, and the connected figures
+                    follow.</p>
                     """),
             ],
         ),
@@ -2707,20 +3471,20 @@ SECTION_RESULTS = dict(
                 dict(
                     id="window_row",
                     title="Window entry",
-                    rect=(0.046, 0.156, 0.909, 0.049),
+                    rect=(0.032, 0.112, 0.936, 0.047),
                     body="""
-                    <p>Each open window appears with its project name and
-                    the size of its results (samples and particles). Tick
-                    the windows to include and connect the node to a Sample
+                    <p>Each open window appears with its project name and the
+                    size of its results (samples and particles). Tick the
+                    windows to include and connect the node to a Sample
                     node.</p>
                     """),
                 dict(
                     id="buttons",
                     title="OK / Cancel",
-                    rect=(0.029, 0.882, 0.943, 0.073),
+                    rect=(0.692, 0.907, 0.289, 0.065),
                     body="""
-                    <p><b>OK</b> makes the selected windows' results
-                    available downstream.</p>
+                    <p><b>OK</b> makes the selected windows' results available
+                    downstream.</p>
                     """),
             ],
         ),
@@ -2737,31 +3501,38 @@ SECTION_RESULTS = dict(
                 dict(
                     id="samples",
                     title="Samples",
-                    rect=(0.014, 0.021, 0.303, 0.824),
+                    rect=(0.011, 0.014, 0.309, 0.848),
                     body="""
                     <p>Samples arriving from the upstream node, with their
                     particle counts. Tick = include in the output; click =
-                    edit that sample's filter, shown on the right. Connect
-                    and configure a sample node first. <b>Group for single
-                    samples only</b> merges single samples that share a
-                    name.</p>
+                    edit that sample's filter, shown on the right. Connect and
+                    configure a sample node first. <b>Group for single samples
+                    only</b> merges single samples that share a name.</p>
+                    """),
+                dict(
+                    id="apply_all",
+                    title="Deselect all samples · Apply to selected samples",
+                    rect=(0.683, 0.014, 0.306, 0.035),
+                    body="""
+                    <p><b>Apply to selected samples</b> copies the filter on
+                    screen to every ticked sample. The other button ticks or
+                    unticks them all.</p>
                     """),
                 dict(
                     id="composition",
                     title="Isotopic Composition",
-                    rect=(0.327, 0.119, 0.645, 0.444),
+                    rect=(0.324, 0.094, 0.650, 0.421),
                     body="""
-                    <p>Keep particles by their make-up: pick isotope chips
-                    and a <b>match mode</b> — <b>AND</b> (contains all
-                    selected), <b>OR</b> (at least one), <b>EXACT</b> (only
-                    the selected, no others), or their opposites
-                    <b>NOT(AND)</b>, <b>NOT(OR)</b> and
-                    <b>NOT(EXACT)</b>.</p>
+                    <p>Keep particles by their make-up: pick isotope chips and
+                    a <b>match mode</b> — <b>AND</b> (contains all selected),
+                    <b>OR</b> (at least one), <b>EXACT</b> (only the selected,
+                    no others), or their opposites <b>NOT(AND)</b>,
+                    <b>NOT(OR)</b> and <b>NOT(EXACT)</b>.</p>
                     """),
                 dict(
                     id="threshold",
                     title="Per-isotope signal threshold",
-                    rect=(0.344, 0.374, 0.610, 0.163),
+                    rect=(0.342, 0.301, 0.616, 0.193),
                     body="""
                     <p>Minimum value for an isotope to count as present, in
                     counts or in mass (fg), so near-zero detections are
@@ -2771,7 +3542,7 @@ SECTION_RESULTS = dict(
                 dict(
                     id="count",
                     title="Isotopic Count",
-                    rect=(0.327, 0.573, 0.645, 0.110),
+                    rect=(0.324, 0.517, 0.650, 0.096),
                     body="""
                     <p>Keep particles with <b>exactly</b>, <b>at least</b> or
                     <b>at most</b> N detected isotopes — e.g. only
@@ -2780,19 +3551,19 @@ SECTION_RESULTS = dict(
                 dict(
                     id="particle_data",
                     title="Particle Data",
-                    rect=(0.327, 0.694, 0.645, 0.306),
+                    rect=(0.324, 0.615, 0.650, 0.247),
                     body="""
                     <p>Keep particles by their <b>Mass</b> (fg) or
                     <b>Counts</b>: at least, at most or between two
                     values.</p>
                     """),
                 dict(
-                    id="apply_all",
-                    title="Apply to selected samples",
-                    rect=(0.823, 0.021, 0.163, 0.036),
+                    id="passed",
+                    title="Particles that pass",
+                    rect=(0.011, 0.866, 0.977, 0.076),
                     body="""
-                    <p>Copies the filter on screen to every ticked sample.
-                    <b>Select all samples</b> ticks them all first.</p>
+                    <p>How many particles are left, in all and for each
+                    sample. It follows every change.</p>
                     """),
             ],
         ),
@@ -2800,204 +3571,209 @@ SECTION_RESULTS = dict(
             title="Histogram Window",
             image="histogram.png",
             intro="""
-            <p>Double-clicking a configured Histogram node opens the
-            analysis window — here the counts of Si, Ti and Fe particles in
-            Test Accu_8. It opens ready to use: log axis with 10 bins per
-            decade, a range fitted to the data, and each isotope's
-            detection limit.</p>
+            <p>Double-click a Histogram node to open its figure — here the
+            counts of Ag and Au in Ag@Au particles. It is ready to use: a
+            logarithmic axis with 10 bins per decade, a range that fits the
+            data, and the detection limit of each isotope. All figures have
+            these four buttons.</p>
             """,
             hotspots=[
                 dict(
+                    id="info",
+                    title="What is shown",
+                    rect=(0.002, 0.004, 0.995, 0.028),
+                    body="""
+                    <p>How many isotopes and values the figure has.</p>
+                    """),
+                dict(
                     id="plot",
                     title="Histogram plot",
-                    rect=(0.003, 0.005, 0.994, 0.925),
+                    rect=(0.002, 0.032, 0.995, 0.921),
                     body="""
-                    <p>Distribution of the selected quantity (counts, mass,
-                    moles or diameter) per element, overlaid. The dashed
-                    lines are the detection limits, in the isotope's colour
-                    and labelled with their value. The legend sits top
-                    right and can be dragged. Zoom and pan with the mouse;
-                    click a legend entry to hide or show that element;
-                    right-click for more options.</p>
+                    <p>One colour for each isotope. The dashed lines are the
+                    detection limits, with their value. The legend can be
+                    moved with the mouse; click an entry to hide or show that
+                    isotope. Zoom and move with the mouse. Right-click for
+                    quick switches (curve, statistics, mean and median
+                    lines…), the way to write the isotopes, the zoom mode, the
+                    export of one plot, and <b>Copy figure</b>.</p>
                     """),
                 dict(
                     id="format_btn",
                     title="Plot format settings",
-                    rect=(0.003, 0.961, 0.246, 0.034),
+                    rect=(0.002, 0.955, 0.249, 0.041),
                     body="""
-                    <p>Fonts, toggles, grid, element colours and display
-                    names (next page of this guide).</p>
+                    <p>How the figure looks: text, colours, frame, grid and
+                    lines (next page).</p>
                     """),
                 dict(
                     id="quantities_btn",
                     title="Configure plot quantities",
-                    rect=(0.252, 0.961, 0.246, 0.034),
+                    rect=(0.252, 0.955, 0.248, 0.041),
                     body="""
-                    <p>What is plotted and how: data type, element groups,
-                    curves, statistical overlays, bins, axis limits and
-                    axis cuts (two pages ahead).</p>
+                    <p>What the figure shows: the data, groups of elements,
+                    the bins, the curve, detection limits and axes (two pages
+                    ahead).</p>
                     """),
                 dict(
                     id="reset_btn",
                     title="Reset layout",
-                    rect=(0.502, 0.961, 0.246, 0.034),
-                    body="<p>Resets the plot ranges to the automatic view.</p>"),
+                    rect=(0.500, 0.955, 0.249, 0.041),
+                    body="""
+                    <p>Shows everything again after zooming or moving.</p>
+                    """),
                 dict(
                     id="export_btn",
                     title="Export figure",
-                    rect=(0.751, 0.961, 0.246, 0.034),
+                    rect=(0.749, 0.955, 0.248, 0.041),
                     body="""
-                    <p>Saves the figure to PNG, SVG or PDF with configurable
-                    resolution (see the Export Figure page).</p>
+                    <p>Saves the figure as a picture (PNG, SVG or PDF), or its
+                    values as a table (see the Export Figure page).</p>
                     """),
             ],
         ),
         dict(
-            title="Plot Format Settings",
+            title="Figure Settings",
             image="plot_settings.png",
-            intro="<p>Formatting options shared by the visualization windows.</p>",
+            intro="""
+            <p>How a figure looks. The other figures have the same boxes, with
+            a few of their own.</p>
+            """,
             hotspots=[
                 dict(
-                    id="font",
-                    title="Font & Text",
-                    rect=(0.035, 0.022, 0.930, 0.219),
+                    id="g0",
+                    title="Font Settings",
+                    rect=(0.032, 0.019, 0.936, 0.174),
                     body="""
-                    <p>Font family, size, bold/italic and colour for the
-                    figure text; <b>Isotope Label</b> chooses how elements
-                    are written: <i>Symbol</i> (Fe), <i>Mass + Symbol</i>
-                    (56Fe) or <i>Atomic Notation</i> (⁵⁶Fe).</p>
+                    <p>Font, size, bold or italic, and colour of all
+                    texts.</p>
                     """),
                 dict(
-                    id="toggles",
-                    title="Visual Toggles",
-                    rect=(0.035, 0.249, 0.930, 0.191),
+                    id="g1",
+                    title="Plot Options",
+                    rect=(0.032, 0.193, 0.936, 0.220),
                     body="""
-                    <p>Show or hide the density curve, the statistics box,
-                    the figure frame, the median and mean lines, the mode
-                    marker and the detection-limit line.</p>
+                    <p><b>Isotope Label</b> is how isotopes are written:
+                    <i>Symbol</i> (Fe), <i>Mass + Symbol</i> (56Fe) or
+                    <i>Atomic Notation</i> (⁵⁶Fe). Then the opacity of the
+                    bars, the colour of the curve, values on the bars, the
+                    frame, and whether the ticks are inside.</p>
                     """),
                 dict(
-                    id="grid",
-                    title="Grid",
-                    rect=(0.035, 0.448, 0.930, 0.159),
-                    body="<p>X and Y grid lines and their transparency.</p>"),
-                dict(
-                    id="colors",
-                    title="Element Colors",
-                    rect=(0.035, 0.616, 0.930, 0.159),
-                    body="<p>Click a swatch to change an element's colour.</p>"),
-                dict(
-                    id="names",
-                    title="Element Display Names",
-                    rect=(0.035, 0.783, 0.930, 0.159),
+                    id="g2",
+                    title="Grid & Background",
+                    rect=(0.032, 0.413, 0.936, 0.162),
                     body="""
-                    <p>Rename elements in the legend and statistics, e.g.
-                    <i>Fe (as Fe₂O₃)</i>.</p>
+                    <p>Colour of the background, and the lines of the
+                    grid.</p>
+                    """),
+                dict(
+                    id="g3",
+                    title="Statistical Overlays",
+                    rect=(0.032, 0.575, 0.936, 0.235),
+                    body="""
+                    <p>Lines at the <b>median</b>, the <b>mean</b> and the
+                    <b>mode</b>, each with its colour, style and width, and a
+                    <b>shaded region</b>: mean ± 1 or 2 SD, median ± IQR,
+                    P5–P95 or P1–P99.</p>
+                    """),
+                dict(
+                    id="g4",
+                    title="Isotopes",
+                    rect=(0.032, 0.810, 0.936, 0.133),
+                    body="""
+                    <p>Another name for the legend, e.g. <i>Fe (as Fe₂O₃)</i>,
+                    and the colour of each isotope.</p>
                     """),
                 dict(
                     id="buttons",
                     title="Apply / Done / Cancel",
-                    rect=(0.653, 0.959, 0.328, 0.030),
+                    rect=(0.623, 0.954, 0.362, 0.037),
                     body="""
-                    <p><b>Apply</b> updates the plot immediately so you can
-                    iterate; <b>Done</b> applies and closes.</p>
+                    <p><b>Apply</b> draws the figure and keeps the window
+                    open; <b>Done</b> draws it and closes; <b>Cancel</b>
+                    changes nothing.</p>
                     """),
             ],
         ),
         dict(
             title="Plot Quantities",
             image="configuration_settings.png",
-            intro="<p>What the histogram plots, and how.</p>",
+            intro="""
+            <p>What the histogram shows. The other figures have their own
+            version of this window.</p>
+            """,
             hotspots=[
                 dict(
-                    id="classifier",
+                    id="g0",
                     title="Classifier Groups",
-                    rect=(0.033, 0.011, 0.934, 0.031),
+                    rect=(0.030, 0.013, 0.940, 0.048),
                     body="""
-                    <p>With a Particle Classifier upstream, chooses how its
-                    groups are shown; otherwise it reads N/A.</p>
+                    <p>With a Particle Classifier before the figure, choose
+                    how its groups are shown.</p>
                     """),
                 dict(
-                    id="data_type",
+                    id="g1",
                     title="Data Type",
-                    rect=(0.033, 0.047, 0.934, 0.079),
+                    rect=(0.030, 0.061, 0.940, 0.082),
                     body="""
-                    <p><b>Data</b> — the quantity on the x-axis: Counts,
-                    Element or Particle Mass (fg), Element or Particle Moles
-                    (fmol), or Element or Particle Diameter (nm).
-                    <b>Y Axis</b> — number of particles, or particles per mL
-                    (needs a transport rate calibration).</p>
+                    <p><b>Data</b> — counts, or mass, moles or diameter of the
+                    element or of the whole particle (these need a
+                    calibration). <b>Count Unit</b> — number of particles, or
+                    particles per mL (needs the transport rate).</p>
                     """),
                 dict(
-                    id="groups",
+                    id="g2",
                     title="Element Groups (Sum per Particle)",
-                    rect=(0.033, 0.130, 0.934, 0.179),
+                    rect=(0.030, 0.143, 0.940, 0.186),
                     body="""
-                    <p>Group elements to sum their values within each
-                    particle — e.g. Fe + Si + Ti so each particle's combined
-                    mass is plotted as one value. Applies to Counts, Mass
-                    and Moles (not Diameter). <b>+ Add Group</b> creates a
-                    group; <b>− Remove</b> deletes it.</p>
+                    <p>Adds the values of several elements in each particle:
+                    with Fe + Si + Ti in a group, their mass is one value. For
+                    counts, mass and moles, not for the diameter.</p>
                     """),
                 dict(
-                    id="names",
-                    title="Element Display Names",
-                    rect=(0.033, 0.313, 0.934, 0.084),
-                    body="<p>Rename elements in the legend and statistics.</p>"),
-                dict(
-                    id="curve",
-                    title="Curve & Median",
-                    rect=(0.033, 0.400, 0.934, 0.076),
+                    id="g3",
+                    title="Histogram",
+                    rect=(0.030, 0.330, 0.940, 0.142),
                     body="""
-                    <p>A fitted density curve — <b>Log-Normal Fit</b> or
-                    <b>Normal Fit</b> — with its colour.</p>
+                    <p>The width of the bins and their kind: <b>Geometric</b>
+                    (even on a logarithmic axis, the default) or
+                    <b>Linear</b>. A <b>density curve</b> (kernel density,
+                    log-normal or normal) and the statistics can be added.</p>
                     """),
                 dict(
-                    id="overlays",
-                    title="Statistical Overlays",
-                    rect=(0.033, 0.481, 0.934, 0.199),
+                    id="g4",
+                    title="Detection Limits",
+                    rect=(0.030, 0.471, 0.940, 0.253),
                     body="""
-                    <p>Median and mean lines and the mode marker (each with
-                    its colour), a <b>Shaded Region</b> (mean ± 1 or 2 SD,
-                    median ± IQR, P5–P95 or P1–P99), <b>Detection Limit
-                    per Isotope</b> (on by default: one dashed line per
-                    isotope at the limit the app stores for that sample —
-                    LOD_MDL in counts, MDL in mass and moles, SDL in size;
-                    with several samples in one panel the highest is used),
-                    and a <b>Detection Limit Line</b> at a value you
-                    set.</p>
+                    <p>Shows a line at the detection limit of each isotope, as
+                    the app found it in the samples. Type your own value to
+                    replace it; empty uses the data again.</p>
                     """),
                 dict(
-                    id="options",
-                    title="Plot Options",
-                    rect=(0.033, 0.684, 0.934, 0.118),
+                    id="g5",
+                    title="Axes",
+                    rect=(0.030, 0.724, 0.940, 0.119),
                     body="""
-                    <p>Bin width and <b>Bin Mode</b> (Linear, or Geometric
-                    with 10 bins per decade — the default, suited to
-                    log-normal data), bar transparency,
-                    log X / log Y axes, the statistics box and the isotope
-                    label style.</p>
+                    <p>Logarithmic or linear axes. Untick <b>Auto</b> to type
+                    the range of an axis.</p>
                     """),
                 dict(
-                    id="limits",
-                    title="Axis Limits",
-                    rect=(0.033, 0.807, 0.934, 0.080),
-                    body="""
-                    <p>With <b>Auto X</b> the x range covers the 0.5th to
-                    99.5th percentile of the particles and always includes
-                    the detection limits; the number of particles outside it
-                    is shown in the corner (they stay in the statistics).
-                    Untick <b>Auto X</b> or <b>Auto Y</b> to set fixed
-                    ranges.</p>
-                    """),
-                dict(
-                    id="broken",
+                    id="g6",
                     title="Broken Y-Axis (cut)",
-                    rect=(0.033, 0.892, 0.934, 0.079),
+                    rect=(0.030, 0.843, 0.940, 0.117),
                     body="""
-                    <p>Removes value bands from the y-axis — e.g. cut 50 to
-                    400 so a tall first bin does not flatten the rest.
-                    Several cuts are allowed.</p>
+                    <p>Takes a part out of the y axis, e.g. from 50 to 400, so
+                    that one high bin does not hide the others. Several cuts
+                    are possible.</p>
+                    """),
+                dict(
+                    id="buttons",
+                    title="Apply / Done / Cancel",
+                    rect=(0.648, 0.968, 0.338, 0.026),
+                    body="""
+                    <p><b>Apply</b> draws the figure and keeps the window
+                    open; <b>Done</b> draws it and closes.</p>
                     """),
             ],
         ),
@@ -3011,13 +3787,21 @@ SECTION_RESULTS = dict(
             """,
             hotspots=[
                 dict(
+                    id="node",
+                    title="The node",
+                    rect=(0.398, 0.645, 0.171, 0.280),
+                    body="""
+                    <p>Hold the mouse on it to see its figures. The number
+                    says how many there are.</p>
+                    """),
+                dict(
                     id="cards",
                     title="Preview cards",
-                    rect=(0.145, 0.154, 0.763, 0.731),
+                    rect=(0.211, 0.047, 0.547, 0.657),
                     body="""
-                    <p>Each card is a thumbnail of one open figure of that
-                    node — click it to bring that window forward, or its
-                    <b>✕</b> to close the figure.</p>
+                    <p>A small picture of each figure of this node. Click one
+                    to open it, or its <b>✕</b> to remove the figure. With a
+                    single figure there is one picture.</p>
                     """),
             ],
         ),
@@ -3031,28 +3815,28 @@ SECTION_RESULTS = dict(
                 dict(
                     id="file",
                     title="File",
-                    rect=(0.029, 0.027, 0.942, 0.253),
+                    rect=(0.021, 0.027, 0.958, 0.372),
                     body="""
-                    <p>Filename (without extension) and format — PNG for
-                    presentations, SVG/PDF for publication-quality vector
-                    output.</p>
+                    <p>The name, and the format: PNG for slides, SVG or PDF
+                    for a publication because they stay sharp at any size, and
+                    CSV for the values where the figure offers it.</p>
                     """),
                 dict(
-                    id="resolution",
-                    title="Resolution / Size",
-                    rect=(0.029, 0.294, 0.942, 0.406),
+                    id="size",
+                    title="Size & Background",
+                    rect=(0.021, 0.399, 0.958, 0.456),
                     body="""
-                    <p>Either a <b>scale factor</b> of the on-screen size
-                    (2× default) or exact custom pixel dimensions (width ×
-                    height).</p>
+                    <p><b>Scale factor</b> makes a picture larger than on the
+                    screen (2× is the default), or type the exact size in
+                    pixels. The background can be as in the figure, white,
+                    transparent or black.</p>
                     """),
                 dict(
-                    id="appearance",
-                    title="Appearance",
-                    rect=(0.029, 0.715, 0.942, 0.173),
+                    id="buttons",
+                    title="OK / Cancel",
+                    rect=(0.653, 0.855, 0.326, 0.118),
                     body="""
-                    <p>Background color of the exported figure — white for
-                    documents, or transparent/dark options.</p>
+                    <p><b>OK</b> asks where to save the file.</p>
                     """),
             ],
         ),
@@ -3067,34 +3851,36 @@ SECTION_RESULTS = dict(
                 dict(
                     id="single_cb",
                     title="Single Element",
-                    rect=(0.066, 0.029, 0.111, 0.100),
+                    rect=(0.082, 0.027, 0.124, 0.153),
                     body="""
-                    <p>Every detected peak of the selected element: start
-                    and end time (s), total counts, peak height and
-                    height/threshold ratio. The tab shows how many there
-                    are. Selecting a row zooms the signal plot onto that
-                    particle and highlights it in red.</p>
+                    <p>Every detected peak of the selected element: start and
+                    end time (s), total counts, peak height and
+                    height/threshold ratio. The tab shows how many there are.
+                    Selecting a row zooms the signal plot onto that particle
+                    and highlights it in red.</p>
                     """),
                 dict(
                     id="multi_cb",
                     title="Multi-Element Particles",
-                    rect=(0.179, 0.029, 0.147, 0.100),
+                    rect=(0.205, 0.027, 0.162, 0.153),
                     body="""
-                    <p>Particles containing several elements: particle
-                    number, start and end time, and the counts of each
-                    included element. Selecting a row plots every isotope
-                    of that particle around its time window (see the
-                    Multi-Element Particle page).</p>
+                    <p>Particles containing several elements: particle number,
+                    start and end time, and the counts of each included
+                    element. Selecting a row plots every isotope of that
+                    particle around its time window (see the Multi-Element
+                    Particle page).</p>
                     """),
                 dict(
                     id="tip",
                     title="Element and sample shown",
-                    rect=(0.885, 0.029, 0.105, 0.100),
-                    body="<p>Which element and sample the tables belong to.</p>"),
+                    rect=(0.823, 0.027, 0.169, 0.153),
+                    body="""
+                    <p>Which element and sample the tables belong to.</p>
+                    """),
                 dict(
                     id="table",
                     title="Table",
-                    rect=(0.010, 0.153, 0.980, 0.818),
+                    rect=(0.009, 0.187, 0.982, 0.786),
                     body="""
                     <p>Click a column header to sort by it. The tables follow
                     the linear-range filter: removed particles are not
@@ -3118,7 +3904,7 @@ SECTION_EXPORT = dict(
             dict(
                 id="data_type",
                 title="Data Type: Element / Particle",
-                rect=(0.107, 0.113, 0.374, 0.038),
+                rect=(0.020, 0.020, 0.353, 0.055),
                 body="""
                 <p><b>Element</b> exports per-element results (one row per
                 detected event per isotope); <b>Particle</b> exports
@@ -3128,7 +3914,7 @@ SECTION_EXPORT = dict(
             dict(
                 id="samples",
                 title="Samples panel",
-                rect=(0.111, 0.179, 0.774, 0.485),
+                rect=(0.020, 0.087, 0.961, 0.698),
                 body="""
                 <p>Choose which samples to export — <b>Select all</b> /
                 <b>Clear</b>, with the counter showing the selection. The
@@ -3139,30 +3925,31 @@ SECTION_EXPORT = dict(
             dict(
                 id="export_section",
                 title="Sample files / Summary file",
-                rect=(0.111, 0.733, 0.774, 0.090),
+                rect=(0.020, 0.798, 0.961, 0.114),
                 body="""
                 <p><b>Sample files</b> — one detailed file per sample with
                 particle-by-particle data (peak characteristics, integration
-                results). <b>Summary file</b> — one file covering all
-                samples: statistics (mean, median, SD), particle
-                concentrations, calibration information and method
-                parameters. Both can be exported together.</p>
+                results). <b>Summary file</b> — one file covering all samples:
+                statistics (mean, median, SD), particle concentrations,
+                calibration information and method parameters. Both can be
+                exported together.</p>
                 """),
             dict(
                 id="advanced",
-                title="Advanced…",
-                rect=(0.111, 0.841, 0.171, 0.038),
+                title="Units",
+                rect=(0.020, 0.925, 0.221, 0.055),
                 body="""
-                <p>Extra export options such as file format and included
-                columns.</p>
+                <p>The units of the files. Change them, the decimals and the
+                notation in Tools → <b>Settings…</b> → <b>Units &amp;
+                Format</b>.</p>
                 """),
             dict(
                 id="export_btn",
-                title="Export",
-                rect=(0.518, 0.841, 0.368, 0.038),
+                title="Export / Cancel",
+                rect=(0.617, 0.925, 0.364, 0.055),
                 body="""
-                <p>Choose a destination folder and write the files; progress
-                is shown in the status bar.</p>
+                <p>Choose a folder; the files are written in the background,
+                and the status bar shows how far it is.</p>
                 """),
         ],
     )],

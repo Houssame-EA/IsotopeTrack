@@ -1,0 +1,183 @@
+"""How many clusters fit best, from the score of each number of clusters."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from results.cluster.metrics import METRIC_REGISTRY
+
+K_RULE_USUAL = "Each metric's usual rule"
+
+
+K_RULE_ELBOW = 'Elbow on every metric'
+
+
+K_RULE_OPTIONS = [K_RULE_USUAL, K_RULE_ELBOW]
+"""How each metric picks its K from a score curve.
+
+``K_RULE_USUAL`` follows the metric registry: the highest score for
+higher-is-better indices, the lowest for lower-is-better ones, and the elbow
+for Calinski-Harabasz. ``K_RULE_ELBOW`` takes the elbow (Kneedle) of every
+curve: the K after which more clusters stop improving the score much. On the
+Combo_mass benchmark sweeps the usual rule found the true K more often overall,
+while the elbow did better with five or more true groups and cannot pick the
+first or last K tried.
+"""
+
+
+def kneedle_k(k_vals, scores):
+    """Kneedle: the K at the elbow of a score curve.
+
+    Both axes are scaled to [0, 1] and the K furthest from the straight line
+    joining the first and last points is returned. Flipping the curve upside
+    down gives the same K, so it serves higher- and lower-is-better scores
+    alike. A flat curve returns the first K.
+
+    Args:
+        k_vals (list[int]): K values, ascending.
+        scores (list[float]): Score at each K.
+
+    Returns:
+        int: The elbow K.
+    """
+    k = np.array(k_vals, dtype=float)
+    v = np.array(scores, dtype=float)
+    if len(k) < 3:
+        return k_vals[0]
+    k_n = (k - k.min()) / max(k.max() - k.min(), 1e-10)
+    v_n = (v - v.min()) / max(v.max() - v.min(), 1e-10)
+    p1, p2 = np.array([k_n[0], v_n[0]]), np.array([k_n[-1], v_n[-1]])
+    d = p2 - p1
+    dists = np.abs(
+        d[1] * k_n - d[0] * v_n + p2[0] * p1[1] - p2[1] * p1[0]
+    ) / (np.linalg.norm(d) + 1e-10)
+    return k_vals[int(np.argmax(dists))]
+
+
+def metric_rule(metric, k_rule=K_RULE_USUAL):
+    """Return the rule a metric picks its K by: ``'max'``, ``'min'`` or ``'elbow'``.
+
+    Args:
+        metric (str): Metric name from :data:`METRIC_REGISTRY`.
+        k_rule (str): One of :data:`K_RULE_OPTIONS`.
+
+    Returns:
+        str: The rule.
+    """
+    if k_rule == K_RULE_ELBOW:
+        return 'elbow'
+    return METRIC_REGISTRY[metric]['rule']
+
+
+def rule_words(metric, k_rule=K_RULE_USUAL):
+    """Return how a metric's pick is described to the user.
+
+    Args:
+        metric (str): Metric name.
+        k_rule (str): One of :data:`K_RULE_OPTIONS`.
+
+    Returns:
+        str: ``'highest'``, ``'lowest'`` or ``'elbow'``.
+    """
+    return {'max': 'highest', 'min': 'lowest'}.get(metric_rule(metric, k_rule), 'elbow')
+
+
+def metric_pick_k(k_vals, scores, metric, k_rule=K_RULE_USUAL):
+    """Return the K one algorithm's curve picks for one metric.
+
+    Args:
+        k_vals (list[int]): K values, ascending.
+        scores (list[float]): The metric at each K.
+        metric (str): Metric name from :data:`METRIC_REGISTRY`.
+        k_rule (str): One of :data:`K_RULE_OPTIONS`.
+
+    Returns:
+        int: The picked K.
+    """
+    rule = metric_rule(metric, k_rule)
+    direction = METRIC_REGISTRY[metric]['direction']
+    if rule == 'elbow' and len(scores) >= 3:
+        return int(kneedle_k(k_vals, scores))
+    if rule == 'min' or (rule == 'elbow' and direction == 'min'):
+        return int(k_vals[int(np.argmin(scores))])
+    return int(k_vals[int(np.argmax(scores))])
+
+
+def vote_optimal_per_metric(eval_results, enabled_metrics=None,
+                             k_rule=K_RULE_USUAL):
+    """Select an optimal K per metric by voting across algorithms.
+
+    Generic replacement for the previously hard-coded three-metric blocks. For
+    each enabled metric every algorithm casts one vote for the K it prefers
+    under that metric's selection rule:
+
+      * ``rule == 'max'``   → the K with the largest score (e.g. Silhouette,
+        PBM, Dunn-Symmetric).
+      * ``rule == 'min'``   → the K with the smallest score (e.g.
+        Davies-Bouldin, Xie-Beni, S_Dbw).
+      * ``rule == 'elbow'`` → the knee of the score curve from :func:`kneedle_k`
+        (e.g. Calinski-Harabasz, which tends to rise monotonically with K);
+        falls back to the ``direction`` extremum when fewer than three K values
+        are available.
+
+    Ties on votes are broken by the best mean score across algorithms at the
+    tied K's, where "best" follows the metric ``direction``. This mirrors the
+    consensus-plus-tiebreak procedure recommended for selecting cluster
+    validity indices in Ikotun, Habyarimana & Ezugwu (*Heliyon* 11, 2025,
+    e41953).
+
+    Args:
+        eval_results (dict): ``{algo: {'k_values': [...], '<key>': [...], ...}}``.
+        enabled_metrics (list|None): Metric names to consider; defaults to all
+            metrics present in the registry.
+        k_rule (str): One of :data:`K_RULE_OPTIONS`; with ``K_RULE_ELBOW``
+            every metric uses the elbow instead of its registry rule.
+
+    Returns:
+        tuple:
+            * ``dict`` ``{metric: optimal_k}`` for every metric that could
+              decide a K.
+            * ``dict`` ``{metric: {k: [scores...]}}`` of the per-K score lists,
+              kept so callers can reuse them for the best-algorithm lookup.
+    """
+    if enabled_metrics is None:
+        enabled_metrics = list(METRIC_REGISTRY.keys())
+
+    votes = {m: {} for m in enabled_metrics}
+    scores_at_k = {m: {} for m in enabled_metrics}
+
+    for algo, res in eval_results.items():
+        k_vals = res.get('k_values', [])
+        if not k_vals:
+            continue
+        for metric in enabled_metrics:
+            spec = METRIC_REGISTRY[metric]
+            scores = res.get(spec['key'], [])
+            if not scores or len(scores) != len(k_vals):
+                continue
+            best = metric_pick_k(k_vals, scores, metric, k_rule)
+            votes[metric][best] = votes[metric].get(best, 0) + 1
+            for k, s in zip(k_vals, scores):
+                scores_at_k[metric].setdefault(k, []).append(s)
+
+    out = {}
+    for metric in enabled_metrics:
+        mv = votes[metric]
+        if not mv:
+            continue
+        max_v = max(mv.values())
+        tied = [k for k, v in mv.items() if v == max_v]
+        if len(tied) == 1:
+            out[metric] = int(tied[0])
+            continue
+        sk = scores_at_k[metric]
+        if METRIC_REGISTRY[metric]['direction'] == 'min':
+            out[metric] = int(min(
+                tied, key=lambda k: np.mean(sk.get(k, [np.inf]))))
+        else:
+            out[metric] = int(max(
+                tied, key=lambda k: np.mean(sk.get(k, [-np.inf]))))
+    return out, scores_at_k
+
+
+DEFAULT_K_RANGE = list(range(2, 16))

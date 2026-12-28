@@ -242,38 +242,3 @@ def run_all_fits_on_subset(x, y, y_std, included_mask, density):
         fit.update(compute_figures_of_merit(fit["slope"], fit["intercept"], sigma_blank),
                    slope_se=error["se"], slope_ci95=error["ci95"])
     return {**fits, "x": x.tolist(), "y": y.tolist(), "y_std": y_std.tolist(), "density": density}
-
-
-def compute_outlier_indices(y, y_fit, included_mask, z_threshold=1.5):
-    """Flag included points whose standardized residual exceeds ``z_threshold``.
-
-    Standardization uses the sample standard deviation of the *included*
-    residuals (ddof=1). With too few points the flag is disabled.
-
-    Args:
-        y (array-like): Measured signal values.
-        y_fit (array-like): Fitted signal values, evaluated at every point.
-        included_mask (array-like): Bool mask, True where the point is in the fit.
-        z_threshold (float): Standardized-residual cut-off.
-
-    Returns:
-        set[int]: indices into the full ``y`` array.
-    """
-    y = np.asarray(y, dtype=float)
-    y_fit = np.asarray(y_fit, dtype=float)
-    if y.shape != y_fit.shape or len(y) == 0:
-        return set()
-
-    included_idx = [i for i, m in enumerate(included_mask) if m]
-    if len(included_idx) < 4:
-        return set()
-
-    residuals = y - y_fit
-    s = float(np.std(residuals[included_idx], ddof=1))
-    if not np.isfinite(s) or s <= 0:
-        return set()
-
-    return {
-        i for i in included_idx
-        if abs(residuals[i] / s) > z_threshold
-    }

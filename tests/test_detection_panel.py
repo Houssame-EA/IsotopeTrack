@@ -5,11 +5,12 @@ import numpy as np
 import pytest
 from plotted import drawn, legend
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QWidget
 
 from app import detection
 from tools.parameters_table import COL_ALPHA, COL_INCLUDE, COL_METHOD, COL_MIN_CONT, COL_SIGMA
 from ui.panels import detection as panel_module
+from widget.wrap_row import WrapRow
 
 pytestmark = pytest.mark.usefixtures("no_errors")
 
@@ -173,28 +174,31 @@ def test_a_sample_that_is_imported_again_waits(window, monkeypatch):
 
 
 class Dialog:
-    """Batch Edit, answered with OK after some changes."""
+    """Batch Parameters for all samples, answered with Apply after some changes."""
 
     def __init__(self, monkeypatch, window, isotopes, change=lambda dialog: None):
-        monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
-
         def answer(dialog):
-            for name in isotopes:
-                dialog.element_checkboxes[name].setChecked(True)
-            dialog.select_all_samples()
-            self.shown = dialog.method_combo.currentText()
+            names = {plain: shown for shown, plain in dialog._names.items()}
+            dialog.isotopes.choose(names[name] for name in isotopes)
+            dialog.samples.choose_shown(True)
+            self.shown = dialog.fields["method"].currentText()
             change(dialog)
+            self.note, self.can_apply = dialog.note.text(), dialog.apply_button.isEnabled()
             return QDialog.DialogCode.Accepted
 
-        monkeypatch.setattr(panel_module.BatchElementParametersDialog, "exec", answer)
+        monkeypatch.setattr(panel_module.BatchSettingsDialog, "exec", answer)
         window.detection_panel.edit_several()
+
+
+def set_field(name, value):
+    return lambda dialog: dialog.fields[name].setValue(value)
 
 
 def test_batch_edit_keeps_the_sigma_of_each_isotope(window, monkeypatch):
     second = window.samples.names()[1]
     window.detection_panel.sigma_per_isotope_radio.setChecked(True)
     detection.change_settings(window, second, "56Fe", {"sigma": 0.8, "_sigma_from_sia": True})
-    Dialog(monkeypatch, window, ["56Fe", "197Au"], lambda dialog: dialog.min_points.setValue(2))
+    Dialog(monkeypatch, window, ["56Fe", "197Au"], set_field("min_continuous", 2))
     settings = window.sample_parameters[second]
     assert settings["56Fe"]["sigma"] == 0.8 and settings["56Fe"]["min_continuous"] == 2
     assert settings["197Au"]["min_continuous"] == 2 and settings["48Ti"]["min_continuous"] == 1
@@ -208,19 +212,121 @@ def test_batch_edit_shows_the_method_and_leaves_the_alpha_automatic(window, monk
             detection.change_settings(window, sample, name, {"method": "Automatic", "alpha": 1e-7})
     Dialog(monkeypatch, window, ["56Fe"])
     assert not window.sample_parameters[second]["56Fe"].get("alpha_user_set")
-    Dialog(monkeypatch, window, ["56Fe"], lambda dialog: dialog.confidence_level.setValue(1e-4))
+    Dialog(monkeypatch, window, ["56Fe"], set_field("alpha", 1e-4))
     assert window.sample_parameters[second]["56Fe"]["alpha"] == 1e-4
     assert window.sample_parameters[second]["56Fe"]["alpha_user_set"]
     for name in window.sample_parameters[first]:
         detection.change_settings(window, first, name, {"method": "Manual"})
-    assert Dialog(monkeypatch, window, []).shown == "Manual"
+    window.sample_table.open(second)
+    assert Dialog(monkeypatch, window, ["48Ti"]).shown == "Manual"
+
+
+def test_batch_edit_changes_only_what_the_user_changed(window, monkeypatch):
+    """All settings of the first isotope were given to all chosen ones."""
+    first, second = window.samples.names()
+    detection.change_settings(window, first, "48Ti", {"method": "Manual", "manual_threshold": 77.0})
+    detection.change_settings(window, second, "197Au", {"integration_method": "Midpoint", "iterative": False})
+    before = {(sample, name): dict(settings) for sample in (first, second)
+              for name, settings in window.sample_parameters[sample].items()}
+    asked = Dialog(monkeypatch, window, ["48Ti", "56Fe", "197Au"], set_field("min_continuous", 3))
+    assert asked.can_apply and "Minimum points" in asked.note and "3 isotopes in 2 samples" in asked.note
+    for (sample, name), settings in before.items():
+        assert window.sample_parameters[sample][name] == {**settings, "min_continuous": 3}
+
+
+def test_batch_edit_says_what_differs(window, monkeypatch):
+    first, second = window.samples.names()
+    for name in ("48Ti", "56Fe"):
+        detection.change_settings(window, first, name, {"valley_ratio": 0.3})
+    texts = []
+
+    def look(dialog):
+        texts.append((dialog._now["valley_ratio"].text(), dialog._now["min_continuous"].text(),
+                      dialog._now["alpha"].text(), dialog.values()))
+        dialog.fields["share_split_counts"].setCurrentText("No")
+        dialog.ticks["valley_ratio"].setChecked(True)
+        texts.append(dialog.values())
+
+    asked = Dialog(monkeypatch, window, ["48Ti"], look)
+    assert texts[0][:2] == ("2 different values now", "") and texts[0][3] == {}
+    assert texts[1] == {"share_split_counts": False, "valley_ratio": 0.3}
+    assert asked.can_apply and not Dialog(monkeypatch, window, [], look).can_apply
+
+
+def test_batch_edit_ticks_what_the_isotopes_have_in_common(window, monkeypatch):
+    first = window.samples.names()[0]
+    detection.change_settings(window, first, "48Ti", {"valley_ratio": 0.3})
+    ticked = []
+
+    def look(dialog):
+        ticked.append({name for name, tick in dialog.ticks.items() if tick.isChecked()})
+
+    asked = Dialog(monkeypatch, window, ["48Ti", "56Fe"], look)
+    assert ticked[0] == {"include", "method", "min_continuous", "iterative", "window",
+                         "integration_method", "split_method", "share_split_counts"}
+    assert not asked.can_apply and "already" in asked.note
+
+
+def test_batch_edit_has_one_field_for_the_window(window, monkeypatch):
+    """There were two: one for having a window, and one for its size."""
+    first, second = window.samples.names()[:2]
+    detection.change_settings(window, first, "56Fe", {"use_window_size": True, "window_size": 800})
+    shown = []
+
+    def look(dialog):
+        field = dialog.fields["window"]
+        shown.append((field.text(), dialog.ticks["window"].isChecked()))
+        field.setValue(0)
+        shown.append((field.text(), dialog.values()))
+        field.stepBy(1)
+        shown.append((field.text(), dialog.values()))
+        field.setValue(3)
+        field.editingFinished.emit()
+        shown.append((field.text(), dialog.values()))
+
+    asked = Dialog(monkeypatch, window, ["56Fe"], look)
+    assert shown[0] == ("800 points", False) and "Background window" in asked.note
+    assert shown[1:] == [("Whole run", {"use_window_size": False}),
+                         ("5000 points", {"use_window_size": True, "window_size": 5000}),
+                         ("10 points", {"use_window_size": True, "window_size": 10})]
+    for sample in (first, second):
+        settings = window.sample_parameters[sample]["56Fe"]
+        assert settings["use_window_size"] and settings["window_size"] == 10
+
+
+def test_batch_edit_never_has_a_manual_and_an_automatic_threshold(window, monkeypatch):
+    """Both could be ticked, and only one of them was used."""
+    seen = []
+
+    def look(dialog):
+        def state():
+            return {name: (dialog.ticks[name].isChecked(), dialog.fields[name].isEnabled())
+                    for name in ("manual_threshold", "alpha", "iterative")}
+
+        dialog.fields["alpha"].setValue(1e-3)
+        seen.append(state())
+        dialog.fields["method"].setCurrentText("Manual")
+        dialog.fields["manual_threshold"].setValue(80)
+        seen.append(state())
+        seen.append(dialog.values())
+        dialog.fields["split_method"].setCurrentText("No Splitting")
+        assert not dialog.fields["valley_ratio"].isEnabled() and not dialog.ticks["share_split_counts"].isChecked()
+
+    Dialog(monkeypatch, window, ["56Fe"], look)
+    assert seen[0] == {"manual_threshold": (False, False), "alpha": (True, True), "iterative": (True, True)}
+    assert seen[1] == {"manual_threshold": (True, True), "alpha": (False, False), "iterative": (False, False)}
+    assert seen[2] == {"method": "Manual", "manual_threshold": 80.0}
+    for sample in window.samples.names():
+        settings = window.sample_parameters[sample]["56Fe"]
+        assert settings["method"] == "Manual" and settings["split_method"] == "No Splitting"
+        assert not settings.get("alpha_user_set")
 
 
 def test_after_batch_edit_the_plot_follows_the_detection(window, monkeypatch):
     """The open isotope stays open, so its new peaks are shown."""
     window.open_isotope_named("56Fe")
     before = len(window.detected_peaks["56Fe"])
-    Dialog(monkeypatch, window, ["56Fe"], lambda dialog: dialog.min_points.setValue(2))
+    Dialog(monkeypatch, window, ["56Fe"], set_field("min_continuous", 2))
     assert window.parameters_table.currentRow() == window.parameters_table.row_of("56Fe")
     window.detect_particles()
     marked, _ = drawn(window.plot_widget, "Peak Maximum")
@@ -350,3 +456,36 @@ def test_the_user_is_told_when_a_detection_fails(window, monkeypatch):
     window.detect_particles()
     assert window.status_label.text().startswith("1 of 1 elements could not be detected")
     assert waiting(window) == {first: ["56Fe"]}
+
+
+
+def test_the_row_of_choices_wraps_when_one_of_them_grows(window):
+    """The peak centre method has a text where the overlap has a narrow box."""
+    groups = [QLabel("Sigma"), QLabel("Coincidence")]
+    page = QWidget()
+    row = WrapRow(groups, spacing=20, parent=page)
+    row.resize(sum(group.sizeHint().width() for group in groups) + 30, 40)
+    page.show()
+    QApplication.processEvents()
+    assert row._lines == [2]
+    groups[1].setText("a much longer text than there is room for in this row")
+    QApplication.processEvents()
+    assert row._lines == [1, 1]
+    page.close()
+    page.deleteLater()
+
+
+def test_what_the_method_does_not_use_cannot_be_edited(window):
+    """An alpha and the iterative threshold could be changed beside a manual threshold, without any effect."""
+    from tools.parameters_table import COL_ALPHA, COL_ITERATIVE, COL_METHOD, COL_THRESHOLD
+    model = window.parameters_table.model()
+    row = window.parameters_table.row_of("56Fe")
+
+    def usable():
+        return [bool(model.index(row, column).flags() & Qt.ItemFlag.ItemIsEditable)
+                for column in (COL_THRESHOLD, COL_ALPHA, COL_ITERATIVE)]
+
+    assert usable() == [False, True, True]
+    edit(window, "56Fe", COL_METHOD, "Manual")
+    assert usable() == [True, False, False]
+    assert "Manual" in model.index(row, COL_ALPHA).data(Qt.ItemDataRole.ToolTipRole)

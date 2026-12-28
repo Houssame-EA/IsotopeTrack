@@ -13,8 +13,9 @@ import os
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
 
+from app import coincidence
+from app.amounts import update_amounts
 from core.detection.exclusions import peaks_outside, regions_of, without_regions
-from core.detection.particles import particles_from_peaks
 from core.detection.settings import (
     alpha_is_automatic,
     change,
@@ -22,7 +23,6 @@ from core.detection.settings import (
     is_hash_of,
     settings_hash,
 )
-from core.model import isotopes_by_name
 from processing.detection_registry import (
     AUTOMATIC_GAUSSIAN_ALPHA,
     DEFAULT_ALPHA,
@@ -52,7 +52,16 @@ def add_settings(window, sample):
     settings = window.sample_parameters.setdefault(sample, {})
     for isotope in window.isotopes:
         if isotope.name not in settings:
-            settings[isotope.name] = default_settings(window._global_sigma)
+            settings[isotope.name] = _first_settings(window, settings)
+
+
+def _first_settings(window, others):
+    """The settings of an isotope that has none yet. It is split like the others of its sample."""
+    settings = default_settings(window._global_sigma)
+    methods = {other.get("split_method", settings["split_method"]) for other in others.values()}
+    if len(methods) == 1:
+        settings["split_method"], = methods
+    return settings
 
 
 def choose_alphas(window, sample, isotopes):
@@ -117,7 +126,7 @@ def change_settings(window, sample, isotope, values):
     """
     settings = window.sample_parameters.setdefault(sample, {})
     if isotope not in settings:
-        settings[isotope] = default_settings(window._global_sigma)
+        settings[isotope] = _first_settings(window, settings)
     changed = change(settings[isotope], values)
     if changed:
         window.unsaved_changes = True
@@ -241,17 +250,16 @@ def detect(window, jobs, progress=lambda done: None):
         particles that the filter took out or marked.
     """
     linear_range = window.saturation_filter
-    windows = window.saturation_windows.copy()
+    windows, total = window.saturation_windows.copy(), sum(map(len, jobs.values()))
     if linear_range.enabled:
         linear_range.restore()
     _detect(window, jobs, progress)
-    removed = linear_range.apply() if linear_range.enabled else 0
+    linear_range.forget_events()
+    removed = linear_range.apply(alive=lambda: progress(total)) if linear_range.enabled else 0
     changed = [sample for sample in window.sample_detected_peaks
                if sample in jobs
                or (window.saturation_windows.get(sample) or []) != (windows.get(sample) or [])]
-    for sample in changed:
-        build_particles(window, sample)
-    return changed, removed
+    return build_all(window, changed, lambda _: progress(total)), removed
 
 
 def _detect(window, jobs, progress):
@@ -339,7 +347,7 @@ def _keep(window, sample, isotopes, searches, found):
 
 
 def build_particles(window, sample):
-    """Put the peaks of a sample together into particles, after its peaks changed.
+    """Put the peaks of a sample together into particles with their amounts, after its peaks changed.
 
     Args:
         window (MainWindow): Window holding the project.
@@ -348,18 +356,49 @@ def build_particles(window, sample):
     time = window.time_array_by_sample.get(sample)
     if time is None:
         return
-    selected = isotopes_by_name(window.selected_isotopes)
-    starts, ends, labels, counts = [], [], [], []
-    for name, peaks in window.sample_detected_peaks[sample].items():
-        peaks = [peak for peak in peaks or () if peak]
-        if not peaks or name not in selected:
-            continue
-        starts.extend(time[[peak["left_idx"] for peak in peaks]])
-        ends.extend(time[[peak["right_idx"] for peak in peaks]])
-        labels.extend([name] * len(peaks))
-        counts.extend(peak["total_counts"] for peak in peaks)
-    window.sample_particle_data[sample] = particles_from_peaks(
-        starts, ends, labels, counts, window.overlap_threshold_percentage)
+    window.sample_particle_data[sample] = coincidence.particles(window, sample)
+    update_amounts(window, sample)
+
+
+def build_all(window, samples, progress=lambda done: None):
+    """Put the peaks of samples together into particles, after several changed.
+
+    Args:
+        window (MainWindow): Window holding the project.
+        samples (Iterable[str]): Their names.
+        progress (callable): Called with the number of samples gone through.
+
+    Returns:
+        list[str]: The samples that were put together again. With the peak
+        centre method these are all, when the allowed distance is another now.
+    """
+    samples = list(samples)
+    if coincidence.learn(window, lambda: progress(0)):
+        samples = list(window.sample_detected_peaks)
+    for done, sample in enumerate(samples, 1):
+        build_particles(window, sample)
+        progress(done)
+    return samples
+
+
+def use_coincidence(window, method, percentage, progress=lambda done: None):
+    """Put peaks together in another way, and do so in all samples.
+
+    Args:
+        window (MainWindow): Window holding the project.
+        method (str): One of :data:`app.coincidence.LABELS`.
+        percentage (float): Part of a peak that has to overlap.
+        progress (callable): See :func:`build_all`.
+
+    Returns:
+        list[str]: The samples whose particles were made again; empty when it
+        is what the project uses already.
+    """
+    if (method, percentage) == (window.coincidence_method, window.overlap_threshold_percentage):
+        return []
+    window.coincidence_method, window.overlap_threshold_percentage = method, percentage
+    window.unsaved_changes = True
+    return build_all(window, window.sample_detected_peaks, progress)
 
 
 def clear(window, samples):
@@ -401,9 +440,7 @@ def drop_isotopes(window, names, progress=lambda done: None):
             for name in names:
                 mine.pop(name, None)
     window.saturation_filter.isotopes_removed(names)
-    for done, sample in enumerate(window.sample_detected_peaks, 1):
-        build_particles(window, sample)
-        progress(done)
+    build_all(window, window.sample_detected_peaks, progress)
 
 
 def update_opened_project(window):

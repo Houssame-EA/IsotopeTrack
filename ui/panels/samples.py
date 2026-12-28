@@ -12,6 +12,7 @@ from app import sample_info
 from loading.sample_reader import source_kind
 from tools.info_file import FileInfoMenu
 from tools.theme import context_menu_qss, sample_table_qss, theme
+from ui import icons
 
 
 class SampleList(QTableWidget):
@@ -110,7 +111,7 @@ class SampleList(QTableWidget):
 
         offer("fa6s.barcode", p.accent, "Show Method Information", lambda: self.show_info(name))
         menu.addSeparator()
-        offer("fa6s.file-circle-minus", p.danger, "Remove Sample", lambda: self.remove(name))
+        offer(icons.REMOVE, p.danger, "Remove Sample", lambda: self.remove(name))
         if self.rowCount() > 1:
             offer("fa6s.file-circle-xmark", p.danger, "Remove All Samples", self.remove_all)
         menu.exec(self.viewport().mapToGlobal(position))
@@ -158,6 +159,7 @@ class SampleList(QTableWidget):
         count = removed.filled_count() if removed is not None else 0
         window.status_label.setText(f"Removed sample '{name}' and cleaned {count} data structures")
         window.unsaved_changes = True
+        window.warnings.look()
         QMessageBox.information(
             window, "Sample Removed",
             f"Sample '{name}' has been successfully removed.\n\n"

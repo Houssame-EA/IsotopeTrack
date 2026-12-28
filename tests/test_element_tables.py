@@ -7,8 +7,10 @@ import numpy as np
 import pytest
 from scipy.stats import pearsonr
 
-from results import results_network as net
-from results.shared_plot_utils import build_element_matrix
+from results.figures.network import data as net
+from results.figures.network.node import NetworkDiagramNode
+from results.figures.network.window import NetworkWindow
+from results.figures.base.values import table_of_values
 
 LABELS = [f"{50 + i}X" for i in range(7)]
 KEYS = ["elements", "element_mass_fg"]
@@ -31,7 +33,7 @@ def _value(particle, key, label):
 def test_table_holds_every_value(seed, key):
     """One row per particle and one column per isotope, bad values as 0."""
     particles = _particles(seed)
-    table = build_element_matrix(particles, key)
+    table = table_of_values(particles, key)
     assert sorted(table.columns) == sorted({e for p in particles for e in p[key]})
     for label in table.columns:
         assert table[label].tolist() == [_value(p, key, label) for p in particles]
@@ -39,8 +41,8 @@ def test_table_holds_every_value(seed, key):
 
 def test_table_of_nothing_is_none():
     """No particles, or particles without isotopes, give no table."""
-    assert build_element_matrix([], "elements") is None
-    assert build_element_matrix([{"elements": {}}, {}], "elements") is None
+    assert table_of_values([], "elements") is None
+    assert table_of_values([{"elements": {}}, {}], "elements") is None
 
 
 @pytest.mark.filterwarnings("ignore")
@@ -53,12 +55,12 @@ def test_network_links(seed, key):
     for i in range(len(LABELS)):
         for j in range(i + 1, len(LABELS)):
             pairs = [(_value(p, key, LABELS[i]), _value(p, key, LABELS[j])) for p in particles]
-            pairs = [pair for pair in pairs if pair[0] > 0 and pair[1] > 0]
+            pairs = [pair for pair in pairs if min(pair) > 0 and max(pair) < math.inf]
             if len(pairs) >= 5:
                 r = pearsonr(*np.array(pairs, dtype=float).T)[0]
                 if abs(r) >= 0.1:
                     expected.append((i, j, r))
-    assert net._compute_edges(particles, LABELS, key, 0.1, 5) == expected
+    assert net.links(particles, LABELS, key, 0.1, 5) == expected
 
 
 @pytest.mark.parametrize("mode", ["Sum", "Mean"])
@@ -66,7 +68,7 @@ def test_network_links(seed, key):
 def test_node_amounts(seed, mode):
     """Sum adds every finite value; Mean averages the finite values above zero."""
     particles = _particles(seed)
-    amounts = net._compute_node_amounts(particles, LABELS + ["99Y"], "elements", mode)
+    amounts = net.amounts(particles, LABELS + ["99Y"], "elements", mode)
     for label in LABELS + ["99Y"]:
         values = [p["elements"][label] for p in particles if label in p["elements"]]
         values = [v for v in values if math.isfinite(v) and (mode == "Sum" or v > 0)]
@@ -77,17 +79,17 @@ def test_node_amounts(seed, mode):
 
 
 def test_opening_the_network_calculates_once(monkeypatch):
-    """The second drawing, at the final size, reuses the links of the first."""
+    """Showing the window at its final size does not work the links out again."""
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
     calls = []
-    original = net.NetworkDiagramNode.extract_network_data
-    monkeypatch.setattr(net.NetworkDiagramNode, "extract_network_data",
+    original = NetworkDiagramNode.extract_plot_data
+    monkeypatch.setattr(NetworkDiagramNode, "extract_plot_data",
                         lambda self: calls.append(1) or original(self))
-    node = net.NetworkDiagramNode()
+    node = NetworkDiagramNode()
     node.process_data({"type": "sample_data", "sample_name": "A", "particle_data": [
         {"elements": {"56Fe": float(i + 1), "63Cu": 2.0 * i + 1}} for i in range(20)]})
-    dialog = net.NetworkDisplayDialog(node)
+    dialog = NetworkWindow(node)
     dialog.show()
     for _ in range(5):
         app.processEvents()

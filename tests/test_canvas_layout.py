@@ -5,7 +5,7 @@ import pytest
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QApplication, QMainWindow
 
-from widget import canvas_layout as L
+from results.canvas import layout as L
 
 W, H = 130.0, 105.0
 
@@ -107,16 +107,17 @@ def test_branch_slot_starts_a_new_column_when_limited():
 def canvas():
     """A real Workflow Builder canvas with a batch node and three messy branches."""
     app = QApplication.instance() or QApplication([])
-    from widget.canvas_widgets import CanvasResultsDialog, _NODE_FACTORIES
+    from results.canvas.kinds import NODE_KINDS
+    from results.canvas.window import CanvasResultsDialog
     owner = QMainWindow()
     dlg = CanvasResultsDialog(owner)
     sc = dlg.canvas.scene
-    batch = _NODE_FACTORIES['batch_sample_selector'](owner)
+    batch = NODE_KINDS['batch_sample_selector'](owner)
     sc.add_node(batch, QPointF(40, 200))
     branches = []
     for i, kind in enumerate(['histogram_plot', 'box_plot', 'molar_ratio_plot']):
-        sel = _NODE_FACTORIES['sample_selector'](owner)
-        plot = _NODE_FACTORIES[kind](owner)
+        sel = NODE_KINDS['sample_selector'](owner)
+        plot = NODE_KINDS[kind](owner)
         sc.add_node(sel, QPointF(300 + 290 * i, 200))
         sc.add_node(plot, QPointF(450 + 290 * i, 200 + 37 * i))
         sc.add_link(batch, 'output', sel, 'input')
@@ -143,10 +144,10 @@ def test_arrange_button_tidies_and_ctrl_z_puts_it_back(canvas):
     sels = [after[s] for s, _ in branches]
     assert len({x for x, _ in sels}) == 1
     assert all(after[p][1] == pytest.approx(after[s][1]) for s, p in branches)
-    assert sc._undo_stack[-1][0] == 'move_nodes'
+    assert sc._done[-1][0] == 'move_nodes'
     assert sc.arrange_nodes(animate=False) == 0
     sc.undo()
-    sc._arrange_anim.setCurrentTime(sc._arrange_anim.duration())
+    sc._gliding.setCurrentTime(sc._gliding.duration())
     restored = _where(sc)
     assert all(restored[wn] == pytest.approx(before[wn]) for wn in before)
     assert dlg._arrange_btn.toolTip().startswith('Tidy the canvas')
@@ -154,17 +155,17 @@ def test_arrange_button_tidies_and_ctrl_z_puts_it_back(canvas):
 
 def test_insights_branch_goes_under_the_last_one(canvas):
     """A branch added the Insights way lands in the selector column, below the existing branches."""
-    import results.insights.panel as ip
-    from widget.canvas_widgets import _NODE_FACTORIES
+    from results.canvas.kinds import NODE_KINDS
+    from results.insights.panel.placing import place_branch
     dlg, sc, batch, branches, owner = canvas
     sc.arrange_nodes(animate=False)
-    sel = _NODE_FACTORIES['sample_selector'](owner)
-    plot = _NODE_FACTORIES['histogram_plot'](owner)
+    sel = NODE_KINDS['sample_selector'](owner)
+    plot = NODE_KINDS['histogram_plot'](owner)
     sc.add_node(sel, QPointF(-1900, -1900))
     sc.add_node(plot, QPointF(-1900, -1900))
     sc.add_link(batch, 'output', sel, 'input')
     sc.add_link(sel, 'output', plot, 'input')
-    ip._place_branch(sc, [sel, plot], batch)
+    place_branch(sc, [sel, plot], batch)
     now = _where(sc)
     column = now[branches[0][0]][0]
     assert now[sel][0] == pytest.approx(column)
@@ -178,9 +179,10 @@ def test_insights_branch_goes_under_the_last_one(canvas):
 
 def test_far_away_nodes_stay_reachable(canvas):
     """A node placed beyond the old 2000-unit edge grows the scrollable area to include it."""
-    from widget.canvas_widgets import _NODE_FACTORIES
+    from results.canvas import scene as scene_module
+    from results.canvas.kinds import NODE_KINDS
     dlg, sc, batch, branches, owner = canvas
-    far = _NODE_FACTORIES['histogram_plot'](owner)
+    far = NODE_KINDS['histogram_plot'](owner)
     sc.add_node(far, QPointF(400, 5200))
     note_x = 6100.0
     sc.node_items[branches[0][1]].setPos(QPointF(note_x, 300))
@@ -193,7 +195,7 @@ def test_far_away_nodes_stay_reachable(canvas):
     sc.node_items[branches[0][1]].setPos(QPointF(450, 200))
     sc.fit_scene_rect()
     shrunk = sc.sceneRect()
-    assert shrunk.bottom() == pytest.approx(sc.BASE_RECT.bottom())
+    assert shrunk.bottom() == pytest.approx(scene_module.BASE.bottom())
     assert shrunk.right() < note_x
 
 
@@ -209,16 +211,18 @@ def _wheel(view, dy, pixel=False, mods=None):
     view.wheelEvent(ev)
 
 
-def test_trackpad_swipe_moves_and_wheel_or_cmd_scroll_zooms(canvas):
+def test_trackpad_swipe_moves_and_wheel_or_cmd_scroll_zooms(canvas, monkeypatch):
     """A swipe scrolls the canvas without zooming; a mouse wheel and Cmd/Ctrl + swipe zoom."""
     from PySide6.QtCore import Qt
+
+    from results.canvas import scene as scene_module
     dlg, sc, batch, branches, owner = canvas
     view = dlg.canvas
     dlg.resize(900, 600)
     dlg.show()
     QApplication.processEvents()
     sc.setSceneRect(-4000, -4000, 8000, 8000)
-    sc.BASE_RECT = sc.sceneRect()
+    monkeypatch.setattr(scene_module, "BASE", sc.sceneRect())
     zoom = view._zoom
     before = view.verticalScrollBar().value()
     _wheel(view, -120, pixel=True)

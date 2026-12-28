@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from core.detection.background import dwell_of, ends_of
 from core.detection.exclusions import peaks_outside, without_regions
 
 
@@ -38,13 +39,15 @@ def detect_sample(peak_detector, signal, time_array, params, regions=()):
         use_window_size=params.get('use_window_size', False),
         window_size=params.get('window_size', 5000),
     )
-    particles = peak_detector.find_particles(
+    ends = ends_of(searched, background, threshold, dwell_of(time_array))
+    particles = peak_detector.find_particles_safe(
         time_array, searched, background, threshold,
         min_continuous_points=params['min_continuous'],
         integration_method=params.get('integration_method', "Background"),
         split_method=params.get('split_method', "1D Watershed"),
         sigma=params.get('sigma', 0.55),
         min_valley_ratio=params.get('valley_ratio', 0.50),
+        ends=ends,
     )
     return {
         'particles': peaks_outside(particles, time_array, regions),

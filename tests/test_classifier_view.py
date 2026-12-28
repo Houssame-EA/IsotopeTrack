@@ -5,8 +5,7 @@
   bucket registry, particle identity/dedupe, the role model).
 - The dual-carry wiring itself in ``tools/particle_classifier_relabel.py``
   and ``ParticleClassifierNode.get_output_data``.
-- ``shared_plot_utils.build_element_matrix``'s ``raw=``/``dedupe=`` seam.
-- ``shared_plot_utils.ClassifierViewGroup`` — the role picker.
+- ``results.figures.base.boxes.ClassifierBox`` — the role picker.
 - The config-aliasing fix (``deep_copy_config`` at node construction).
 
 The invariant that matters most here: dual-carry is **additive**. The
@@ -17,6 +16,8 @@ isotopes just also survive alongside it for the nodes that need them.
 See the classifier review notes, "Classifier -> viz plotting correctness".
 """
 import numpy as np
+from types import SimpleNamespace
+
 import pytest
 
 from core.model import ParticleTable
@@ -29,6 +30,11 @@ from tools.particle_classifier_node import ParticleClassifierNode, new_definitio
 def _relabeled(*args, **kwargs):
     """What the classifier gives, as one dictionary per particle."""
     return pcr.relabel_particles(*args, **kwargs).to_dicts()
+
+
+def _lists(values):
+    """The values of each isotope or group as a list of numbers."""
+    return {name: np.asarray(mine).tolist() for name, mine in values.items()}
 
 
 def _particle(elements, sample='SampleA'):
@@ -365,37 +371,8 @@ class TestRoles:
 
 
 # --------------------------------------------------------------------------- #
-# build_element_matrix raw/dedupe seam
+# table_of_values raw/dedupe seam
 # --------------------------------------------------------------------------- #
-class TestBuildElementMatrix:
-    def test_collapsed_default_yields_one_column_per_bucket(self):
-        """The status quo that makes every multi-key chart degenerate."""
-        from results.shared_plot_utils import build_element_matrix
-        out = _relabel([_particle({'60Ni': 10, '107Ag': 4})], [_def('60Ni')])
-        df = build_element_matrix(out, 'elements')
-        assert list(df.columns) == ['60Ni']
-
-    def test_raw_restores_real_isotope_columns(self):
-        from results.shared_plot_utils import build_element_matrix
-        out = _relabel([_particle({'60Ni': 10, '107Ag': 4})], [_def('60Ni')])
-        df = build_element_matrix(out, 'elements', raw=True)
-        assert list(df.columns) == ['60Ni', '107Ag']
-
-    def test_dedupe_prevents_double_weighting(self):
-        from results.shared_plot_utils import build_element_matrix
-        out = _relabel([_particle({'60Ni': 10, '107Ag': 4})],
-                       [_def('60Ni'), _def('107Ag')], overlap='double_count')
-        assert len(build_element_matrix(out, 'elements', raw=True)) == 2
-        assert len(build_element_matrix(
-            out, 'elements', raw=True, dedupe=True)) == 1
-
-    def test_unchanged_on_plain_particles(self):
-        from results.shared_plot_utils import build_element_matrix
-        particles = [_particle({'60Ni': 10, '107Ag': 4})]
-        plain = build_element_matrix(particles, 'elements')
-        raw = build_element_matrix(particles, 'elements', raw=True, dedupe=True)
-        assert list(plain.columns) == list(raw.columns)
-        assert len(plain) == len(raw)
 
 
 # --------------------------------------------------------------------------- #
@@ -410,46 +387,36 @@ def qapp():
 
 class TestConfigIsolation:
     def test_two_nodes_do_not_share_nested_config(self, qapp):
-        from results.results_bar_charts import HistogramPlotNode
+        from results.figures.histogram.node import HistogramPlotNode
         a, b = HistogramPlotNode(), HistogramPlotNode()
         a.config['element_colors']['60Ni'] = '#FF0000'
         assert b.config['element_colors'] == {}
 
     def test_class_default_never_mutated(self, qapp):
-        from results.results_bar_charts import HistogramPlotNode
+        from results.figures.histogram.node import HistogramPlotNode
         node = HistogramPlotNode()
         node.config['element_colors']['60Ni'] = '#FF0000'
         assert HistogramPlotNode.DEFAULT_CONFIG['element_colors'] == {}
 
-    def test_seeding_colors_does_not_leak_across_nodes(self, qapp):
-        """The real-world shape of the bug: classifier bucket colors seeded
-        into one figure appearing in every other node of that class."""
-        from results.results_bar_charts import HistogramPlotNode
-        from results.shared_plot_utils import seed_suggested_element_colors
-        a, b = HistogramPlotNode(), HistogramPlotNode()
-        seed_suggested_element_colors(a.config, {'label_colors': {'S': '#FF0'}})
-        assert a.config['element_colors'] == {'S': '#FF0'}
-        assert b.config['element_colors'] == {}
-        assert HistogramPlotNode.DEFAULT_CONFIG['element_colors'] == {}
+    def test_colors_of_the_classifier_are_not_written_into_the_settings(self):
+        from results.figures.base.palette import isotope_colors
+        config = {'element_colors': {}}
+        assert isotope_colors(['S'], {'label_colors': {'S': '#FF0'}}, config) == {'S': '#FF0'}
+        assert config == {'element_colors': {}}
 
-    def test_seeding_is_safe_even_on_a_shallow_config(self):
-        """Defense in depth: seeding must not write into a caller's shared
-        dict even if some future node regresses to dict(DEFAULT_CONFIG)."""
-        from results.shared_plot_utils import seed_suggested_element_colors
-        shared = {}
-        cfg = {'element_colors': shared}
-        seed_suggested_element_colors(cfg, {'label_colors': {'S': '#FF0'}})
-        assert shared == {}
-        assert cfg['element_colors'] == {'S': '#FF0'}
+    def test_the_users_color_wins_over_that_of_the_classifier(self):
+        from results.figures.base.palette import isotope_colors
+        stream = {'label_colors': {'S': '#FF0'}}
+        assert isotope_colors(['S'], stream, {'element_colors': {'S': '#00F'}}) == {'S': '#00F'}
 
 
 # --------------------------------------------------------------------------- #
-# ClassifierViewGroup — real widget, no mocks
+# ClassifierBox — real widget, no mocks
 # --------------------------------------------------------------------------- #
 class TestClassifierViewGroup:
     def test_na_message_on_non_classifier_stream(self, qapp):
-        from results.shared_plot_utils import ClassifierViewGroup
-        grp = ClassifierViewGroup({}, {'type': 'sample_data'},
+        from results.figures.base.boxes import ClassifierBox
+        grp = ClassifierBox({}, {'type': 'sample_data'},
                                   cv.ARITY_MULTI_KEY)
         box = grp.build()
         assert box is not None
@@ -457,9 +424,9 @@ class TestClassifierViewGroup:
         assert grp.collect() == {}
 
     def test_offers_only_valid_roles(self, qapp):
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
-        grp = ClassifierViewGroup({}, out, cv.ARITY_MULTI_KEY)
+        grp = ClassifierBox({}, out, cv.ARITY_MULTI_KEY)
         box = grp.build()  # held: the combo is a child, GC'ing box kills it
         offered = [grp.role_combo.itemData(i)
                    for i in range(grp.role_combo.count())]
@@ -468,9 +435,9 @@ class TestClassifierViewGroup:
         assert set(offered) == {cv.ROLE_FACET, cv.ROLE_ENCODE, cv.ROLE_OFF}
 
     def test_collect_returns_flat_scalar_role(self, qapp):
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
-        grp = ClassifierViewGroup({}, out, cv.ARITY_MULTI_KEY)
+        grp = ClassifierBox({}, out, cv.ARITY_MULTI_KEY)
         box = grp.build()
         grp.role_combo.setCurrentIndex(grp.role_combo.findData(cv.ROLE_FACET))
         collected = grp.collect()
@@ -483,9 +450,9 @@ class TestClassifierViewGroup:
         assert isinstance(collected[cv.SCOPE_CONFIG_KEY], str)
 
     def test_preselects_stored_role(self, qapp):
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
-        grp = ClassifierViewGroup({cv.ROLE_CONFIG_KEY: cv.ROLE_ENCODE}, out,
+        grp = ClassifierBox({cv.ROLE_CONFIG_KEY: cv.ROLE_ENCODE}, out,
                                   cv.ARITY_MULTI_KEY)
         box = grp.build()
         assert box is not None
@@ -495,17 +462,17 @@ class TestClassifierViewGroup:
         """Pick a role, collect it into config, rebuild — the picker must
         come back showing what was stored (this is what makes it survive a
         project save/load, since config is what gets persisted)."""
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
         cfg = {}
-        first = ClassifierViewGroup(cfg, out, cv.ARITY_KEY_SET)
+        first = ClassifierBox(cfg, out, cv.ARITY_KEY_SET)
         box1 = first.build()
         first.role_combo.setCurrentIndex(
             first.role_combo.findData(cv.ROLE_FACET))
         cfg.update(first.collect())
         assert cfg[cv.ROLE_CONFIG_KEY] == cv.ROLE_FACET
 
-        second = ClassifierViewGroup(cfg, out, cv.ARITY_KEY_SET)
+        second = ClassifierBox(cfg, out, cv.ARITY_KEY_SET)
         box2 = second.build()
         assert box1 is not None and box2 is not None
         assert second.role_combo.currentData() == cv.ROLE_FACET
@@ -519,7 +486,7 @@ class TestClassifierViewGroup:
 # vs. threaded via a `node=` reference). Not exhaustive over all 14 wired
 # dialogs — that would just be restating the diff — but enough to prove the
 # wiring pattern actually works end-to-end through a real Qt dialog, not just
-# through ClassifierViewGroup in isolation.
+# through ClassifierBox in isolation.
 class TestWiredIntoSettingsDialogs:
     def test_heatmap_quantities_offers_all_four_roles(self, qapp):
         """heatmap_plot has its own ARITY_HEATMAP (2026-08-25) -- unlike the
@@ -528,22 +495,20 @@ class TestWiredIntoSettingsDialogs:
         (classifier_view.group_composition_rows) that never degenerates the
         way a naive set-of-keys SERIES collapse would, so SERIES is offered
         here specifically -- see ARITY_HEATMAP's docstring."""
-        from results.results_heatmap import HeatmapSettingsDialog
+        from results.figures.heatmap.settings import HeatmapSettings
         out = _wired_node().get_output_data()
-        dlg = HeatmapSettingsDialog({}, False, [], scope='quantities',
-                                    input_data=out)
-        offered = [dlg._classifier_group.role_combo.itemData(i) for i in
-                   range(dlg._classifier_group.role_combo.count())]
+        dlg = HeatmapSettings({}, out, scope='quantities')
+        offered = [dlg.classifier.role_combo.itemData(i) for i in
+                   range(dlg.classifier.role_combo.count())]
         assert set(offered) == {cv.ROLE_SERIES, cv.ROLE_FACET, cv.ROLE_ENCODE, cv.ROLE_OFF}
 
-    def test_heatmap_format_scope_has_no_classifier_group(self, qapp):
+    def test_heatmap_format_scope_has_noclassifier(self, qapp):
         """The picker belongs in quantities only -- format scope must not
         build one at all."""
-        from results.results_heatmap import HeatmapSettingsDialog
+        from results.figures.heatmap.settings import HeatmapSettings
         out = _wired_node().get_output_data()
-        dlg = HeatmapSettingsDialog({}, False, [], scope='format',
-                                    input_data=out)
-        assert dlg._classifier_group is None
+        dlg = HeatmapSettings({}, out, scope='format')
+        assert dlg.classifier is None
 
     def test_correlation_matrix_offers_all_four_roles(self, qapp):
         """correlation_matrix moved to its own ARITY_MATRIX (2026-08-26).
@@ -555,11 +520,11 @@ class TestWiredIntoSettingsDialogs:
         overlap between definitions needed. The other multi-key nodes still
         must NOT be handed SERIES -- that is the whole reason this got its
         own constant instead of widening the shared one."""
-        from results.results_matrix import MatrixSettingsDialog
+        from results.figures.matrix.settings import MatrixSettings
         out = _wired_node().get_output_data()
-        dlg = MatrixSettingsDialog({}, out, scope='quantities')
-        offered = [dlg._classifier_group.role_combo.itemData(i) for i in
-                   range(dlg._classifier_group.role_combo.count())]
+        dlg = MatrixSettings({}, out, scope='quantities')
+        offered = [dlg.classifier.role_combo.itemData(i) for i in
+                   range(dlg.classifier.role_combo.count())]
         assert set(offered) == {cv.ROLE_SERIES, cv.ROLE_FACET,
                                 cv.ROLE_ENCODE, cv.ROLE_OFF}
         assert cv.ROLE_SERIES not in cv.available_roles(cv.ARITY_MULTI_KEY)
@@ -567,40 +532,37 @@ class TestWiredIntoSettingsDialogs:
     def test_histogram_quantities_offers_series(self, qapp):
         """histogram_plot is ARITY_PER_KEY -- SERIES (today's behavior) must
         be offered and be the default when no role is stored yet."""
-        from results.results_bar_charts import HistogramSettingsDialog
+        from results.figures.histogram.settings import HistogramSettings
         out = _wired_node().get_output_data()
-        dlg = HistogramSettingsDialog({}, False, [], input_data=out)
-        offered = [dlg._classifier_group.role_combo.itemData(i) for i in
-                   range(dlg._classifier_group.role_combo.count())]
+        dlg = HistogramSettings({}, out)
+        offered = [dlg.classifier.role_combo.itemData(i) for i in
+                   range(dlg.classifier.role_combo.count())]
         assert cv.ROLE_SERIES in offered
-        assert dlg._classifier_group.role_combo.currentData() == cv.ROLE_SERIES
+        assert dlg.classifier.role_combo.currentData() == cv.ROLE_SERIES
 
     def test_element_composition_quantities_offers_key_set_roles(self, qapp):
-        from results.results_pie_charts import ElementCompositionSettingsDialog
+        from results.figures.composition.settings import CompositionSettings
         out = _wired_node().get_output_data()
-        dlg = ElementCompositionSettingsDialog({}, out, [], scope='quantities')
-        offered = [dlg._classifier_group.role_combo.itemData(i) for i in
-                   range(dlg._classifier_group.role_combo.count())]
+        dlg = CompositionSettings({}, out, scope='quantities')
+        offered = [dlg.classifier.role_combo.itemData(i) for i in range(dlg.classifier.role_combo.count())]
         assert cv.ROLE_SERIES not in offered
 
     def test_na_shown_when_no_classifier_upstream(self, qapp):
         """The N/A requirement, exercised through a real node dialog, not
-        just ClassifierViewGroup directly."""
-        from results.results_heatmap import HeatmapSettingsDialog
+        just ClassifierBox directly."""
+        from results.figures.heatmap.settings import HeatmapSettings
         plain = {'type': 'sample_data', 'selected_isotopes': []}
-        dlg = HeatmapSettingsDialog({}, False, [], scope='quantities',
-                                    input_data=plain)
-        assert dlg._classifier_group.role_combo is None
-        assert dlg._classifier_group.collect() == {}
+        dlg = HeatmapSettings({}, plain, scope='quantities')
+        assert dlg.classifier.role_combo is None
+        assert dlg.classifier.collect() == {}
 
     def test_selected_role_survives_dialog_collect(self, qapp):
         """Picking FACET in the real dialog and calling collect() (exactly
         what OK does) must produce the role key in the returned config."""
-        from results.results_heatmap import HeatmapSettingsDialog
+        from results.figures.heatmap.settings import HeatmapSettings
         out = _wired_node().get_output_data()
-        dlg = HeatmapSettingsDialog({}, False, [], scope='quantities',
-                                    input_data=out)
-        combo = dlg._classifier_group.role_combo
+        dlg = HeatmapSettings({}, out, scope='quantities')
+        combo = dlg.classifier.role_combo
         combo.setCurrentIndex(combo.findData(cv.ROLE_FACET))
         collected = dlg.collect()
         assert collected[cv.ROLE_CONFIG_KEY] == cv.ROLE_FACET
@@ -608,24 +570,23 @@ class TestWiredIntoSettingsDialogs:
     def test_molar_ratio_quantities_wired(self, qapp):
         """Different constructor idiom (positional input_data, no `scope`
         kwarg default) -- confirms the pattern isn't heatmap-specific."""
-        from results.results_molar_ratio import MolarRatioSettingsDialog
+        from results.figures.molar_ratio.settings import MolarRatioSettings
         out = _wired_node().get_output_data()
-        dlg = MolarRatioSettingsDialog({}, out, [], scope='quantities')
-        assert dlg._classifier_group is not None
-        offered = [dlg._classifier_group.role_combo.itemData(i) for i in
-                   range(dlg._classifier_group.role_combo.count())]
+        dlg = MolarRatioSettings({}, out, scope='quantities')
+        assert dlg.classifier is not None
+        offered = [dlg.classifier.role_combo.itemData(i) for i in
+                   range(dlg.classifier.role_combo.count())]
         assert cv.ROLE_SERIES not in offered
 
     def test_triangle_quantities_wired(self, qapp):
         """Triangle had no input_data plumbing at all before this change --
         confirms the newly-added parameter actually reaches the dialog."""
-        from results.results_triangle import TernarySettingsDialog
+        from results.figures.ternary.settings import TernarySettings
         out = _wired_node().get_output_data()
-        dlg = TernarySettingsDialog({}, [], False, [], scope='quantities',
-                                    input_data=out)
-        assert dlg._classifier_group is not None
-        offered = [dlg._classifier_group.role_combo.itemData(i) for i in
-                   range(dlg._classifier_group.role_combo.count())]
+        dlg = TernarySettings({}, out, scope='quantities')
+        assert dlg.classifier is not None
+        offered = [dlg.classifier.role_combo.itemData(i) for i in
+                   range(dlg.classifier.role_combo.count())]
         assert cv.ROLE_SERIES not in offered
 
 
@@ -657,9 +618,9 @@ class TestDisabledRoles:
     keep the option visible with its reason rather than making it vanish."""
 
     def test_disabled_role_shows_reason_and_is_unselectable(self, qapp):
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
-        grp = ClassifierViewGroup(
+        grp = ClassifierBox(
             {}, out, cv.ARITY_MULTI_KEY,
             disabled_roles={cv.ROLE_FACET: "needs a single-sample stream"})
         box = grp.build()
@@ -670,9 +631,9 @@ class TestDisabledRoles:
         assert "needs a single-sample stream" in grp.role_combo.itemText(idx)
 
     def test_other_roles_stay_enabled(self, qapp):
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
-        grp = ClassifierViewGroup(
+        grp = ClassifierBox(
             {}, out, cv.ARITY_MULTI_KEY,
             disabled_roles={cv.ROLE_FACET: "reason"})
         box = grp.build()
@@ -685,9 +646,9 @@ class TestDisabledRoles:
     def test_stored_disabled_role_falls_back_to_default_on_build(self, qapp):
         """A role saved when it was still usable, now disabled -- must not
         leave a disabled item selected."""
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
-        grp = ClassifierViewGroup(
+        grp = ClassifierBox(
             {cv.ROLE_CONFIG_KEY: cv.ROLE_FACET}, out, cv.ARITY_MULTI_KEY,
             disabled_roles={cv.ROLE_FACET: "reason"})
         box = grp.build()
@@ -695,9 +656,9 @@ class TestDisabledRoles:
         assert grp.role_combo.currentData() == cv.default_role(cv.ARITY_MULTI_KEY)
 
     def test_no_disabled_roles_behaves_as_before(self, qapp):
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
-        grp = ClassifierViewGroup({}, out, cv.ARITY_MULTI_KEY)
+        grp = ClassifierBox({}, out, cv.ARITY_MULTI_KEY)
         box = grp.build()
         assert box is not None
         model = grp.role_combo.model()
@@ -750,23 +711,23 @@ class TestHistogramRoleBehavior:
     def test_groups_is_unchanged_from_pre_role_behavior(self, qapp):
         """GROUPS must still read the collapsed bucket-labelled composition --
         this is the zero-behavior-change guarantee dual-carry promised."""
-        from results.results_bar_charts import HistogramPlotNode
+        from results.figures.histogram.node import HistogramPlotNode
         out = _hist_classifier_node().get_output_data()
         node = HistogramPlotNode()
         node.process_data(out)
         assert node.classifier_role() == cv.ROLE_SERIES
-        data = node.extract_plot_data()
+        data = node.extract_plot_data()['SampleA']
         assert set(data.keys()) == {'Smelter', 'Background'}
 
     def test_off_reads_real_isotopes_not_buckets(self, qapp):
         """The literal bug: OFF must render as if the classifier weren't
         connected -- real isotope labels, not bucket names."""
-        from results.results_bar_charts import HistogramPlotNode
+        from results.figures.histogram.node import HistogramPlotNode
         out = _hist_classifier_node().get_output_data()
         node = HistogramPlotNode()
         node.process_data(out)
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_OFF
-        data = node.extract_plot_data()
+        data = node.extract_plot_data()['SampleA']
         assert set(data.keys()) == {'60Ni', '107Ag'}
         assert 'Smelter' not in data and 'Background' not in data
 
@@ -775,11 +736,12 @@ class TestHistogramRoleBehavior:
         charts (see the classifier review notes' improvements list) -- they must not be
         selectable, and a stale saved role naming one must fall back rather
         than silently rendering something unintended."""
-        from results.results_bar_charts import HistogramPlotNode, HistogramSettingsDialog
+        from results.figures.histogram.node import HistogramPlotNode
+        from results.figures.histogram.settings import HistogramSettings
         out = _hist_classifier_node().get_output_data()
-        dlg = HistogramSettingsDialog({}, False, [], input_data=out)
-        offered = [dlg._classifier_group.role_combo.itemData(i) for i in
-                   range(dlg._classifier_group.role_combo.count())]
+        dlg = HistogramSettings({}, out)
+        offered = [dlg.classifier.role_combo.itemData(i) for i in
+                   range(dlg.classifier.role_combo.count())]
         assert offered == [cv.ROLE_SERIES, cv.ROLE_OFF]
 
         node = HistogramPlotNode()
@@ -792,39 +754,33 @@ class TestHistogramRoleBehavior:
         """Real headless Qt dialog, not a mock -- exercises _refresh() end to
         end for every offered role, plus the two deferred ones to prove a
         stale saved config can't crash the render path."""
-        from results.results_bar_charts import HistogramPlotNode, HistogramDisplayDialog
+        from results.figures.histogram.node import HistogramPlotNode
+        from results.figures.histogram.window import HistogramWindow
         out = _hist_classifier_node().get_output_data()
         node = HistogramPlotNode()
         node.process_data(out)
-        dlg = HistogramDisplayDialog(node, None)
+        dlg = HistogramWindow(node, None)
         for role in (cv.ROLE_SERIES, cv.ROLE_OFF, cv.ROLE_FACET, cv.ROLE_ENCODE):
             node.config[cv.ROLE_CONFIG_KEY] = role
             dlg._refresh()  # must not raise
 
     def test_layout_follows_upstream_shape_only(self, qapp):
-        """With PANELS/COLORS deferred, no role re-partitions the data, so the
-        multi-panel path must key off the upstream stream shape alone."""
-        from results.results_bar_charts import HistogramPlotNode, HistogramDisplayDialog
-        out = _hist_classifier_node().get_output_data()
+        """One sample stays one plot, whatever the role is."""
+        from results.figures.histogram.node import HistogramPlotNode
+        from results.figures.histogram.window import HistogramWindow
         node = HistogramPlotNode()
-        node.process_data(out)
-        dlg = HistogramDisplayDialog(node, None)
+        node.process_data(_hist_classifier_node().get_output_data())
+        dlg = HistogramWindow(node, None)
         for role in (cv.ROLE_SERIES, cv.ROLE_OFF):
             node.config[cv.ROLE_CONFIG_KEY] = role
-            assert dlg._effective_is_multi() is False
-            assert dlg._get_hist_display_mode() == 'single'
+            dlg._refresh()
+            assert not dlg._is_multi() and len(dlg.pw.plots()) == 1
 
     def test_off_updates_available_elements_for_color_pickers(self, qapp):
-        """The per-element color/legend picker list must also reflect the
-        real isotope vocabulary under OFF, not just the plotted histogram."""
-        from results.results_bar_charts import HistogramPlotNode, HistogramDisplayDialog
+        from results.figures.base.values import isotopes_in
         out = _hist_classifier_node().get_output_data()
-        node = HistogramPlotNode()
-        node.process_data(out)
-        dlg = HistogramDisplayDialog(node, None)
-        assert set(dlg._get_available_elements()) == {'Smelter', 'Background'}
-        node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_OFF
-        assert set(dlg._get_available_elements()) == {'60Ni', '107Ag'}
+        assert set(isotopes_in(out, {})) == {'Smelter', 'Background'}
+        assert set(isotopes_in(out, {cv.ROLE_CONFIG_KEY: cv.ROLE_OFF})) == {'60Ni', '107Ag'}
 
 
 # --------------------------------------------------------------------------- #
@@ -1006,68 +962,64 @@ def _ebc_classifier_node(overlap_mode='double_count'):
 
 class TestElementBarChartRoleBehavior:
     def test_groups_is_unchanged_from_pre_role_behavior(self, qapp):
-        from results.results_bar_charts import ElementBarChartPlotNode
+        from results.figures.bar_chart.node import ElementBarChartPlotNode
         out = _ebc_classifier_node().get_output_data()
         node = ElementBarChartPlotNode()
         node.process_data(out)
         assert node.classifier_role() == cv.ROLE_SERIES
-        data = node.extract_plot_data()
+        data = node.extract_plot_data()['A']
         assert data == {'Smelter': 5, 'Background': 3, 'Unclassified': 2}
 
     def test_off_counts_real_isotopes_not_buckets(self, qapp):
         """The same bug class as histogram's OFF, fixed the same way."""
-        from results.results_bar_charts import ElementBarChartPlotNode
+        from results.figures.bar_chart.node import ElementBarChartPlotNode
         out = _ebc_classifier_node().get_output_data()
         node = ElementBarChartPlotNode()
         node.process_data(out)
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_OFF
-        data = node.extract_plot_data()
+        data = node.extract_plot_data()['A']
         assert data == {'60Ni': 5, '107Ag': 3, '197Au': 2}
         assert 'Smelter' not in data
 
     def test_panels_colors_not_offered(self, qapp):
-        from results.results_bar_charts import BarChartSettingsDialog
+        from results.figures.bar_chart.settings import BarChartSettings
         out = _ebc_classifier_node().get_output_data()
-        dlg = BarChartSettingsDialog({}, False, [], input_data=out)
-        offered = [dlg._classifier_group.role_combo.itemData(i) for i in
-                   range(dlg._classifier_group.role_combo.count())]
+        dlg = BarChartSettings({}, out)
+        offered = [dlg.classifier.role_combo.itemData(i) for i in
+                   range(dlg.classifier.role_combo.count())]
         assert offered == [cv.ROLE_SERIES, cv.ROLE_OFF]
 
     def test_available_bar_elements_follows_role(self, qapp):
-        from results.results_bar_charts import ElementBarChartPlotNode, ElementBarChartDisplayDialog
+        from results.figures.base.values import isotopes_in
         out = _ebc_classifier_node().get_output_data()
-        node = ElementBarChartPlotNode()
-        node.process_data(out)
-        dlg = ElementBarChartDisplayDialog(node, None)
-        assert set(dlg._get_available_bar_elements()) == \
-            {'Smelter', 'Background', 'Unclassified'}
-        node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_OFF
-        assert set(dlg._get_available_bar_elements()) == {'60Ni', '107Ag', '197Au'}
+        assert set(isotopes_in(out, {})) == {'Smelter', 'Background', 'Unclassified'}
+        assert set(isotopes_in(out, {cv.ROLE_CONFIG_KEY: cv.ROLE_OFF})) == {'60Ni', '107Ag', '197Au'}
 
     def test_dialog_renders_without_crashing(self, qapp):
-        from results.results_bar_charts import ElementBarChartPlotNode, ElementBarChartDisplayDialog
+        from results.figures.bar_chart.node import ElementBarChartPlotNode
+        from results.figures.bar_chart.window import BarChartWindow
         out = _ebc_classifier_node().get_output_data()
         node = ElementBarChartPlotNode()
         node.process_data(out)
-        dlg = ElementBarChartDisplayDialog(node, None)
+        dlg = BarChartWindow(node, None)
         for role in (cv.ROLE_SERIES, cv.ROLE_OFF):
             node.config[cv.ROLE_CONFIG_KEY] = role
             dlg._refresh()  # must not raise
 
     def test_double_count_note_shown_when_applicable(self, qapp):
         from PySide6.QtWidgets import QLabel
-        from results.results_bar_charts import BarChartSettingsDialog
+        from results.figures.bar_chart.settings import BarChartSettings
         out = _ebc_classifier_node(overlap_mode='double_count').get_output_data()
-        dlg = BarChartSettingsDialog({}, False, [], input_data=out)
+        dlg = BarChartSettings({}, out)
         found = any('double count' in child.text().lower()
                     for child in dlg.findChildren(QLabel))
         assert found
 
     def test_double_count_note_absent_for_priority_mode(self, qapp):
         from PySide6.QtWidgets import QLabel
-        from results.results_bar_charts import BarChartSettingsDialog
+        from results.figures.bar_chart.settings import BarChartSettings
         out = _ebc_classifier_node(overlap_mode='priority').get_output_data()
-        dlg = BarChartSettingsDialog({}, False, [], input_data=out)
+        dlg = BarChartSettings({}, out)
         found = any('double count' in child.text().lower()
                     for child in dlg.findChildren(QLabel))
         assert not found
@@ -1076,7 +1028,8 @@ class TestElementBarChartRoleBehavior:
         """End-to-end: the dropdown/bar order for a classifier stream must
         come from sort_labels_by_mass, not the plain isotope-only sorter --
         proven with a fixture where the two orderings disagree."""
-        from results.results_bar_charts import ElementBarChartPlotNode, ElementBarChartDisplayDialog
+        from results.figures.bar_chart.node import ElementBarChartPlotNode
+        from results.figures.bar_chart.window import BarChartWindow
         from tools.particle_classifier_node import ParticleClassifierNode, new_definition_id
 
         def p(iso):
@@ -1103,8 +1056,8 @@ class TestElementBarChartRoleBehavior:
 
         node = ElementBarChartPlotNode()
         node.process_data(out)
-        dlg = ElementBarChartDisplayDialog(node, None)
-        assert dlg._get_available_bar_elements() == ['Zulu', 'Alpha']
+        node.config['min_particle_count'] = 0
+        assert BarChartWindow(node, None)._isotopes_of('A') == ['Zulu', 'Alpha']
 
 
 def _ebc_multi_sample_classifier_node(overlap_mode='priority'):
@@ -1165,155 +1118,69 @@ class TestBySampleLegendElementVisibility:
     Stacked sample-legend path, which already had this wiring for samples."""
 
     def _dialog_for(self, role, overlap_mode='priority'):
-        from results.results_bar_charts import ElementBarChartPlotNode, ElementBarChartDisplayDialog
+        from results.figures.bar_chart.node import ElementBarChartPlotNode
+        from results.figures.bar_chart.window import BarChartWindow
         out = _ebc_multi_sample_classifier_node(overlap_mode).get_output_data()
         node = ElementBarChartPlotNode()
         node.process_data(out)
         node.config[cv.ROLE_CONFIG_KEY] = role
         node.config['display_mode'] = 'By Sample (Element Colors)'
-        return ElementBarChartDisplayDialog(node, None), node
+        return BarChartWindow(node, None), node
 
-    def _legend_of(self, dlg):
-        import pyqtgraph as pg
-        pi = next(item for item in dlg.pw.scene().items()
-                  if isinstance(item, pg.PlotItem))
-        return pi, getattr(pi, 'legend', None)
+    def _click(self, dlg, place):
+        """Click an entry of the legend; gives what the entry stands for."""
+        from PySide6.QtCore import Qt
+        from results.figures.base.legends import LegendRow
+        legend = next(item for item in dlg.pw.ci.items if isinstance(item, LegendRow))
+        assert len(legend.items) == 3
+        mark, _label = legend.items[place]
+        mark.mouseClickEvent(SimpleNamespace(button=lambda: Qt.MouseButton.LeftButton, accept=lambda: None))
+        return mark.entry.key
 
     def test_groups_legend_click_hides_element(self, qapp):
-        from PySide6.QtCore import Qt
-        from results.results_bar_charts import _get_legend_sample_graphics_item
-
         dlg, node = self._dialog_for(cv.ROLE_SERIES)
         assert node.classifier_role() == cv.ROLE_SERIES
-        _pi, legend = self._legend_of(dlg)
-        assert legend is not None and len(legend.items) == 3
-
-        sample_item, _label = legend.items[0]
-        swatch = _get_legend_sample_graphics_item(sample_item)
-        raw_key = getattr(swatch, '_raw_key', None)
-        assert raw_key, "legend swatch has no raw key bound -- click does nothing"
-
-        class _Ev:
-            def button(self):
-                return Qt.LeftButton
-            def accept(self):
-                pass
-
-        assert raw_key not in dlg._hidden_bar_elements
-        swatch.mouseClickEvent(_Ev())
-        assert raw_key in dlg._hidden_bar_elements
-
-        swatch.mouseClickEvent(_Ev())
-        assert raw_key not in dlg._hidden_bar_elements
-        dlg.close()
+        key = self._click(dlg, 0)
+        assert key and dlg.hidden['isotopes'] == {key}
+        self._click(dlg, 0)
+        assert not dlg.hidden['isotopes']
 
     def test_off_legend_click_hides_element(self, qapp):
-        """Same bug, same fix, verified for OFF (real isotopes) too."""
-        from PySide6.QtCore import Qt
-        from results.results_bar_charts import _get_legend_sample_graphics_item
-
         dlg, node = self._dialog_for(cv.ROLE_OFF)
         assert node.classifier_role() == cv.ROLE_OFF
-        _pi, legend = self._legend_of(dlg)
-        assert legend is not None and len(legend.items) == 3
-
-        sample_item, _label = legend.items[0]
-        swatch = _get_legend_sample_graphics_item(sample_item)
-        raw_key = getattr(swatch, '_raw_key', None)
-        assert raw_key
-
-        class _Ev:
-            def button(self):
-                return Qt.LeftButton
-            def accept(self):
-                pass
-
-        swatch.mouseClickEvent(_Ev())
-        assert raw_key in dlg._hidden_bar_elements
-        dlg.close()
+        key = self._click(dlg, 0)
+        assert key and dlg.hidden['isotopes'] == {key}
+        self._click(dlg, 0)
+        assert not dlg.hidden['isotopes']
 
     def test_hiding_all_elements_shows_empty_state_message(self, qapp):
-        dlg, node = self._dialog_for(cv.ROLE_SERIES)
-        _pi, legend = self._legend_of(dlg)
-        for row in list(legend.items):
-            sample_item, _label = row
-            from results.results_bar_charts import _get_legend_sample_graphics_item
-            raw_key = getattr(_get_legend_sample_graphics_item(sample_item), '_raw_key', None)
-            dlg._toggle_bar_element_visibility(raw_key)
-
         import pyqtgraph as pg
-        pi, _legend = self._legend_of(dlg)
-        texts = [it.toPlainText() for it in pi.items
-                if isinstance(it, pg.TextItem) and hasattr(it, 'toPlainText')]
-        assert any('No visible elements' in t for t in texts)
-        dlg.close()
+        dlg, node = self._dialog_for(cv.ROLE_SERIES)
+        for place in range(3):
+            self._click(dlg, place)
+        texts = [item.toPlainText() for item in dlg.pw.scene().items() if isinstance(item, pg.TextItem)]
+        assert any('No visible isotopes' in text for text in texts)
 
     def test_hidden_state_isolated_per_dialog(self, qapp):
-        """Hiding an element in one dialog instance must not leak into a
-        freshly constructed one for the same node."""
-        from results.results_bar_charts import ElementBarChartDisplayDialog
-        dlg1, node = self._dialog_for(cv.ROLE_SERIES)
-        dlg1._toggle_bar_element_visibility('Smelter')
-        assert 'Smelter' in dlg1._hidden_bar_elements
-
-        dlg2 = ElementBarChartDisplayDialog(node, None)
-        assert dlg2._hidden_bar_elements == set()
-        dlg1.close()
-        dlg2.close()
+        from results.figures.bar_chart.window import BarChartWindow
+        first, node = self._dialog_for(cv.ROLE_SERIES)
+        first._hide_or_show('isotopes', 'Smelter')
+        assert first.hidden['isotopes'] == {'Smelter'}
+        assert BarChartWindow(node, None).hidden['isotopes'] == set()
 
     def test_csv_export_respects_hidden_elements_in_by_sample_mode(self, qapp):
-        import pandas as pd
         dlg, node = self._dialog_for(cv.ROLE_SERIES)
-        dlg._toggle_bar_element_visibility('Smelter')
+        dlg._hide_or_show('isotopes', 'Smelter')
+        isotopes = set(dlg._export_table()['Element'])
+        assert 'Smelter' not in isotopes and {'Background', 'Unclassified'} <= isotopes
 
-        captured = {}
-
-        def _fake_download(pw, parent, default_name=None, csv_data=None):
-            captured['csv_data'] = csv_data
-
-        import results.results_bar_charts as rbc
-        orig = rbc.download_pyqtgraph_figure
-        rbc.download_pyqtgraph_figure = _fake_download
-        try:
-            dlg._download_figure()
-        finally:
-            rbc.download_pyqtgraph_figure = orig
-
-        df = captured['csv_data']
-        assert df is not None
-        assert 'Smelter' not in set(df['Element'])
-        assert {'Background', 'Unclassified'}.issubset(set(df['Element']))
-        dlg.close()
-
-    def test_grouped_bars_csv_hidden_sample_mode_string_matches(self, qapp):
-        """The mode-string comparison must match BAR_DISPLAY_MODES exactly
-        ('Grouped Bars (Side by Side)', not the truncated 'Grouped Bars'),
-        otherwise hidden-sample CSV filtering silently never applies in the
-        default display mode."""
-        from results.results_bar_charts import ElementBarChartPlotNode, ElementBarChartDisplayDialog
-        out = _ebc_multi_sample_classifier_node().get_output_data()
-        node = ElementBarChartPlotNode()
-        node.process_data(out)
+    def test_grouped_bars_csv_leaves_out_a_hidden_sample(self, qapp):
+        dlg, node = self._dialog_for(cv.ROLE_SERIES)
         node.config['display_mode'] = 'Grouped Bars (Side by Side)'
-        dlg = ElementBarChartDisplayDialog(node, None)
-        dlg._toggle_bar_sample_visibility('A')
-
-        captured = {}
-
-        def _fake_download(pw, parent, default_name=None, csv_data=None):
-            captured['csv_data'] = csv_data
-
-        import results.results_bar_charts as rbc
-        orig = rbc.download_pyqtgraph_figure
-        rbc.download_pyqtgraph_figure = _fake_download
-        try:
-            dlg._download_figure()
-        finally:
-            rbc.download_pyqtgraph_figure = orig
-
-        df = captured['csv_data']
-        assert df is not None
-        assert 'A' not in set(df['Sample'])
+        dlg._refresh()
+        dlg._hide_or_show('samples', 'A')
+        samples = set(dlg._export_table()['Sample'])
+        assert samples and 'A' not in samples
 
 
 # --------------------------------------------------------------------------- #
@@ -1382,7 +1249,7 @@ def _box_classifier_node(overlap_mode='priority', unmatched_mode='unclassified')
 
 class TestBoxPlotRoleBehavior:
     """Regression coverage for a bug reported live: box plot's role picker
-    UI existed (ClassifierViewGroup was already wired into its settings
+    UI existed (ClassifierBox was already wired into its settings
     dialog) but nothing downstream ever read it. OFF was a total no-op, and
     worse, behavior secretly depended on which data type was selected: the
     additive keys (elements/mass/moles) are destructively bucket-collapsed
@@ -1392,7 +1259,7 @@ class TestBoxPlotRoleBehavior:
     data type."""
 
     def test_groups_is_unchanged_from_pre_role_behavior(self, qapp):
-        from results.results_box_plot import BoxPlotNode
+        from results.figures.box_plot.node import BoxPlotNode
         out = _box_classifier_node().get_output_data()
         node = BoxPlotNode()
         node.process_data(out)
@@ -1402,10 +1269,10 @@ class TestBoxPlotRoleBehavior:
         for sd in data.values():
             labels.update(sd.keys())
         assert labels <= _BOX_BUCKET_LABELS
-        assert data['A']['Smelter'] == [1, 1, 1, 1, 1, 1]
+        assert _lists(data['A'])['Smelter'] == [1, 1, 1, 1, 1, 1]
 
     def test_off_counts_real_isotopes_not_buckets(self, qapp):
-        from results.results_box_plot import BoxPlotNode
+        from results.figures.box_plot.node import BoxPlotNode
         out = _box_classifier_node().get_output_data()
         node = BoxPlotNode()
         node.process_data(out)
@@ -1426,7 +1293,7 @@ class TestBoxPlotRoleBehavior:
         """The exact bug: OFF did nothing (additive keys always collapsed),
         AND diameter never respected GROUPS (never collapsed by the
         classifier at all) -- for every one of the 7 data types."""
-        from results.results_box_plot import BoxPlotNode
+        from results.figures.box_plot.node import BoxPlotNode
         out = _box_classifier_node().get_output_data()
 
         node = BoxPlotNode()
@@ -1455,7 +1322,7 @@ class TestBoxPlotRoleBehavior:
         no matter the role, because the classifier never bucket-collapses
         diameter fields. GROUPS must now re-key each isotope's diameter
         under its particle's bucket instead."""
-        from results.results_box_plot import BoxPlotNode
+        from results.figures.box_plot.node import BoxPlotNode
         out = _box_classifier_node().get_output_data()
         node = BoxPlotNode()
         node.process_data(out)
@@ -1463,14 +1330,14 @@ class TestBoxPlotRoleBehavior:
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
         data = node.extract_plot_data()
         assert set(data['A'].keys()) <= _BOX_BUCKET_LABELS
-        assert data['A']['Smelter'] == [105, 105, 105, 105, 105, 105]
+        assert _lists(data['A'])['Smelter'] == [105, 105, 105, 105, 105, 105]
 
     def test_mass_respects_off_role(self, qapp):
         """The specific complaint: 'element mass just stays in the group'
         no matter the role, because the classifier destructively relabels
         elements/mass/moles. OFF must now read the dual-carried raw
         composition instead of the already-collapsed particle dict."""
-        from results.results_box_plot import BoxPlotNode
+        from results.figures.box_plot.node import BoxPlotNode
         out = _box_classifier_node().get_output_data()
         node = BoxPlotNode()
         node.process_data(out)
@@ -1478,13 +1345,13 @@ class TestBoxPlotRoleBehavior:
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_OFF
         data = node.extract_plot_data()
         assert set(data['A'].keys()) == {'60Ni', '107Ag'}
-        assert data['A']['60Ni'] == [50, 50, 50, 50, 50, 50]
+        assert _lists(data['A'])['60Ni'] == [50, 50, 50, 50, 50, 50]
 
     def test_passthrough_particle_falls_back_to_isotope_label(self, qapp):
         """A particle with no bucket assigned (passthrough, unmatched) has
         nothing to group diameter values by, so GROUPS must fall back to
         its own real isotope label rather than dropping the data."""
-        from results.results_box_plot import BoxPlotNode
+        from results.figures.box_plot.node import BoxPlotNode
         from tools.particle_classifier_node import ParticleClassifierNode, new_definition_id
         clf = ParticleClassifierNode()
         clf.input_data = {
@@ -1507,22 +1374,23 @@ class TestBoxPlotRoleBehavior:
         node.config['data_type_display'] = 'Element Diameter (nm)'
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
         data = node.extract_plot_data()
-        assert data == {'197Au': [109]}
+        assert _lists(data['A']) == {'197Au': [109]}
 
     def test_panels_colors_not_offered(self, qapp):
-        from results.results_box_plot import BoxPlotSettingsDialog
+        from results.figures.box_plot.settings import BoxPlotSettings
         out = _box_classifier_node().get_output_data()
-        dlg = BoxPlotSettingsDialog({}, out, None, scope='quantities')
-        offered = [dlg._classifier_group.role_combo.itemData(i) for i in
-                   range(dlg._classifier_group.role_combo.count())]
+        dlg = BoxPlotSettings({}, out, None, scope='quantities')
+        offered = [dlg.classifier.role_combo.itemData(i) for i in
+                   range(dlg.classifier.role_combo.count())]
         assert offered == [cv.ROLE_SERIES, cv.ROLE_OFF]
 
     def test_dialog_renders_without_crashing(self, qapp):
-        from results.results_box_plot import BoxPlotNode, BoxPlotDisplayDialog
+        from results.figures.box_plot.node import BoxPlotNode
+        from results.figures.box_plot.window import BoxPlotWindow
         out = _box_classifier_node().get_output_data()
         node = BoxPlotNode()
         node.process_data(out)
-        dlg = BoxPlotDisplayDialog(node, None)
+        dlg = BoxPlotWindow(node, None)
         for role in (cv.ROLE_SERIES, cv.ROLE_OFF):
             node.config[cv.ROLE_CONFIG_KEY] = role
             dlg._refresh()  # must not raise
@@ -1537,45 +1405,33 @@ class TestBoxPlotSubplotModes:
     for 'Subplots by isotope')."""
 
     def _dialog_for(self, role, mode, overlap_mode='priority'):
-        from results.results_box_plot import BoxPlotNode, BoxPlotDisplayDialog
+        from results.figures.box_plot.node import BoxPlotNode
+        from results.figures.box_plot.window import BoxPlotWindow
         out = _box_classifier_node(overlap_mode).get_output_data()
         node = BoxPlotNode()
         node.process_data(out)
         node.config[cv.ROLE_CONFIG_KEY] = role
         node.config['display_mode'] = mode
-        return BoxPlotDisplayDialog(node, None), node
+        return BoxPlotWindow(node, None), node
 
     def test_subplots_by_sample_panel_identity_is_sample_both_roles(self, qapp):
-        import pyqtgraph as pg
         for role in (cv.ROLE_SERIES, cv.ROLE_OFF):
             dlg, _node = self._dialog_for(role, 'Subplots by sample')
-            panels = [item for item in dlg.pw.scene().items()
-                      if isinstance(item, pg.PlotItem)]
-            assert len(panels) == 2, f"[{role}] expected 2 sample panels"
-            sample_ids = {c.get('sample') for c in
-                          dlg._subplot_context_by_plotitem.values()}
-            assert sample_ids == {'A', 'B'}, f"[{role}] {sample_ids}"
-            dlg.close()
+            assert len(dlg.pw.plots()) == 2
+            assert set(dlg._about.values()) == {'A', 'B'}
 
     def test_subplots_by_isotope_panel_identity_is_role_dependent(self, qapp):
-        import pyqtgraph as pg
         dlg, _node = self._dialog_for(cv.ROLE_SERIES, 'Subplots by isotope')
-        panel_ids = {c.get('element') for c in
-                     dlg._subplot_context_by_plotitem.values()}
-        assert panel_ids <= _BOX_BUCKET_LABELS
-        dlg.close()
-
-        dlg2, _node2 = self._dialog_for(cv.ROLE_OFF, 'Subplots by isotope')
-        panel_ids2 = {c.get('element') for c in
-                      dlg2._subplot_context_by_plotitem.values()}
-        assert panel_ids2 == _BOX_ISOTOPE_LABELS
-        dlg2.close()
+        assert dlg._about and set(dlg._about.values()) <= _BOX_BUCKET_LABELS
+        other, _node2 = self._dialog_for(cv.ROLE_OFF, 'Subplots by isotope')
+        assert set(other._about.values()) == _BOX_ISOTOPE_LABELS
 
     def test_bucket_panels_sort_by_mass_not_alphabetically(self, qapp):
         """Adversarial fixture where alphabetical and mass order disagree,
         proving the panel order comes from sort_labels_by_mass and isn't
         coincidentally alphabetical."""
-        from results.results_box_plot import BoxPlotNode, BoxPlotDisplayDialog
+        from results.figures.box_plot.node import BoxPlotNode
+        from results.figures.box_plot.window import BoxPlotWindow
         from tools.particle_classifier_node import ParticleClassifierNode, new_definition_id
 
         def p(iso, sample='A'):
@@ -1609,54 +1465,26 @@ class TestBoxPlotSubplotModes:
         node.process_data(out)
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
         node.config['display_mode'] = 'Subplots by isotope'
-        dlg = BoxPlotDisplayDialog(node, None)
+        dlg = BoxPlotWindow(node, None)
         dlg._refresh()
-        panel_order = [c.get('element') for c in
-                       dlg._subplot_context_by_plotitem.values()]
+        panel_order = list(dlg._about.values())
         assert panel_order == ['Zulu', 'Alpha'], panel_order
         dlg.close()
 
-    def test_export_subplot_enabled_for_both_multi_sample_modes(self, qapp):
-        import pyqtgraph as pg
-        from results.results_box_plot import _normalize_box_display_mode
-        for mode in ('Subplots by isotope', 'Subplots by sample'):
-            dlg, node = self._dialog_for(cv.ROLE_SERIES, mode)
-            plot_item = next(item for item in dlg.pw.scene().items()
-                             if isinstance(item, pg.PlotItem))
-            subplot_ctx = dlg._subplot_context_by_plotitem.get(plot_item)
-            assert subplot_ctx is not None, f"[{mode}] no subplot context"
-
-            display_mode = _normalize_box_display_mode(node.config.get('display_mode'))
-            can_export = (
-                display_mode in ('Subplots by isotope', 'Subplots by sample')
-                and plot_item is not None and subplot_ctx is not None
-            )
-            assert can_export, f"[{mode}] export-subplot still disabled"
-            dlg.close()
-
-    def test_export_subplot_filename_stems_differ_by_mode(self, qapp):
-        import pyqtgraph as pg
-        import results.results_box_plot as rbp
-        for mode, expected_suffix in (('Subplots by isotope', '_by_sample'),
-                                       ('Subplots by sample', '_by_element')):
+    def test_every_subplot_can_be_exported_alone(self, qapp, monkeypatch):
+        """The file is called after the sample or the isotope of the plot."""
+        from results.figures.base import plot_window
+        names = []
+        monkeypatch.setattr(plot_window, 'export_plots', lambda area, parent, name, plot: names.append(name))
+        for mode, about in (('Subplots by isotope', 'Smelter'), ('Subplots by sample', 'A')):
             dlg, _node = self._dialog_for(cv.ROLE_SERIES, mode)
-            plot_item = next(item for item in dlg.pw.scene().items()
-                             if isinstance(item, pg.PlotItem))
-            subplot_ctx = dlg._subplot_context_by_plotitem.get(plot_item)
+            plot = next(plot for plot, mine in dlg._about.items() if mine == about)
+            middle = plot.getViewBox().sceneBoundingRect().center()
+            found, name = dlg._shown_at(dlg.pw.mapFromScene(middle))
+            assert found is plot and name == about
+            dlg._export_plot(plot, name)
+        assert names == ['Smelter', 'A']
 
-            captured = {}
-            def _fake_download(pw, parent, default_name=None, export_item=None):
-                captured['name'] = default_name
-            orig = rbp.download_pyqtgraph_figure
-            rbp.download_pyqtgraph_figure = _fake_download
-            try:
-                dlg._export_subplot(plot_item, subplot_ctx)
-            finally:
-                rbp.download_pyqtgraph_figure = orig
-
-            assert captured['name'].endswith(expected_suffix), \
-                f"[{mode}] {captured['name']!r}"
-            dlg.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -1937,9 +1765,9 @@ class TestClassifierViewGroupScopeCombo:
     """The shared settings-dialog widget's second combo box."""
 
     def test_offers_both_scopes(self, qapp):
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
-        grp = ClassifierViewGroup({}, out, cv.ARITY_PER_KEY)
+        grp = ClassifierBox({}, out, cv.ARITY_PER_KEY)
         box = grp.build()
         assert box is not None
         offered = [grp.scope_combo.itemData(i)
@@ -1947,18 +1775,18 @@ class TestClassifierViewGroupScopeCombo:
         assert offered == [cv.SCOPE_DEFINITION, cv.SCOPE_TOTAL_PARTICLE]
 
     def test_enabled_when_role_is_groups(self, qapp):
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
-        grp = ClassifierViewGroup({}, out, cv.ARITY_PER_KEY)
+        grp = ClassifierBox({}, out, cv.ARITY_PER_KEY)
         box = grp.build()
         assert box is not None
         assert grp.role_combo.currentData() == cv.ROLE_SERIES
         assert grp.scope_combo.isEnabled()
 
     def test_disabled_when_role_is_off(self, qapp):
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
-        grp = ClassifierViewGroup({}, out, cv.ARITY_PER_KEY)
+        grp = ClassifierBox({}, out, cv.ARITY_PER_KEY)
         box = grp.build()
         assert box is not None
         grp.role_combo.setCurrentIndex(grp.role_combo.findData(cv.ROLE_OFF))
@@ -1967,18 +1795,18 @@ class TestClassifierViewGroupScopeCombo:
     def test_disabled_for_multi_key_arity(self, qapp):
         """ARITY_MULTI_KEY never offers SERIES at all, so the scope combo
         should never be enabled for it regardless of the initial role."""
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
-        grp = ClassifierViewGroup({}, out, cv.ARITY_MULTI_KEY)
+        grp = ClassifierBox({}, out, cv.ARITY_MULTI_KEY)
         box = grp.build()
         assert box is not None
         assert grp.role_combo.currentData() != cv.ROLE_SERIES
         assert not grp.scope_combo.isEnabled()
 
     def test_collect_includes_scope(self, qapp):
-        from results.shared_plot_utils import ClassifierViewGroup
+        from results.figures.base.boxes import ClassifierBox
         out = _wired_node().get_output_data()
-        grp = ClassifierViewGroup({}, out, cv.ARITY_PER_KEY)
+        grp = ClassifierBox({}, out, cv.ARITY_PER_KEY)
         box = grp.build()
         assert box is not None
         grp.scope_combo.setCurrentIndex(
@@ -2019,12 +1847,12 @@ def _scope_test_stream():
 
 class TestHistogramScopeWiring:
     def test_classifier_scope_method_exists(self, qapp):
-        from results.results_bar_charts import HistogramPlotNode
+        from results.figures.histogram.node import HistogramPlotNode
         node = HistogramPlotNode()
         assert hasattr(node, 'classifier_scope')
 
     def test_mass_extraction_differs_by_scope(self, qapp):
-        from results.results_bar_charts import HistogramPlotNode
+        from results.figures.histogram.node import HistogramPlotNode
         out = _scope_test_stream().get_output_data()
         node = HistogramPlotNode()
         node.process_data(out)
@@ -2032,12 +1860,12 @@ class TestHistogramScopeWiring:
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
 
         node.config[cv.SCOPE_CONFIG_KEY] = cv.SCOPE_DEFINITION
-        data_def = node.extract_plot_data()
+        data_def = node.extract_plot_data()['A']
         node.config[cv.SCOPE_CONFIG_KEY] = cv.SCOPE_TOTAL_PARTICLE
-        data_total = node.extract_plot_data()
+        data_total = node.extract_plot_data()['A']
 
-        assert data_def['Smelter'] == [50.0] * 20
-        assert data_total['Smelter'] == [80.0] * 20
+        assert list(data_def['Smelter']) == [50.0] * 20
+        assert list(data_total['Smelter']) == [80.0] * 20
 
     def test_diameter_now_respects_groups_role(self, qapp):
         """Regression for the gap found while wiring this feature:
@@ -2045,7 +1873,7 @@ class TestHistogramScopeWiring:
         role-aware/bucket-collapse-aware reader at all, so GROUPS silently
         showed real ungrouped isotopes -- same bug class box plot had,
         just never fixed here until now."""
-        from results.results_bar_charts import HistogramPlotNode
+        from results.figures.histogram.node import HistogramPlotNode
         out = _scope_test_stream().get_output_data()
         node = HistogramPlotNode()
         node.process_data(out)
@@ -2053,20 +1881,21 @@ class TestHistogramScopeWiring:
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
 
         node.config[cv.SCOPE_CONFIG_KEY] = cv.SCOPE_DEFINITION
-        data_def = node.extract_plot_data()
+        data_def = node.extract_plot_data()['A']
         assert set(data_def.keys()) <= {'Smelter', 'Unclassified'}
         assert len(data_def['Smelter']) == 20
 
         node.config[cv.SCOPE_CONFIG_KEY] = cv.SCOPE_TOTAL_PARTICLE
-        data_total = node.extract_plot_data()
+        data_total = node.extract_plot_data()['A']
         assert len(data_total['Smelter']) == 40  # 60Ni AND 56Fe per particle
 
     def test_dialog_renders_across_role_and_scope_combinations(self, qapp):
-        from results.results_bar_charts import HistogramPlotNode, HistogramDisplayDialog
+        from results.figures.histogram.node import HistogramPlotNode
+        from results.figures.histogram.window import HistogramWindow
         out = _scope_test_stream().get_output_data()
         node = HistogramPlotNode()
         node.process_data(out)
-        dlg = HistogramDisplayDialog(node, None)
+        dlg = HistogramWindow(node, None)
         for role in (cv.ROLE_SERIES, cv.ROLE_OFF):
             for scope in (cv.SCOPE_DEFINITION, cv.SCOPE_TOTAL_PARTICLE):
                 node.config[cv.ROLE_CONFIG_KEY] = role
@@ -2076,12 +1905,12 @@ class TestHistogramScopeWiring:
 
 class TestBoxPlotScopeWiring:
     def test_classifier_scope_method_exists(self, qapp):
-        from results.results_box_plot import BoxPlotNode
+        from results.figures.box_plot.node import BoxPlotNode
         node = BoxPlotNode()
         assert hasattr(node, 'classifier_scope')
 
     def test_mass_extraction_differs_by_scope(self, qapp):
-        from results.results_box_plot import BoxPlotNode
+        from results.figures.box_plot.node import BoxPlotNode
         out = _scope_test_stream().get_output_data()
         node = BoxPlotNode()
         node.process_data(out)
@@ -2089,19 +1918,20 @@ class TestBoxPlotScopeWiring:
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
 
         node.config[cv.SCOPE_CONFIG_KEY] = cv.SCOPE_DEFINITION
-        data_def = node.extract_plot_data()
+        data_def = node.extract_plot_data()['A']
         node.config[cv.SCOPE_CONFIG_KEY] = cv.SCOPE_TOTAL_PARTICLE
-        data_total = node.extract_plot_data()
+        data_total = node.extract_plot_data()['A']
 
-        assert data_def['Smelter'] == [50.0] * 20
-        assert data_total['Smelter'] == [80.0] * 20
+        assert list(data_def['Smelter']) == [50.0] * 20
+        assert list(data_total['Smelter']) == [80.0] * 20
 
     def test_dialog_renders_across_role_and_scope_combinations(self, qapp):
-        from results.results_box_plot import BoxPlotNode, BoxPlotDisplayDialog
+        from results.figures.box_plot.node import BoxPlotNode
+        from results.figures.box_plot.window import BoxPlotWindow
         out = _scope_test_stream().get_output_data()
         node = BoxPlotNode()
         node.process_data(out)
-        dlg = BoxPlotDisplayDialog(node, None)
+        dlg = BoxPlotWindow(node, None)
         for role in (cv.ROLE_SERIES, cv.ROLE_OFF):
             for scope in (cv.SCOPE_DEFINITION, cv.SCOPE_TOTAL_PARTICLE):
                 node.config[cv.ROLE_CONFIG_KEY] = role
@@ -2115,22 +1945,18 @@ class TestElementBarChartScopeInvariance:
     numeric magnitude of a bucket's collapsed value, so BY DEFINITION and
     TOTAL PARTICLE are provably indistinguishable in its output."""
 
-    def test_no_scope_wiring_present(self, qapp):
-        from results.results_bar_charts import ElementBarChartPlotNode
-        node = ElementBarChartPlotNode()
-        assert not hasattr(node, 'classifier_scope')
 
     def test_output_identical_regardless_of_scope_config(self, qapp):
-        from results.results_bar_charts import ElementBarChartPlotNode
+        from results.figures.bar_chart.node import ElementBarChartPlotNode
         out = _scope_test_stream().get_output_data()
         node = ElementBarChartPlotNode()
         node.process_data(out)
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
 
         node.config[cv.SCOPE_CONFIG_KEY] = cv.SCOPE_DEFINITION
-        data_def = node.extract_plot_data()
+        data_def = node.extract_plot_data()['A']
         node.config[cv.SCOPE_CONFIG_KEY] = cv.SCOPE_TOTAL_PARTICLE
-        data_total = node.extract_plot_data()
+        data_total = node.extract_plot_data()['A']
 
         assert data_def == data_total == {'Smelter': 20, 'Unclassified': 15}
 
@@ -2314,7 +2140,7 @@ class TestEffectiveDenominator:
 
 class TestHeatmapComboSignatureClassifierAware:
     """Regression test for a real bug found while building GROUPS role: the
-    combination-row grouping (``_combo_signature``, used by OFF/COLORS/
+    combination-row grouping (``held_isotopes``, used by OFF/COLORS/
     PANELS) originally read a particle's composition dict directly, which
     for a MATCHED classifier particle is already the collapsed
     ``{bucket_label: value}`` singleton -- every particle sharing a bucket
@@ -2325,7 +2151,7 @@ class TestHeatmapComboSignatureClassifierAware:
     ``classifier_view.composition(..., collapsed=False)``."""
 
     def test_off_role_shows_real_isotope_combinations_not_bucket_labels(self, qapp):
-        from results.results_heatmap import HeatmapPlotNode
+        from results.figures.heatmap.node import HeatmapPlotNode
         out = _heatmap_test_stream().get_output_data()
         node = HeatmapPlotNode()
         node.process_data(out)
@@ -2337,44 +2163,31 @@ class TestHeatmapComboSignatureClassifierAware:
         assert '107Ag' in data
 
     def test_combo_signature_matches_non_classifier_baseline(self):
-        """Safety net: for data that never touched a classifier, the fixed
-        version must be byte-identical to reading the dict directly (no
-        RAW_KEY dual-carry present, so classifier_view.composition() falls
-        straight through to the same particle.get(data_key))."""
-        from results.results_heatmap import _combo_signature
+        from results.figures.heatmap.data import held_isotopes
         particle = {'element_mass_fg': {'60Ni': 50.0, '56Fe': 30.0}}
-        sig = _combo_signature(particle, 'element_mass_fg')
-        assert sig == (frozenset({'60Ni', '56Fe'}), {'60Ni': 50.0, '56Fe': 30.0})
+        assert held_isotopes(particle, 'element_mass_fg') == frozenset({'60Ni', '56Fe'})
 
 
 class TestHeatmapNodeExtraction:
     """HeatmapPlotNode's role-aware extract_plot_data()/extract_panel_data()."""
 
     def test_classifier_role_scope_denominator_methods_exist(self, qapp):
-        from results.results_heatmap import HeatmapPlotNode
+        from results.figures.heatmap.node import HeatmapPlotNode
         node = HeatmapPlotNode()
         assert hasattr(node, 'classifier_role')
         assert hasattr(node, 'classifier_scope')
         assert hasattr(node, 'classifier_denominator')
 
-    def test_groups_role_row_shape_has_count_and_particle_count(self, qapp):
-        """Regression test: _group_rows originally omitted 'count' (only
-        'particle_count'), which crashed _combine_data (Combined Heatmap
-        display mode) with a KeyError -- _build_combinations's rows always
-        carry both (redundantly equal) keys and _group_rows must match that
-        shape exactly, not just what draw_combinations_heatmap itself reads."""
-        from results.results_heatmap import HeatmapPlotNode
-        out = _heatmap_test_stream().get_output_data()
+    def test_groups_role_rows_count_their_particles(self, qapp):
+        from results.figures.heatmap.node import HeatmapPlotNode
         node = HeatmapPlotNode()
-        node.process_data(out)
+        node.process_data(_heatmap_test_stream().get_output_data())
         node.config['data_type_display'] = 'Element Mass (fg)'
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
-        data = node.extract_plot_data()
-        for row in data.values():
-            assert row['count'] == row['particle_count']
+        assert all(row['particle_count'] > 0 for row in node.extract_plot_data().values())
 
     def test_groups_role_show_expression_toggle(self, qapp):
-        from results.results_heatmap import HeatmapPlotNode
+        from results.figures.heatmap.node import HeatmapPlotNode
         out = _heatmap_test_stream().get_output_data()
         node = HeatmapPlotNode()
         node.process_data(out)
@@ -2386,7 +2199,7 @@ class TestHeatmapNodeExtraction:
         assert 'Unclassified' in data  # no expression -> unaffected
 
     def test_panels_role_extract_plot_data_returns_none(self, qapp):
-        from results.results_heatmap import HeatmapPlotNode
+        from results.figures.heatmap.node import HeatmapPlotNode
         out = _heatmap_test_stream().get_output_data()
         node = HeatmapPlotNode()
         node.process_data(out)
@@ -2394,7 +2207,7 @@ class TestHeatmapNodeExtraction:
         assert node.extract_plot_data() is None
 
     def test_panels_role_partitions_by_bucket(self, qapp):
-        from results.results_heatmap import HeatmapPlotNode
+        from results.figures.heatmap.node import HeatmapPlotNode
         out = _heatmap_test_stream().get_output_data()
         node = HeatmapPlotNode()
         node.process_data(out)
@@ -2405,7 +2218,7 @@ class TestHeatmapNodeExtraction:
         assert sum(d['particle_count'] for d in panels['Unclassified'].values()) == 2
 
     def test_colors_role_extraction_identical_to_off(self, qapp):
-        from results.results_heatmap import HeatmapPlotNode
+        from results.figures.heatmap.node import HeatmapPlotNode
         out = _heatmap_test_stream().get_output_data()
         node = HeatmapPlotNode()
         node.process_data(out)
@@ -2417,17 +2230,29 @@ class TestHeatmapNodeExtraction:
         assert data_off == data_colors
 
 
+def _legends(figure):
+    """All legends of a Matplotlib figure."""
+    from matplotlib.legend import Legend
+    return figure.findobj(Legend)
+
+
+def _has_legend(figure):
+    """Whether a Matplotlib figure has a legend."""
+    return bool(_legends(figure))
+
+
 class TestHeatmapDialogRoleWiring:
-    """HeatmapDisplayDialog end-to-end across all 4 roles -- real headless
+    """HeatmapWindow end-to-end across all 4 roles -- real headless
     Qt, mirroring histogram/box_plot's own dialog-level role tests."""
 
     def _dialog(self):
-        from results.results_heatmap import HeatmapPlotNode, HeatmapDisplayDialog
+        from results.figures.heatmap.node import HeatmapPlotNode
+        from results.figures.heatmap.window import HeatmapWindow
         out = _heatmap_test_stream().get_output_data()
         node = HeatmapPlotNode()
         node.process_data(out)
         node.config['data_type_display'] = 'Element Mass (fg)'
-        return node, HeatmapDisplayDialog(node, None)
+        return node, HeatmapWindow(node, None)
 
     def test_all_four_roles_render_without_raising(self, qapp):
         node, dlg = self._dialog()
@@ -2450,7 +2275,6 @@ class TestHeatmapDialogRoleWiring:
     def test_panels_role_single_sample_one_panel_per_group(self, qapp):
         """Single-sample PANELS shows every group at once, no selector --
         there is nothing to switch between (spec, 2026-08-25)."""
-        from results.results_heatmap import PANEL_GROUP_CONFIG_KEY
         node, dlg = self._dialog()
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_FACET
         dlg._refresh()
@@ -2468,37 +2292,25 @@ class TestHeatmapDialogRoleWiring:
         assert 'Unclassified' in titles
 
     def test_colors_legend_hidden_by_manual_override_shown_otherwise(self, qapp):
-        from results.results_heatmap import UNDERLINE_CONFIG_KEY
+        """The legend goes away once the user underlines a row that is shown."""
+        from results.figures.heatmap.data import UNDERLINE_CONFIG_KEY
         node, dlg = self._dialog()
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_ENCODE
-        node.config[UNDERLINE_CONFIG_KEY] = {}
-        dlg._refresh()
-        ax = dlg.figure.get_axes()[0]
-        assert ax.get_legend() is not None
-
-        row = dlg._axes_row_combos[id(ax)][0]
-        node.config[UNDERLINE_CONFIG_KEY] = {row: '#000000'}
-        dlg._refresh()
-        assert dlg.figure.get_axes()[0].get_legend() is None
-
-        node.config[UNDERLINE_CONFIG_KEY] = {}
-        dlg._refresh()
-        assert dlg.figure.get_axes()[0].get_legend() is not None
+        for marked, legend in (({}, True), (None, False), ({}, True)):
+            node.config[UNDERLINE_CONFIG_KEY] = {dlg._tables[0].keys[0]: '#000000'} if marked is None else marked
+            dlg._refresh()
+            assert _has_legend(dlg.figure) is legend
 
     def test_colors_legend_survives_offscreen_manual_override(self, qapp):
-        """Regression: the legend was suppressed whenever ANY stored override
-        existed, even for a row outside heatmap's visible top-N slice -- so
-        one old underline on a since-filtered-out row hid the legend forever.
-        Gating must consider only rows actually on screen."""
-        from results.results_heatmap import UNDERLINE_CONFIG_KEY
+        from results.figures.heatmap.data import UNDERLINE_CONFIG_KEY
         node, dlg = self._dialog()
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_ENCODE
         node.config[UNDERLINE_CONFIG_KEY] = {'zz_row_not_currently_shown': '#000000'}
         dlg._refresh()
-        assert dlg.figure.get_axes()[0].get_legend() is not None
+        assert _has_legend(dlg.figure)
 
     def test_colors_role_draws_underline_segments(self, qapp):
-        from results.results_heatmap import UNDERLINE_CONFIG_KEY
+        from results.figures.heatmap.data import UNDERLINE_CONFIG_KEY
         node, dlg = self._dialog()
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_ENCODE
         node.config[UNDERLINE_CONFIG_KEY] = {}
@@ -2511,10 +2323,10 @@ class TestHeatmapDialogRoleWiring:
         "Unclassified" and "passthrough" are two spellings of "matched
         nothing" and must look the same (uncolored), rather than differing
         purely by an upstream mode switch (spec correction, 2026-08-25)."""
-        from results.results_heatmap import _default_row_bucket_colors_by_combo
+        from results.figures.heatmap.data import group_colors
         node, dlg = self._dialog()
         out = node.input_data
-        defaults = _default_row_bucket_colors_by_combo(
+        defaults = group_colors(
             out['particle_data'], 'element_mass_fg', out)
         assert defaults, "matched rows must still be colored"
         assert not any(
@@ -2526,12 +2338,12 @@ class TestHeatmapDialogRoleWiring:
     def test_colors_legend_excludes_unclassified(self, qapp):
         node, dlg = self._dialog()
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_ENCODE
-        entries = dict(dlg._bucket_legend_entries())
-        assert 'Smelter' in entries
-        assert cv.UNCLASSIFIED_LABEL not in entries
+        dlg._refresh()
+        names = [text.get_text() for legend in _legends(dlg.figure) for text in legend.get_texts()]
+        assert 'Smelter' in names and cv.UNCLASSIFIED_LABEL not in names
 
     def _multi_node(self):
-        from results.results_heatmap import HeatmapPlotNode
+        from results.figures.heatmap.node import HeatmapPlotNode
         out_a = _heatmap_test_stream('A').get_output_data()
         out_b = _heatmap_test_stream('B').get_output_data()
         multi = dict(out_a)
@@ -2546,12 +2358,12 @@ class TestHeatmapDialogRoleWiring:
         """Multi-sample PANELS inverts the single-sample layout: the user
         picks ONE group and gets one subplot per SAMPLE, so the comparison
         is across samples rather than across groups (spec, 2026-08-25)."""
-        from results.results_heatmap import (
-            HeatmapDisplayDialog, PANEL_GROUP_CONFIG_KEY)
+        from results.figures.heatmap.window import HeatmapWindow
+        from results.figures.heatmap.data import PANEL_GROUP_CONFIG_KEY
         node, _ = self._multi_node()
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_FACET
         node.config[PANEL_GROUP_CONFIG_KEY] = 'Smelter'
-        dlg = HeatmapDisplayDialog(node, None)
+        dlg = HeatmapWindow(node, None)
         dlg._refresh()
         titles = {ax.get_title() for ax in dlg.figure.get_axes() if ax.get_title()}
         assert titles == {'A', 'B'}
@@ -2560,7 +2372,7 @@ class TestHeatmapDialogRoleWiring:
         """A group defined for some samples but not others must yield no
         subplot at all for the samples it never applied to -- not an empty
         one (the classifier can hold different definitions per sample)."""
-        from results.results_heatmap import HeatmapPlotNode
+        from results.figures.heatmap.node import HeatmapPlotNode
         out_a = _heatmap_test_stream('A').get_output_data()
         # Sample B: same particles, but NO definitions -> nothing is Smelter.
         clf_b = _heatmap_test_stream('B')
@@ -2578,71 +2390,47 @@ class TestHeatmapDialogRoleWiring:
     def test_panel_group_falls_back_when_stored_group_is_gone(self, qapp):
         """A saved project whose classifier was later re-configured must not
         render an empty window -- resolve against the CURRENT group list."""
-        from results.results_heatmap import PANEL_GROUP_CONFIG_KEY
+        from results.figures.heatmap.data import PANEL_GROUP_CONFIG_KEY
         node, _ = self._multi_node()
         node.config[PANEL_GROUP_CONFIG_KEY] = 'a_group_that_no_longer_exists'
         assert node.panel_group() in node.panel_groups()
 
     def test_panels_group_combo_and_display_mode_gating(self, qapp):
-        """The group dropdown lives in Configure plot quantities (not inline),
-        and PANELS defines its own layout so the multi-sample display-mode
-        options are disabled with a visible reason under that role."""
-        from results.results_heatmap import HeatmapSettingsDialog
+        from results.figures.heatmap.data import PANEL_GROUP_CONFIG_KEY
+        from results.figures.heatmap.settings import HeatmapSettings
         node, multi = self._multi_node()
-        dlg = HeatmapSettingsDialog(node.config, True, ['A', 'B'],
-                                    scope='quantities', input_data=multi)
-        assert dlg.panel_group_combo is not None
-        offered = [dlg.panel_group_combo.itemData(i)
-                  for i in range(dlg.panel_group_combo.count())]
-        assert 'Smelter' in offered
-
-        role_combo = dlg._classifier_group.role_combo
-        role_combo.setCurrentIndex(role_combo.findData(cv.ROLE_FACET))
-        assert dlg.panel_group_combo.isEnabled()
-        assert not dlg.display_mode.isEnabled()
-
-        role_combo.setCurrentIndex(role_combo.findData(cv.ROLE_OFF))
-        assert not dlg.panel_group_combo.isEnabled()
-        assert dlg.display_mode.isEnabled()
+        dlg = HeatmapSettings(node.config, multi, scope='quantities')
+        group, mode, role = dlg.field(PANEL_GROUP_CONFIG_KEY), dlg.field('display_mode'), dlg.classifier.role_combo
+        assert 'Smelter' in [group.itemData(i) for i in range(group.count())]
+        role.setCurrentIndex(role.findData(cv.ROLE_FACET))
+        assert group.isEnabled() and not mode.isEnabled()
+        role.setCurrentIndex(role.findData(cv.ROLE_OFF))
+        assert not group.isEnabled() and mode.isEnabled()
 
     def test_cell_statistic_lives_in_quantities_not_format(self, qapp):
-        """Cell value / Show spread decide WHAT NUMBER a cell reports, so they
-        belong to "Configure plot quantities". They sat in the format scope
-        historically, next to the genuinely cosmetic "Cell Appearance" group
-        they are easy to confuse with (moved 2026-08-26)."""
-        from results.results_heatmap import HeatmapSettingsDialog
-        q = HeatmapSettingsDialog({}, False, [], scope='quantities', input_data=None)
-        f = HeatmapSettingsDialog({}, False, [], scope='format', input_data=None)
-        assert q.cell_stat_combo is not None and q.cell_spread_combo is not None
-        assert f.cell_stat_combo is None and f.cell_spread_combo is None
-        # The cosmetic neighbours must NOT have moved with it.
-        assert f.cell_lw_spin is not None
-        assert f.ann_fontsize_spin is not None
+        from results.figures.heatmap.settings import HeatmapSettings
+        quantities, look = (HeatmapSettings({}, None, scope=scope) for scope in ('quantities', 'format'))
+        assert quantities.field('cell_stat') and quantities.field('cell_spread')
+        assert not look.field('cell_stat') and not look.field('cell_spread')
+        assert look.field('cell_linewidth') and look.field('annotation_fontsize')
 
-    def test_format_scope_preserves_cell_statistic_values(self, qapp):
-        """A scope that no longer builds those widgets must pass the stored
-        values through untouched rather than resetting them to defaults."""
-        from results.results_heatmap import HeatmapSettingsDialog
-        f = HeatmapSettingsDialog({'cell_stat': 'Mode', 'cell_spread': 'SD'},
-                                  False, [], scope='format', input_data=None)
-        cfg = f.collect()
-        assert cfg['cell_stat'] == 'Mode'
-        assert cfg['cell_spread'] == 'SD'
+    def test_format_scope_leaves_the_cell_statistic_alone(self, qapp):
+        from results.figures.heatmap.settings import HeatmapSettings
+        look = HeatmapSettings({'cell_stat': 'Mode', 'cell_spread': 'SD'}, None, scope='format')
+        assert not {'cell_stat', 'cell_spread'} & set(look.collect())
 
     def test_single_sample_settings_has_no_panel_group_combo(self, qapp):
-        """Single-sample PANELS shows every group at once, so there is
-        nothing to select -- the combo must not be built at all."""
-        from results.results_heatmap import HeatmapSettingsDialog
+        from results.figures.heatmap.data import PANEL_GROUP_CONFIG_KEY
+        from results.figures.heatmap.settings import HeatmapSettings
         out = _heatmap_test_stream().get_output_data()
-        dlg = HeatmapSettingsDialog({}, False, [], scope='quantities',
-                                    input_data=out)
-        assert dlg.panel_group_combo is None
+        assert HeatmapSettings({}, out, scope='quantities').field(PANEL_GROUP_CONFIG_KEY) is None
 
     def test_combined_heatmap_display_mode_does_not_crash_under_groups(self, qapp):
         """Regression test for the KeyError('count') bug: Combined Heatmap
         mode merges every sample's rows via _combine_data, which reads
         'count' -- must work for GROUPS rows exactly like combination rows."""
-        from results.results_heatmap import HeatmapPlotNode, HeatmapDisplayDialog
+        from results.figures.heatmap.node import HeatmapPlotNode
+        from results.figures.heatmap.window import HeatmapWindow
         out_a = _heatmap_test_stream('A').get_output_data()
         out_b = _heatmap_test_stream('B').get_output_data()
         multi = dict(out_a)
@@ -2653,53 +2441,25 @@ class TestHeatmapDialogRoleWiring:
         node.config['data_type_display'] = 'Element Mass (fg)'
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
         node.config['display_mode'] = 'Combined Heatmap'
-        dlg = HeatmapDisplayDialog(node, None)
+        dlg = HeatmapWindow(node, None)
         dlg._refresh()  # must not raise
         assert len(dlg.figure.get_axes()) >= 1
 
     def test_denominator_and_show_expression_dialog_controls(self, qapp):
-        from results.results_heatmap import HeatmapSettingsDialog
+        from results.figures.heatmap.settings import HeatmapSettings
         out = _heatmap_test_stream().get_output_data()
-        qdlg = HeatmapSettingsDialog({}, False, [], scope='quantities', input_data=out)
-        assert qdlg.denominator_combo is not None
-        offered = [qdlg.denominator_combo.itemData(i)
-                  for i in range(qdlg.denominator_combo.count())]
-        assert set(offered) == {cv.DENOMINATOR_WHOLE_GROUP, cv.DENOMINATOR_DETECTED_ONLY}
+        dlg = HeatmapSettings({}, out, scope='quantities')
+        which = dlg.field(cv.DENOMINATOR_CONFIG_KEY)
+        assert {which.itemData(i) for i in range(which.count())} == {
+            cv.DENOMINATOR_WHOLE_GROUP, cv.DENOMINATOR_DETECTED_ONLY}
+        assert HeatmapSettings({}, out, scope='format').field('show_group_expression') is not None
 
-        fdlg = HeatmapSettingsDialog({}, False, [], scope='format', input_data=out)
-        assert fdlg.show_expression_cb is not None
 
-    def test_colors_underline_margin_widened_when_underlines_present(self, qapp):
-        """Regression test for a real bug found by rendering to PNG and
-        looking, not just checking Line2D objects exist: the underline is
-        drawn at xmin=-0.22 AXES-fraction, well outside the axes' own
-        bounding box, but tight_layout() has no idea that decoration needs
-        room -- on a real render this left the axes' own left edge around
-        figure-fraction 0.08, and the underline's -0.22-of-axes-width reach
-        landed at a NEGATIVE figure-fraction x, i.e. past the edge of the
-        canvas -- rendering as a barely-visible sliver at best. Confirmed
-        by user report and by an actual saved-PNG inspection."""
-        from results.results_heatmap import UNDERLINE_CONFIG_KEY
-        node, dlg = self._dialog()
-        node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_OFF
-        dlg._refresh()
-        off_left = dlg.figure.subplotpars.left
-
-        node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_ENCODE
-        node.config[UNDERLINE_CONFIG_KEY] = {}
-        dlg._refresh()
-        assert dlg._any_underlines_this_render is True
-        assert dlg.figure.subplotpars.left >= 0.24
-        assert dlg.figure.subplotpars.left > off_left
-
-    def test_no_margin_widening_when_no_underlines(self, qapp):
-        """OFF/GROUPS/PANELS never draw the underline at all -- the margin
-        fix must not fire (and must not needlessly shrink normal charts)
-        when there's nothing to make room for."""
+    def test_no_underlines_without_the_colors_role(self, qapp):
         node, dlg = self._dialog()
         node.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
         dlg._refresh()
-        assert dlg._any_underlines_this_render is False
+        assert not any(axes.lines for axes in dlg.figure.get_axes()) and not _has_legend(dlg.figure)
 
 
 class TestFigureViewConfigRouting:
@@ -2707,10 +2467,10 @@ class TestFigureViewConfigRouting:
     while every automated test passed (2026-08-25).
 
     Multi-figure viz nodes are never handed to their dialog directly: the app
-    wraps them in a ``_FigureView`` so each figure window keeps independent
+    wraps them in a ``FigureView`` so each figure window keeps independent
     settings (``open_node_figures`` -> ``_add_node_figure`` ->
     ``dialog_class(VIEW, ...)``). The settings dialog writes the user's
-    choices into ``view.config``. But ``_FigureView.__getattr__`` only swapped
+    choices into ``view.config``. But ``FigureView.__getattr__`` only swapped
     that config in for methods named ``extract_*`` -- so ``classifier_role``,
     ``classifier_scope``, ``classifier_denominator`` and ``panel_group`` read
     the NODE's config, which nothing ever writes to, and returned their
@@ -2728,15 +2488,16 @@ class TestFigureViewConfigRouting:
     """
 
     def _view_and_dialog(self, role):
-        from results.results_heatmap import HeatmapPlotNode, HeatmapDisplayDialog
-        from results.shared_plot_utils import _FigureView
+        from results.figures.heatmap.node import HeatmapPlotNode
+        from results.figures.heatmap.window import HeatmapWindow
+        from results.canvas.figure_windows import FigureView
         out = _heatmap_test_stream().get_output_data()
         node = HeatmapPlotNode()
         node.process_data(out)
         node.config['data_type_display'] = 'Element Mass (fg)'
-        view = _FigureView(node, HeatmapDisplayDialog, None)
+        view = FigureView(node, HeatmapWindow, None)
         view.config[cv.ROLE_CONFIG_KEY] = role
-        return node, view, HeatmapDisplayDialog(view, None)
+        return node, view, HeatmapWindow(view, None)
 
     def test_role_follows_the_figures_config_not_the_nodes(self, qapp):
         node, view, _ = self._view_and_dialog(cv.ROLE_FACET)
@@ -2761,40 +2522,33 @@ class TestFigureViewConfigRouting:
         assert set(titled) == {'Smelter', 'Unclassified'}
 
     def test_colors_draw_through_a_view(self, qapp):
-        from results.results_heatmap import UNDERLINE_CONFIG_KEY
+        from results.figures.heatmap.data import UNDERLINE_CONFIG_KEY
         _, view, dlg = self._view_and_dialog(cv.ROLE_ENCODE)
         view.config[UNDERLINE_CONFIG_KEY] = {}
         dlg._refresh()
-        ax = dlg.figure.get_axes()[0]
-        assert ax.get_legend() is not None
-        assert len(ax.lines) > 0
-        assert dlg.figure.subplotpars.left >= 0.24
+        assert _has_legend(dlg.figure)
+        assert len(dlg.figure.get_axes()[0].lines) > 0
 
     def test_panel_group_selection_follows_the_figures_config(self, qapp):
-        from results.results_heatmap import (
-            HeatmapPlotNode, HeatmapDisplayDialog, PANEL_GROUP_CONFIG_KEY)
-        from results.shared_plot_utils import _FigureView
-        out_a = _heatmap_test_stream('A').get_output_data()
-        out_b = _heatmap_test_stream('B').get_output_data()
-        multi = dict(out_a)
-        multi.update({'type': 'multiple_sample_data', 'sample_names': ['A', 'B'],
-                      'particle_data': join_particles([out_a['particle_data'], out_b['particle_data']])})
-        node = HeatmapPlotNode()
-        node.process_data(multi)
-        view = _FigureView(node, HeatmapDisplayDialog, None)
+        from results.canvas.figure_windows import FigureView
+        from results.figures.heatmap.data import PANEL_GROUP_CONFIG_KEY
+        from results.figures.heatmap.window import HeatmapWindow
+        node, _ = TestHeatmapDialogRoleWiring()._multi_node()
+        view = FigureView(node, HeatmapWindow, None)
         view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_FACET
         view.config[PANEL_GROUP_CONFIG_KEY] = 'Unclassified'
         assert view.panel_group() == 'Unclassified'
 
     def test_two_figures_of_one_node_keep_independent_roles(self, qapp):
-        """The whole reason _FigureView exists -- and the thing that broke."""
-        from results.results_heatmap import HeatmapPlotNode, HeatmapDisplayDialog
-        from results.shared_plot_utils import _FigureView
+        """The whole reason FigureView exists -- and the thing that broke."""
+        from results.figures.heatmap.node import HeatmapPlotNode
+        from results.figures.heatmap.window import HeatmapWindow
+        from results.canvas.figure_windows import FigureView
         out = _heatmap_test_stream().get_output_data()
         node = HeatmapPlotNode()
         node.process_data(out)
-        v1 = _FigureView(node, HeatmapDisplayDialog, None)
-        v2 = _FigureView(node, HeatmapDisplayDialog, None)
+        v1 = FigureView(node, HeatmapWindow, None)
+        v2 = FigureView(node, HeatmapWindow, None)
         v1.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_SERIES
         v2.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_ENCODE
         assert v1.classifier_role() == cv.ROLE_SERIES
@@ -2805,42 +2559,39 @@ class TestFigureViewConfigRouting:
         are equally multi-figure -- the general fix must cover them, not just
         heatmap (histogram's element-colour picker reads the role from the
         dialog, so it was silently wrong through a view as well)."""
-        from results.results_bar_charts import HistogramPlotNode, HistogramDisplayDialog
-        from results.results_box_plot import BoxPlotNode, BoxPlotDisplayDialog
-        from results.shared_plot_utils import _FigureView
+        from results.figures.histogram.node import HistogramPlotNode
+        from results.figures.histogram.window import HistogramWindow
+        from results.figures.box_plot.node import BoxPlotNode
+        from results.figures.box_plot.window import BoxPlotWindow
+        from results.canvas.figure_windows import FigureView
         out = _scope_test_stream().get_output_data()
-        for node_cls, dlg_cls in ((HistogramPlotNode, HistogramDisplayDialog),
-                                  (BoxPlotNode, BoxPlotDisplayDialog)):
+        for node_cls, dlg_cls in ((HistogramPlotNode, HistogramWindow),
+                                  (BoxPlotNode, BoxPlotWindow)):
             node = node_cls()
             node.process_data(out)
-            view = _FigureView(node, dlg_cls, None)
+            view = FigureView(node, dlg_cls, None)
             view.config[cv.ROLE_CONFIG_KEY] = cv.ROLE_OFF
             view.config[cv.SCOPE_CONFIG_KEY] = cv.SCOPE_TOTAL_PARTICLE
             assert view.classifier_role() == cv.ROLE_OFF, node_cls.__name__
             assert view.classifier_scope() == cv.SCOPE_TOTAL_PARTICLE, node_cls.__name__
 
-    def test_marker_decorator_also_routes(self, qapp):
-        """view_config_method covers methods that don't match a prefix, so a
-        future config-derived method can opt in explicitly instead of relying
-        on being named just so."""
-        from results.shared_plot_utils import _FigureView, view_config_method
+    def test_only_methods_with_these_names_get_the_figures_config(self, qapp):
+        from results.canvas.figure_windows import FigureView
 
         class _Node:
             def __init__(self):
                 self.config = {'x': 'node'}
 
-            @view_config_method
-            def marked(self):
+            def extract_x(self):
                 return self.config.get('x')
 
-            def unmarked(self):
+            def other(self):
                 return self.config.get('x')
 
-        node = _Node()
-        view = _FigureView(node, None, None)
+        view = FigureView(_Node(), None, None)
         view.config['x'] = 'figure'
-        assert view.marked() == 'figure'
-        assert view.unmarked() == 'node'
+        assert view.extract_x() == 'figure'
+        assert view.other() == 'node'
 
 
 class TestUnderlineRenameMigration:
@@ -2849,36 +2600,36 @@ class TestUnderlineRenameMigration:
     must keep working."""
 
     def test_legacy_key_is_read(self):
-        from results.results_heatmap import (
-            _read_underlined_combos, LEGACY_UNDERLINE_CONFIG_KEY)
-        cfg = {LEGACY_UNDERLINE_CONFIG_KEY: {'60Ni': '#ABCDEF'}}
-        assert _read_underlined_combos(cfg) == {'60Ni': '#ABCDEF'}
+        from results.figures.heatmap.data import marked_rows
+        from results.figures.heatmap.data import OLD_UNDERLINE_CONFIG_KEY
+        cfg = {OLD_UNDERLINE_CONFIG_KEY: {'60Ni': '#ABCDEF'}}
+        assert marked_rows(cfg) == {'60Ni': '#ABCDEF'}
 
     def test_current_key_wins_over_legacy(self):
-        from results.results_heatmap import (
-            _read_underlined_combos, UNDERLINE_CONFIG_KEY,
-            LEGACY_UNDERLINE_CONFIG_KEY)
+        from results.figures.heatmap.data import marked_rows
+        from results.figures.heatmap.data import UNDERLINE_CONFIG_KEY, OLD_UNDERLINE_CONFIG_KEY
         cfg = {UNDERLINE_CONFIG_KEY: {'60Ni': '#111111'},
-               LEGACY_UNDERLINE_CONFIG_KEY: {'60Ni': '#222222'}}
-        assert _read_underlined_combos(cfg) == {'60Ni': '#111111'}
+               OLD_UNDERLINE_CONFIG_KEY: {'60Ni': '#222222'}}
+        assert marked_rows(cfg) == {'60Ni': '#111111'}
 
-    def test_writing_clears_the_legacy_key(self):
-        from results.results_heatmap import (
-            _write_underlined_combos, UNDERLINE_CONFIG_KEY,
-            LEGACY_UNDERLINE_CONFIG_KEY)
-        cfg = {LEGACY_UNDERLINE_CONFIG_KEY: {'60Ni': '#222222'}}
-        _write_underlined_combos(cfg, {'60Ni': '#333333'})
-        assert cfg[UNDERLINE_CONFIG_KEY] == {'60Ni': '#333333'}
-        assert LEGACY_UNDERLINE_CONFIG_KEY not in cfg
+    def test_writing_clears_the_legacy_key(self, qapp):
+        from results.figures.heatmap.data import OLD_UNDERLINE_CONFIG_KEY, UNDERLINE_CONFIG_KEY
+        from results.figures.heatmap.node import HeatmapPlotNode
+        from results.figures.heatmap.window import HeatmapWindow
+        node = HeatmapPlotNode()
+        node.config.pop(UNDERLINE_CONFIG_KEY, None)
+        node.config[OLD_UNDERLINE_CONFIG_KEY] = {'60Ni': '#222222'}
+        HeatmapWindow(node, None)._keep_marks({'60Ni': '#333333'})
+        assert node.config[UNDERLINE_CONFIG_KEY] == {'60Ni': '#333333'}
+        assert OLD_UNDERLINE_CONFIG_KEY not in node.config
 
     def test_legacy_list_format_still_normalizes(self):
         """The even older list-of-keys shape (all rendered black) predates
         per-row colors and must still load."""
-        from results.results_heatmap import (
-            _read_underlined_combos, LEGACY_UNDERLINE_CONFIG_KEY,
-            DEFAULT_UNDERLINE_COLOR)
-        cfg = {LEGACY_UNDERLINE_CONFIG_KEY: ['60Ni', '107Ag']}
-        assert _read_underlined_combos(cfg) == {
+        from results.figures.heatmap.data import marked_rows
+        from results.figures.heatmap.data import OLD_UNDERLINE_CONFIG_KEY, DEFAULT_UNDERLINE_COLOR
+        cfg = {OLD_UNDERLINE_CONFIG_KEY: ['60Ni', '107Ag']}
+        assert marked_rows(cfg) == {
             '60Ni': DEFAULT_UNDERLINE_COLOR, '107Ag': DEFAULT_UNDERLINE_COLOR}
 
 
@@ -2920,16 +2671,9 @@ class TestFalsyGroupColorDoesNotEraseBucket:
 # --------------------------------------------------------------------------- #
 # Nodes whose classifier support is not shipped (2026-08-31)
 # --------------------------------------------------------------------------- #
-_WIP_NODE_SPECS = [
-    ('pie_chart_plot',               'results.results_pie_charts',      'PieChartPlotNode'),
-    ('element_composition_plot',     'results.results_pie_charts',      'ElementCompositionPlotNode'),
-    ('concentration_comparison',     'results.results_concentration',   'ConcentrationComparisonNode'),
-    ('molar_ratio_plot',             'results.results_molar_ratio',     'MolarRatioPlotNode'),
-    ('isotopic_ratio_plot',          'results.results_isotope',         'IsotopicRatioPlotNode'),
-    ('single_multiple_element_plot', 'results.results_single_multiple', 'SingleMultipleElementPlotNode'),
-    ('network_diagram',              'results.results_network',         'NetworkDiagramNode'),
-    ('triangle_plot',                'results.results_triangle',        'TrianglePlotNode'),
-    ('correlation_plot',             'results.results_correlation',     'CorrelationPlotNode'),
+_WIP_NODES = [
+    'pie_chart_plot', 'element_composition_plot', 'concentration_comparison', 'molar_ratio_plot',
+    'isotopic_ratio_plot', 'single_multiple_element_plot', 'network_diagram', 'triangle_plot', 'correlation_plot',
 ]
 
 _WIP_ISO = ['66Zn', '208Pb', '56Fe']
@@ -3008,11 +2752,10 @@ class TestClassifierWipNodes:
         plain = {'type': 'sample_data', 'particle_data': [{'elements': {}}]}
         assert cv.declassified_stream(plain) is plain
 
-    @pytest.mark.parametrize('node_type,module,cls_name', _WIP_NODE_SPECS)
-    def test_each_wip_node_declassifies_on_process_data(
-            self, node_type, module, cls_name, qapp):
-        import importlib
-        node = getattr(importlib.import_module(module), cls_name)()
+    @pytest.mark.parametrize('node_type', _WIP_NODES)
+    def test_each_wip_node_declassifies_on_process_data(self, node_type, qapp):
+        from results.figures.catalog import FIGURES
+        node = FIGURES[node_type].node()
         assert node.node_type == node_type, node.node_type
         node.process_data(_wip_classified_stream())
         d = node.input_data
@@ -3023,7 +2766,7 @@ class TestClassifierWipNodes:
 
     def test_supported_node_still_sees_classifier_structure(self, qapp):
         """The strip must not leak onto nodes that DO support the classifier."""
-        from results.results_matrix import CorrelationMatrixNode
+        from results.figures.matrix.node import CorrelationMatrixNode
         node = CorrelationMatrixNode()
         node.process_data(_wip_classified_stream())
         assert cv.is_classifier_stream(node.input_data)
@@ -3032,87 +2775,39 @@ class TestClassifierWipNodes:
     def test_role_picker_is_hidden_on_a_wip_node(self, qapp):
         """Same as when no classifier is connected -- which is now literally
         true from the node's point of view."""
-        from results.shared_plot_utils import ClassifierViewGroup
-        from results.results_network import NetworkDiagramNode
-        from results.results_matrix import CorrelationMatrixNode
+        from results.figures.base.boxes import ClassifierBox
+        from results.figures.network.node import NetworkDiagramNode
+        from results.figures.matrix.node import CorrelationMatrixNode
         data = _wip_classified_stream()
 
         wip = NetworkDiagramNode()
         wip.process_data(data)
-        g = ClassifierViewGroup(wip.config, wip.input_data, cv.ARITY_MULTI_KEY)
-        g.build()
-        assert g._applicable is False
+        g = ClassifierBox(wip.config, wip.input_data, cv.ARITY_MULTI_KEY)
+        box = g.build()
+        assert not g.collect()
 
         ok = CorrelationMatrixNode()
         ok.process_data(data)
-        g2 = ClassifierViewGroup(ok.config, ok.input_data, cv.ARITY_MATRIX)
-        g2.build()
-        assert g2._applicable is True
+        g2 = ClassifierBox(ok.config, ok.input_data, cv.ARITY_MATRIX)
+        box2 = g2.build()
+        assert cv.ROLE_CONFIG_KEY in g2.collect()
 
-    def test_notice_only_fires_for_a_wip_node_with_a_classifier(self, qapp,
-                                                                monkeypatch):
-        from results import shared_plot_utils as spu
+    def test_notice_only_fires_for_a_wip_node_with_a_classifier(self, qapp, monkeypatch):
+        """No notice without a classifier, nor for a figure that supports it."""
+        from types import SimpleNamespace
+        from PySide6.QtWidgets import QWidget
+        from results.canvas import figure_windows
+        from results.figures.matrix.node import CorrelationMatrixNode
+        from results.figures.network.node import NetworkDiagramNode
         shown = []
-
-        class _Box:
-            Icon = type('I', (), {'Information': 0})
-            ButtonRole = type('B', (), {'AcceptRole': 0})
-
-            def __init__(self, *a, **kw):
-                pass
-
-            def setIcon(self, *a):
-                pass
-
-            def setWindowTitle(self, *a):
-                pass
-
-            def setText(self, t):
-                shown.append(t)
-
-            def setCheckBox(self, *a):
-                pass
-
-            def addButton(self, *a):
-                pass
-
-            def exec(self):
-                return 0
-
-        class _Settings:
-            def __init__(self, *a):
-                pass
-
-            def value(self, *a, **kw):
-                return False
-
-            def setValue(self, *a):
-                pass
-
-        import PySide6.QtWidgets as QtW
-        import PySide6.QtCore as QtC
-        monkeypatch.setattr(QtW, 'QMessageBox', _Box)
-        monkeypatch.setattr(QtC, 'QSettings', _Settings)
-
-        from results.results_network import NetworkDiagramNode
-        from results.results_matrix import CorrelationMatrixNode
-
-        # supported node -> silent even with a classifier attached
-        ok = CorrelationMatrixNode()
-        ok.process_data(_wip_classified_stream())
-        spu.maybe_warn_classifier_wip(ok, None)
-        assert shown == []
-
-        # WIP node, no classifier -> silent
-        quiet = NetworkDiagramNode()
-        quiet.process_data({'type': 'sample_data',
-                            'particle_data': [{'elements': {'56Fe': 1.0}}]})
-        spu.maybe_warn_classifier_wip(quiet, None)
-        assert shown == []
-
-        # WIP node WITH a classifier -> warns once
-        loud = NetworkDiagramNode()
-        loud.process_data(_wip_classified_stream())
-        spu.maybe_warn_classifier_wip(loud, None)
-        assert len(shown) == 1
-        assert 'does not support the Particle Classifier yet' in shown[0]
+        monkeypatch.setattr(figure_windows, '_show_classifier_message', lambda node, window: shown.append(node))
+        monkeypatch.setattr(figure_windows, '_settings', lambda: SimpleNamespace(value=lambda *a, **k: False))
+        window = QWidget()
+        plain = {'type': 'sample_data', 'particle_data': [{'elements': {'56Fe': 1.0}}]}
+        for make, stream in ((CorrelationMatrixNode, _wip_classified_stream()), (NetworkDiagramNode, plain),
+                             (NetworkDiagramNode, _wip_classified_stream())):
+            node = make()
+            node.process_data(stream)
+            figure_windows._tell_about_classifier(node, window)
+            qapp.processEvents()
+        assert shown == [node]

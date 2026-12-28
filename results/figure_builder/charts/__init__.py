@@ -25,6 +25,8 @@ from results.figure_builder.charts.extra import (
     draw_ridgeline,
     draw_strip,
 )
+from results.figure_builder.charts.drawn import draw_drawn
+from results.figure_builder.charts.image import draw_image
 from results.figure_builder.charts.matrices import (
     draw_cooccurrence,
     draw_corr_matrix,
@@ -79,6 +81,8 @@ DRAWERS = {
     'text': draw_text,
     'code': draw_code,
     'spectrum': draw_spectrum,
+    'image': draw_image,
+    'drawn': draw_drawn,
     'ordered_map': draw_ordered_map,
     'cluster_tree': draw_cluster_tree,
 }

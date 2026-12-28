@@ -8,7 +8,7 @@ import data_files
 import numpy as np
 import pytest
 from nu_run import write_run
-from PySide6.QtWidgets import QApplication, QMessageBox, QTableWidgetItem
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QStyleOptionViewItem, QTableWidgetItem
 
 from calibration_methods.te_common import particle_mass_from_diameter
 from calibration_methods.te_detection import detect_sample
@@ -16,6 +16,8 @@ from core.detection.settings import default_settings
 from core.model import Isotope
 from processing.peak_detection import PeakDetection
 from save_export.te_store import read_te_channel, write_te_samples
+from utils.unit import ExportUnits
+from utils.unit import units as app_units
 
 GOLD, SILVER, SILVER_109 = ({isotope.element: [isotope.mass]} for isotope in map(
     Isotope.named, ("197Au", "107Ag", "109Ag")))
@@ -225,16 +227,20 @@ def rate_of(mass):
 
 
 def test_the_rate_of_the_mass_method_is_the_same_in_every_unit(mass, messages):
-    """At 1 ppb there are 1000 fg in a µL, whatever unit the standards are typed in."""
+    """At 1 ppb there are 1000 fg in a µL, whatever unit of the Settings the standards are typed in."""
     table, rates = mass.ionic.concentration_table, {}
-    assert {table.cellWidget(0, 2).itemText(n) for n in range(6)} == set(UNITS)
     for unit, per_ppb in UNITS.items():
+        app_units.set(ExportUnits(concentration_unit=unit))
+        assert table.horizontalHeaderItem(1).text() == f"Concentration ({unit})"
         for row, ppb in enumerate((0, 1, 5, 10)):
-            typed(table, row, 1, ppb * per_ppb)
-            table.cellWidget(row, 2).setCurrentText(unit)
+            index, editor = table.model().index(row, 1), QLineEdit(str(ppb * per_ppb))
+            table.itemDelegate().setModelData(editor, table.model(), index)
+        assert list(map(float, mass.ionic._typed().values())) == [0, 1, 5, 10]
         mass.ionic.calculate_calibration()
         rates[unit] = rate_of(mass)
-        assert mass.transport_rate_table.item(0, 1).text().endswith(" counts/s per ppb")
+        titles, values, shown = zip(*mass.tiles.texts())
+        assert titles[0] == "Transport rate" and shown[:2] == ("µL/s", "counts/fg")
+        assert float(values[0].replace(",", "")) == pytest.approx(rates[unit], rel=1e-3)
     assert rates == pytest.approx(dict.fromkeys(UNITS, rates["ppb"]))
     counts = float(mass.file_info_table.item(0, 3).text())
     per_fg = counts / particle_mass_from_diameter(60, 19.3)["mass_fg"]
@@ -242,27 +248,44 @@ def test_the_rate_of_the_mass_method_is_the_same_in_every_unit(mass, messages):
     assert rates["ppb"] == pytest.approx(per_ppb / (1000 * per_fg), rel=0.02)
 
 
+def test_the_numbers_follow_the_notation(mass, messages):
+    """The particles, the averages and the line are written as the Settings say."""
+    rate_of(mass)
+    counts = mass.results_table.model().index(0, 3).data()
+    average = mass.file_info_table.item(0, 3).text()
+    app_units.set(ExportUnits(number_format="scientific", counts_decimals=1))
+    assert "e+" in mass.results_table.model().index(0, 3).data() and "e+" not in counts
+    option, index = QStyleOptionViewItem(), mass.file_info_table.model().index(0, 3)
+    mass.file_info_table.itemDelegateForIndex(index).initStyleOption(option, index)
+    assert option.text == f"{float(average):.1e}" and mass.file_info_table.item(0, 3).text() == average
+    assert "×10" in mass.ionic.calibration_widget._equation_text.toPlainText()
+
+
 def test_standards_in_different_units(mass, messages):
-    """Each row counts with its own unit."""
-    whole, table = rate_of(mass), mass.ionic.concentration_table
-    for row, (text, unit) in enumerate((("0", "ppm"), ("1000", "ng/L"), ("0.005", "mg/L"), ("10", "µg/L"))):
-        typed(table, row, 1, text)
-        table.cellWidget(row, 2).setCurrentText(unit)
-    mass.ionic.calculate_calibration()
+    """Projects of version 1.15 have a unit for each row; they are read in ppb."""
+    whole, ionic = rate_of(mass), mass.ionic
+    state = ionic.state()
+    assert [row["unit"] for row in state["concentration_rows"]] == ["ppb"] * 4
+    state["concentration_rows"] = [{"conc": text, "unit": unit} for text, unit in (
+        ("0", "ppm"), ("1000", "ng/L"), ("0.005", "mg/L"), ("10", "µg/L"))]
+    signals = {path: run for path, run in ionic.standards.items()}
+    ionic.restore(state, None, {})
+    ionic.standards = signals
+    assert list(map(float, ionic._typed().values())) == [0, 1, 5, 10]
+    ionic.calculate_calibration()
     assert rate_of(mass) == pytest.approx(whole)
 
 
 def test_the_concentration_and_its_unit_come_from_the_name(tmp_path, new_window):
-    """What the user typed stays."""
+    """What the user typed stays. A number without a unit is in the unit of the Settings."""
+    app_units.set(ExportUnits(concentration_unit="ng/L"))
     ionic = method_of(new_window(), "Mass based").ionic
     names = ("blank", "Au 500 ppt", "Au 2 ug/L", "Au 0.01 ppm", "7", "gold", "Au 3 ppb")
     ionic.add_standards([write_run(tmp_path, f"run {n}", points=100, called=name)
                          for n, name in enumerate(names)])
     typed(ionic.concentration_table, 6, 1, 4)
     ionic.auto_fill_concentrations()
-    assert [ionic._typed()[path] for path in ionic.standards] == [
-        ("0", "ppb"), ("500.0", "ppt"), ("2.0", "µg/L"), ("0.01", "ppm"), ("7.0", "ppb"), ("-1", "ppb"),
-        ("4", "ppb")]
+    assert [ionic._typed()[path] for path in ionic.standards] == ["0", "0.5", "2.0", "10.0", "0.007", "-1", "4"]
 
 
 def test_the_rate_uses_the_fit_that_is_chosen(mass, messages):
@@ -277,7 +300,7 @@ def test_the_rate_uses_the_fit_that_is_chosen(mass, messages):
 def test_a_standard_that_is_left_out_of_the_fit(mass, messages):
     """With a click on its point, or -1 as its concentration; two of them have to stay."""
     ionic, whole = mass.ionic, rate_of(mass)
-    ionic.toggle_view()
+    assert ionic._plots.currentWidget() is ionic.calibration_widget
     ionic.calibration_widget.point_exclusion_toggled.emit(3)
     without = rate_of(mass)
     assert without != whole and "1/4 excluded" in ionic.ionic_exclusion_status_label.text()
@@ -328,7 +351,7 @@ def test_nothing_of_another_isotope_stays(mass, messages):
     messages.clear()
     mass.handle_isotopes_selected(SILVER)
     assert mass._regression is None and mass.ionic.fit is None and not mass.ionic.view_toggle_button.isEnabled()
-    assert mass.transport_rate_table.rowCount() == 0 and not mass.regression_plot.listDataItems()
+    assert mass.tiles.texts() == [] and not mass.regression_plot.listDataItems()
     assert [mass.file_info_table.item(0, column).text() for column in (1, 2, 3)] == ["60.0", "10.5", "N/A"]
     mass.calculate_transport_rate()
     mass.calculate_mass_and_regression()
@@ -343,8 +366,8 @@ def test_removing_a_standard_takes_the_fit_with_it(mass, messages, agreed):
     ionic.concentration_table.item(2, 0).setSelected(True)
     ionic.remove_selected_standards()
     assert [run.name for run in ionic.standards.values()] == ["blank", "Au 1 ppb", "Au 10 ppb"]
-    assert [text for text, _ in ionic._typed().values()] == ["0", "1.0", "10.0"]
-    assert ionic.fit is None and mass.transport_rate_table.rowCount() == 0 and not ionic._points_left_out
+    assert list(ionic._typed().values()) == ["0", "1.0", "10.0"]
+    assert ionic.fit is None and mass.tiles.texts() == [] and not ionic._points_left_out
     assert mass._regression is not None and rate_of(mass) > 0
 
 

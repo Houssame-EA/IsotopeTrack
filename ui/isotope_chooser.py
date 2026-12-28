@@ -8,6 +8,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMessageBox
 
 from app import sample_info
+from ui.dialogs import isotope_masses as isotope_masses_window
 from widget.periodic_table_widget import PeriodicTableWidget
 
 
@@ -63,9 +64,21 @@ class IsotopeChooser:
         if self.table is None:
             self.table = PeriodicTableWidget()
             self.table.selection_confirmed.connect(window.handle_isotopes_selected)
+            self.table.offer_masses(self._open_masses)
+        self.table.mass_rules = window.mass_rules
         if window.all_masses:
             self.table.update_available_masses(window.all_masses)
         return self.table
+
+    def follow_masses(self):
+        """Offer the isotopes that have a signal with other mass rules, and only those."""
+        if self.table is not None:
+            self.prepare()
+            self.mark_selection()
+
+    def _open_masses(self):
+        """Open the window with the masses of the isotopes, on top of the table."""
+        isotope_masses_window.open_isotope_masses(self._window(), self.table)
 
     def mark_selection(self):
         """Mark the chosen isotopes in the table, and no others."""

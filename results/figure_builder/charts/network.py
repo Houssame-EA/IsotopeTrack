@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_legend, base_mask, handles, ink, item_exprs, item_label, label_n, panel_palette,
-    resolve_groups, style_axes)
+from results.figure_builder.core.axes import style_axes
+from results.figure_builder.core.colors import ink, panel_palette
 from results.figure_builder.core.expressions import ExpressionError, evaluate, plain
+from results.figure_builder.core.groups import (
+    base_mask,
+    item_exprs,
+    item_label,
+    resolve_groups,
+)
+from results.figure_builder.core.legends import add_legend, label_n
+from results.figure_builder.core.report import handles
 
 NODE_SIZES = {'none': 'Same size', 'sum': 'Summed amount', 'mean': 'Mean amount',
               'detect': 'Particles detected'}
@@ -122,6 +129,58 @@ def _prepare(M, how):
     return (M - M.mean(axis=0)) / sd
 
 
+def _components(X):
+    """Singular values and components of a matrix, without the part that is as long as the matrix."""
+    if X.shape[0] > 2 * X.shape[1]:
+        X = np.linalg.qr(X, mode='r')
+    _, sizes, components = np.linalg.svd(X, full_matrices=False)
+    return sizes, components
+
+
+SHORT_ARROW = 0.3
+"""Arrows shorter than this share of the longest one get no name: their names would lie on each other."""
+
+
+def arrow_labels(ax, loadings, names, scale, box):
+    """Arrows from the centre to each loading, with names on those long enough to tell them apart.
+
+    Args:
+        ax: The plot.
+        loadings: One row for each isotope, with its two values.
+        names: What is written at each arrow.
+        scale: How long the arrows are.
+        box: The colour behind the names.
+    """
+    lengths = np.hypot(*np.asarray(loadings, dtype=float).T)
+    for (lx, ly), name, length in zip(loadings, names, lengths):
+        ax.annotate('', xy=(lx * scale, ly * scale), xytext=(0, 0),
+                    arrowprops={'arrowstyle': '-|>', 'color': ink('#111827'), 'lw': 1.2}, zorder=5)
+        if length < SHORT_ARROW * lengths.max():
+            continue
+        text = ax.text(lx * scale * 1.1, ly * scale * 1.1, name, ha='center', va='center', fontsize='small',
+                       zorder=6, color=ink('#111827'),
+                       bbox={'boxstyle': 'round,pad=0.15', 'fc': box, 'ec': 'none', 'alpha': 0.75})
+        text._fb_cell = True
+
+
+def arrow_scale(loadings: np.ndarray, points: np.ndarray) -> float:
+    """Length that keeps every loading arrow, and its label, inside the points' extent.
+
+    Each arrow is held within the extent of the points on the side it
+    points to, so arrows stay inside the map when the points spread further
+    one way than the other.
+    """
+    if not len(points):
+        return 1.0
+    high = np.maximum(points.max(axis=0), 1e-12)
+    low = np.maximum(-points.min(axis=0), 1e-12)
+    room = np.where(loadings > 0, high, low)
+    with np.errstate(divide='ignore'):
+        fits = np.where(np.abs(loadings) > 1e-12, room / np.abs(loadings), np.inf)
+    best = float(np.min(fits)) if np.isfinite(fits).any() else 1.0
+    return 0.8 * best
+
+
 def draw_pca(fig, ax, panel, table, report, style):
     """Principal components of particle compositions, with loadings drawn as arrows.
 
@@ -154,10 +213,10 @@ def draw_pca(fig, ax, panel, table, report, style):
         raise ExpressionError(f'Could not transform the values: {exc}')
     X = X[:, np.isfinite(X).all(axis=0)] if np.isfinite(X).all(axis=0).any() else X
     X = X - X.mean(axis=0)
-    U, S, Vt = np.linalg.svd(X, full_matrices=False)
+    S, Vt = _components(X)
     if S.size < 2:
         raise ExpressionError('Need at least two varying isotopes')
-    scores = U[:, :2] * S[:2]
+    scores = X @ Vt[:2].T
     var = S ** 2 / max(np.sum(S ** 2), 1e-300) * 100
     idx = np.flatnonzero(keep)
     size = float(panel.get('marker_size') or 16) * 0.7
@@ -174,15 +233,7 @@ def draw_pca(fig, ax, panel, table, report, style):
     if panel.get('pca_loadings', True):
         names = [item_label(panel, e, table, style, short=True) for e in exprs]
         L = Vt[:2].T
-        span = np.abs(scores).max(axis=0)
-        scale = 0.85 * float(np.min(span / np.maximum(np.abs(L).max(axis=0), 1e-12)))
-        for (lx, ly), name in zip(L, names):
-            ax.annotate('', xy=(lx * scale, ly * scale), xytext=(0, 0),
-                        arrowprops={'arrowstyle': '-|>', 'color': ink('#111827'), 'lw': 1.2}, zorder=5)
-            t = ax.text(lx * scale * 1.1, ly * scale * 1.1, name, ha='center', va='center',
-                        fontsize='small', zorder=6, color=ink('#111827'),
-                        bbox={'boxstyle': 'round,pad=0.15', 'fc': 'white', 'ec': 'none', 'alpha': 0.75})
-            t._fb_cell = True
+        arrow_labels(ax, L, names, arrow_scale(L, scores), panel.get('panel_bg') or 'white')
     ax.axhline(0, color='#9ca3af', lw=0.7, zorder=1)
     ax.axvline(0, color='#9ca3af', lw=0.7, zorder=1)
     hd = handles(report, panel)

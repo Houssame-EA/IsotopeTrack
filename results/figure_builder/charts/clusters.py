@@ -9,16 +9,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from results.figure_builder.core.common import (
-    add_legend,
-    base_mask,
-    handles,
-    ink,
-    label_n,
-    resolve_groups,
-    style_axes,
-)
+from results.figure_builder.charts.network import arrow_labels, arrow_scale
+from results.figure_builder.core.axes import style_axes
+from results.figure_builder.core.colors import ink
 from results.figure_builder.core.expressions import ExpressionError
+from results.figure_builder.core.groups import base_mask, resolve_groups
+from results.figure_builder.core.legends import add_legend, label_n
+from results.figure_builder.core.report import handles
 
 AXIS_NAMES = {"PCA": "PC", "t-SNE": "t-SNE ", "UMAP": "UMAP "}
 """Axis name of each reduction, followed by the axis number."""
@@ -84,15 +81,9 @@ def draw_cluster_map(fig, ax, panel, table, report, style):
     loadings, features = shown.get("loadings"), shown.get("features")
     if method == "PCA" and loadings and features and panel.get("pca_loadings", True):
         L = np.asarray(loadings, dtype=float)[:2].T
-        scale = _arrow_scale(L, coords[keep, :2] if keep.any() else coords[:, :2])
+        scale = arrow_scale(L, coords[keep, :2] if keep.any() else coords[:, :2])
         box = panel.get("panel_bg") or "white"
-        for (lx, ly), name in zip(L, features):
-            ax.annotate("", xy=(lx * scale, ly * scale), xytext=(0, 0),
-                        arrowprops={"arrowstyle": "-|>", "color": ink("#111827"), "lw": 1.2}, zorder=5)
-            t = ax.text(lx * scale * 1.1, ly * scale * 1.1, name, ha="center", va="center",
-                        fontsize="small", zorder=6, color=ink("#111827"),
-                        bbox={"boxstyle": "round,pad=0.15", "fc": box, "ec": "none", "alpha": 0.75})
-            t._fb_cell = True
+        arrow_labels(ax, L, features, scale, box)
     if method == "PCA":
         ax.axhline(0, color="#9ca3af", lw=0.7, zorder=1)
         ax.axvline(0, color="#9ca3af", lw=0.7, zorder=1)
@@ -108,24 +99,6 @@ def draw_cluster_map(fig, ax, panel, table, report, style):
     if not panel.get("y_label"):
         ax.set_ylabel(y_name)
     add_legend(ax, panel)
-
-
-def _arrow_scale(loadings: np.ndarray, points: np.ndarray) -> float:
-    """Length that keeps every loading arrow, and its label, inside the points' extent.
-
-    Each arrow is held within the extent of the points on the side it
-    points to, so arrows stay inside the map when the points spread further
-    one way than the other.
-    """
-    if not len(points):
-        return 1.0
-    high = np.maximum(points.max(axis=0), 1e-12)
-    low = np.maximum(-points.min(axis=0), 1e-12)
-    room = np.where(loadings > 0, high, low)
-    with np.errstate(divide="ignore"):
-        fits = np.where(np.abs(loadings) > 1e-12, room / np.abs(loadings), np.inf)
-    best = float(np.min(fits)) if np.isfinite(fits).any() else 1.0
-    return 0.8 * best
 
 
 def _cluster_colours(panel, table) -> dict:

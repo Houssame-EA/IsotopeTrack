@@ -23,9 +23,8 @@ import logging
 import time
 
 import numpy as np
-
-from PySide6.QtCore import QObject, Signal, QThread, QTimer, Qt
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 _log = logging.getLogger("IsotopeTrack.results.cluster.live")
 
@@ -52,11 +51,11 @@ try:
 except Exception:
     from . import detail
 
-from utils.numba_guard import numba_serial
-from utils.optional_packages import is_installed
 from results.cluster.params import som_batch_sigma
 from results.cluster.particle_matrix import common_types, particle_matrix
 from results.particle_reader import particle_values
+from utils.numba_guard import numba_serial
+from utils.optional_packages import is_installed
 
 try:
     from results.cluster.prep import reduction_kwargs, supported_kwargs
@@ -65,7 +64,9 @@ except ImportError:
 
 try:
     from results.compositional import (
-        _apply_clr, _apply_ilr, _apply_robust_zscore,
+        _apply_clr,
+        _apply_ilr,
+        _apply_robust_zscore,
     )
 except Exception:
     from results.compositional import _apply_clr, _apply_ilr, _apply_robust_zscore
@@ -131,12 +132,18 @@ DATA_KEY_MAP = {
 
 try:
     from results.cluster.palette import (
-        CLUSTER_COLORS, NOISE_COLOR, clear_color_overrides, color_overrides,
+        CLUSTER_COLORS,
+        NOISE_COLOR,
+        clear_color_overrides,
+        color_overrides,
         set_color_override,
     )
 except ImportError:
     from .palette import (
-        CLUSTER_COLORS, NOISE_COLOR, clear_color_overrides, color_overrides,
+        CLUSTER_COLORS,
+        NOISE_COLOR,
+        clear_color_overrides,
+        color_overrides,
         set_color_override,
     )
 
@@ -586,7 +593,7 @@ def build_view(input_data, cfg, elements, projection="PCA", n_dims=2,
                max_points=None, precomputed=None, embed=None):
     """Build an N-D projection view + aligned raw matrix from the dialog's data.
 
-    Mirrors ``ClusteringDisplayDialog._prepare_data`` (scaling, zero filter,
+    Mirrors ``Fitter.prepare`` (scaling, zero filter,
     rare-type filter) but always projects to 2-D for display and touches no
     shared state. For responsiveness (and to keep O(n^2) algorithms sane) the
     view is randomly subsampled to ``max_points`` particles when one is given;
@@ -785,10 +792,10 @@ class _ProjWorker(QThread):
     def run(self):
         """Build the projection view off the UI thread, in a helper when possible."""
         dlg = self._dialog
-        if dlg is None or not hasattr(dlg, "_run_with_helper"):
+        if getattr(dlg, "fitter", None) is None:
             self._build()
             return
-        dlg._run_with_helper(lambda: self._build(embed=dlg._embed_where_stoppable))
+        dlg.fitter.run_with_helper(lambda: self._build(embed=dlg.fitter.embed_where_stoppable))
 
 
 class _DetailWorker(QThread):
@@ -880,7 +887,7 @@ class ClusterLiveController(QObject):
     def rebuild(self):
         """Synchronous rebuild (used for the fast PCA path / fallbacks)."""
         try:
-            elements = self._dialog._get_elements()
+            elements = self._dialog.fitter.elements()
             self._view = build_view(self._dialog.node.input_data,
                                     self._dialog.node.config, elements,
                                     projection=self._proj, n_dims=self._dims)
@@ -906,7 +913,7 @@ class ClusterLiveController(QObject):
         if not self._armed:
             return
         try:
-            elements = self._dialog._get_elements()
+            elements = self._dialog.fitter.elements()
             input_data = self._dialog.node.input_data
             cfg = self._dialog.node.config
         except Exception:
@@ -985,8 +992,8 @@ class ClusterLiveController(QObject):
         cfg = getattr(dlg.node, "config", {}) or {}
         if cfg.get("dim_reduction") != "t-SNE" or cfg.get("_matrix_mode") != "t-SNE":
             return None
-        m = getattr(dlg, "_data_matrix_cache", None)
-        idx = getattr(dlg, "_particle_indices", None)
+        m = getattr(getattr(dlg, "fitter", None), "matrix", None)
+        idx = getattr(getattr(dlg, "fitter", None), "rows", None)
         if m is None or idx is None:
             return None
         try:
@@ -1052,7 +1059,7 @@ class ClusterLiveController(QObject):
         if start is None:
             return
         try:
-            n = self._dialog._particle_count()
+            n = self._dialog.fitter.particle_count()
         except Exception:
             _log.exception("Handled exception counting particles for the projection")
             n = 0
@@ -1215,7 +1222,7 @@ class ClusterLiveController(QObject):
         """
         cfg = getattr(self._dialog.node, "config", {}) or {}
         out = {}
-        predict = getattr(self._dialog, "_predicted_som_shape", None)
+        predict = getattr(getattr(self._dialog, "fitter", None), "predicted_som_shape", None)
         if predict is not None:
             try:
                 shape = predict()
@@ -1419,15 +1426,10 @@ class ClusterLiveController(QObject):
         self.rebuild_async()
 
     def _invalidate_host_matrix(self):
-        """Drop the dialog's cached matrix so the next run re-prepares it."""
-        dlg = self._dialog
-        for attr in ("_data_matrix_cache", "_linkage_cache",
-                     "_linkage_cache_key"):
-            try:
-                if hasattr(dlg, attr):
-                    setattr(dlg, attr, None)
-            except Exception:
-                _log.exception("Handled exception invalidating %s", attr)
+        """Have the window prepare its data again at the next run."""
+        fitter = getattr(self._dialog, "fitter", None)
+        if fitter is not None:
+            fitter.forget_data()
 
     def set_param(self, algo, key, value):
         """Persist one algorithm parameter to the shared node config.
@@ -1576,16 +1578,16 @@ class ClusterLiveController(QObject):
 
     def _host_matrix(self):
         """Return the matrix ② Cluster clustered, when it is still cached."""
-        m = getattr(self._dialog, "_data_matrix_cache", None)
+        m = getattr(getattr(self._dialog, "fitter", None), "matrix", None)
         return None if m is None else np.asarray(m, float)
 
     def _host_estimator(self, algo):
         """Return the estimator ② Cluster fitted for ``algo``, if it kept one."""
-        return (getattr(self._dialog, "_fit_estimators", None) or {}).get(algo)
+        return (getattr(getattr(self._dialog, "fitter", None), "fitted", None) or {}).get(algo)
 
     def _host_som(self):
         """Return the host's trained self-organising map, if there is one."""
-        return getattr(self._dialog, "_som_obj", None)
+        return getattr(getattr(self._dialog, "fitter", None), "som", None)
 
     def fit(self, allow_run=False):
         """Show the clustering for the current configuration.

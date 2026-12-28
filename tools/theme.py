@@ -376,6 +376,23 @@ theme = ThemeManager()
 # --------------------------------------------------------------------------- #
 # --------------------------------------------------------------------------- #
 
+def _marks_qss(p: Palette, inside: str = "", boxes: bool = False) -> str:
+    """The arrows of lists and number boxes and the tick of checkboxes.
+
+    Qt leaves them out as soon as a style sheet draws the box around them.
+
+    Args:
+        p (Palette): Active palette.
+        inside (str): Start of each selector, such as ``"QDialog "``.
+        boxes (bool): Whether to draw the box of a checkbox too.
+
+    Returns:
+        str: To add to the style sheet of a window.
+    """
+    from widget.modern_controls import marks_qss
+    return marks_qss(p, inside, boxes)
+
+
 def main_window_qss(p: Palette) -> str:
     return f"""
         QMainWindow, QWidget {{
@@ -444,6 +461,11 @@ def main_window_qss(p: Palette) -> str:
         QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
             border: 1px solid {p.accent};
         }}
+        QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {{
+            background-color: {p.bg_tertiary};
+            color: {p.text_muted};
+            border: 1px solid {p.border_subtle};
+        }}
         QSpinBox::up-button, QDoubleSpinBox::up-button {{
             subcontrol-origin: border;
             subcontrol-position: top right;
@@ -503,6 +525,22 @@ def main_window_qss(p: Palette) -> str:
             color: {p.text_primary};
             background-color: transparent;
             spacing: 6px;
+        }}
+        QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled {{
+            color: {p.text_muted};
+        }}
+        QLabel#figureInfo {{
+            color: {p.text_secondary};
+            font-size: 11px;
+            padding: 2px 6px;
+        }}
+        QLabel#note {{
+            color: {p.text_secondary};
+            font-size: 11px;
+        }}
+        QLabel#warningNote {{
+            color: {"#B45309" if p.name == "light" else p.warning};
+            font-size: 11px;
         }}
         QRadioButton::indicator {{
             width: 14px;
@@ -732,7 +770,7 @@ def main_window_qss(p: Palette) -> str:
             border: 1px solid {p.border};
             border-radius: 4px;
         }}
-    """
+    """ + _marks_qss(p, boxes=True)
         
 
 def _rgba(hex_color: str, alpha: float) -> str:
@@ -1087,6 +1125,11 @@ def groupbox_qss(p: Palette) -> str:
         QGroupBox#plotCard {{
             margin-top: 0px;
             padding: 6px;
+        }}
+        QGroupBox[folded="true"] {{
+            border: none;
+            padding: 0px;
+            background-color: transparent;
         }}
         QGroupBox::title {{
             subcontrol-origin: margin;
@@ -1451,7 +1494,7 @@ def dialog_qss(p: Palette) -> str:
             border: 1px solid {p.accent};
             background-color: {p.accent};
         }}
-    """
+    """ + _marks_qss(p, "QDialog ")
 
 
 def export_dialog_qss(p: Palette) -> str:
@@ -1637,7 +1680,9 @@ def app_qss(p: Palette) -> str:
         border: 1px solid {p.border_subtle};
         border-radius: 8px;
     }}
-    QFrame#fbSep {{ color: {p.border}; }}
+    QFrame#fbSep {{
+        background: {p.border}; border: none; min-width: 1px; max-width: 1px; margin: 6px 5px;
+    }}
     QFrame#fbPreview {{
         background: {p.bg_tertiary};
         border: 1px solid {p.border_subtle};
@@ -1816,4 +1861,4 @@ def app_qss(p: Palette) -> str:
         border: 1px solid {p.border};
         padding: 4px 6px;
     }}
-    """
+    """ + _marks_qss(p)

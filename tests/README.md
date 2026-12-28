@@ -40,9 +40,9 @@ pytest --cov=processing --cov=tools    # with coverage
 | `test_particle_filter.py` | `tools/particle_filter.py` | Which particles pass a filter: AND/OR/EXACT composition, count operators, threshold gating. |
 | `test_ionic_calibration.py` | `core/calibration/regression.py` | The three regression fits (force-zero, OLS, weighted), R², LOD/LOQ/BEC, and the best-R² model selection. |
 | `test_project_io.py` | `save_export/fast_project_io.py`, `save_export/ionic_session.py` | Save/load round-trip of particle data (columnar ↔ dicts) and numpy→JSON conversion. |
-| `test_units.py` | `tools/unit.py` | Unit conversion factors and number formatting for exported masses, moles and sizes. |
+| `test_units.py` | `utils/unit.py` | Unit conversion factors and number formatting for exported masses, moles and sizes. |
 | `test_utils_sort.py` | `results/utils_sort.py` | Isotope ordering by mass and by symbol. |
-| `test_atomic_notation_format.py` | `results/shared_plot_utils.py` | Isotope label formatting (pre-existing). |
+| `test_atomic_notation_format.py` | `results/figures/base/names.py` | Isotope label formatting (pre-existing). |
 
 ## Notes / next steps
 

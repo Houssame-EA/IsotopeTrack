@@ -3,11 +3,12 @@ import csv
 import logging
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QDoubleValidator
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -19,9 +20,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from tools.logging_utils import logging_manager
 from tools.theme import app_qss, theme
+from ui import icons
 
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.te_common")
 
@@ -84,6 +86,16 @@ def base_stylesheet(p) -> str:
         border-radius: 6px;
         padding: 10px;
     }}
+    QFrame#resultMain, QFrame#resultCard {{
+        background: {p.bg_secondary};
+        border: 1px solid {p.border_subtle};
+        border-radius: 8px;
+    }}
+    QFrame#resultMain {{ border-left: 3px solid {p.accent}; }}
+    QLabel#resultTitle {{ color: {p.text_muted}; font-size: 11px; font-weight: 600; }}
+    QLabel#resultValue {{ color: {p.text_primary}; font-size: 17px; font-weight: 700; }}
+    QFrame#resultMain QLabel#resultValue {{ color: {p.accent}; font-size: 24px; }}
+    QLabel#resultUnit {{ color: {p.text_secondary}; font-size: 12px; padding-top: 4px; }}
     QPushButton#secondaryBtn {{ min-width: 80px; }}
     QPushButton#warningBtn {{
         background: {p.warning_bg};
@@ -222,7 +234,33 @@ def show_status(label, text, done=True):
     label.style().polish(label)
 
 
-def action_button(text, slot, main=False, height=0, width=0, tip=""):
+def row_of(*parts):
+    """A row of widgets at the left, as wide as they need.
+
+    Args:
+        *parts (QWidget | None): The widgets; what comes after None is at the
+            right.
+
+    Returns:
+        QHBoxLayout: The row.
+    """
+    row = QHBoxLayout()
+    row.setSpacing(8)
+    for part in parts:
+        if part is None:
+            row.addStretch()
+        else:
+            row.addWidget(part)
+    if None not in parts:
+        row.addStretch()
+    return row
+
+
+ICON = "icon_name"
+"""Property of a button with the name of its icon."""
+
+
+def action_button(text, slot, main=False, height=0, width=0, tip="", icon=""):
     """A button of a calibration window.
 
     Args:
@@ -232,11 +270,14 @@ def action_button(text, slot, main=False, height=0, width=0, tip=""):
         height (int): Lowest height in pixels, 0 for that of the style.
         width (int): Largest width in pixels, 0 for no limit.
         tip (str): Its tooltip.
+        icon (str): Name of its icon, the same as in the main window for the
+            same thing; :func:`color_icons` draws it.
 
     Returns:
         QPushButton: The button.
     """
-    button = QPushButton(text)
+    button = QPushButton(f" {text}" if icon else text)
+    button.setProperty(ICON, icon)
     button.clicked.connect(slot)
     button.setToolTip(tip)
     if main:
@@ -246,6 +287,21 @@ def action_button(text, slot, main=False, height=0, width=0, tip=""):
     if width:
         button.setMaximumWidth(width)
     return button
+
+
+def color_icons(window):
+    """Draw the icons of the buttons of a window in the colours of the theme.
+
+    Args:
+        window (QWidget): The window with buttons from :func:`action_button`.
+    """
+    import qtawesome as qta
+
+    p = theme.palette
+    for button in window.findChildren(QPushButton):
+        if icon := button.property(ICON):
+            button.setIcon(qta.icon(icon, color=p.text_inverse if button.objectName() == "fbPrimary" else
+                                    p.text_secondary, color_disabled=p.text_muted))
 
 
 def fixed_item(text, data=None):
@@ -263,16 +319,6 @@ def fixed_item(text, data=None):
     if data is not None:
         item.setData(Qt.ItemDataRole.UserRole, data)
     return item
-
-
-def theme_plot(plot):
-    """Give a plot the background and the title colour of the theme.
-
-    Args:
-        plot (EnhancedPlotWidget): The plot.
-    """
-    plot.setBackground(theme.palette.plot_bg)
-    plot.setTitle(plot.getPlotItem().titleLabel.text or None)
 
 
 def add_row(table, texts):
@@ -420,9 +466,12 @@ def export_table_to_csv(table, parent_widget, dialog_title="Export Detection Res
 
 REMOVE_SAMPLES_TEXT = " Remove Selected Samples"
 
+REMOVE_ICON = icons.REMOVE
+"""The icon of "Remove Sample" in the main window."""
+
 
 def style_remove_button(button, p=None):
-    """Give a Remove button the theme's danger colours and a trash icon.
+    """Give a Remove button the theme's danger colours and the icon of the main window.
 
     Args:
         button (QPushButton): Button to style.
@@ -436,7 +485,7 @@ def style_remove_button(button, p=None):
         f"border: 1px solid {p.danger_border}; border-radius: 6px; "
         f"padding: 4px 10px; font-weight: 600; }}"
     )
-    button.setIcon(qta.icon('fa6s.trash-can', color=p.danger))
+    button.setIcon(qta.icon(REMOVE_ICON, color=p.danger))
 
 
 def make_remove_button(slot, tooltip):
@@ -467,10 +516,10 @@ def remove_menu_label(count):
 
 
 def remove_menu_icon():
-    """Return the danger-coloured trash icon used in context menus."""
+    """Return the danger-coloured icon used in context menus, as in the main window."""
     import qtawesome as qta
 
-    return qta.icon('fa6s.trash-can', color=theme.palette.danger)
+    return qta.icon(REMOVE_ICON, color=theme.palette.danger)
 
 
 def confirm_remove_samples(parent, names, consequence):
@@ -512,6 +561,22 @@ def mark_project_unsaved(widget):
     main = widget.window().parent() if widget.window() is not None else None
     if main is not None and hasattr(main, 'unsaved_changes'):
         main.unsaved_changes = True
+
+
+def scroll_to(widget):
+    """Scroll every scroll area around a widget to it, once the page has its new layout.
+
+    Args:
+        widget (QWidget): The widget.
+    """
+    def scroll():
+        part = widget.parentWidget()
+        while part is not None:
+            if isinstance(part, QScrollArea) and part.widget() is not None and part.widget().isAncestorOf(widget):
+                part.ensureWidgetVisible(widget, 0, 40)
+            part = part.parentWidget()
+
+    QTimer.singleShot(0, widget, scroll)
 
 
 # ──────────────────────────────────────────────────────────────────────────────

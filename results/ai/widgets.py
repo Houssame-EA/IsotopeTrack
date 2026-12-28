@@ -177,17 +177,20 @@ class AttachmentPreview(QFrame):
 
 class TextBubble(QFrame):
     """A chat message, from the user or the assistant."""
-    def __init__(self, text, is_user=False):
+    def __init__(self, text, is_user=False, at=None):
         """Create the message.
 
         Args:
             text (str): Plain text for the user, markdown for the assistant.
             is_user (bool): Whether the user wrote it.
+            at (float): When it was written, in seconds since 1970; now when None.
         """
         super().__init__()
         self.setObjectName('aiRow')
         self._text = text; self._iu = is_user
-        self._ts = time.strftime("%H:%M")
+        written = time.localtime(at)
+        today = written[:3] == time.localtime()[:3]
+        self._ts = time.strftime("%H:%M" if today else "%Y-%m-%d %H:%M", written)
         self.setContentsMargins(0, 2, 0, 2)
 
         root = QVBoxLayout(self); root.setContentsMargins(0,0,0,0); root.setSpacing(0)
@@ -232,7 +235,7 @@ class TextBubble(QFrame):
         if is_user:
             row.addStretch(); row.addWidget(self._b)
         else:
-            row.addWidget(self._b); row.addStretch()
+            row.addWidget(self._b, stretch=1)
 
         root.addLayout(row)
         self.apply_theme()
@@ -289,7 +292,7 @@ class StreamBubble(QFrame):
         self._l.setTextInteractionFlags(
             Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse)
         self._l.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        bl.addWidget(self._l); w.addWidget(self._b); w.addStretch(); lo.addLayout(w)
+        bl.addWidget(self._l); w.addWidget(self._b, stretch=1); lo.addLayout(w)
         self._t = QTimer(self); self._t.setInterval(STREAM_RENDER_INTERVAL)
         self._t.timeout.connect(self._flush); self.apply_theme()
 
@@ -326,6 +329,15 @@ class StreamBubble(QFrame):
     def get_text(self):
         """Return the raw text received."""
         return self._raw
+
+    def text(self):
+        """str: What was received so far, without the thinking of the model."""
+        return strip_thinking(self._raw + ''.join(self._pend)).strip()
+
+    @property
+    def has_text(self):
+        """bool: Whether something of it can be read, beside code."""
+        return bool(CODE_RE.sub('', self.text()).strip())
 
     def apply_theme(self):
         """Restyle for the current theme."""
@@ -565,7 +577,7 @@ class ExplorationBubble(QFrame):
                     _itk_log.exception("Could not show an exploration table")
             for fig in result.figures:
                 try:
-                    children.append(FigureBubble(fig['figure'], fig.get('title', '')))
+                    children.append(FigureBubble(fig['figure'], fig.get('title', ''), png=fig.get('png'), later=True))
                 except Exception:
                     _itk_log.exception("Could not show an exploration figure")
             if result.text:
@@ -1000,18 +1012,26 @@ class FigureBubble(QFrame):
     """
 
     PREVIEW_DPI = 200
+    PICTURE_DPI = 100
+    PAGE_DPI = 300
+    SETTLED = 200
 
-    def __init__(self, figure, title='', code=None):
+    def __init__(self, figure, title='', code=None, png=None, later=False):
         """Create the card.
 
         Args:
-            figure (Figure): The figure.
+            figure (Figure): The figure; None when only its picture is left, as in a project from
+                another version of matplotlib.
             title (str): Caption.
             code (str): The code that drew it, shown folded.
+            png (bytes): The picture, for when the figure cannot be drawn.
+            later (bool): Show the picture now, and draw the figure when it is on screen.
         """
         super().__init__()
         self.setObjectName('aiRow')
         self._fig = figure
+        self._png = png or b''
+        self._later = bool(later and png and figure is not None)
         self._title = title or 'Figure'
         self._window = None
         self._pix = None
@@ -1028,7 +1048,8 @@ class FigureBubble(QFrame):
         self._btns = []
         for text, slot, tip in (("⤢ Open", self._pop_out, "Open in a window with zoom and pan"),
                                 ("⎘ Copy", self._copy_image, "Copy the image to the clipboard"),
-                                ("↓ Save…", self._save, "Save as PNG, SVG, PDF or TIFF")):
+                                ("↓ Save…", self._save, "Save as PNG, SVG, PDF or TIFF"),
+                                ("→ Figure Builder", self._to_builder, "Put it on a page of the Figure Builder")):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.setCursor(QCursor(Qt.PointingHandCursor))
@@ -1047,19 +1068,39 @@ class FigureBubble(QFrame):
         self._render()
         self.apply_theme()
 
+    def paintEvent(self, event):
+        """Draw a figure that waits, once it stays on screen."""
+        super().paintEvent(event)
+        if self._later:
+            self._later = False
+            QTimer.singleShot(self.SETTLED, self, self._draw_waiting)
+
+    def _draw_waiting(self):
+        """Draw the figure in place of its picture, unless it was scrolled away meanwhile."""
+        if self.visibleRegion().isEmpty():
+            self._later = True
+        else:
+            self._render()
+            self.apply_theme()
+
     def _render(self):
         """Draw the preview image in the current theme."""
         from results.ai.figures import render_png
         self._dark = Theme.is_dark()
-        try:
-            png = render_png(self._fig, dpi=self.PREVIEW_DPI, dark=self._dark)
-        except Exception as e:
-            _itk_log.exception("Figure preview failed")
-            self._img.setText(f"⚠ Could not draw the figure: {e}")
+        png, dpi = self._png, self.PICTURE_DPI
+        if self._fig is not None and not self._later:
+            try:
+                png, dpi = render_png(self._fig, dpi=self.PREVIEW_DPI, dark=self._dark), self.PREVIEW_DPI
+            except Exception as e:
+                _itk_log.exception("Figure preview failed")
+                self._fig = None
+                self._img.setText(f"⚠ Could not draw the figure: {e}")
+        self._btns[0].setVisible(self._fig is not None)
+        if not png:
             return
         pix = QPixmap()
         pix.loadFromData(png)
-        pix.setDevicePixelRatio(self.PREVIEW_DPI / 100.0)
+        pix.setDevicePixelRatio(dpi / 100.0)
         self._pix = pix
         self._fit()
 
@@ -1082,28 +1123,67 @@ class FigureBubble(QFrame):
         super().resizeEvent(event)
         self._fit()
 
-    def _copy_image(self):
-        """Copy the figure, in its white publication version, to the clipboard."""
+    def _white(self):
+        """The figure in its publication version, as a PNG file and its pixels per inch."""
         from results.ai.figures import render_png
+        if self._fig is None:
+            return self._png, self.PICTURE_DPI
+        return render_png(self._fig, dpi=self.PAGE_DPI), self.PAGE_DPI
+
+    def panels(self):
+        """The figure for the Figure Builder: a panel for each plot, whose parts can be changed.
+
+        Returns:
+            list[dict]: Their settings. One panel with a finished picture when the figure has something that the
+            Figure Builder cannot draw, and none when it cannot be drawn at all.
+        """
+        import matplotlib
+        from results.ai.figures import figure_rc
+        from results.figure_builder.core.from_matplotlib import panels_of
+        from results.figure_builder.core.images import picture_panel
         try:
-            pix = QPixmap()
-            pix.loadFromData(render_png(self._fig, dpi=200))
+            if self._fig is not None:
+                with matplotlib.rc_context(figure_rc(self._fig)):
+                    panels = panels_of(self._fig)
+                if panels:
+                    return panels
+            return [picture_panel(*self._white())]
         except Exception:
-            _itk_log.exception("Could not copy the figure")
-            return
-        if not pix.isNull():
-            QApplication.clipboard().setPixmap(pix)
-            self._btns[1].setText("✓ Copied")
-            QTimer.singleShot(1500, lambda: self._btns[1].setText("⎘ Copy"))
+            _itk_log.exception("Could not draw the figure for another window")
+            return []
+
+    def _copy_image(self):
+        """Copy the figure for other programs, and for the Figure Builder."""
+        from results.figure_builder.ui.clipboard import copy_images
+        panels, picture = self.panels(), QPixmap()
+        if panels and picture.loadFromData(self._white()[0]):
+            copy_images(panels, picture)
+            self._say(1, "✓ Copied")
+
+    def _to_builder(self):
+        """Put the figure on a page of the Figure Builder."""
+        send = getattr(self.window(), 'send_figure', None)
+        if send is not None and send(self, self._btns[3]):
+            self._say(3, "✓ Sent")
+
+    def _say(self, place, text):
+        """Show for a moment on a button that it worked."""
+        button = self._btns[place]
+        usual = button.text()
+        if usual != text:
+            button.setText(text)
+            QTimer.singleShot(1500, button, lambda: button.setText(usual))
 
     def _save(self):
         """Save the figure at its original size and publication resolution."""
         import matplotlib
         from results.ai.figures import figure_rc
+        kinds = "PNG, 300 dpi (*.png);;SVG (*.svg);;PDF (*.pdf);;TIFF, 300 dpi (*.tiff)"
+        if self._fig is None:
+            kinds = "PNG (*.png)"
         safe = re.sub(r'[^\w\- ]+', '', self._title).strip().replace(' ', '_') or 'figure'
         path, chosen = QFileDialog.getSaveFileName(
-            self, "Save figure", f"{safe}.png",
-            "PNG, 300 dpi (*.png);;SVG (*.svg);;PDF (*.pdf);;TIFF, 300 dpi (*.tiff)")
+            self, "Save figure", f"{safe}.png", kinds)
         if not path:
             return
         ext = os.path.splitext(path)[1].lower()
@@ -1111,6 +1191,10 @@ class FigureBubble(QFrame):
             ext = {'SVG': '.svg', 'PDF': '.pdf', 'TIFF': '.tiff'}.get(chosen.split(' ')[0].rstrip(','), '.png')
             path += ext
         try:
+            if self._fig is None:
+                with open(path, 'wb') as file:
+                    file.write(self._png)
+                return
             with matplotlib.rc_context(figure_rc(self._fig)):
                 self._fig.savefig(path, dpi=300, bbox_inches='tight', facecolor='white')
         except Exception as e:
@@ -1133,7 +1217,7 @@ class FigureBubble(QFrame):
                 f"border-radius:5px;padding:2px 8px;font-size:{fs(-3)}px;color:{Theme.c('text_secondary')};}}"
                 f"QPushButton:hover{{background:{Theme.c('accent_surface')};color:{Theme.c('accent')};}}")
         from results.ai.figures import DARK_PREVIEW
-        paper = DARK_PREVIEW['paper'] if Theme.is_dark() else '#ffffff'
+        paper = DARK_PREVIEW['paper'] if Theme.is_dark() and self._fig is not None else '#ffffff'
         self._img.setStyleSheet(f"background:{paper};border:1px solid {Theme.c('border_light')};"
                                 f"border-radius:6px;padding:4px;")
         if getattr(self, '_dark', None) is not None and self._dark != Theme.is_dark():
@@ -1337,6 +1421,7 @@ class Conversation:
         self.draft_text  = ""      
         self.draft_files = []
         self.transcript = []
+        self.waiting = []
         self._auto_title = True
 
         self.scroll = QScrollArea()
@@ -1349,10 +1434,19 @@ class Conversation:
         self.cl.setSpacing(6)
         self.cl.addStretch()
         self.scroll.setWidget(self.cw)
+        self.apply_theme()
         self.follow = True
         bar = self.scroll.verticalScrollBar()
         bar.valueChanged.connect(self._on_scrolled)
         bar.rangeChanged.connect(self._on_range)
+
+    def apply_theme(self):
+        """Restyle the page and everything on it for the current theme."""
+        from results.figure_builder.ui import look
+        self.cw.setStyleSheet(f"QWidget#chatContent{{background:{look.palette().bg_secondary};}}")
+        for widget in self.widgets:
+            if hasattr(widget, 'apply_theme'):
+                widget.apply_theme()
 
     FOLLOW_MARGIN = 48
 
@@ -1402,6 +1496,7 @@ class ConversationListItem(QFrame):
         super().__init__()
         self.conv_id  = conv_id
         self._is_cur  = is_current
+        self._x_shown = False
         self.setFixedHeight(34)
         self.setCursor(QCursor(Qt.PointingHandCursor))
 
@@ -1409,7 +1504,9 @@ class ConversationListItem(QFrame):
         self._title_lbl = QLabel(title)
         self._title_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self._title_lbl.setToolTip(title)
+        self._title_lbl.setMinimumWidth(0)
         lo.addWidget(self._title_lbl, stretch=1)
+        self.set_title(title)
 
         self._x = QPushButton("✕"); self._x.setFixedSize(18, 18)
         self._x.setCursor(QCursor(Qt.PointingHandCursor))
@@ -1426,8 +1523,20 @@ class ConversationListItem(QFrame):
         Args:
             t (str): New title.
         """
-        self._title_lbl.setText(t)
+        self._title = t
         self._title_lbl.setToolTip(t)
+        self._cut_title()
+
+    def _cut_title(self):
+        """End a title that is too long with three points."""
+        width = self.width() - 22 - (24 if self._x_shown else 0)
+        self._title_lbl.setText(self._title_lbl.fontMetrics().elidedText(
+            self._title, Qt.TextElideMode.ElideRight, max(width, 40)))
+
+    def resizeEvent(self, event):
+        """Cut the title to the new width."""
+        super().resizeEvent(event)
+        self._cut_title()
 
     def set_current(self, is_current):
         """Mark the entry as the conversation on screen, or not.
@@ -1441,11 +1550,15 @@ class ConversationListItem(QFrame):
     def enterEvent(self, event):
         """Reveal the delete button on hover."""
         self._x.setVisible(True)
+        self._x_shown = True
+        self._cut_title()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         """Hide the delete button."""
         self._x.setVisible(False)
+        self._x_shown = False
+        self._cut_title()
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
@@ -1462,15 +1575,14 @@ class ConversationListItem(QFrame):
         """Restyle for the current theme."""
         size = fs(-1)
         fg  = Theme.c('text');           fg2 = Theme.c('text_secondary')
-        bd  = Theme.c('border_light');   ac  = Theme.c('accent')
+        bd  = Theme.c('border_light')
         if self._is_cur:
             bg     = Theme.c('accent_surface')
-            text_c = Theme.c('accent')
             self.setStyleSheet(
-                f"ConversationListItem{{background:{bg};border:2px solid {ac};"
+                f"ConversationListItem{{background:{bg};border:1px solid transparent;"
                 f"border-radius:8px;}}")
             self._title_lbl.setStyleSheet(
-                f"color:{text_c};font-size:{size}px;font-weight:700;"
+                f"color:{fg};font-size:{size}px;font-weight:600;"
                 f"background:transparent;border:none;")
         else:
             self.setStyleSheet(

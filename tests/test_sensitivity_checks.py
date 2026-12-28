@@ -32,20 +32,33 @@ class TestSlopeUncertainty:
 
 
 class TestLinearity:
-    def test_saturated_top_point_is_flagged(self):
-        x = np.array([0.0, 1.0, 5.0, 10.0, 50.0])
-        y = 1000 * x
-        y[-1] *= 0.8
-        res = sc.linearity_check(x, y)
-        assert res['flag'] and res['top_deviation_pct'] == pytest.approx(-20.0, abs=0.5)
-        assert res['slope_change_pct'] < 0
+    """The checks say the same as the message "Not linear"."""
 
-    def test_linear_data_is_not_flagged(self):
-        x = np.array([0.0, 1.0, 5.0, 10.0, 50.0])
-        assert not sc.linearity_check(x, 1000 * x + 10)['flag']
+    @staticmethod
+    def fits(factor=1.0, chosen="Simple linear", least=0):
+        x = [0.0, 1.0, 5.0, 10.0, 50.0][least:]
+        found = SensitivityFits()
+        found.calculate({"56Fe": [(f"run {ppb}", ppb, (1000 * ppb + 10) * (factor if ppb == 10 else 1), 5.0) for ppb in x]},
+                        [f"run {ppb}" for ppb in x], chosen)
+        return found
+
+    def test_a_standard_in_the_middle_is_flagged(self):
+        """It was only looked at the highest one."""
+        line = self.fits(0.8)._linearity("56Fe")
+        assert line["flag"] and line["at_x"] == 10 and line["deviation_pct"] == pytest.approx(-20.0, abs=0.5)
+
+    def test_a_standard_that_is_left_out_does_not_count(self):
+        found = self.fits(0.8)
+        assert found.toggle("56Fe", 3)
+        line = found._linearity("56Fe")
+        assert not line["flag"] and line["up_to"] == 50
 
     def test_needs_four_standards(self):
-        assert sc.linearity_check([0, 1, 2], [0, 1, 2]) is None
+        assert self.fits(least=2)._linearity("56Fe") is None
+
+    def test_a_slope_typed_by_hand_has_no_line(self):
+        found = self.fits(0.8)
+        assert found.type_slope("56Fe", 900.0) and found._linearity("56Fe") is None
 
 
 class TestAbundance:

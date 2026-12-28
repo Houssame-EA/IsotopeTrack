@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QDialog,
@@ -27,24 +28,27 @@ from PySide6.QtWidgets import (
 
 from app import detection
 from app.saturation import (
-    SOURCE_EQUATION,
+    SOURCE_CALCULATED,
+    SOURCE_MEASURED,
     SOURCE_NONE,
     SOURCE_TYPED,
 )
-from core.detection.saturation import LIMIT_COEFF, LIMIT_MASS_EXP, REF_ACCUMULATIONS
+from core.checks.linear_range import STILL_COUNTED
 from core.model import Isotope
-from results.shared_plot_utils import release_window
 from tools.theme import theme
+from ui.busy_lock import busy
+from ui.dialogs.three_isotopes import ThreeIsotopesWindow
+from widget.windows import release_window
 
 SOURCE_TEXT = {
-    SOURCE_EQUATION: "equation",
+    SOURCE_MEASURED: "measured in this sample",
     SOURCE_TYPED: "typed",
-    SOURCE_NONE: "no limit",
+    SOURCE_CALCULATED: "calculated from three isotopes",
+    SOURCE_NONE: "not found",
 }
 """How each source of a limit is shown in the dialog."""
 
 LIMIT_COLUMN = 1
-PAIR_TABLE_HEIGHT = 200
 
 
 def _n_removed(window, sample_name=None):
@@ -114,8 +118,7 @@ def refresh_all(window):
     Args:
         window: The main window.
     """
-    for sample in window.sample_detected_peaks:
-        detection.build_particles(window, sample)
+    detection.build_all(window, window.sample_detected_peaks)
     window.results_canvas.mark()
     window.show_open_sample()
 
@@ -143,7 +146,8 @@ def on_toggled(window, checked):
     f = window.saturation_filter
     f.enabled = bool(checked)
     if checked:
-        n = f.apply()
+        with busy(window, "Looking for particles above the linear range", delay=0.4):
+            n = f.apply(alive=QApplication.processEvents)
         msg = status_text(window, n)
     else:
         n = f.restore()
@@ -167,6 +171,7 @@ def show_menu(window, pos):
     f = window.saturation_filter
     menu = QMenu(window)
     menu.addAction("Limits and settings…").triggered.connect(lambda: configure(window))
+    menu.addAction("Three isotopes (Dev new)…").triggered.connect(lambda: open_three_isotopes(window))
     highlight_action = menu.addAction("Highlight particles above the limit in the plot")
     highlight_action.setCheckable(True)
     highlight_action.setChecked(f.highlight)
@@ -189,11 +194,43 @@ def show_menu(window, pos):
     menu.deleteLater()
 
 
+def open_three_isotopes(window):
+    """Open the window that calculates the limits which a sample does not show by itself.
+
+    Args:
+        window: The main window.
+    """
+    if not window.current_sample:
+        window.notify("Open a sample first", "warning")
+        return
+    with busy(window, "Looking for the limits of the detector", delay=0.4):
+        window.saturation_filter.measured.look(
+            list(window.sample_detected_peaks), alive=QApplication.processEvents)
+    dialog = ThreeIsotopesWindow(window)
+    if dialog.exec() == QDialog.DialogCode.Accepted:
+        window.saturation_filter.calculated = dialog.calculated
+        window.saturation_filter.forget_events()
+        window.unsaved_changes = True
+        window.user_action_logger.log_action(
+            'ANALYSIS', 'Limits calculated from three isotopes', {'samples': len(dialog.calculated)})
+        apply_again(window)
+        window.warnings.refresh()
+    release_window(dialog)
+
+
 def _limit_text(limit):
     return "" if limit is None else f"{limit:,.0f}"
 
 
-def _parse_limit(text):
+def parse_limit(text):
+    """The limit that a user typed.
+
+    Args:
+        text (str | None): Such as ``"1,500"``.
+
+    Returns:
+        float | None: None when it is not a number above zero.
+    """
     text = (text or "").replace(",", "").replace(" ", "").strip()
     if not text:
         return None
@@ -219,64 +256,21 @@ def _isotopes_in(window, sample):
     return sorted(names, key=Isotope.named)
 
 
-def _info_text(window, sample, info):
-    acc = next((v['accumulations'] for v in info.values() if v['accumulations']), None)
+def _info_text(sample, info):
     text = (
-        "The detector (ADC) under-counts a particle when one of its points is higher "
-        "than the limit of its isotope. The limit grows with the mass and with the "
-        "accumulations per point:\n"
-        f"    limit per point = {LIMIT_COEFF:g} · m^{LIMIT_MASS_EXP:g} × k × S(N) / S({REF_ACCUMULATIONS})\n"
-        "k corrects for the state of the instrument on the day. It is measured in this "
-        "project, by comparing isotopes of the same element in the large particles. "
-        "Type a value in the Limit column to set one isotope yourself; clear it to go "
-        "back to the automatic value.")
-    if acc is not None and acc != REF_ACCUMULATIONS:
-        text += (
-            f"\n\nThis sample uses {acc} accumulations per point; S(N) / S({REF_ACCUMULATIONS}) "
-            "scales the limits from 8 accumulations, because the loss happens in each extraction.")
+        "The detector (ADC) counts too little when one point of a particle is higher than the "
+        "limit of its isotope. Each element shows its limit in each sample by itself: in the "
+        "large particles, its most abundant isotope stops following the rarer ones. The limit is "
+        f"where {100 * (1 - STILL_COUNTED):.0f} % of the counts are lost.\n\n"
+        "It is not found when an element has no other isotope to compare with, or too few large "
+        "particles. Nothing is filtered for it then. You can type a limit in the Limit column; "
+        "clear it to go back to the one that is measured. “Three isotopes (Dev new)” in the menu of the "
+        "filter button calculates the missing ones.")
     if not sample:
         text += "\n\nOpen a sample to see its limits."
     elif not info:
         text += "\n\nDetect particles first to see the limits of this sample."
     return text
-
-
-def _factor_text(factor_info):
-    p = theme.palette
-    pairs = factor_info['pairs']
-    if factor_info['measured']:
-        return (f"<b>k = {factor_info['factor']:.2f}</b>, median of {len(pairs)} isotope "
-                f"pair{'s' if len(pairs) != 1 else ''} in this project (selected and "
-                "unselected isotopes)")
-    return (f"<b>k = 1</b> (not measured). <span style='color:{p.danger}'>No element with "
-            "two isotopes has large enough particles in this project, or the project has "
-            "no unselected isotopes saved. The limits may be off by up to about 35 %.</span>")
-
-
-def _pair_table(factor_info):
-    pairs = factor_info['pairs']
-    table = QTableWidget(len(pairs), 5)
-    table.setHorizontalHeaderLabels(
-        ["Sample", "Isotopes", "Measured limit", "Equation (k = 1)", "Ratio"])
-    table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-    table.setSelectionMode(QAbstractItemView.NoSelection)
-    table.setFixedHeight(PAIR_TABLE_HEIGHT)
-    for row, pair in enumerate(pairs):
-        element = pair['element']
-        values = [
-            pair['sample'],
-            f"{Isotope(pair['major'], element).name} / {Isotope(pair['reference'], element).name}",
-            f"{pair['measured']:,.0f}",
-            f"{pair['equation']:,.0f}",
-            f"{pair['measured'] / pair['equation']:.2f}",
-        ]
-        for col, value in enumerate(values):
-            cell = QTableWidgetItem(value)
-            cell.setTextAlignment(Qt.AlignCenter if col else Qt.AlignLeft | Qt.AlignVCenter)
-            table.setItem(row, col, cell)
-    return table
 
 
 def _fill_table(table, window, sample, info, typed):
@@ -291,7 +285,7 @@ def _fill_table(table, window, sample, info, typed):
         values = [
             name,
             _limit_text(limit),
-            SOURCE_TEXT[source],
+            SOURCE_TEXT[source] + (f" (± {100 * item['error']:.0f} %)" if source == SOURCE_MEASURED else ""),
             f"{n_above:,}",
         ]
         for col, value in enumerate(values):
@@ -312,13 +306,33 @@ def _fill_table(table, window, sample, info, typed):
     table.blockSignals(False)
 
 
-def configure(window):
-    """Open the filter's dialog: each isotope's limit, and what happens above it.
+def _keep_typed(f, sample, before, typed, everywhere):
+    """Keep the limits that were typed, cleared or changed in the dialog.
 
-    The project's day correction ``k`` is shown with the isotope pairs it was
-    measured on, then the limits of the current sample with how many
-    particles are above them. A typed value replaces the automatic limit of
-    that isotope in every sample of the project.
+    Args:
+        f (app.saturation.SaturationFilter): The filter.
+        sample (str | None): The open sample.
+        before (dict[str, float]): The typed limits as the dialog was opened.
+        typed (dict[str, float]): As it was closed.
+        everywhere (bool): For all samples, not only for the open one.
+    """
+    for name in {*before, *typed}:
+        limit = typed.get(name)
+        if limit == before.get(name) and not everywhere:
+            continue
+        if limit is None or everywhere:
+            f.overrides.pop(name, None)
+        if everywhere and limit is not None:
+            f.overrides[name] = limit
+            for other in list(f.sample_overrides):
+                f.set_limit(other, name, None)
+        elif sample:
+            f.set_limit(sample, name, limit)
+    f.forget_events()
+
+
+def configure(window):
+    """Open the filter's dialog: the limits of the open sample, and what happens above them.
 
     Args:
         window: The main window.
@@ -326,37 +340,29 @@ def configure(window):
     f = window.saturation_filter
     sample = window.current_sample
     names = _isotopes_in(window, sample) if sample else []
-    saved = dict(f.overrides)
-    f.overrides = {}
-    auto = f.limit_info(sample, names) if names else {}
-    f.overrides = saved
-    info = {k: {'auto': v['limit'], 'auto_source': v['source'],
-                'accumulations': v['accumulations']} for k, v in auto.items()}
-    factor_info = f.factor_info()
-    typed = dict(f.overrides)
+    if names:
+        f.measured.look([sample])
+    typed = {**f.overrides, **(f.sample_overrides.get(sample) or {})}
+    typed_before = dict(typed)
+    measured = {name: f.measured.known(sample, Isotope.named(name).element) for name in names}
+    calculated = f.calculated.get(sample) or {}
+    info = {name: {'auto': calculated.get(name) if found is None else found.limit_at(Isotope.named(name).mass),
+                   'auto_source': (SOURCE_MEASURED if found is not None
+                                   else SOURCE_CALCULATED if name in calculated else SOURCE_NONE),
+                   'error': None if found is None else found.error}
+            for name, found in measured.items()}
 
     dialog = QDialog(window)
     dialog.setWindowTitle("Detector linear range")
-    dialog.resize(760, 900)
+    dialog.resize(760, 760)
     layout = QVBoxLayout(dialog)
 
-    info_label = QLabel(_info_text(window, sample, info))
+    info_label = QLabel(_info_text(sample, info))
     info_label.setWordWrap(True)
     layout.addWidget(info_label)
 
-    factor_group = QGroupBox("Day correction k, measured in this project")
-    factor_layout = QVBoxLayout(factor_group)
-    factor_label = QLabel(_factor_text(factor_info))
-    factor_label.setWordWrap(True)
-    factor_layout.addWidget(factor_label)
-    if factor_info['pairs']:
-        factor_layout.addWidget(_pair_table(factor_info))
-    layout.addWidget(factor_group)
-
     if sample:
-        acc = next((v['accumulations'] for v in info.values() if v['accumulations']), None)
-        acc_text = f" ({acc} accumulations)" if acc else ""
-        layout.addWidget(QLabel(f"Limits in the current sample: <b>{sample}</b>{acc_text}"))
+        layout.addWidget(QLabel(f"Limits in the current sample: <b>{sample}</b>"))
 
     table = QTableWidget(0, 4)
     table.setHorizontalHeaderLabels(
@@ -373,7 +379,7 @@ def configure(window):
         if cell.column() != LIMIT_COLUMN:
             return
         name = cell.data(Qt.UserRole)
-        value = _parse_limit(cell.text())
+        value = parse_limit(cell.text())
         auto_limit = info[name]['auto']
         if value is None or (auto_limit is not None and round(value) == round(auto_limit)):
             typed.pop(name, None)
@@ -382,6 +388,9 @@ def configure(window):
         _fill_table(table, window, sample, info, typed)
 
     table.itemChanged.connect(_edited)
+
+    everywhere_cb = QCheckBox("Use the limits that I type for all samples")
+    layout.addWidget(everywhere_cb)
 
     group = QGroupBox("Particles above the limit")
     group_layout = QVBoxLayout(group)
@@ -401,7 +410,7 @@ def configure(window):
     layout.addWidget(highlight_cb)
 
     buttons = QHBoxLayout()
-    reset_btn = QPushButton("Reset all to automatic")
+    reset_btn = QPushButton("Reset all to measured")
 
     def _reset():
         typed.clear()
@@ -424,8 +433,8 @@ def configure(window):
     if result != QDialog.DialogCode.Accepted:
         return
 
-    changed = (typed != f.overrides or remove_rb.isChecked() != f.remove)
-    f.overrides = typed
+    changed = (typed != typed_before or remove_rb.isChecked() != f.remove)
+    _keep_typed(f, sample, typed_before, typed, everywhere_cb.isChecked())
     f.highlight = highlight_cb.isChecked()
     f.save_settings()
     if remove_rb.isChecked() != f.remove:
@@ -435,7 +444,8 @@ def configure(window):
 
     window.user_action_logger.log_action(
         'ANALYSIS', 'Linear-range filter configured',
-        {'overrides': dict(f.overrides), 'remove': f.remove, 'highlight': f.highlight})
+        {'overrides': dict(f.overrides), 'in_samples': len(f.sample_overrides),
+         'remove': f.remove, 'highlight': f.highlight})
 
     if f.enabled:
         n = f.apply()

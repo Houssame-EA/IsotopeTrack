@@ -291,22 +291,6 @@ def test_the_edges_of_a_particle_follow_the_theme(window):
     assert {line.pen.color().name() for line in edges} == {theme.palette.plot_fg.lower()}
 
 
-def test_own_styles_stay_when_the_plot_is_drawn_again(window):
-    """The colours, sizes and symbols that the user chose in the dialogs of the plot."""
-    from widget.custom_plot_widget import ScatterEditorDialog
-    plot = window.plot_widget
-    for name in ("Integrated points", "Peak Maximum"):
-        item = next(i for i in items(plot, pg.ScatterPlotItem) if i.opts["name"] == name)
-        dialog = ScatterEditorDialog(item, plot)
-        dialog.symbol_combo.setCurrentText("Star")
-        dialog.size_spin.setValue(15)
-        dialog._apply()
-    window.open_isotope_named("197Au")
-    points = items(plot, pg.ScatterPlotItem)
-    assert [(i.opts["name"], i.opts["symbol"], i.opts["size"]) for i in points] == [
-        ("Integrated points", "star", 15), ("Peak Maximum", "star", 15)]
-
-
 def bars(window):
     return {bar["label"]: bar["height"] for bar in window.plot_panel.count_plot._bar_meta}
 
@@ -328,7 +312,7 @@ def test_the_mean_counts_are_those_of_the_open_sample(window):
 def test_a_bar_keeps_the_colour_that_the_user_gave_it(window):
     window.plot_panel.show_view("count")
     plot = window.plot_panel.count_plot
-    plot._bar_meta[1]["color"] = "#123456"
+    plot.change_look({"bars": {"56Fe": "#123456"}})
     window.open_isotope_named("197Au")
     assert [bar["color"] == "#123456" for bar in plot._bar_meta] == [False, True, False]
 

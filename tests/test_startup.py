@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from results.cluster.options import DIM_REDUCTION_OPTIONS
 from utils.optional_packages import is_installed
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -55,10 +56,9 @@ def test_is_installed(monkeypatch):
 
 def test_umap_is_still_offered():
     """The clustering menus list UMAP whenever it is installed."""
-    from results.cluster import dialog, live, tools
+    from results.cluster import live
     offered = is_installed("umap")
-    assert ("UMAP" in dialog.DIM_REDUCTION_OPTIONS) is offered
-    assert ("UMAP" in tools.DIM_REDUCTIONS) is offered
+    assert ("UMAP" in DIM_REDUCTION_OPTIONS) is offered
     options = {o["name"]: o["available"] for o in live._projection_options()}
     assert options == {"None": True, "PCA": True, "t-SNE": True, "UMAP": offered}
 
@@ -67,6 +67,7 @@ def test_umap_is_still_offered():
 def test_umap_loads_when_it_is_used():
     """The first UMAP reduction loads the package and changes the data."""
     import numpy as np
+
     from results.cluster.prep import apply_reduction
     data = np.random.default_rng(0).random((60, 5))
     out = apply_reduction("UMAP", data)

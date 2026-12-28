@@ -47,7 +47,9 @@ from tools.particle_classifier_rules import (
 )
 from tools.particle_classifier_expr import ExpressionSyntaxError
 
-from results.shared_plot_utils import DEFAULT_SAMPLE_COLORS, pick_color_hex, release_window
+from results.figures.base.palette import COLORS
+from widget.color_picker import pick_color_hex
+from widget.windows import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.particle_classifier_simple_dialog")
 
@@ -138,10 +140,10 @@ def _next_palette_color(used_colors):
         str: A hex color, falling back to the first palette entry if every
             palette color is already in use.
     """
-    for c in DEFAULT_SAMPLE_COLORS:
+    for c in COLORS:
         if c not in used_colors:
             return c
-    return DEFAULT_SAMPLE_COLORS[0]
+    return COLORS[0]
 
 
 def _colour_square(color):

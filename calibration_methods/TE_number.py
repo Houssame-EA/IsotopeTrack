@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
     QMessageBox,
     QSplitter,
     QTableWidget,
@@ -25,6 +24,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from calibration_methods.result_tiles import ResultTiles, number_text
+from ui import icons
+from ui.widgets.amounts import show_amounts
 from calibration_methods.te_common import (
     action_button,
     add_row,
@@ -32,17 +34,20 @@ from calibration_methods.te_common import (
     hint_label,
     number_method_transport_rate,
     panel_header,
+    row_of,
     texts_of,
 )
 from calibration_methods.te_window import ICONS, ParticleMethod, rows_by_path
 from tools.theme import theme
+from ui.widgets.tight_table import TightTable
 
 _itk_log = logging.getLogger("IsotopeTrack.calibration_methods.TE_number")
 
 SOURCES = {"nu": "Folder", "data": "CSV", "tofwerk": "TOFWERK"}
 """Where a sample is from, in the table of the samples."""
 
-NO_RATE = "<div style='text-align: center; color: red;'><h3>No successful calculations</h3></div>"
+NO_RATE = "Transport rate", "—", "no sample could be calculated"
+"""What is shown when no rate was found."""
 
 
 class NumberMethodWidget(ParticleMethod):
@@ -112,37 +117,37 @@ class NumberMethodWidget(ParticleMethod):
         layout.setContentsMargins(8, 0, 0, 0)
         layout.setSpacing(6)
         layout.addWidget(panel_header("Transport Rate Calibration"))
-        layout.addWidget(hint_label("Default values: 100 nm diameter, 400 ng/L. "
-                                    "Modify as needed for your calibration standards."))
+        layout.addWidget(hint_label("Type the diameter and the concentration of your particle standards. "
+                                    "The table starts with an example."))
         self.calibration_data_table = QTableWidget(0, 7)
-        self.calibration_data_table.setHorizontalHeaderLabels([
+        show_amounts(self.calibration_data_table, (
             "Sample Name", "Particles", "Diameter (nm)", "Conc. (ng/L)", "Acq. Time (s)",
-            "Density (g/cm³)", "Use"])
-        for column, width in enumerate((130, 80, 90, 90, 80, 100, 45)):
-            self.calibration_data_table.setColumnWidth(column, width)
-        self.calibration_data_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self.calibration_data_table.setAlternatingRowColors(True)
-        self.calibration_data_table.setMinimumHeight(160)
+            "Density (g/cm³)", "Use"), {2: "diameter", 3: "standard"})
+        self._show_whole_titles(self.calibration_data_table)
         layout.addWidget(self.calibration_data_table)
-        row = QHBoxLayout()
-        row.addWidget(action_button("Auto-fill from Detection", self.fill_calibration_table))
-        row.addWidget(action_button("Calculate Transport Rates", self.calculate_transport_rates,
-                                    main=True, height=36))
-        layout.addLayout(row)
+        layout.addLayout(row_of(
+            action_button("Calculate Transport Rates", self.calculate_transport_rates, main=True, height=36,
+                          icon=icons.CALCULATE),
+            action_button("Auto-fill from Detection", self.fill_calibration_table, height=36)))
         self.calibration_results_table = QTableWidget(0, 6)
-        self.calibration_results_table.setHorizontalHeaderLabels([
+        show_amounts(self.calibration_results_table, (
             "Sample Name", "Transport Rate (µL/s)", "Particles/mL", "Particle Mass (fg)",
-            "Particle Volume (nm³)", "Status"])
-        self.calibration_results_table.horizontalHeader().setStretchLastSection(True)
-        self.calibration_results_table.setAlternatingRowColors(True)
-        self.calibration_results_table.setMinimumHeight(120)
+            "Particle Volume (nm³)", "Status"), {2: "counts", 3: "mass", 4: "volume"})
+        self._show_whole_titles(self.calibration_results_table)
         layout.addWidget(self.calibration_results_table)
-        self.summary_label = QLabel()
-        self.summary_label.setObjectName("summaryPanel")
-        self.summary_label.setWordWrap(True)
-        self.summary_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.summary_label)
+        self.tiles = ResultTiles()
+        layout.addWidget(self.tiles)
+        layout.addStretch()
         return panel
+
+    @staticmethod
+    def _show_whole_titles(table):
+        """Give a table columns as wide as their titles, and the room that is left to the names."""
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        table.horizontalHeader().setMinimumSectionSize(46)
+        table.setAlternatingRowColors(True)
+        TightTable(table)
 
     def _new_isotope(self, before):
         self.calibration_data_table.setRowCount(0)
@@ -150,7 +155,7 @@ class NumberMethodWidget(ParticleMethod):
     def _clear_results(self):
         self._rates = ()
         self.calibration_results_table.setRowCount(0)
-        self.summary_label.setText("")
+        self.tiles.show_results([])
 
     def _typed(self):
         """What is in the rows of the samples.
@@ -214,15 +219,28 @@ class NumberMethodWidget(ParticleMethod):
         if self._rates:
             self.calibration_completed.emit("Particle Method", np.mean(self._rates))
         else:
-            self.summary_label.setText(NO_RATE)
+            self.tiles.show_results([NO_RATE])
 
     def refresh_efficiency(self):
-        """Write the summary, also after the sample flow rate changed."""
-        if self._rates:
-            self.summary_label.setText(self._summary())
+        """Show the average rate, also after the sample flow rate changed."""
+        if not self._rates:
+            return
+        mean, spread, count = np.mean(self._rates), np.std(self._rates), len(self._rates)
+        beside = f"  ± {number_text(spread, 2)}" if count > 1 else ""
+        results = [("Transport rate", number_text(mean), f"µL/s{beside}")]
+        efficiency = self._efficiency(mean)
+        if efficiency is not None:
+            results.append(("Efficiency", f"{efficiency:.1f}", "%"))
+        if count > 1:
+            results.append(("Spread", f"{100 * spread / mean if mean > 0 else 0:.1f}", "% (RSD)"))
+            results.append(("Range", f"{number_text(min(self._rates))} – {number_text(max(self._rates))}", "µL/s"))
+        results.append(("Samples used", str(count), ""))
+        self.tiles.show_results(results)
 
     def _summary(self):
-        """str: The average rate with its spread, and the efficiency when a flow rate is set."""
+        """str: The same for version 1.15, which shows it when it opens the project."""
+        if not self._rates:
+            return ""
         mean, spread = np.mean(self._rates), np.std(self._rates)
         efficiency = self._efficiency(mean)
         lines = [("Samples Used", "", f"{len(self._rates)}"),
@@ -242,7 +260,7 @@ class NumberMethodWidget(ParticleMethod):
             "selected_isotopes": {self.isotope.element: [self.isotope.mass]} if self.isotope else {},
             "calibration_rows": [{"cells": texts, "use": used} for texts, used in self._typed().values()],
             "result_rows": texts_of(self.calibration_results_table),
-            "summary_html": self.summary_label.text(),
+            "summary_html": self._summary(),
         }
 
     def _restore_results(self, state, names):
@@ -259,4 +277,4 @@ class NumberMethodWidget(ParticleMethod):
         for texts in rates:
             add_row(self.calibration_results_table, texts)
         self._rates = [float(texts[1]) for texts in rates if texts[-1] == "Success"]
-        self.summary_label.setText(state.get("summary_html") or "")
+        self.refresh_efficiency()

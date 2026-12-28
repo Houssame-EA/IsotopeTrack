@@ -1,11 +1,12 @@
 """Small style fixes in the clustering window: readable labels and boxes in both themes."""
-import types
 
 import pytest
 from PySide6.QtWidgets import QApplication, QLabel
 
-from results.cluster import dialog as D, params
+from results.cluster import params
 from results.cluster.live_qt import equation as E
+from results.cluster.look import bar_edge
+from results.cluster.window.figure_tools import popout_button
 
 
 @pytest.fixture(scope='module')
@@ -14,8 +15,7 @@ def app():
 
 
 def test_pop_out_button_uses_the_toolbar_style_and_says_what_it_does(app):
-    host = types.SimpleNamespace()
-    btn = D.ClusteringDisplayDialog._make_popout_btn(host, lambda: None)
+    btn = popout_button(lambda: None)
     assert btn.objectName() == 'toolBtn'
     assert btn.text().startswith('Pop out')
     assert btn.styleSheet() == ''
@@ -44,4 +44,4 @@ def test_setting_labels_are_words_not_only_code_names(algo):
 
 def test_bars_are_outlined_in_the_plot_colour_not_white():
     for theme in ({'plot_face': '#2d2d30', 'dark': True}, {'plot_face': '#eef2f6'}):
-        assert D._bar_edge({'_theme': theme}) == theme['plot_face']
+        assert bar_edge({'_theme': theme}) == theme['plot_face']

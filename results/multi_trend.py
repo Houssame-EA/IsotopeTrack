@@ -167,7 +167,8 @@ def fit_trends(x, y, lines="auto", max_lines: int = 3, seed: int = 0) -> TrendFi
         seed: Seed for the starting points and subsampling.
 
     Returns:
-        The :class:`TrendFit`, or ``None`` with fewer than ten finite points.
+        The :class:`TrendFit`, or ``None`` with fewer than ten finite points
+        for each line.
     """
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
@@ -197,6 +198,8 @@ def fit_trends(x, y, lines="auto", max_lines: int = 3, seed: int = 0) -> TrendFi
             if best is None or fit[2] > best[2]:
                 best = fit
         fits[k] = best
+    if not fits:
+        return None
     bic = {k: -2 * f[2] + (4 * k - 1) * np.log(xf.size) for k, f in fits.items()}
     if fixed:
         chosen = fixed if fixed in fits else max(fits)

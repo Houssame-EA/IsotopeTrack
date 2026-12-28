@@ -18,19 +18,30 @@ from dataclasses import dataclass, field
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QFontDatabase
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QDoubleSpinBox, QHeaderView, QInputDialog, QLabel, QMenu, QTableWidget,
-    QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QMenu,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
 )
 
 from results.figure_builder.core import engine as E
 from results.figure_builder.core import styles as S
 from results.figure_builder.core import textstyle as T
-from utils.unit import units
 from results.figure_builder.core.expressions import DATA_TYPES, plain
 from results.figure_builder.core.recipes import RECIPES
+from results.figure_builder.ui.clipboard import copied_images
 from results.figure_builder.ui.widgets import ColorButton
-from results.shared_plot_utils import release_window
+from utils.unit import units
+from widget.windows import release_window
 
 XYISH = {'scatter', 'line', 'density', 'histogram', 'box', 'violin', 'bar', 'hexbin', 'contour',
          'strip'}
@@ -374,8 +385,8 @@ def edit_text(win, hit: Hit) -> bool:
 
 def rename_items(win, panel) -> bool:
     """Open the rename dialog for a panel's isotopes / expressions."""
-    from results.figure_builder.core.common import item_exprs
     from results.figure_builder.core.expressions import pretty, split_list
+    from results.figure_builder.core.groups import item_exprs
     table = win.table.view(panel.get('data_type'))
     if panel.get('kind') in ('bar', 'pie'):
         exprs = split_list(panel.get('value') or '')
@@ -618,7 +629,7 @@ def _legend_menu(win, menu, panel):
 def _panel_menu(win, menu, panel, fx, fy):
     kind = panel['kind']
     types = _submenu(menu, 'Chart type')
-    for key, label in E.PANEL_KINDS.items():
+    for key, label in E.KINDS_TO_ADD.items():
         _add(types, label, lambda k=key: win.set_panel_kind(panel, k), checked=kind == key)
     quantity = _submenu(menu, 'Quantity (unit)')
     _add(quantity, f'Figure default ({units.relabel(win.spec.get("data_type", "Counts"))})',
@@ -807,8 +818,10 @@ def _page_menu(win, menu, fx, fy, hit):
         _add(menu, 'Text style of the figure title…',
              lambda: win.after_edit(style_dialog(win, None, ['figure_title'], 'Style — figure title')))
         menu.addSeparator()
+    if copied_images():
+        _add(menu, 'Paste image', win.paste_images)
     add = _submenu(menu, 'Add panel here')
-    for key, label in E.PANEL_KINDS.items():
+    for key, label in E.KINDS_TO_ADD.items():
         _add(add, label, lambda k=key: win.add_panel(k, at=(fx, fy)))
     like = _submenu(menu, 'Add a node figure here')
     for key, label in RECIPES.items():

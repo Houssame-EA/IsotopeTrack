@@ -113,7 +113,7 @@ def _run_folder(root, name):
 class _FakeReader:
     """Reads no file: 200 ms per sample, then one signal per mass."""
 
-    def __init__(self, folder, masses, name, report):
+    def __init__(self, folder, masses, name, report, rules=None):
         self.masses = masses
 
     @staticmethod
@@ -177,7 +177,7 @@ def test_a_project_from_the_finder_waits(window, monkeypatch):
 
 def test_reading_the_single_ion_file(window, monkeypatch):
     """The window is locked while the SIA file is read, and free after it."""
-    from loading.SIA_manager import SIAWorker
+    from loading.sia_reader import SIAWorker
 
     def slow(worker, *_):
         QThread.msleep(400)

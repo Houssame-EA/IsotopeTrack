@@ -41,6 +41,7 @@ from PySide6.QtGui import QMouseEvent, QWindow
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from ui.wait_card import CARD_WIDTH, Beside, WaitCover, WaitStrip
+from widget.windows import widgets_of_app
 
 _itk_log = logging.getLogger("IsotopeTrack.ui.busy_lock")
 
@@ -82,7 +83,7 @@ def _widget_of(obj):
     if isinstance(obj, QWindow):
         while isinstance(obj.parent(), QWindow):
             obj = obj.parent()
-        return next((w for w in QApplication.topLevelWidgets()
+        return next((w for w in widgets_of_app()
                      if w.windowHandle() is obj), None)
     while obj is not None and not isinstance(obj, QWidget):
         obj = obj.parent()
@@ -426,7 +427,7 @@ class BusyLock(QObject):
         owner = self._jobs[0]
         windows = [] if owner.own_progress or not _alive(owner.window) else [owner.window]
         free = owner.free_windows()
-        for window in QApplication.topLevelWidgets():
+        for window in widgets_of_app():
             if (window is not owner.window and window not in free
                     and window.isVisible() and not window.isModal()
                     and window.windowType() in (Qt.WindowType.Window, Qt.WindowType.Dialog)

@@ -10,9 +10,11 @@ from matplotlib.figure import Figure
 from results.figure_builder.core import estimates as est
 from results.figure_builder.core.engine import make_panel, normalise_spec, render
 from results.figure_builder.core.expressions import ParticleTable
-from results.insights import engine as rr
 from results.insights import evidence as ev
-from results.insights import figures as F
+from results.insights.figures.build import figure_for
+from results.insights.figures.context import FigureContext
+from results.insights.figures.isotope_panels import _zoom
+from results.insights.suggestion import Suggestion
 
 TRUE = {'Smelter': (1.160, 2.10), 'Background': (1.105, 2.04)}
 """True 206Pb/207Pb and 208Pb/206Pb of each simulated sample."""
@@ -191,11 +193,11 @@ def test_shared_denominator_tilts_the_ellipse():
 
 def story(key, table, title='206Pb/207Pb: Smelter vs Background'):
     """An isotope story over the two lead samples."""
-    s = rr.Suggestion(title, 'r', 'isotope', 0.8, 'x', elements=('206Pb', '207Pb'),
-                      explain_key=key)
-    ctx = F.FigureContext({'counts'}, {}, {}, True, 2, present={'206Pb', '207Pb', '208Pb'},
-                          table=table)
-    return F.figure_for(s, ctx)
+    s = Suggestion(title, 'r', 'isotope', 0.8, 'x', elements=('206Pb', '207Pb'),
+                   explain_key=key)
+    ctx = FigureContext({'counts'}, {}, {}, True, 2, present={'206Pb', '207Pb', '208Pb'},
+                        table=table)
+    return figure_for(s, ctx)
 
 
 def test_group_difference_story_leads_with_the_estimate_and_passes_its_checks():
@@ -233,10 +235,10 @@ def test_three_isotope_panel_shows_values_zoomed_to_the_sources():
 
 def test_zoom_frames_values_and_sources():
     """The window covers every interval and source with a margin; nothing to frame gives none."""
-    window = F._zoom([(1.0, 0.1, 2.0, 0.1)], [(1.5, 2.5)])
+    window = _zoom([(1.0, 0.1, 2.0, 0.1)], [(1.5, 2.5)])
     assert float(window['x_min']) < 0.84 and float(window['x_max']) > 1.5
     assert float(window['y_min']) < 1.84 and float(window['y_max']) > 2.5
-    assert F._zoom([], []) == {}
+    assert _zoom([], []) == {}
 
 
 def test_pooled_matches_the_chart():

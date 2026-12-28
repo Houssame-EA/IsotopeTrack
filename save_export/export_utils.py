@@ -17,14 +17,14 @@ import time
 
 from tools.theme import theme, dialog_qss
 from utils.unit import ExportUnits, units
-from tools.unit import show_advanced_dialog
 from results.particle_reader import particle_values
+from save_export.concentrations import titled, written
 from save_export.element_values import ElementValues, counts_by_isotope, is_pure_element
 from utils.app_version import __version__ as APP_VERSION
 from utils.numeric_format import as_scalar as _as_scalar, fmt as _fmt
 import utils.signal_stats
 from processing import detection_registry
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 from tools.dilution_utils import dilutions_changed
 from widget.dilution_fields import DilutionList
 import logging
@@ -355,15 +355,10 @@ def export_data(main_window: MainWindow):
     button_row.setContentsMargins(0, 0, 0, 0)
     button_row.setSpacing(8)
 
-    advanced_btn = QPushButton("Units…")
-    advanced_btn.setToolTip("Change the units of the whole app (mass, moles, diameter, concentration) and the number format")
-
-    def _open_advanced():
-        new_units = show_advanced_dialog(export_dialog, export_units_state["units"])
-        if new_units is not None:
-            export_units_state["units"] = new_units
-
-    advanced_btn.clicked.connect(_open_advanced)
+    chosen_units = QLabel("Units: " + ", ".join(
+        units.unit(kind) for kind in ("mass", "moles", "diameter", "concentration")))
+    chosen_units.setObjectName("figureInfo")
+    chosen_units.setToolTip("From Settings → Units & Format, with the decimals and the notation chosen there")
 
     buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
     ok_btn = buttons.button(QDialogButtonBox.Ok)
@@ -372,7 +367,7 @@ def export_data(main_window: MainWindow):
     buttons.accepted.connect(export_dialog.accept)
     buttons.rejected.connect(export_dialog.reject)
 
-    button_row.addWidget(advanced_btn)
+    button_row.addWidget(chosen_units)
     button_row.addStretch()
     button_row.addWidget(buttons)
     layout.addLayout(button_row)
@@ -524,14 +519,8 @@ def export_saturation_filter_info(main_window, summary_file, selected_samples):
     if enabled and f is not None:
         summary_file.write(
             f"Particles above the limit,{'Removed' if f.remove else 'Kept (highlighted only)'}\n")
-        try:
-            factor_info = f.factor_info()
-        except Exception:
-            _itk_log.exception("Could not measure the day correction of the linear-range limits")
-            factor_info = {'factor': 1.0, 'measured': False, 'pairs': []}
         summary_file.write(
-            f"Day correction k,{_fmt(factor_info['factor'], '.3f')},"
-            f"{'Measured on ' + str(len(factor_info['pairs'])) + ' isotope pair(s)' if factor_info['measured'] else 'Not measured (k = 1)'}\n")
+            "Limits,Measured in each sample from the isotopes of the element (5 % of the counts lost), typed, or calculated from three other isotopes\n")
         summary_file.write("Sample,Isotope,Limit (counts/point),Source\n")
         for sample_name in selected_samples:
             try:
@@ -719,8 +708,8 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                 corrected_particles_per_ml = particles_per_ml * dilution_factor
 
                 total_particles_row.append(str(particle_count))
-                particles_per_ml_row.append(_fmt(particles_per_ml, ".2f"))
-                corrected_particles_per_ml_row.append(_fmt(corrected_particles_per_ml, ".2f"))
+                particles_per_ml_row.append(_fmt(particles_per_ml, units.form("counts", ".2f")))
+                corrected_particles_per_ml_row.append(_fmt(corrected_particles_per_ml, units.form("counts", ".2f")))
 
                 mass_fraction = mf_service.get_mass_fraction(element, sample_name)
                 mass_fraction_row.append(_fmt(mass_fraction, ".6f"))
@@ -805,8 +794,8 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                 background = threshold_data.get(name, {}).get('background', 0)
                 background_ppt = main_window.element_limits.get(sample_name, {}).get(name, {}).get(
                     'background_ppt', 0)
-                background_counts_row.append(_fmt(background, ".2f"))
-                background_ppt_row.append(_fmt(background_ppt, ".5f"))
+                background_counts_row.append(_fmt(background, units.form("counts", ".2f")))
+                background_ppt_row.append(written(background_ppt, ".5f", "ppt"))
 
                 signal_values = signals.get(name)
 
@@ -827,10 +816,10 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                         mean_signal_cps = (mean_signal / dwell_time_sec) if dwell_time_sec > 0 else mean_signal
                         mean_signal_ppb = mean_signal_cps / slope
 
-                mean_signal_counts_row.append(_fmt(mean_signal, ".4f"))
-                signal_sd_counts_row.append(_fmt(signal_sd, ".4f"))
+                mean_signal_counts_row.append(_fmt(mean_signal, units.form("counts", ".4f")))
+                signal_sd_counts_row.append(_fmt(signal_sd, units.form("counts", ".4f")))
                 signal_rsd_row.append(_fmt(signal_rsd, ".2f"))
-                mean_signal_ppb_row.append(_fmt(mean_signal_ppb, ".5f"))
+                mean_signal_ppb_row.append(written(mean_signal_ppb, ".5f"))
 
                 if name in main_window.sample_parameters.get(sample_name, {}):
                     params = main_window.sample_parameters[sample_name][name]
@@ -897,11 +886,11 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
         (f"Total Moles ({units.moles_label}) per Element", total_moles_data),
         (f"Mean Diameter ({units.diameter_label})", mean_diameter_data),
         ("Ionic background (counts)", background_counts_data),
-        ("Ionic Background (ppt)", background_ppt_data),
+        (titled("Ionic Background (ppt)"), background_ppt_data),
         ("Mean Signal (counts)", mean_signal_counts_data),
         ("Signal Standard Deviation (counts)", signal_sd_counts_data),
         ("Signal RSD (%)", signal_rsd_data),
-        ("Mean Signal (ppb)", mean_signal_ppb_data),
+        (titled("Mean Signal (ppb)"), mean_signal_ppb_data),
     ):
         summary_file.write(f"{title}\n{header}")
         for row in rows:
@@ -962,7 +951,7 @@ def _particle_rows(particles, signals, units):
         str: One line of the file.
     """
     count = len(particles)
-    absent = f"{_fmt(0, '.4f')},0,0,0"
+    absent = f"{units.fmt_counts(0)},0,0,0"
     cells = [[absent] * len(signals) for _ in range(count)]
     total_mass, total_moles = np.zeros((2, count))
     for column, (rows, counts, mass, moles, diameter) in enumerate(signals.values()):
@@ -971,7 +960,7 @@ def _particle_rows(particles, signals, units):
         for row, c, m, n, d in zip(rows.tolist(), counts.tolist(), mass.tolist(),
                                    moles.tolist(), diameter.tolist()):
             cells[row][column] = ",".join((
-                _fmt(c, ".4f"), units.fmt_mass_or_zero(m), units.fmt_moles_or_zero(n),
+                _fmt(c, units.form("counts", ".4f")), units.fmt_mass_or_zero(m), units.fmt_moles_or_zero(n),
                 units.fmt_diameter_or_zero(d)))
     times = (particle_values(particles, "start_time"), particle_values(particles, "end_time"))
     for i, (start, end, row, mass, moles) in enumerate(
@@ -1076,8 +1065,9 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
         f.write("\n")
 
         headers = [
-            "Element", "Slope (cps/ppb)", "R²", "BEC (ppb)", "LOD (ppb)",
-            "LOQ (ppb)", "Threshold (counts)", "LOD_MDL (counts)", "Background (ppt)", "Background SD (ppt)",
+            "Element", titled("Slope (cps/ppb)"), "R²", titled("BEC (ppb)"), titled("LOD (ppb)"),
+            titled("LOQ (ppb)"), "Threshold (counts)", "LOD_MDL (counts)",
+            titled("Background (ppt)"), titled("Background SD (ppt)"),
             f"MDL ({units.mass_label})", f"MQL ({units.mass_label})", f"SDL ({units.diameter_label})",
             f"SQL ({units.diameter_label})", "Mass Fraction Used", "Molecular Weight (g/mol)", "Density Used (g/cm³)"
         ]
@@ -1107,15 +1097,15 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
 
             row_data = [
                 name,
-                _fmt(fit.get("slope"), ".2e") if fit else "N/A",
+                written(fit.get("slope"), ".2e", per=True) if fit else "N/A",
                 _fmt(fit.get("r_squared"), ".6f") if fit else "N/A",
-                _fmt(fit.get("bec"), ".2f") if fit else "N/A",
-                _fmt(fit.get("lod"), ".2f") if fit else "N/A",
-                _fmt(fit.get("loq"), ".2f") if fit else "N/A",
-                _fmt(thresholds.get("LOD_counts"), ".2f"),
-                _fmt(thresholds.get("LOD_MDL"), ".2f"),
-                _fmt(limits.get("background_ppt"), ".5f"),
-                _fmt(limits.get("background_sd_ppt"), ".5f")
+                written(fit.get("bec"), ".2f") if fit else "N/A",
+                written(fit.get("lod"), ".2f") if fit else "N/A",
+                written(fit.get("loq"), ".2f") if fit else "N/A",
+                _fmt(thresholds.get("LOD_counts"), units.form("counts", ".2f")),
+                _fmt(thresholds.get("LOD_MDL"), units.form("counts", ".2f")),
+                written(limits.get("background_ppt"), ".5f", "ppt"),
+                written(limits.get("background_sd_ppt"), ".5f", "ppt")
             ]
 
             element_mdl = limits.get('MDL', 0)
@@ -1209,8 +1199,8 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
             row_data = [
                 name,
                 str(particle_count),
-                _fmt(particles_per_ml, ".2f"),
-                _fmt(corrected_particles_per_ml, ".2f"),
+                _fmt(particles_per_ml, units.form("counts", ".2f")),
+                _fmt(corrected_particles_per_ml, units.form("counts", ".2f")),
                 _fmt(dilution_factor, ".3f") + "x",
                 _fmt(mass_fraction, ".6f"),
                 mw_display
@@ -1257,7 +1247,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
                 mole_percent = (moles / grand_total_moles * 100) if grand_total_moles > 0 else 0
 
                 total_row.extend([
-                    _fmt(float(np.sum(signals[name][1])), ".4f"),
+                    _fmt(float(np.sum(signals[name][1])), units.form("counts", ".4f")),
                     units.fmt_mass(mass),
                     units.fmt_moles(moles),
                     _fmt(mass_percent, ".2f"),

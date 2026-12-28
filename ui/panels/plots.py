@@ -42,6 +42,10 @@ install_window_attributes = forward_attributes("plot_panel", {
 """Class decorator: the widgets of the panel that the main window shows by name."""
 
 
+LEAST_HEIGHT = 400
+"""Least height of a plot, in pixels, unless the user makes it lower."""
+
+
 class PlotStack(QStackedWidget):
     """Stack of the plots with a fixed preferred size.
 
@@ -82,7 +86,7 @@ class PlotPanel(QWidget):
         layout.addWidget(self._build_card())
 
     def _build_header(self):
-        header = QHBoxLayout()
+        header = self._header = QHBoxLayout()
         header.setContentsMargins(14, 0, 8, 0)
         header.setSpacing(8)
         self._title = QLabel("Data Visualization")
@@ -95,6 +99,15 @@ class PlotPanel(QWidget):
         header.addWidget(self.element_picker, 0, Qt.AlignmentFlag.AlignVCenter)
         header.addWidget(self._build_switch(), 0, Qt.AlignmentFlag.AlignVCenter)
         return header
+
+    def add_to_header(self, widget):
+        """Put a widget above the plot, before the choice of the isotope.
+
+        Args:
+            widget (QWidget): Taken by the panel.
+        """
+        self._header.insertWidget(self._header.indexOf(self.element_picker), widget, 0,
+                                  Qt.AlignmentFlag.AlignVCenter)
 
     def _build_switch(self):
         """The buttons of the views, next to each other like one switch."""
@@ -128,10 +141,19 @@ class PlotPanel(QWidget):
         self._stack = PlotStack()
         for plot in self._plots.values():
             plot.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-            plot.setMinimumHeight(400)
+            plot.setMinimumHeight(LEAST_HEIGHT)
             self._stack.addWidget(plot)
         layout.addWidget(self._stack)
         return self._card
+
+    def allow_low(self, low):
+        """Let the user make the plot lower than its usual least height.
+
+        Args:
+            low (bool): Whether that is allowed.
+        """
+        for plot in self._plots.values():
+            plot.setMinimumHeight(0 if low else LEAST_HEIGHT)
 
     def apply_theme(self):
         """Use the colours of the current theme."""
@@ -178,6 +200,16 @@ class PlotPanel(QWidget):
         self.view_buttons[view].setChecked(True)
         self._stack.setCurrentWidget(self._plots[view])
         self._refresh_view()
+
+    def show_together(self, signals):
+        """Show signals of several isotopes and samples in the view of the time.
+
+        Args:
+            signals (list[ui.widgets.overlay.Overlay]): The signals.
+        """
+        if self.view != "time":
+            self.show_view("time")
+        self.signal_plot.show_together(signals)
 
     def _element_picked(self, name):
         """Open the isotope that the user chose above the plot.

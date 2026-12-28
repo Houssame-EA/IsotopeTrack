@@ -10,7 +10,9 @@ from matplotlib.figure import Figure
 from results.figure_builder.charts.categorical import _stacked_labels, wilson_interval
 from results.figure_builder.core.engine import make_panel, normalise_spec, render
 from results.figure_builder.core.expressions import ParticleTable
-from results.insights import figures as F
+from results.insights.figures.context import FigureContext
+from results.insights.figures.layout import _lines, rows_layout
+from results.insights.figures.ratios import where_most
 
 
 def table(n=400, spread=1.0):
@@ -148,14 +150,14 @@ def test_contour_points_can_be_drawn_larger_and_on_top():
 def test_sparse_cloud_gets_contours_and_a_dense_one_a_density_map(monkeypatch):
     """A map of counts per cell is drawn only when the cells would hold enough particles."""
     t = table()
-    ctx = F.FigureContext({'counts'}, {}, {}, True, 2, table=t)
-    panel, caption = F._where_most(ctx, '107Ag', '56Fe', '107Ag > 0 and 56Fe > 0', 'x', 'y')
+    ctx = FigureContext({'counts'}, {}, {}, True, 2, table=t)
+    panel, caption = where_most(ctx, '107Ag', '56Fe', '107Ag > 0 and 56Fe > 0', 'x', 'y')
     assert panel['kind'] == 'contour' and panel['show_points'] and 'contours' in caption
-    monkeypatch.setattr(F, 'DENSE_PARTICLES', 100)
-    panel, caption = F._where_most(ctx, '107Ag', '56Fe', '107Ag > 0 and 56Fe > 0', 'x', 'y')
+    monkeypatch.setattr('results.insights.figures.ratios.DENSE_PARTICLES', 100)
+    panel, caption = where_most(ctx, '107Ag', '56Fe', '107Ag > 0 and 56Fe > 0', 'x', 'y')
     assert panel['kind'] == 'hexbin' and 'density map' in caption
-    bare = F.FigureContext({'counts'}, {}, {}, True, 2)
-    assert F._where_most(bare, '107Ag', '56Fe', '', 'x', 'y')[0]['kind'] == 'hexbin'
+    bare = FigureContext({'counts'}, {}, {}, True, 2)
+    assert where_most(bare, '107Ag', '56Fe', '', 'x', 'y')[0]['kind'] == 'hexbin'
 
 
 def rows(*kinds):
@@ -165,7 +167,7 @@ def rows(*kinds):
 
 def test_full_width_panels_pair_up_two_to_a_line():
     """Four spanning panels fill two lines, each panel half the width."""
-    rects, caption, width, height = F.rows_layout(rows('wide', 'wide', 'wide', 'wide'), 2, 'x')
+    rects, caption, width, height = rows_layout(rows('wide', 'wide', 'wide', 'wide'), 2, 'x')
     assert [r[2] for r in rects] == [0.5] * 4
     assert [r[0] for r in rects] == [0.0, 0.5, 0.0, 0.5]
     assert rects[0][1] == rects[1][1] and rects[2][1] == rects[3][1] > rects[0][1]
@@ -175,12 +177,12 @@ def test_full_width_panels_pair_up_two_to_a_line():
 
 def test_odd_panel_and_split_rows_keep_their_own_line():
     """A split row breaks the pairing, and a spanning panel left over stays full width."""
-    assert F._lines(rows('wide', 'split', 'wide', 'wide', 'wide'), 2) == [[0], [1], [2, 3], [4]]
-    rects, _c, _w, _h = F.rows_layout(rows('wide', 'split', 'wide'), 2, 'x')
+    assert _lines(rows('wide', 'split', 'wide', 'wide', 'wide'), 2) == [[0], [1], [2, 3], [4]]
+    rects, _c, _w, _h = rows_layout(rows('wide', 'split', 'wide'), 2, 'x')
     assert [r[2] for r in rects] == [1.0, 0.5, 0.5, 1.0]
 
 
 def test_many_groups_keep_full_width_panels():
     """Beyond four groups a half-width panel drawing every group would be cramped."""
     by_sample = [([{'group_by': 'sample'}], '', 'wide') for _ in range(3)]
-    assert F._lines(by_sample, 5) == [[0], [1], [2]]
+    assert _lines(by_sample, 5) == [[0], [1], [2]]

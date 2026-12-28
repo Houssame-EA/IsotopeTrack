@@ -28,7 +28,7 @@ from PySide6.QtCore import (QThread, Signal, QObject, QSettings, QTimer, QUrl,
                             QStandardPaths, QProcess, Qt)
 from PySide6.QtWidgets import QMessageBox, QProgressDialog
 from PySide6.QtGui import QDesktopServices
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.update_checker")
 

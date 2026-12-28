@@ -14,6 +14,7 @@ OPENS = {
     "Import Data": "Select Data Source", "Save Project": "Save Project",
     "Save Project As…": "Save Project As", "Load Project": "Load Project", "Export": "Warning",
     "Isobaric Correction": "Isobaric Correction", "Add/Edit Element PT": "No Data Loaded",
+    "Isotope Masses": "Isotope Masses",
     "Mass Fraction Calculator": "No Elements Selected", "Sensitivity": "Ionic Calibration Analysis",
     "Dilution Factor": "No Samples", "Settings…": "Settings", "Results": "No Data",
     "Show Application Log": "IsotopeTrack — ", "Welcome Screen": "Welcome",
@@ -66,7 +67,8 @@ def test_every_command_opens_what_it_says(window, opened, name, no_errors):
 
 def test_no_command_is_left_out_of_the_test():
     names = [entry[0] for _icon, entries in MENUS.values() for entry in entries if entry]
-    tested_elsewhere = {"New Window", "Exit", "Undo", "Redo", "Toggle Sidebar", "Check for Updates…"}
+    tested_elsewhere = {"New Window", "Exit", "Undo", "Redo", "Toggle Sidebar", "Check for Updates…",
+                        "Check the Signals"}
     assert len(names) == len(set(names)) and set(names) == set(OPENS) | tested_elsewhere
 
 

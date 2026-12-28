@@ -44,7 +44,7 @@ def option_menus(app):
 
 def test_release_window_frees_a_plot_dialog_and_its_menus(app):
     """A modal plot dialog released after exec() is destroyed with its plot menus."""
-    from results.shared_plot_utils import release_window
+    from widget.windows import release_window
     owner = QMainWindow()
     before = len(option_menus(app))
     dlg = plot_dialog(owner)
@@ -58,7 +58,7 @@ def test_release_window_frees_a_plot_dialog_and_its_menus(app):
 
 def test_release_window_ignores_a_dialog_already_gone(app):
     """Releasing twice, or after Qt freed it, does nothing."""
-    from results.shared_plot_utils import release_window
+    from widget.windows import release_window
     owner = QMainWindow()
     dlg = QDialog(owner)
     release_window(dlg)
@@ -69,7 +69,7 @@ def test_release_window_ignores_a_dialog_already_gone(app):
 
 def test_dialog_still_usable_until_the_handler_returns(app):
     """Values can be read from a released dialog for the rest of the handler."""
-    from results.shared_plot_utils import release_window
+    from widget.windows import release_window
     owner = QMainWindow()
     dlg = QDialog(owner)
     dlg.setWindowTitle("kept")
@@ -80,7 +80,7 @@ def test_dialog_still_usable_until_the_handler_returns(app):
 
 def test_delete_on_close_frees_a_window_when_closed(app):
     """A non-modal window is destroyed, plot menus included, once the user closes it."""
-    from results.shared_plot_utils import delete_on_close
+    from widget.windows import delete_on_close
     owner = QMainWindow()
     before = len(option_menus(app))
     dlg = plot_dialog(owner)
@@ -109,10 +109,10 @@ def theme_receivers_left_by(app, make):
                                   "editor_dialog", "figure_builder_style"])
 def test_theme_hooks_end_with_their_widget(app, kind):
     """A deleted widget no longer stays on the app-wide theme signal."""
-    import widget.canvas_widgets as cw
+    from results.canvas import sample_dialog, samples_dialog
     from results.figure_builder.ui import look
     from results.results_periodic import CompactPeriodicTableWidget, IsotopeChipSelector
-    from widget.custom_plot_widget import _install_theme_subscription
+    from widget.page_window import PageWindow
     owner = QMainWindow()
 
     def styled(install):
@@ -121,11 +121,11 @@ def test_theme_hooks_end_with_their_widget(app, kind):
         return dlg
 
     make = {
-        "sample_selector": lambda: cw.SampleSelectorDialog(owner, ["A"], "A", [], False, {}),
-        "multiple_sample_selector": lambda: cw.MultipleSampleSelectorDialog(owner, ["A"], ["A"], [], {}),
+        "sample_selector": lambda: sample_dialog.SampleSelectorDialog(owner, ["A"], "A", [], False, {}),
+        "multiple_sample_selector": lambda: samples_dialog.MultipleSampleSelectorDialog(owner, ["A"], ["A"], [], {}),
         "chip_selector": lambda: IsotopeChipSelector(owner),
         "periodic_table": lambda: CompactPeriodicTableWidget(owner),
-        "editor_dialog": lambda: styled(_install_theme_subscription),
+        "editor_dialog": lambda: PageWindow("Title", "About", owner),
         "figure_builder_style": lambda: styled(look.style),
     }[kind]
     assert theme_receivers_left_by(app, make) == 0
@@ -133,10 +133,37 @@ def test_theme_hooks_end_with_their_widget(app, kind):
 
 def test_theme_switch_after_dialogs_are_gone(app):
     """Switching theme once those dialogs are freed raises nothing."""
-    import widget.canvas_widgets as cw
+    from results.canvas import sample_dialog, samples_dialog
     from tools.theme import theme
     owner = QMainWindow()
-    dlg = cw.SampleSelectorDialog(owner, ["A"], "A", [], False, {})
+    dlg = sample_dialog.SampleSelectorDialog(owner, ["A"], "A", [], False, {})
     dlg.deleteLater()
     flush(app)
     theme.themeChanged.emit("dark" if theme.is_dark else "light")
+
+
+def test_calibration_windows_take_all_their_parts_with_them(app):
+    """The periodic table and the methods that are not shown have no parent."""
+    from calibration_methods.ionic_CAL import IonicCalibrationWindow
+    from calibration_methods.TE import TransportRateCalibrationWindow
+    sensitivity = IonicCalibrationWindow()
+    transport = TransportRateCalibrationWindow(["Liquid weight", "Number based", "Mass based"])
+    parts = [sensitivity.periodic_table, sensitivity.warnings.board.card, transport.warnings.board.card,
+             *transport._method_widgets.values()]
+    for window in (sensitivity, transport):
+        window.deleteLater()
+    flush(app)
+    flush(app)
+    assert not any(shiboken6.isValid(part) for part in parts)
+
+
+def test_nothing_is_deleted_while_the_list_of_windows_is_made(app, monkeypatch):
+    """Python 3.11 deleted an unused plot menu in the middle of the list, and the app crashed."""
+    import gc
+
+    from widget.windows import widgets_of_app
+    seen = []
+    for name in ("topLevelWidgets", "allWidgets"):
+        monkeypatch.setattr(QApplication, name, lambda name=name: seen.append((name, gc.isenabled())) or [name])
+    assert widgets_of_app() == ["topLevelWidgets"] and widgets_of_app(windows_only=False) == ["allWidgets"]
+    assert seen == [("topLevelWidgets", False), ("allWidgets", False)] and gc.isenabled()

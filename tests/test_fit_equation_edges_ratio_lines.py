@@ -109,20 +109,20 @@ def test_shared_edges_stay_untitled_by_default(app, table):
 
 def test_ratio_mode_is_the_density_peak():
     """The mode sits at the peak, apart from the mean and median of a skewed set."""
-    from results.results_isotope import ratio_mode
+    from results.figures.isotope_ratio.data import mode_of
     rng = np.random.default_rng(2)
     r = rng.lognormal(np.log(1.2), 0.4, 20000)
-    mode = ratio_mode(r)
+    mode = mode_of(r)
     assert mode == pytest.approx(1.2 * np.exp(-0.4 ** 2), rel=0.08)
     assert mode < np.median(r) < np.mean(r)
-    assert ratio_mode(r, log=True) == pytest.approx(1.2, rel=0.05)
+    assert mode_of(r, log=True) == pytest.approx(1.2, rel=0.05)
     two = np.r_[rng.normal(0.85, 0.01, 3000), rng.normal(0.95, 0.01, 1000)]
-    assert ratio_mode(two) == pytest.approx(0.85, abs=0.01)
-    assert ratio_mode([1.0, 2.0]) is None
+    assert mode_of(two) == pytest.approx(0.85, abs=0.01)
+    assert mode_of([1.0, 2.0]) is None
 
 
 def test_median_and_mode_lines_are_settings():
     """The node keeps median and mode lines off until switched on."""
-    from results.results_isotope import IsotopicRatioPlotNode
+    from results.figures.isotope_ratio.node import IsotopicRatioPlotNode
     assert IsotopicRatioPlotNode.DEFAULT_CONFIG["show_median_line"] is False
     assert IsotopicRatioPlotNode.DEFAULT_CONFIG["show_mode_line"] is False

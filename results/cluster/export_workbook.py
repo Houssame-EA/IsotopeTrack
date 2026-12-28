@@ -209,7 +209,7 @@ def _evaluation_rows(dlg):
                 metric_keys.append(key)
 
     try:
-        from results.cluster.dialog import METRIC_REGISTRY
+        from results.cluster.metrics import METRIC_REGISTRY
     except Exception:
         METRIC_REGISTRY = {}
     label = {spec['key']: spec.get('display', spec['key'])
@@ -238,9 +238,9 @@ def _cluster_rows(dlg):
         tuple[list[str], list[list]]: Headers and rows.
     """
     try:
-        from results.cluster.dialog import _cluster_label_short
+        from results.cluster.names import cluster_label_short
     except Exception:
-        def _cluster_label_short(cid):
+        def cluster_label_short(cid):
             """Fall back to a plain cluster name.
 
             Args:
@@ -263,7 +263,7 @@ def _cluster_rows(dlg):
             n = cd.get('particle_count', 0)
             rows.append([
                 algo,
-                _cluster_label_short(cid),
+                cluster_label_short(cid),
                 cd.get('cluster_type') or '',
                 n,
                 _f(n / total * 100, 2) if total else None,
@@ -284,9 +284,9 @@ def _composition_rows(dlg):
         tuple[list[str], list[list]]: Headers and rows.
     """
     try:
-        from results.cluster.dialog import _cluster_label_short
+        from results.cluster.names import cluster_label_short
     except Exception:
-        def _cluster_label_short(cid):
+        def cluster_label_short(cid):
             """Fall back to a plain cluster name.
 
             Args:
@@ -308,7 +308,7 @@ def _composition_rows(dlg):
                 st = stats[el] or {}
                 rows.append([
                     algo,
-                    _cluster_label_short(cid),
+                    cluster_label_short(cid),
                     el,
                     _f(pcts.get(el), 3),
                     _f(st.get('mean')),
@@ -330,9 +330,9 @@ def _sample_rows(dlg):
         tuple[list[str], list[list]]: Headers and rows.
     """
     try:
-        from results.cluster.dialog import _cluster_label_short
+        from results.cluster.names import cluster_label_short
     except Exception:
-        def _cluster_label_short(cid):
+        def cluster_label_short(cid):
             """Fall back to a plain cluster name.
 
             Args:
@@ -348,7 +348,7 @@ def _sample_rows(dlg):
     for algo, clusters in (getattr(dlg, 'characterisation', {}) or {}).items():
         for cid, cd in sorted(clusters.items()):
             for sname, sd in sorted((cd.get('sample_breakdown') or {}).items()):
-                rows.append([algo, _cluster_label_short(cid), sname,
+                rows.append([algo, cluster_label_short(cid), sname,
                              sd.get('count'), _f(sd.get('fraction'))])
     return headers, rows
 
@@ -383,9 +383,9 @@ def _stability_rows(dlg):
     if not cs:
         return [], []
     try:
-        from results.cluster.dialog import _cluster_label_short
+        from results.cluster.names import cluster_label_short
     except Exception:
-        def _cluster_label_short(cid):
+        def cluster_label_short(cid):
             """Fall back to a plain cluster name.
 
             Args:
@@ -404,7 +404,7 @@ def _stability_rows(dlg):
         rows.append(['Mean particle stability', '', _f(ps.mean())])
     for cid, v in sorted((cs.get('cluster_jaccard') or {}).items(),
                          key=lambda kv: str(kv[0])):
-        rows.append(['Cluster Jaccard', _cluster_label_short(int(cid)), _f(v)])
+        rows.append(['Cluster Jaccard', cluster_label_short(int(cid)), _f(v)])
     return headers, rows
 
 

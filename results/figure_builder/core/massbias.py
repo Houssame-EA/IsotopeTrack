@@ -291,7 +291,11 @@ def prepare(panel: dict, table, report=None) -> dict:
     if panel.get("mb_method", "none") != "exponential" or panel.get("_mb_done"):
         return panel
     from results.figure_builder.core.isotopes import (
-        exponential_factor, is_count_ratio, ratio_parts, split_factor)
+        exponential_factor,
+        is_count_ratio,
+        ratio_parts,
+        split_factor,
+    )
     out = copy.copy(panel)
     out["_mb_done"] = True
     notes = []

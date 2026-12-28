@@ -12,8 +12,14 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
+from ui.widgets.amounts import (
+    AmountDelegate,
+    UnitFollower,
+    shown_text,
+    typed_text,
+    unit_title,
+)
 from calibration_methods.te_common import (
-    NumericDelegate,
     fixed_item,
     remove_menu_icon,
     remove_menu_label,
@@ -26,6 +32,7 @@ from core.calibration.concentrations import (
     standards_in_sample_name,
 )
 from core.model import Isotope, element_data
+from utils.unit import units
 from widget.frozen_column import FrozenColumns
 from widget.periodic_table_widget import named_element_lists
 
@@ -36,7 +43,7 @@ NOT_MEASURED = "–"
 """What stands in the place of a concentration when the run has no signal of the isotope."""
 
 COMMON = (0.1, 0.5, 1, 2, 5, 10, 20, 50, 100)
-"""Concentrations in the menu, in ppb."""
+"""Concentrations in the menu, in the unit of the Settings."""
 
 KEY = Qt.ItemDataRole.UserRole
 """Where a row has the path of its standard, and a column the name of its isotope."""
@@ -78,7 +85,8 @@ class ConcentrationTable(QTableWidget):
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.setItemDelegate(NumericDelegate(self))
+        self.setItemDelegate(AmountDelegate(lambda column: "concentration" if column else None, self))
+        UnitFollower(self, self._title_columns)
         self.customContextMenuRequested.connect(self._show_menu)
         self.itemChanged.connect(lambda _item: self.changed.emit())
         self.cellClicked.connect(self._choose)
@@ -133,9 +141,16 @@ class ConcentrationTable(QTableWidget):
         for name in names:
             column = self.columnCount()
             self.insertColumn(column)
-            header = QTableWidgetItem(f"{name} [ppb]")
+            header = QTableWidgetItem(unit_title(f"{name} [ppb]"))
             header.setData(KEY, name)
             self.setHorizontalHeaderItem(column, header)
+            self.setColumnWidth(column, self.horizontalHeader().sectionSizeHint(column) + 14)
+
+    def _title_columns(self):
+        """Write the unit of the concentrations in the titles, after the user chose another one."""
+        for column in range(1, self.columnCount()):
+            self.horizontalHeaderItem(column).setText(unit_title(f"{self.isotope_of(column).name} [ppb]"))
+        self.viewport().update()
 
     def add(self, standards):
         """Give new standards a row.
@@ -172,6 +187,7 @@ class ConcentrationTable(QTableWidget):
             item.setToolTip(f"{isotope.name} was not measured in this run.")
         else:
             item = QTableWidgetItem(LEFT_OUT if text == NOT_MEASURED else text)
+        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setItem(row, column, item)
 
     def _can_change(self, row, column):
@@ -283,7 +299,7 @@ class ConcentrationTable(QTableWidget):
 
     def copy(self):
         """Copy the selected cells, as a spreadsheet takes them."""
-        texts = texts_of(self)
+        texts = [[name, *(shown_text(text, "concentration") for text in row)] for name, *row in texts_of(self)]
         rows = ("\t".join(texts[row][chosen.leftColumn():chosen.rightColumn() + 1])
                 for chosen in self.selectedRanges() for row in range(chosen.topRow(), chosen.bottomRow() + 1))
         QApplication.clipboard().setText("\n".join(rows))
@@ -296,7 +312,7 @@ class ConcentrationTable(QTableWidget):
                 for column, text in enumerate(line.split("\t"), self.currentColumn()):
                     if 0 <= row < self.rowCount() and column < self.columnCount() and self._can_change(row, column):
                         try:
-                            self._write(row, column, str(float(text)))
+                            self._write(row, column, typed_text(str(float(text)), "concentration"))
                         except ValueError:
                             continue
                         pasted = True
@@ -337,7 +353,8 @@ class ConcentrationTable(QTableWidget):
         menu.addSeparator()
         common = menu.addMenu("Set Concentration")
         for value in COMMON:
-            common.addAction(f"{value} ppb", lambda _checked=False, value=value: self.set_selected(value))
+            common.addAction(f"{value} {units.unit('concentration')}", lambda _checked=False, value=value:
+                             self.set_selected(typed_text(str(value), "concentration")))
         rows = self.selected_rows()
         if rows:
             menu.addSeparator()
@@ -355,7 +372,8 @@ class ConcentrationTable(QTableWidget):
             dict: The texts as ``table_data``, with the titles of the columns
             first, and the isotope of each column as ``header_internal_data``.
         """
-        titles = [self.horizontalHeaderItem(column).text() for column in range(self.columnCount())]
+        titles = [self.horizontalHeaderItem(0).text(),
+                  *(f"{self.isotope_of(column).name} [ppb]" for column in range(1, self.columnCount()))]
         texts = texts_of(self)
         return {"table_data": [titles, *(texts if rows is None else [texts[row] for row in rows])],
                 "header_internal_data": {str(column): self.isotope_of(column).name

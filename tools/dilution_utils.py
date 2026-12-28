@@ -6,10 +6,10 @@ the Qt dialogs and menu hints.
 """
 from PySide6.QtCore import QPropertyAnimation, QSettings
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QDialogButtonBox, QGraphicsOpacityEffect, QLabel,
+    QCheckBox, QDialog, QDialogButtonBox, QGraphicsOpacityEffect, QLabel,
     QMessageBox, QVBoxLayout,
 )
-from results.shared_plot_utils import release_window
+from widget.windows import release_window, widgets_of_app
 from tools.theme import dialog_qss, theme
 import logging
 
@@ -41,7 +41,7 @@ def dilutions_changed(window, samples):
     """
     if not samples:
         return
-    windows = {w for w in QApplication.topLevelWidgets() if hasattr(w, 'canvas_results_dialog')}
+    windows = {w for w in widgets_of_app() if hasattr(w, 'canvas_results_dialog')}
     for shown in windows | {window}:
         canvas = getattr(shown, 'canvas_results_dialog', None)
         if canvas is not None:

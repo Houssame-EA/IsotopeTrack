@@ -13,10 +13,12 @@ import numpy as np
 import pyqtgraph as pg
 from pathlib import Path
 from scipy import stats as sp_stats
-from results.shared_plot_utils import release_window
+from widget.windows import release_window
+from tools.equations_figures import figures_of
 from tools.help_plot import HelpPlot
 
 from tools.theme import theme
+from ui import icons
 from utils.qt_layouts import remove_widgets
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.help_dialogs")
@@ -818,6 +820,11 @@ class PeakIntegrationVisualizer(QWidget):
         self._method_combo = QComboBox()
         self._method_combo.addItems(self.METHODS)
 
+        self._waves_combo = QComboBox()
+        self._waves_combo.addItem("Steady", False)
+        self._waves_combo.addItem("High, with waves", True)
+        self._waves_combo.setToolTip("With waves: 56Fe-like, 2700 counts of background, 2 ms dwell time.")
+
         self._bg_spin = QDoubleSpinBox()
         self._bg_spin.setRange(0.05, 20.0)
         self._bg_spin.setDecimals(2)
@@ -846,7 +853,12 @@ class PeakIntegrationVisualizer(QWidget):
                  "the threshold T.",
                  "Its total is the sum of the signal above L, over every dwell above L.",
                  "L is λ for <b>Background</b> (default), (λ + T) / 2 for <b>Midpoint</b> "
-                 "and T for <b>Threshold</b>."],
+                 "and T for <b>Threshold</b>.",
+                 "When a high background goes up and down, the particle ends where the signal is back in its "
+                 "ups and downs: below λ + 1.5 times their standard deviation.",
+                 "With a <b>Window Size</b>, λ and T follow the signal together.",
+                 "<b>Midpoint</b> and <b>Threshold</b> also subtract more than the background, so their "
+                 "counts are too low, most of all for small particles."],
                 ["Total = Σ (x<sub>i</sub> − L)   for every x<sub>i</sub> &gt; L"],
                 "Same code as the peak detection of the main window."),
             None,
@@ -854,6 +866,7 @@ class PeakIntegrationVisualizer(QWidget):
             _params_card([
                 ("Integration method", self._method_combo, None,
                  "Integration Method of the parameters table."),
+                ("Background", self._waves_combo, None, "Steady, or high with slow waves."),
                 ("Background λ", self._bg_spin, 100, "Mean background per dwell."),
                 ("Particle size (ions)", self._ions_spin, 1,
                  "Mean number of detected ions of the particle."),
@@ -877,7 +890,7 @@ class PeakIntegrationVisualizer(QWidget):
         grid.setHorizontalSpacing(18)
         grid.setVerticalSpacing(4)
         self._rows = []
-        for r in range(len(self.METHODS)):
+        for r in range(len(self.METHODS) + 1):
             cells = []
             for c in range(4):
                 lbl = QLabel()
@@ -890,7 +903,15 @@ class PeakIntegrationVisualizer(QWidget):
         rl.addLayout(grid)
         right.addWidget(res)
         right.addSpacing(4)
-        right.addWidget(_section_label("Signal"))
+        self.before = HelpPlot()
+        self.before.setLabel("left", "Counts")
+        self.before.setLabel("bottom", "Time (ms)")
+        self._before_label = _section_label("Before: the particle ends where the signal is down at the background")
+        self._before_card = _plot_card(self.before, None)
+        right.addWidget(self._before_label)
+        right.addWidget(self._before_card, 1)
+        self._signal_label = _section_label("Signal")
+        right.addWidget(self._signal_label)
         self.plot = HelpPlot()
         self.plot.setLabel("left", "Counts")
         self.plot.setLabel("bottom", "Time (ms)")
@@ -898,10 +919,37 @@ class PeakIntegrationVisualizer(QWidget):
         root.addLayout(right, 1)
 
         self._method_combo.currentTextChanged.connect(self.update_visualization)
+        self._waves_combo.currentIndexChanged.connect(self.update_visualization)
         self._bg_spin.valueChanged.connect(self.update_visualization)
         self._ions_spin.valueChanged.connect(self.update_visualization)
         self._shape_combo.currentIndexChanged.connect(self.update_visualization)
         self.update_visualization()
+
+    def _show_waves(self, method):
+        """Show the example with waves, and what each method makes of it.
+
+        Args:
+            method (str): The chosen integration method.
+        """
+        from tools.help_waves import DWELL_S, REAL, THRESHOLD, WITHOUT, wavy_event
+        event = wavy_event()
+        self._res_head.setText(f"{method} integration: {event.main[method]['total_counts']:,.0f} counts, "
+                               f"really {REAL:,.0f}")
+        for cells, name in zip(self._rows, (*self.METHODS, WITHOUT)):
+            particle, bold = event.main[name], name == method
+            values = (name, f"{particle['total_counts']:,.0f} counts",
+                      f"{particle['right_idx'] - particle['left_idx'] + 1} dwells",
+                      f"{100 * event.errors[name]:+.0f}% in the mean of {event.count} particles")
+            for cell, text in zip(cells, values):
+                cell.setText(f"<b>{text}</b>" if bold else text)
+        x = np.arange(len(event.signal)) * DWELL_S * 1e3
+        self._signal_label.setText("Now: it ends where the signal is back among the waves"
+                                   if method == "Background" else f"Now, with {method}")
+        for plot, name in ((self.before, WITHOUT), (self.plot, method)):
+            shown = "Background" if name == WITHOUT else name
+            self._draw(x, event.signal, event.levels["Background"], THRESHOLD, event.particles[name], event.main[name], shown,
+                       event.levels[name], plot)
+            plot.setYRange(float(event.signal.min()) * 0.97, float(event.signal.max()) * 1.04, padding=0)
 
     def _make_event(self, lam, ions, shape):
         """Simulate one particle on a background, with fixed random streams.
@@ -944,6 +992,19 @@ class PeakIntegrationVisualizer(QWidget):
         """
         p = theme.palette
         method = self._method_combo.currentText()
+        waves = self._waves_combo.currentData()
+        for control in (self._bg_spin, self._ions_spin, self._shape_combo):
+            control.setEnabled(not waves)
+            if getattr(control, "linked", None) is not None:
+                control.linked.setEnabled(not waves)
+        for widget in (self._before_label, self._before_card):
+            widget.setVisible(waves)
+        if waves:
+            self._show_waves(method)
+            return
+        self._signal_label.setText("Signal")
+        for cell in self._rows[-1]:
+            cell.setText("")
         lam = self._bg_spin.value()
         shape = self._shape_combo.currentData()
         sig = self._make_event(lam, self._ions_spin.value(), shape)
@@ -980,11 +1041,26 @@ class PeakIntegrationVisualizer(QWidget):
                 for c in cells[1:]:
                     c.setText("")
 
-        pl = self.plot
+        self._draw(np.arange(len(sig)) * self.DWELL_US * 1e-3, sig, lam, thr, found[method][0], part, method,
+                   level[method])
+        self.plot.setYRange(0, max(float(sig.max()), thr) * 1.12, padding=0)
+
+    def _draw(self, x, sig, lam, thr, parts, part, method, L, plot=None):
+        """Draw a signal with its particles, and the counts of one of them as an area.
+
+        Args:
+            x (ndarray): Time of each point, ms.
+            sig (ndarray): Counts of each point.
+            lam (float): Background.
+            thr (float): Detection threshold.
+            parts (list[dict]): The particles.
+            part (dict | None): The one with the area.
+            method (str): Integration method.
+            L (float): Its level.
+            plot (HelpPlot | None): Where; the plot of the page when None.
+        """
+        pl = plot or self.plot
         pl.clear()
-        x = np.arange(len(sig)) * self.DWELL_US * 1e-3
-        parts = found[method][0]
-        L = level[method]
         if part:
             xs, ys = _area_above(x, sig, part["left_idx"], part["right_idx"], L)
             pl.addItem(pg.FillBetweenItem(pg.PlotDataItem(xs, ys), pg.PlotDataItem(xs, np.full(len(xs), L)),
@@ -995,7 +1071,6 @@ class PeakIntegrationVisualizer(QWidget):
             pl.addItem(pg.PlotCurveItem([x[0], x[-1]], [L, L], name="Midpoint level",
                                         pen=pg.mkPen("#8e44ad", style=Qt.DotLine, width=1.5)))
         pl.setXRange(x[0], x[-1], padding=0.01)
-        pl.setYRange(0, max(float(sig.max()), thr) * 1.12, padding=0)
 
 
 # ---------------------------------------------------------------------------
@@ -1080,6 +1155,7 @@ def _linked_slider(spin, scale, top=None):
 
     sl.valueChanged.connect(_from_slider)
     spin.valueChanged.connect(_from_spin)
+    spin.linked = sl
     return sl
 
 
@@ -1945,14 +2021,17 @@ class HelpManager:
         self.user_guide_dialog.show()
         self.user_guide_dialog.raise_()
 
-    def show_detection_methods(self):
+    def show_detection_methods(self, page=None):
         """Show the Detection Methods dialog, creating it on first call.
 
         Args:
-            None
+            page (str | None): Title of the page to open; None leaves the one
+                that was open.
         """
         if not self.detection_dialog:
             self.detection_dialog = DetectionMethodsDialog(self.parent)
+        if page is not None:
+            self.detection_dialog.open_page(page)
         self.detection_dialog.show()
         self.detection_dialog.raise_()
 
@@ -2978,13 +3057,14 @@ DETECTION_PAGE_WIDTH = 908
 class DetectionMethodsDialog(QDialog):
 
     def __init__(self, parent=None):
-        """Initialise the Detection Methods dialog with all five sub-tabs.
+        """Initialise the Detection Methods dialog; each page is built when it is first shown.
 
         Args:
             parent (QWidget | None): Optional parent widget.
         """
         super().__init__(parent)
         self.setWindowTitle("Detection Methods - IsotopeTrack")
+        self._pages_to_redraw = []
 
         screen = QApplication.primaryScreen()
         if screen:
@@ -3008,6 +3088,15 @@ class DetectionMethodsDialog(QDialog):
             ("Watershed Splitting", "fa6s.code-branch",
              "Separate the signals of two particles that arrive in the same ion cloud.",
              self._tab_watershed),
+            ("Coincidence", "fa6s.object-group",
+             "Which peaks of different isotopes belong to one particle.",
+             self._tab_coincidence),
+            ("Signal Drift", "fa6s.arrow-trend-up",
+             "The background changes during the run: how it is found, and how a moving window follows it.",
+             self._tab_drift),
+            ("Saturation", "fa6s.gauge-high",
+             "Particles that are too high for the detector, and the limit that is measured in your sample.",
+             self._tab_saturation),
             ("Lookup Table", "fa6s.table-cells",
              "Compound Poisson-lognormal detection thresholds for each λ and σ.",
              self._tab_lut),
@@ -3034,6 +3123,8 @@ class DetectionMethodsDialog(QDialog):
         vis = getattr(self, "_watershed_vis", None)
         if vis is not None:
             vis._update()
+        for page in self._pages_to_redraw:
+            page.redraw()
         for grid in self.findChildren(_LUTHeatmapWidget):
             grid.follow_theme()
 
@@ -3092,6 +3183,49 @@ class DetectionMethodsDialog(QDialog):
         self._watershed_vis = WatershedSplittingVisualizer()
         self._watershed_vis.setMinimumHeight(0)
         return self._watershed_vis
+
+    def open_page(self, title):
+        """Go to a page.
+
+        Args:
+            title (str): Its name in the sidebar.
+        """
+        titles = [button.text() for button in self._help_nav]
+        if title in titles:
+            self.show_page(titles.index(title))
+
+    def _tab_coincidence(self):
+        """Build the Coincidence page, with real events for both methods.
+
+        Returns:
+            QWidget: Page content.
+        """
+        from tools.help_coincidence import CoincidenceVisualizer
+        return self._page_to_redraw(CoincidenceVisualizer())
+
+    def _tab_drift(self):
+        """Build the Signal Drift page, with a simulated run.
+
+        Returns:
+            QWidget: Page content.
+        """
+        from tools.help_warnings import DriftVisualizer
+        return self._page_to_redraw(DriftVisualizer())
+
+    def _tab_saturation(self):
+        """Build the Saturation page, with simulated particles.
+
+        Returns:
+            QWidget: Page content.
+        """
+        from tools.help_warnings import SaturationVisualizer
+        return self._page_to_redraw(SaturationVisualizer())
+
+    def _page_to_redraw(self, page):
+        """Keep a page, so that it is drawn again in the colours of another theme."""
+        self._pages_to_redraw.append(page)
+        page.setMinimumHeight(0)
+        return page
 
     def _tab_lut(self):
         """CPLN lookup table — Heatmap and λ Profile sub-tabs."""
@@ -3290,44 +3424,6 @@ def _tint_nav(dialog):
                              color=p.text_secondary, color_on=p.text_primary))
 
 
-def _styled_label(html, bg=None, border=None):
-    """
-    Rich-text prose label styled by the help window style sheet.
-
-    Args:
-        html (str): HTML content for the label.
-        bg: Ignored (kept for backwards compatibility).
-        border: Ignored (kept for backwards compatibility).
-
-    Returns:
-        QLabel: Rich-text label with no box.
-    """
-    lbl = QLabel(html)
-    lbl.setWordWrap(True)
-    lbl.setTextFormat(Qt.RichText)
-    lbl.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-    lbl.setObjectName("helpProse")
-    return lbl
-
-
-def _equation_label(html):
-    """
-    Equation block with a thin accent bar on the left.
-
-    Args:
-        html (str): HTML content containing the equation(s).
-
-    Returns:
-        QLabel: Equation-styled label.
-    """
-    lbl = QLabel(html)
-    lbl.setWordWrap(True)
-    lbl.setTextFormat(Qt.RichText)
-    lbl.setObjectName("helpEquation")
-    lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-    return lbl
-
-
 class CalibrationMethodsDialog(QDialog):
     """Dialog displaying calibration method descriptions and equations."""
 
@@ -3342,17 +3438,17 @@ class CalibrationMethodsDialog(QDialog):
         self.resize(980, 780)
 
         _build_sidebar_window(self, "Equations", [
-            ("Sensitivity", "fa6s.chart-line",
-             "Signal of dissolved standards against their concentration; the model "
-             "with the highest R² is used.",
-             self._tab_ionic),
-            ("Transport Rate", "fa6s.droplet",
-             "How the transport rate η is calculated, with the equations of each method.",
-             self._tab_transport),
+            ("Sensitivity", icons.SENSITIVITY,
+             "How many counts per second an isotope gives for a concentration, from dissolved standards.",
+             lambda: self._topic_tab("sensitivity")),
+            ("Transport Rate", icons.TRANSPORT_RATE,
+             "How much of the sample reaches the plasma in a second. It is needed to turn counts into "
+             "mass, size and particles per mL.",
+             lambda: self._topic_tab("transport")),
             ("Detection && SIA", "fa6s.magnifying-glass",
              "Detection thresholds and the single-ion area (SIA) equations.",
              lambda: self._topic_tab("detection")),
-            ("Quantification", "fa6s.scale-balanced",
+            ("Quantification", icons.CALCULATE,
              "From counts to mass, moles, diameter and concentration.",
              lambda: self._topic_tab("quantification")),
             ("Clustering", "fa6s.circle-nodes",
@@ -3376,31 +3472,6 @@ class CalibrationMethodsDialog(QDialog):
         """Reapply the theme each time the dialog becomes visible."""
         self.apply_theme()
         super().showEvent(event)
-
-    def _img(self, path, w=600, h=400):
-        """
-        Load and scale an image resource into a QLabel.
-
-        Args:
-            path (str): Relative path under the resource directory.
-            w (int): Maximum display width.
-            h (int): Maximum display height.
-
-        Returns:
-            QLabel: Label containing the scaled pixmap, or an error message.
-        """
-        try:
-            pm = QPixmap(str(get_resource_path(path)))
-            if not pm.isNull():
-                lbl = QLabel()
-                lbl.setPixmap(
-                    pm.scaled(w, h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                )
-                lbl.setAlignment(Qt.AlignCenter)
-                return lbl
-        except Exception:
-            _itk_log.exception("Handled exception in _img")
-        return QLabel(f"<i style='color:red'>Image not found: {path}</i>")
 
     def _scroll(self, *widgets):
         """
@@ -3434,42 +3505,20 @@ class CalibrationMethodsDialog(QDialog):
         return sc
 
 
-    def _tab_ionic(self):
-        """
-        Build the Sensitivity tab: intro, figure, and the LaTeX equations
-        with worked examples and clickable references.
-
-        Returns:
-            QScrollArea: Tab widget with description, image and equations.
-        """
-        return self._scroll(
-            _styled_label(
-                "<h2>Ionic Calibration (Sensitivity)</h2>"
-                "<p>Standard solutions of known concentration are measured "
-                "and a regression of signal (counts·s⁻¹) vs. concentration "
-                "is performed. IsotopeTrack fits three models automatically "
-                "and selects the one with the highest R².</p>",
-                bg="#eef4ff", border="#4a90d9",
-            ),
-            self._img("images/ionic_calibration.png"),
-            self._equations_widget("sensitivity"),
-        )
-
-
     def _topic_tab(self, topic_key):
         """
         Build a scrollable tab from one equations-reference topic, with
-        LaTeX equations, parameter definitions, worked examples and
+        its pictures, LaTeX equations, parameter definitions, worked examples and
         references.
 
         Args:
-            topic_key (str): Topic key ('detection', 'quantification',
-                'clustering').
+            topic_key (str): Topic key ('sensitivity', 'transport',
+                'detection', 'quantification', 'clustering').
 
         Returns:
             QWidget: Scrollable tab widget.
         """
-        return self._scroll(self._equations_widget(topic_key))
+        return self._scroll(*figures_of(topic_key), self._equations_widget(topic_key))
 
     def _equations_widget(self, topic_key):
         """
@@ -3491,29 +3540,7 @@ class CalibrationMethodsDialog(QDialog):
             fallback.setAlignment(Qt.AlignCenter)
             return fallback
 
-    def _tab_transport(self):
-        """
-        Build the Transport Rate tab with all three method equations.
 
-        Returns:
-            QScrollArea: Tab widget with descriptions, equations, and images.
-        """
-        return self._scroll(
-            _styled_label(
-                "<h2>Transport Rate Calibration</h2>"
-                "<p>The transport rate (η, µL·s⁻¹) is the volume of sample "
-                "delivered to the plasma per second. It is required to convert "
-                "detected particle counts into mass and number concentration.</p>"
-                "<p>Errors in transport rate propagate directly into size and "
-                "concentration errors — see the clickable references below.</p>",
-                bg="#eef4ff", border="#4a90d9",
-            ),
-
-            self._img("images/methods.png"),
-            self._img("images/transport_effect.png"),
-            self._equations_widget("transport"),
-        )
-        
 class AboutDialog(QDialog):
     """About IsotopeTrack: logo, version, short description and useful links."""
 
@@ -3551,7 +3578,7 @@ class AboutDialog(QDialog):
 
         version_row = QHBoxLayout()
         version_row.addStretch()
-        version = QLabel("<h3 style='margin:0; font-size:11px; font-weight:600;'>Version 1.15.0</h3>")
+        version = QLabel("<h3 style='margin:0; font-size:11px; font-weight:600;'>Version 1.16.0</h3>")
         version.setObjectName("helpChip")
         version_row.addWidget(version)
         version_row.addStretch()

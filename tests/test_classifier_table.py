@@ -10,8 +10,8 @@ from core.model import GROUPED_FIELDS, RAW_KEY, ParticleTable
 from results import classifier_view as cv
 from results import particle_reader as reader
 from results.detected import detected_for_role, labels_for_role
-from results.results_heatmap import HeatmapPlotNode
-from results.results_matrix import CorrelationMatrixNode
+from results.figures.heatmap.node import HeatmapPlotNode
+from results.figures.matrix.node import CorrelationMatrixNode
 from tests import one_by_one
 from tools import particle_classifier_relabel as relabel
 from tools import particle_classifier_rules as rules
@@ -157,8 +157,7 @@ def test_figures_read_classified_particles(node_class, role):
     node = node_class()
     node.config = dict(node.config, classifier_role=role, min_particles=5)
     node.process_data(classifier(ParticleTable.from_dicts)[1])
-    extract = "extract_panel_data" if role == "facet" else (
-        "extract_plot_data" if node_class is HeatmapPlotNode else "extract_matrix_data")
+    extract = "extract_panel_data" if role == "facet" else "extract_plot_data"
     assert getattr(node, extract)()
 
 

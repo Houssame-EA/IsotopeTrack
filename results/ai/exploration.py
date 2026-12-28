@@ -302,6 +302,7 @@ class ExplorationState:
             it does not start a new turn.
         codes (dict): Code already run, normalised, mapped to its turn.
         repeats (int): Times the model sent code it had already run.
+        no_thinking (bool): The model used a whole reply to think, so it answers without from now on.
     """
 
     question: str
@@ -316,6 +317,7 @@ class ExplorationState:
     retry: bool = False
     codes: dict = field(default_factory=dict)
     repeats: int = 0
+    no_thinking: bool = False
 
     def plan_text(self):
         """The plan as a numbered list."""

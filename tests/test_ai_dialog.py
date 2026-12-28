@@ -6,12 +6,14 @@ corrected and replaced, the takeaway's numbers are checked, an exploration
 records findings and writes its summary, and the conversation exports.
 """
 import time
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 import results.ai.dialog as D
+from results.ai import model_side
 from results.ai.benchmark import DATASETS, build_questions, make_variant, reference_model, run
 from results.ai.node import AIAssistantNode
 from results.ai.synthetic import make_dataset
@@ -76,6 +78,9 @@ def dialog(monkeypatch):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(D, 'StreamWorker', ScriptedWorker)
     monkeypatch.setattr(D.AIChatDialog, '_start_autodetect', lambda self: None)
+    kept = {}
+    monkeypatch.setattr(model_side, '_settings', lambda: SimpleNamespace(
+        value=lambda key, default=None: kept.get(key, default), setValue=kept.__setitem__))
     ScriptedWorker.script = []
     ScriptedWorker.requests = []
     dc, truth, limits = make_dataset()
@@ -244,7 +249,7 @@ def test_stop_interrupts_running_code_and_frees_the_window(dialog):
 def test_closing_the_window_frees_the_model_by_default(dialog, monkeypatch):
     """Closing the chat window unloads the model so its memory goes back to other work."""
     unloaded = []
-    monkeypatch.setattr(D, 'unload_ollama_model', lambda model, base: unloaded.append(model) or True)
+    monkeypatch.setattr(model_side, 'unload_ollama_model', lambda model, base: unloaded.append(model) or True)
     dialog.close()
     assert unloaded == ['scripted']
 
@@ -252,7 +257,7 @@ def test_closing_the_window_frees_the_model_by_default(dialog, monkeypatch):
 def test_closing_can_keep_the_model(dialog, monkeypatch):
     """With the option off, closing leaves the model loaded for next time."""
     unloaded = []
-    monkeypatch.setattr(D, 'unload_ollama_model', lambda model, base: unloaded.append(model) or True)
+    monkeypatch.setattr(model_side, 'unload_ollama_model', lambda model, base: unloaded.append(model) or True)
     dialog._cfg['unload_on_close'] = False
     dialog.close()
     assert not unloaded
@@ -261,7 +266,7 @@ def test_closing_can_keep_the_model(dialog, monkeypatch):
 def test_idle_model_is_freed_and_status_comes_back(dialog, monkeypatch):
     """After the idle time the model is unloaded; the next request marks it connected again."""
     unloaded = []
-    monkeypatch.setattr(D, 'unload_ollama_model', lambda model, base: unloaded.append(model) or True)
+    monkeypatch.setattr(model_side, 'unload_ollama_model', lambda model, base: unloaded.append(model) or True)
     dialog._cfg['idle_unload_min'] = 10
     dialog._idle()
     assert dialog._idle_timer.isActive() and dialog._idle_timer.interval() == 600_000
@@ -277,7 +282,7 @@ def test_idle_model_is_freed_and_status_comes_back(dialog, monkeypatch):
 def test_idle_timer_waits_while_busy(dialog, monkeypatch):
     """No unloading while a request or exploration is running."""
     unloaded = []
-    monkeypatch.setattr(D, 'unload_ollama_model', lambda model, base: unloaded.append(model) or True)
+    monkeypatch.setattr(model_side, 'unload_ollama_model', lambda model, base: unloaded.append(model) or True)
     dialog._exp_mode = True
     dialog._on_idle_timeout()
     dialog._exp_mode = False
@@ -288,18 +293,18 @@ def test_freed_mlx_model_is_started_before_the_question(dialog, monkeypatch):
     """A question to a freed MLX model starts its server, waits, then sends."""
     started, sent = [], []
     dialog._cfg.update({'backend': 'mlx', 'model': '/models/Qwen-4bit'})
-    monkeypatch.setattr(D, 'mlx_model_folder', lambda m: m)
+    monkeypatch.setattr(model_side, 'mlx_model_folder', lambda m: m)
     state = {'up': False}
-    monkeypatch.setattr(D, 'fetch_openai_models', lambda host, timeout=0: ([], state['up'], ''))
-    monkeypatch.setattr(D, 'mlx_server_command', lambda model, port: ['mlx_lm.server', '--model', model])
+    monkeypatch.setattr(model_side, 'fetch_openai_models', lambda host, timeout=0: ([], state['up'], ''))
+    monkeypatch.setattr(model_side, 'mlx_server_command', lambda model, port: ['mlx_lm.server', '--model', model])
 
     class FakeProc:
         """Stands in for the server process."""
         def poll(self):
             """Still running."""
             return
-    monkeypatch.setattr(D.subprocess, 'Popen', lambda cmd, **kw: started.append(cmd) or FakeProc())
-    monkeypatch.setattr(D, 'register_launched_server', lambda proc: None)
+    monkeypatch.setattr(model_side.subprocess, 'Popen', lambda cmd, **kw: started.append(cmd) or FakeProc())
+    monkeypatch.setattr(model_side, 'register_launched_server', lambda proc: None)
     assert dialog._mlx_needs_start()
     dialog._start_mlx_then(lambda: sent.append(1))
     assert started and 'Loading' in dialog._tlbl.text() and not sent

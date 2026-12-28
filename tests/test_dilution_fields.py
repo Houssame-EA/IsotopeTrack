@@ -5,11 +5,12 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMainWindow, QMenu, QProgressBar, QPushButton
 
-from results.shared_plot_utils import per_ml_factor
+from results.figures.base.per_ml import per_ml_factor
 from tests.test_canvas_memory import particles
 from tools import dilution_utils
 from utils import native_menu
-from widget import canvas_widgets as cw, dilution_fields, row_highlight
+from results.canvas import batch as batch_module, batch_dialog, samples, selector_items, selectors, window
+from widget import dilution_fields, row_highlight
 from widget.dilution_fields import DilutionList, parse_factor
 
 SAMPLES = ["Soil_100X_1", "Soil_50X_2", "Blank"]
@@ -43,7 +44,8 @@ class Window(QMainWindow):
 @pytest.fixture
 def window(monkeypatch):
     QApplication.instance() or QApplication([])
-    monkeypatch.setattr(cw, "_warn_before_apply_changes", lambda *a: True)
+    monkeypatch.setattr(selectors, "warn_before_changes", lambda *a: True)
+    monkeypatch.setattr(batch_module, "warn_before_changes", lambda *a: True)
     return Window()
 
 
@@ -163,7 +165,7 @@ def test_only_changed_samples_update_the_open_canvas(window):
 
 def test_groups_count_each_sample_with_its_own_dilution(monkeypatch, window):
     window.sample_dilutions.update({"Soil_100X_1": 100.0, "Soil_50X_2": 50.0})
-    node = cw.MultipleSampleSelectorNode(window)
+    node = selectors.MultipleSampleSelectorNode(window)
     seen = {}
 
     def act(dialog):
@@ -180,7 +182,7 @@ def test_groups_count_each_sample_with_its_own_dilution(monkeypatch, window):
 def test_a_node_keeps_its_own_dilution_until_the_samples_changes(monkeypatch, window):
     """What is typed in a node stays there, and ends when the Dilution window changes it."""
     window.sample_dilutions.update({"Soil_100X_1": 100.0, "Soil_50X_2": 50.0})
-    node, other = cw.SampleSelectorNode(window), cw.SampleSelectorNode(window)
+    node, other = selectors.SampleSelectorNode(window), selectors.SampleSelectorNode(window)
     other.selected_sample = "Blank"
 
     def type_seven(dialog):
@@ -210,7 +212,7 @@ def test_a_node_keeps_its_own_dilution_until_the_samples_changes(monkeypatch, wi
 
 
 def test_one_dilution_for_the_highlighted_samples_of_a_node(monkeypatch, window):
-    node = cw.MultipleSampleSelectorNode(window)
+    node = selectors.MultipleSampleSelectorNode(window)
 
     def act(dialog):
         assert _node_fields(dialog)["Soil_50X_2"] == (None, "name: 50×")
@@ -282,7 +284,7 @@ def test_fill_down(monkeypatch, window):
 
 
 def test_fill_down_in_a_node_skips_hidden_samples_and_stays_in_the_node(monkeypatch, window):
-    node = cw.MultipleSampleSelectorNode(window)
+    node = selectors.MultipleSampleSelectorNode(window)
 
     def act(dialog):
         dialog.dilution.fields["Soil_100X_1"].set_value(7.0)
@@ -379,7 +381,7 @@ def test_a_dilution_typed_in_one_sample_is_applied_to_the_others(monkeypatch, wi
         act(dialog)
         dialog.reject()
     else:
-        _open(monkeypatch, cw.MultipleSampleSelectorNode(window), window, act)
+        _open(monkeypatch, selectors.MultipleSampleSelectorNode(window), window, act)
 
 
 def test_apply_is_not_lost_after_typing_in_a_row_of_a_node(monkeypatch, window):
@@ -394,7 +396,7 @@ def test_apply_is_not_lost_after_typing_in_a_row_of_a_node(monkeypatch, window):
         QTest.keyClicks(edit, "30")
         QApplication.processEvents()
         _slow_click(_action(dialog, "Apply Dilution"))
-    node = cw.MultipleSampleSelectorNode(window)
+    node = selectors.MultipleSampleSelectorNode(window)
     assert _open(monkeypatch, node, window, act)
     assert {s: v[0] for s, v in node.own_dilutions.items()} == {
         "Soil_100X_1": 20, "Soil_50X_2": 20, "Blank": 30}
@@ -423,20 +425,23 @@ def test_clicks_in_the_dilution_fields_select_the_samples(monkeypatch, window, w
         act(dialog)
         dialog.reject()
     else:
-        kind = cw.SampleSelectorNode if where == "single" else cw.MultipleSampleSelectorNode
+        kind = selectors.SampleSelectorNode if where == "single" else selectors.MultipleSampleSelectorNode
         _open(monkeypatch, kind(window), window, act)
 
 
 def test_behind_a_batch(monkeypatch, window):
     """Each sample has the dilution of its window, also after that window was closed."""
     window.sample_dilutions["Blank"] = 8.0
-    monkeypatch.setattr(cw, "_collect_main_windows", lambda: [window])
-    batch = cw.BatchSampleSelectorNode()
+    monkeypatch.setattr(samples, "main_windows", lambda: [window])
+    monkeypatch.setattr(batch_module, "main_windows", lambda: [window])
+    monkeypatch.setattr(batch_dialog, "main_windows", lambda: [window])
+    monkeypatch.setattr(selector_items, "main_windows", lambda: [window])
+    batch = batch_module.BatchSampleSelectorNode()
     batch.selected_windows = [window]
-    node = cw.MultipleSampleSelectorNode(None)
+    node = selectors.MultipleSampleSelectorNode(None)
     node.process_data(batch.get_output_data())
     soil, _, blank = node.batch_samples
-    places = cw.sample_dilutions_for(node, node.batch_samples)
+    places = samples.sample_dilutions_for(node, node.batch_samples)
     assert (places[blank].value, places[soil].value, places[soil].detected) == (8, None, 100)
 
     def act(dialog):
@@ -445,9 +450,12 @@ def test_behind_a_batch(monkeypatch, window):
     _open(monkeypatch, node, None, act)
     assert window.sample_dilutions["Blank"] == 8
     assert per_ml_factor(node.get_output_data(), blank) == pytest.approx(5 / 0.02)
-    monkeypatch.setattr(cw, "_collect_main_windows", list)
+    monkeypatch.setattr(samples, "main_windows", list)
+    monkeypatch.setattr(batch_module, "main_windows", list)
+    monkeypatch.setattr(batch_dialog, "main_windows", list)
+    monkeypatch.setattr(selector_items, "main_windows", list)
     node.process_data(batch.get_output_data())
-    assert cw.sample_dilutions_for(node, node.batch_samples)[blank].value == 5
+    assert samples.sample_dilutions_for(node, node.batch_samples)[blank].value == 5
     assert per_ml_factor(node.get_output_data(), blank) == pytest.approx(5 / 0.02)
 
 
@@ -491,21 +499,15 @@ def test_the_export_window_shares_the_dilutions(monkeypatch, window):
 
 def test_single_multiple_uses_each_samples_volume_and_dilution(window):
     """Its particles/mL is the sample's own, not that of the sample shown in the main window."""
-    from results.results_single_multiple import (
-        SingleMultipleElementDisplayDialog, SingleMultipleElementPlotNode)
+    from results.figures.single_multiple import data
     window.sample_dilutions.update({"Soil_100X_1": 100.0, "Soil_50X_2": 50.0})
     window.average_transport_rate, window.time_array = 5.0, [0.0, 1000.0]
-    source = cw.MultipleSampleSelectorNode(window)
+    source = selectors.MultipleSampleSelectorNode(window)
     source.selected_samples = SAMPLES[:2]
-    node = SingleMultipleElementPlotNode()
-    node.process_data(source.get_output_data())
-    node.config["use_particles_per_ml"] = True
-    dialog = SingleMultipleElementDisplayDialog(node, window)
-    data = node.extract_analysis_data()
-    per_ml = dialog._per_ml(data)
-    assert per_ml(SAMPLES[0]) == pytest.approx(100 / 0.02)
-    assert per_ml(SAMPLES[1]) == pytest.approx(50 / 0.02)
-    assert 780 * per_ml() == pytest.approx(780 / (0.02 / 100 + 0.02 / 50))
-    node.input_data["concentration_meta"] = {}
-    assert dialog._per_ml(data) is None
-    dialog.deleteLater()
+    particles, config = source.get_output_data(), {"use_particles_per_ml": True}
+    per_ml = data.per_ml_factors(particles, config, SAMPLES[:2])
+    assert per_ml[SAMPLES[0]] == pytest.approx(100 / 0.02)
+    assert per_ml[SAMPLES[1]] == pytest.approx(50 / 0.02)
+    assert 780 * per_ml[None] == pytest.approx(780 / (0.02 / 100 + 0.02 / 50))
+    particles["concentration_meta"] = {}
+    assert set(data.per_ml_factors(particles, config, SAMPLES[:2]).values()) == {1}

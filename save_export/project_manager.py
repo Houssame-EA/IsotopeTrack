@@ -17,10 +17,10 @@ from PySide6.QtCore import QPointF, QThread, Signal
 from save_export.fast_project_io import (
     particles_as_tables, save_project_v2, load_project_auto, take_signals
 )
-from app import detection, sample_info
+from app import coincidence, detection, sample_info
 from app.samples import take_waiting_files
 from core.io import isotopes as isotope_names
-from core.model import ParticleTable, isotopes_by_name
+from core.model import MassRules, ParticleTable, isotopes_by_name
 from calibration_methods import calibration_registry
 from save_export.calibration_store import refresh_calibration_snapshot
 from ui.busy_lock import busy, busy_until_done, finished
@@ -172,7 +172,7 @@ class ProjectManager:
             main_window (object): Reference to the MainWindow instance
         """
         self.main_window: MainWindow = main_window
-        self.project_version = '1.15.0'
+        self.project_version = '1.16.0'
         
         if getattr(sys, 'frozen', False):
             base_path = sys._MEIPASS
@@ -322,7 +322,7 @@ class ProjectManager:
             desktop_file = Path(file_path).with_suffix('.desktop')
             
             desktop_content = f"""[Desktop Entry]
-Version=1.15.0
+Version=1.16.0
 Type=Application
 Name=IsotopeTrack Project
 Icon={self.icon_path}
@@ -706,7 +706,8 @@ Terminal=false
 
         self.main_window.sample_dilutions = project_data.get('sample_dilutions', {})
         
-        self.main_window.overlap_threshold_percentage = project_data.get('overlap_threshold_percentage', 75.0)
+        coincidence.from_project(self.main_window, project_data)
+        self.main_window.mass_rules = MassRules()
         self.main_window._global_sigma = project_data.get('_global_sigma', 0.55)
         self.main_window._sigma_mode = project_data.get('_sigma_mode', 'global')
         self.main_window._exclusion_regions_by_sample = project_data.get('_exclusion_regions_by_sample', {})
@@ -714,6 +715,8 @@ Terminal=false
         self.main_window.saturation_filter_enabled = project_data.get('saturation_filter_enabled', False)
         self.main_window.saturation_remove = project_data.get('saturation_remove', True)
         self.main_window.saturation_limit_overrides = project_data.get('saturation_limit_overrides', {})
+        self.main_window.saturation_sample_limits = project_data.get('saturation_sample_limits', {})
+        self.main_window.saturation_calculated_limits = project_data.get('saturation_calculated_limits', {})
         self.main_window.saturation_filtered_peaks = project_data.get('saturation_filtered_peaks', {})
         particles_as_tables(self.main_window)
         self.main_window.saturation_windows = project_data.get('saturation_windows', {})
@@ -755,7 +758,7 @@ Terminal=false
             return None
 
         try:
-            from widget.canvas_widgets import StickyNoteItem
+            from results.canvas.notes import StickyNoteItem
         except ImportError:
             _itk_log.debug("Handled exception in _serialize_canvas_state")
             StickyNoteItem = None
@@ -841,8 +844,10 @@ Terminal=false
             'unclassified_color', 'group_pooling_policies',
             '_has_unresolved_issues', 'confound_dismissals',
             'saved_cluster_state',
-            # Custom Cluster Test sweep snapshot (results/cluster/tools.py)
-            '_cluster_test_state'
+            # Custom Cluster Test sweep snapshot (results/cluster/sweep/)
+            '_cluster_test_state',
+            # Conversations of the AI assistant (results/ai/saved_chats.py)
+            'saved_chats'
         ]
 
         for attr in config_attributes:
@@ -861,11 +866,8 @@ Terminal=false
                 node_data[attr] = value
 
         if getattr(node, '_figures', None):
-            try:
-                from results.shared_plot_utils import serialize_node_figures
-                node_data['figures'] = serialize_node_figures(node)
-            except Exception:
-                _itk_log.exception("Handled exception in _serialize_node_config")
+            from results.canvas.figure_windows import saved_figures
+            node_data['figures'] = saved_figures(node)
 
         self._serialize_batch_output(node, node_data)
 
@@ -953,16 +955,9 @@ Terminal=false
             return
         
         try:
-            from widget.canvas_widgets import (BatchSampleSelectorNode,
-                CanvasResultsDialog, SampleSelectorNode, MultipleSampleSelectorNode,
-                HistogramPlotNode, ElementBarChartPlotNode, CorrelationPlotNode,
-                PieChartPlotNode, ElementCompositionPlotNode, HeatmapPlotNode,
-                IsotopicRatioPlotNode, TrianglePlotNode, ClusteringPlotNode, AIAssistantNode, MolarRatioPlotNode, BoxPlotNode,
-                CorrelationMatrixNode, ConcentrationComparisonNode, NetworkDiagramNode,
-                FigureBuilderNode,
-                ParticleFilterNode,TempPassThroughNode, ParticleClassifierNode,
-                StickyNoteItem,
-            )
+            from results.canvas.kinds import NODE_KINDS
+            from results.canvas.notes import StickyNoteItem
+            from results.canvas.window import CanvasResultsDialog
         except ImportError as e:
             QMessageBox.warning(
                 self.main_window,
@@ -990,38 +985,15 @@ Terminal=false
         
         node_map = {}
         
-        node_type_map = {
-            "batch_sample_selector": BatchSampleSelectorNode,
-            "sample_selector": SampleSelectorNode,
-            "multiple_sample_selector": MultipleSampleSelectorNode,
-            "particle_filter": ParticleFilterNode,
-            "temp_pass_through": TempPassThroughNode,
-            "particle_classifier": ParticleClassifierNode,
-            "histogram_plot": HistogramPlotNode,
-            "element_bar_chart_plot": ElementBarChartPlotNode,
-            "correlation_plot": CorrelationPlotNode,
-            "pie_chart_plot": PieChartPlotNode,
-            "element_composition_plot": ElementCompositionPlotNode,
-            "heatmap_plot": HeatmapPlotNode,
-            "molar_ratio_plot": MolarRatioPlotNode,
-            "box_plot": BoxPlotNode,
-            "isotopic_ratio_plot": IsotopicRatioPlotNode,
-            "triangle_plot": TrianglePlotNode,
-            "clustering_plot": ClusteringPlotNode,
-            "ai_assistant": AIAssistantNode,
-            "correlation_matrix": CorrelationMatrixNode,
-            "concentration_comparison": ConcentrationComparisonNode,    
-            "network_diagram": NetworkDiagramNode,
-            "figure_builder": FigureBuilderNode,
-        }
-        
         for node_data in canvas_state.get('workflow_nodes', []):
             node_type = node_data.get('node_type')
             node_id = node_data.get('id')
             
-            if node_type in node_type_map:
-                workflow_node = node_type_map[node_type](self.main_window)
-                
+            if node_type not in NODE_KINDS:
+                _itk_log.warning("A node of the project is of an unknown kind: %s", node_type)
+            else:
+                workflow_node = NODE_KINDS[node_type](self.main_window)
+
                 self._deserialize_node_config(workflow_node, node_data)
                 
                 position = node_data.get('position', {'x': 0, 'y': 0})
@@ -1039,10 +1011,7 @@ Terminal=false
         # would compute N times, re-pulling its own upstream each time),
         # which makes load time balloon as the workflow graph grows. A single
         # flush_data_flow() pass afterwards computes each node once instead.
-        _prev_enforce = getattr(scene, '_enforce_connection_rules', True)
-        scene._enforce_connection_rules = False
-        scene._suppress_data_flow = True
-        try:
+        with scene.restoring():
             for link_data in canvas_state.get('workflow_links', []):
                 source_node_id = link_data.get('source_node_id')
                 sink_node_id = link_data.get('sink_node_id')
@@ -1056,9 +1025,6 @@ Terminal=false
                     link = scene.add_link(source_node, source_channel, sink_node, sink_channel)
                     if link and 'enabled' in link_data:
                         link.enabled = link_data['enabled']
-        finally:
-            scene._enforce_connection_rules = _prev_enforce
-            scene._suppress_data_flow = False
         scene.flush_data_flow()
 
         for note_data in canvas_state.get('sticky_notes', []):
@@ -1105,8 +1071,10 @@ Terminal=false
             'unclassified_color', 'group_pooling_policies',
             '_has_unresolved_issues', 'confound_dismissals',
             'saved_cluster_state',
-            # Custom Cluster Test sweep snapshot (results/cluster/tools.py)
-            '_cluster_test_state'
+            # Custom Cluster Test sweep snapshot (results/cluster/sweep/)
+            '_cluster_test_state',
+            # Conversations of the AI assistant (results/ai/saved_chats.py)
+            'saved_chats'
         ]
 
         for attr in config_attributes:

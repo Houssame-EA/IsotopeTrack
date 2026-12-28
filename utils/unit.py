@@ -5,7 +5,7 @@ The units chosen by the user only change what is shown and exported. The
 shared :data:`units` object holds the current choice for the whole app and
 emits ``unitsChanged`` when it changes, so every window can redraw.
 
-The Units *dialog* lives in ``tools/unit.py``.
+The user chooses them in one place, the page Units & Format of the Settings.
 """
 import re
 from dataclasses import dataclass
@@ -58,6 +58,12 @@ CONCENTRATION_UNITS = {
 """Dissolved mass concentration, relative to ppb (1 ppb taken as 1 µg/L)."""
 
 NUMBER_FORMATS = ("decimal", "scientific")
+
+USUAL_DECIMALS = {"mass": 4, "moles": 6, "diameter": 2, "concentration": 5, "counts": 4}
+"""Decimals of the exported files while the user leaves them to the app."""
+
+SCIENTIFIC_DECIMALS = 2
+"""Decimals before the power of ten while the user leaves them to the app."""
 
 BASE_UNITS = {"mass": "fg", "moles": "fmol", "diameter": "nm", "concentration": "ppb"}
 """The unit every value is computed and saved in, by kind."""
@@ -127,18 +133,19 @@ def base_label(text, u):
 class ExportUnits:
     """Bundles the user's unit + formatting preferences.
 
-    Defaults reproduce the original hardcoded behaviour (fg / fmol / nm,
-    decimal notation, 4 decimals for mass, 6 for moles, 2 for diameter).
+    With the defaults, every place writes its numbers with as many digits as it
+    needs. Decimals of None mean that.
     """
     mass_unit: str = "fg"
     moles_unit: str = "fmol"
     diameter_unit: str = "nm"
     number_format: str = "decimal"
-    mass_decimals: int = 4
-    moles_decimals: int = 6
-    diameter_decimals: int = 2
+    mass_decimals: int | None = None
+    moles_decimals: int | None = None
+    diameter_decimals: int | None = None
     concentration_unit: str = "ppb"
-    concentration_decimals: int = 5
+    concentration_decimals: int | None = None
+    counts_decimals: int | None = None
 
     # ---- Unit labels for CSV headers --------------------------------- #
     @property
@@ -201,7 +208,37 @@ class ExportUnits:
         return _UNIT_TOKEN.sub(lambda m: self.unit(_KIND_OF_TOKEN[m.group(0)]), text)
 
     # ---- Formatters -------------------------------------------------- #
-    def _format(self, value: float, decimals: int) -> str:
+    def decimals(self, kind: str) -> int | None:
+        """The decimals that the user chose for *kind*, also ``"counts"``; None for as many as needed."""
+        return getattr(self, f"{kind}_decimals", None)
+
+    def scientific_decimals(self, kind: str) -> int:
+        """The decimals before the power of ten for *kind*."""
+        decimals = self.decimals(kind)
+        return SCIENTIFIC_DECIMALS if decimals is None else decimals
+
+    def form(self, kind: str | None, usual: str) -> str:
+        """The format of a number that is shown.
+
+        Args:
+            kind (str | None): ``mass``, ``moles``, ``diameter``,
+                ``concentration`` or ``counts``. Another word, such as
+                ``slope``, for what follows the notation only. None for a number
+                that is always written the same, such as a time.
+            usual (str): The format in this place while the user leaves the
+                decimals and the notation to the app, such as ``".3g"``.
+
+        Returns:
+            str: Such as ``".2f"`` or ``".3e"``, for :func:`format`.
+        """
+        if kind is None:
+            return usual
+        decimals = self.decimals(kind)
+        if self.number_format == "scientific":
+            return f".{self.scientific_decimals(kind)}e"
+        return usual if decimals is None else f"{',' if usual.startswith(',') else ''}.{decimals}f"
+
+    def _format(self, value: float, kind: str) -> str:
         """Render a number in the user's chosen format.
 
         The value is unwrapped with :func:`utils.numeric_format.as_scalar`
@@ -211,7 +248,7 @@ class ExportUnits:
 
         Args:
             value (float): Value to set or process.
-            decimals (int): The decimals.
+            kind (str): What it is, for the decimals.
         """
         if value is None:
             return "0"
@@ -220,26 +257,30 @@ class ExportUnits:
         except (TypeError, ValueError):
             _itk_log.exception("Handled exception in _format")
             return "0"
-        if self.number_format == "scientific":
-            return f"{v:.{decimals}e}"
-        return f"{v:.{decimals}f}"
+        decimals = self.decimals(kind)
+        decimals = USUAL_DECIMALS[kind] if decimals is None else decimals
+        return f"{v:.{decimals}{'e' if self.number_format == 'scientific' else 'f'}}"
 
     def fmt_mass(self, mass_fg: float) -> str:
         """Format an internal fg mass in the user's chosen unit + format."""
         factor = MASS_UNITS.get(self.mass_unit, 1.0)
-        return self._format(mass_fg * factor, self.mass_decimals)
+        return self._format(mass_fg * factor, "mass")
 
     def fmt_moles(self, moles_fmol: float) -> str:
         factor = MOLES_UNITS.get(self.moles_unit, 1.0)
-        return self._format(moles_fmol * factor, self.moles_decimals)
+        return self._format(moles_fmol * factor, "moles")
 
     def fmt_diameter(self, diameter_nm: float) -> str:
         factor = DIAMETER_UNITS.get(self.diameter_unit, 1.0)
-        return self._format(diameter_nm * factor, self.diameter_decimals)
+        return self._format(diameter_nm * factor, "diameter")
 
     def fmt_concentration(self, ppb: float) -> str:
         """Format a ppb concentration in the user's chosen unit + format."""
-        return self._format(ppb * self.factor("concentration"), self.concentration_decimals)
+        return self._format(ppb * self.factor("concentration"), "concentration")
+
+    def fmt_counts(self, counts: float) -> str:
+        """Format counts in the user's chosen format."""
+        return self._format(counts, "counts")
 
     def fmt_mass_or_zero(self, mass_fg: float) -> str:
         """Format a mass, rendering anything non-positive as a plain "0"."""
@@ -284,38 +325,47 @@ def load_units() -> ExportUnits:
         v = s.value(_KEY_PREFIX + key, default)
         return v if v in valid else default
 
-    def _get_int(key, default, lo=0, hi=12):
+    automatic = str(s.value(_KEY_PREFIX + "automatic_decimals", " ".join(USUAL_DECIMALS)) or "").split()
+
+    def _decimals(kind):
+        usual = USUAL_DECIMALS[kind]
         try:
-            v = int(s.value(_KEY_PREFIX + key, default))
-            return max(lo, min(hi, v))
+            chosen = max(0, min(12, int(s.value(f"{_KEY_PREFIX}{kind}_decimals", usual))))
         except (TypeError, ValueError):
-            _itk_log.exception("Handled exception in _get_int")
-            return default
+            _itk_log.exception("Could not read the decimals of the %s", kind)
+            return None
+        return None if chosen == usual and kind in automatic else chosen
 
     return ExportUnits(
         mass_unit=_get_str("mass", "fg", MASS_UNITS.keys()),
         moles_unit=_get_str("moles", "fmol", MOLES_UNITS.keys()),
         diameter_unit=_get_str("diameter", "nm", DIAMETER_UNITS.keys()),
         number_format=_get_str("number_format", "decimal", NUMBER_FORMATS),
-        mass_decimals=_get_int("mass_decimals", 4),
-        moles_decimals=_get_int("moles_decimals", 6),
-        diameter_decimals=_get_int("diameter_decimals", 2),
+        mass_decimals=_decimals("mass"),
+        moles_decimals=_decimals("moles"),
+        diameter_decimals=_decimals("diameter"),
         concentration_unit=_get_str("concentration", "ppb", CONCENTRATION_UNITS.keys()),
-        concentration_decimals=_get_int("concentration_decimals", 5),
+        concentration_decimals=_decimals("concentration"),
+        counts_decimals=_decimals("counts"),
     )
 
 
 def save_units(u: ExportUnits) -> None:
+    """Keep the choice for the next start.
+
+    Decimals that are left to the app are kept as the usual ones with a note,
+    because version 1.15 reads the numbers.
+    """
     s = QSettings(_SETTINGS_ORG, _SETTINGS_APP)
     s.setValue(_KEY_PREFIX + "mass", u.mass_unit)
     s.setValue(_KEY_PREFIX + "moles", u.moles_unit)
     s.setValue(_KEY_PREFIX + "diameter", u.diameter_unit)
     s.setValue(_KEY_PREFIX + "number_format", u.number_format)
-    s.setValue(_KEY_PREFIX + "mass_decimals", int(u.mass_decimals))
-    s.setValue(_KEY_PREFIX + "moles_decimals", int(u.moles_decimals))
-    s.setValue(_KEY_PREFIX + "diameter_decimals", int(u.diameter_decimals))
     s.setValue(_KEY_PREFIX + "concentration", u.concentration_unit)
-    s.setValue(_KEY_PREFIX + "concentration_decimals", int(u.concentration_decimals))
+    for kind, usual in USUAL_DECIMALS.items():
+        chosen = u.decimals(kind)
+        s.setValue(f"{_KEY_PREFIX}{kind}_decimals", usual if chosen is None else int(chosen))
+    s.setValue(_KEY_PREFIX + "automatic_decimals", " ".join(kind for kind in USUAL_DECIMALS if u.decimals(kind) is None))
 
 
 class AppUnits(QObject):
@@ -365,6 +415,20 @@ class AppUnits(QObject):
     def relabel(self, text):
         """*text* with every base unit replaced by the chosen one."""
         return self.current.relabel(text)
+
+    def form(self, kind, usual):
+        """The format of a number that is shown, see :meth:`ExportUnits.form`."""
+        return self.current.form(kind, usual)
+
+    def text(self, value, kind, usual):
+        """A number as text, with the decimals and the notation of the Settings.
+
+        Args:
+            value (float): The number, already in the chosen unit.
+            kind (str | None): See :meth:`ExportUnits.form`.
+            usual (str): Its format while the user leaves it to the app.
+        """
+        return format(value, self.current.form(kind, usual))
 
     def convert_for(self, value, label):
         """*value* converted by the kind named in *label* or data key, if any."""

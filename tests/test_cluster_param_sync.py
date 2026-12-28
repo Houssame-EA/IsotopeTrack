@@ -17,12 +17,21 @@ import types
 import numpy as np
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox,
-                               QSlider, QSpinBox)
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QSlider,
+    QSpinBox,
+)
 
-from results.cluster import dialog as D
-from results.cluster import live, live_engine, params, tools
+from results.cluster import live, live_engine, params
+from results.cluster.fitter import Fitter
 from results.cluster.live_qt.panel import AlgoParams
+from results.cluster.options import ALGORITHMS, as_flag
+from results.cluster.sweep.options import ALGO_PARAM_SPECS
+from results.cluster.window.settings import ClusteringSettingsDialog
 
 SETTINGS_WIDGETS = {
     'kmeans_n_init': 'km_n_init', 'kmeans_max_iter': 'km_max_iter',
@@ -91,7 +100,7 @@ def _dispose(widget):
 
 @pytest.fixture(scope='module')
 def settings(app):
-    dlg = D.ClusteringSettingsDialog({})
+    dlg = ClusteringSettingsDialog({})
     yield dlg
     _dispose(dlg)
 
@@ -106,7 +115,7 @@ def test_config_key_matches_the_shared_map(algo, p):
 
 
 def test_every_algorithm_is_described(app):
-    assert set(params.ALGO_SETTINGS) == set(D.ALGORITHMS)
+    assert set(params.ALGO_SETTINGS) == set(ALGORITHMS)
     assert set(params.ALGO_SETTINGS) == set(live_engine.ALGORITHMS)
 
 
@@ -114,7 +123,7 @@ def test_every_algorithm_is_described(app):
 def test_settings_dialog_default(settings, algo, p):
     got = settings.collect()[p['cfg']]
     if p['type'] == 'bool':
-        got = D.as_flag(got, not p['default'])
+        got = as_flag(got, not p['default'])
     if p['type'] == 'float':
         assert got == pytest.approx(p['default'])
     else:
@@ -141,16 +150,12 @@ def test_settings_dialog_control(settings, algo, p):
 
 
 def _fit_with_empty_config(algo):
-    host = types.SimpleNamespace(node=types.SimpleNamespace(config={}),
-                                 _fit_estimators={}, _last_gmm=None)
-    for name in ('_keep_fit', '_run_algo', '_fit_one', '_fit_where_stoppable',
-                 '_helper_for_this_thread', '_check_stop', '_run_som'):
-        setattr(host, name, types.MethodType(getattr(D.ClusteringDisplayDialog, name), host))
+    host = Fitter(types.SimpleNamespace(config={}))
     rng = np.random.default_rng(0)
     x = np.vstack([rng.normal(c, 0.3, (30, 4)) for c in (0, 3, 6)])
-    labels = host._run_algo(algo, 3, x)
+    labels = host.run_algo(algo, 3, x)
     assert labels is not None
-    return host._fit_estimators[algo]
+    return host.fitted[algo]
 
 
 @pytest.mark.parametrize('algo', list(FIT_PARAMS))
@@ -213,7 +218,7 @@ def test_side_panel_reads_sweep_style_flags(app):
 @pytest.mark.parametrize('algo,p', [(a, p) for a, p in ALL if p['type'] == 'choice'],
                          ids=_ids([(a, p) for a, p in ALL if p['type'] == 'choice']))
 def test_sweep_offers_the_same_options(algo, p):
-    sweep = tools.ALGO_PARAM_SPECS[algo]['params']
+    sweep = ALGO_PARAM_SPECS[algo]['params']
     key = next((k for k in sweep if live.ALGO_PARAM_MAP[algo].get(k) == p['cfg']), None)
     assert key is not None, f"the sweep cannot vary {p['cfg']}"
     assert list(sweep[key]['options']) == p['options']

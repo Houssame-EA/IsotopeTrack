@@ -5,10 +5,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from results.insights import discovery as disc
-from results.insights import engine as rr
-from results.insights import figures as F
-from results.insights import robustness as rb
+from results.insights.context import build_context, invalidate_context_cache
+from results.insights.figures.build import figure_for
+from results.insights.figures.context import context_from
+from results.insights.figures.layout import story_layout
+from results.insights.search import analyse
+from results.insights.searches.common import figure_spec
+from results.insights.searches.ratio_split import analyse_ratio_split, ratio_split_panel
+from results.insights.suggestion import Suggestion
 
 
 class FakeScene:
@@ -32,9 +36,9 @@ class FakeWindow:
 @pytest.fixture(autouse=True)
 def _clear_cache():
     """Isolate each test from contexts cached by its neighbours."""
-    rr.invalidate_context_cache()
+    invalidate_context_cache()
     yield
-    rr.invalidate_context_cache()
+    invalidate_context_cache()
 
 
 def powder(seed, al_ratio=1.95, plain_ratio=4.36, n=1500, al_share=0.2):
@@ -57,14 +61,14 @@ def powder(seed, al_ratio=1.95, plain_ratio=4.36, n=1500, al_share=0.2):
 
 def context(pool):
     """Analysis context over *pool*."""
-    rr.invalidate_context_cache()
-    return rr.build_context(FakeScene(), FakeWindow(pool))
+    invalidate_context_cache()
+    return build_context(FakeScene(), FakeWindow(pool))
 
 
 def test_si_mg_split_by_al_is_found():
     """Si/Mg takes two values sorted by Al, and the card names all three elements."""
     ctx = context({"Powder": powder(1)})
-    found = disc.analyse_ratio_split(ctx)
+    found = analyse_ratio_split(ctx)
     card = next(s for s in found if s.elements == ("28Si", "24Mg", "27Al"))
     assert card.category == "ratio_split" and card.node_type == "figure_builder"
     w, wo = card.facts["medians"]
@@ -78,14 +82,14 @@ def test_si_mg_split_by_al_is_found():
 def test_one_phase_gives_no_split():
     """The same ratio with and without Al is not a finding."""
     ctx = context({"Powder": powder(2, al_ratio=4.36)})
-    assert not [s for s in disc.analyse_ratio_split(ctx) if "27Al" in s.elements]
+    assert not [s for s in analyse_ratio_split(ctx) if "27Al" in s.elements]
 
 
 def test_split_is_checked_in_each_replicate():
     """Both replicates show the split, so the card holds in 2 of 2."""
     pool = {"Powder_1": powder(3), "Powder_2": powder(4)}
     ctx = context(pool)
-    found = rr.analyse(ctx, categories=["ratio_split"])
+    found = analyse(ctx, categories=["ratio_split"])
     card = next(s for s in found if s.elements == ("28Si", "24Mg", "27Al"))
     assert card.evidence is not None
     assert card.evidence.n_ok == 2 and card.evidence.reproducible is True
@@ -104,10 +108,10 @@ def test_explained_figure_draws_and_reports_checks():
             parts.append(q)
     table = table_for({"type": "multiple_sample_data", "sample_names": ["Powder"],
                        "particle_data": parts}, "Counts")
-    s = rr.Suggestion("28Si/24Mg splits by 27Al", "r", "ratio_split", 0.8, "figure_builder",
-                      elements=("28Si", "24Mg", "27Al"), explain_key="ratio_split")
-    ctx = F.context_from(parts, s.elements, {}, table=table)
-    spec = F.figure_for(s, ctx)
+    s = Suggestion("28Si/24Mg splits by 27Al", "r", "ratio_split", 0.8, "figure_builder",
+                   elements=("28Si", "24Mg", "27Al"), explain_key="ratio_split")
+    ctx = context_from(parts, s.elements, {}, table=table)
+    spec = figure_for(s, ctx)
     assert spec is not None and len(spec["panels"]) == 6
     legend = spec["panels"][-1]["text"]
     assert "Checks:" in legend and "✓ The two populations' ratios differ" in legend
@@ -118,12 +122,13 @@ def test_scatter_draws_both_populations_with_their_median_lines():
     """Every particle is drawn, in two colours, and each population's median is written."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
+
     from results.figure_builder.core.engine import render
     from tests.figure_checks import table_for
     parts = powder(7, n=400)
     table = table_for({"type": "sample_data", "sample_name": "P", "particle_data": parts},
                       "Counts")
-    spec = disc._figure_spec("Counts", **disc.ratio_split_panel("28Si", "24Mg", "27Al"))
+    spec = figure_spec("Counts", **ratio_split_panel("28Si", "24Mg", "27Al"))
     fig = Figure()
     FigureCanvasAgg(fig)
     rep = render(fig, spec, table)
@@ -137,9 +142,9 @@ def test_scatter_draws_both_populations_with_their_median_lines():
 
 def test_short_last_row_is_centred():
     """Five panels: three on top, the last two centred beneath them."""
-    rects, _cap, _w, _h = F.story_layout(5, "legend")
+    rects, _cap, _w, _h = story_layout(5, "legend")
     assert [round(r[0], 3) for r in rects] == [0.0, 0.333, 0.667, 0.167, 0.5]
-    rects, _cap, _w, _h = F.story_layout(6, "legend")
+    rects, _cap, _w, _h = story_layout(6, "legend")
     assert [round(r[0], 3) for r in rects[3:]] == [0.0, 0.333, 0.667]
-    rects, _cap, _w, _h = F.story_layout(4, "legend")
+    rects, _cap, _w, _h = story_layout(4, "legend")
     assert [round(r[0], 3) for r in rects] == [0.0, 0.5, 0.0, 0.5]

@@ -52,7 +52,29 @@ def reply_reserve(num_ctx):
     return int(min(4096, max(768, int(num_ctx) // 4)))
 
 
-def fit_messages(messages, system_text, num_ctx, pinned=0):
+def alternate(messages):
+    """Messages in which the user and the model take turns, as many models need it.
+
+    Two messages of the same side in a row become one, such as after an answer
+    was stopped, and an answer without its question at the start is left out.
+
+    Args:
+        messages (list): Chat messages, oldest first.
+
+    Returns:
+        list: New messages.
+    """
+    turns = []
+    for message in messages:
+        same = turns and turns[-1].get('role') == message.get('role')
+        if same and all(isinstance(m.get('content'), str) for m in (turns[-1], message)):
+            turns[-1] = dict(turns[-1], content=f"{turns[-1]['content']}\n\n{message['content']}")
+        elif turns or message.get('role') == 'user':
+            turns.append(dict(message))
+    return turns
+
+
+def fit_messages(messages, system_text, num_ctx, pinned=0, reserve=0):
     """Keep the messages that fit beside the system prompt and the reply.
 
     The first *pinned* messages are always kept (shortened if they must be),
@@ -63,11 +85,12 @@ def fit_messages(messages, system_text, num_ctx, pinned=0):
         system_text (str): The system prompt.
         num_ctx (int): Context window in tokens.
         pinned (int): Leading messages that must survive.
+        reserve (int): Tokens kept free for the reply; :func:`reply_reserve` when 0.
 
     Returns:
         list: Messages to send, oldest first.
     """
-    budget = int(num_ctx) - estimate_tokens(system_text) - reply_reserve(num_ctx) - 64
+    budget = int(num_ctx) - estimate_tokens(system_text) - (reserve or reply_reserve(num_ctx)) - 64
     budget = max(budget, 256)
     head = [dict(m) for m in messages[:pinned]]
     tail = messages[pinned:]
@@ -211,6 +234,10 @@ def dataset_brief(ds, compact=False, mass_basis='element'):
     else:
         lines.append("Raw signal and per-sample results: NOT available — do not call signal() or sample_summary().")
     notes = _interference_notes(ds.elements[:20], 6 if compact else 12)
+    quality = _quality_notes(ds.quality(), 5 if compact else 8)
+    if quality:
+        lines.append("Data quality — say so in findings that depend on these:")
+        lines.extend(quality)
     if notes:
         lines.append("Known spectral interferences — caveat findings that depend on these masses:")
         lines.extend(notes)
@@ -257,6 +284,42 @@ sample_summary() -> DataFrame, one row per run and element. Columns:
 signal(run, 'Fe', t0=None, t1=None) -> DataFrame time_s, counts: the raw trace of one run, one point per dwell time.
   Pass a run name (sample_summary()['run']); a pooled sample works only when it holds one run.
   Traces are long: plot with ax.plot(..., lw=0.5) and slice with t0/t1 to zoom in."""
+
+_QUALITY = """DATA QUALITY (what the checks of the app found; use it before trusting a size, a mass or a count)
+data_quality() -> DataFrame, one row per run and element, the worst first. Columns:
+  sample, run, element, particles, limit_counts (highest point the detector still counts well), limit_from,
+  above_limit, above_limit_pct (particles that are too high, so their mass and size are too SMALL),
+  removed_by_filter (True: those particles were taken out, so the largest ones are missing),
+  background_change_pct, change_from_s, change_to_s (a background that moves during the run)
+- Above the limit: means, total mass, mass concentration and the upper tail are too low; the median holds while
+  fewer than half of the particles are above it. Prefer medians, and say so.
+- A changing background makes false particles or hides small ones: compare counts inside and outside that time.
+- limit_from 'not found' means the limit is unknown, not that all is well."""
+
+QUALITY_WORTH = {'above_limit_pct': 1.0, 'background_change_pct': 10.0}
+"""From how many percent a finding of the checks is told to the model."""
+
+
+def _quality_notes(quality, limit=8):
+    """The findings of the checks that matter, one line each.
+
+    Args:
+        quality (pandas.DataFrame): From :meth:`results.ai.data.Dataset.quality`.
+        limit (int): Most lines.
+
+    Returns:
+        list[str]: Lines for the brief.
+    """
+    notes = []
+    for row in quality.itertuples():
+        if row.above_limit_pct >= QUALITY_WORTH['above_limit_pct']:
+            what = 'were removed by the filter' if row.removed_by_filter is True else 'are too high for the detector, mass and size too small'
+            notes.append(f"  {row.element} in {row.run}: {row.above_limit_pct:.1f}% of the particles {what}")
+        if abs(row.background_change_pct) >= QUALITY_WORTH['background_change_pct']:
+            notes.append(f"  {row.element} in {row.run}: background changes by {row.background_change_pct:+.0f}% "
+                         f"between {row.change_from_s:.0f} and {row.change_to_s:.0f} s")
+    return notes[:limit] + ([f"  ... and {len(notes) - limit} more, see data_quality()"] if len(notes) > limit else [])
+
 
 _OUTPUT = """SHOWING RESULTS
 show_table(dataframe_or_dict, title='...')  interactive table; pass analysis results straight in
@@ -390,6 +453,8 @@ def build_system_prompt(ds, num_ctx=8192, mode='chat', max_turns=10, mass_basis=
     parts = [_ROLE, _HOW, _DATA.replace('{class_col}', class_col).replace('{quantity_rule}', quantity_rule(mass_basis))]
     if ds is not None and ds.acquisition is not None:
         parts.append(_ACQUISITION)
+    if ds is not None and len(ds.quality()):
+        parts.append(_QUALITY)
     parts += [_functions_block(compact), _OUTPUT, _FIGURES + '\n' + _figure_tools(), _DOMAIN]
     if not compact:
         parts.append(_example(mass_basis))
@@ -548,6 +613,7 @@ def correction_request(error, digest=''):
 
 
 NO_CODE_PREFIX = '[NO CODE]'
+CUT_PREFIX = '[REPLY CUT]'
 EMPTY_PREFIX = '[EMPTY REPLY]'
 
 _RESULT_NUMBER_RE = re.compile(r'(?<![A-Za-z\d._\-])\d+(?:[.,]\d+)*(?![A-Za-z\d_])')
@@ -568,6 +634,17 @@ def _number_values(text):
         except ValueError:
             pass
     return out
+
+
+def cut_reply_request():
+    """str: Asks again after a reply ended in the middle of its code because it was too long."""
+    return (f"{CUT_PREFIX} Your reply was too long and ended in the middle of the code, so nothing ran. "
+            "Write it again, shorter: one line of text, then ONE complete ```python block of at most 40 lines.")
+
+
+def ends_in_code(text):
+    """Whether a reply has a code block that was never closed."""
+    return (text or '').count('```') % 2 == 1
 
 
 def needs_code(prose, known=''):
@@ -644,7 +721,7 @@ def figure_fix_request(warnings):
             + "\n\nRewrite the full code with these fixed.")
 
 
-def suggest_questions(ds, limit=5):
+def suggest_questions(ds, limit=6):
     """Starter questions built from what is actually in the data.
 
     Args:
@@ -660,14 +737,18 @@ def suggest_questions(ds, limit=5):
     df = ds.df
     els = ds.elements
     out = []
+    if len(ds.quality()):
+        out.append(("Can I trust the data?",
+                    "Check the data quality: which particles are too high for the detector, and does any background change?"))
     multi_sample = df['sample'].nunique() > 1
     top = re.sub(r'^\d+', '', els[0]) if els else ''
     if top and multi_sample:
         out.append((f"{top} size by sample",
                     f"Compare {top} particle size across samples, with tests and a log-scale histogram"))
     combos = df.loc[df['n_elements'] == 2, 'combo'].value_counts()
-    if len(combos):
-        pair = [re.sub(r'^\d+', '', x) for x in combos.index[0].split(' + ')]
+    pairs = ([re.sub(r'^\d+', '', x) for x in combo.split(' + ')] for combo in combos.index)
+    pair = next((pair for pair in pairs if pair[0] != pair[1]), None)
+    if pair:
         out.append((f"{pair[0]}+{pair[1]}: real or chance?",
                     f"Are {pair[0]}+{pair[1]} particles real associations or chance coincidences?"))
     if ds.limits():

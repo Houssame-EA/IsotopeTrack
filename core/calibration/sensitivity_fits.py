@@ -11,6 +11,7 @@ from core.calibration.regression import (
     slope_uncertainty,
 )
 from core.calibration.sensitivity import DEFAULT_FIT, FITS
+from core.checks.linearity import find_off_line
 from core.model import Isotope
 from core.model.elements import abundance_of, density_of
 
@@ -25,6 +26,9 @@ FITTED = {name: key for name, key in FITS.items() if name != MANUAL}
 
 SMALLEST_SLOPE = 1e-6
 """The smallest slope that can be typed."""
+
+LEAST_FOR_A_LINE = 4
+"""Standards that are needed, at least, to tell which one is not on the line of the others."""
 
 NOTHING = float("nan")
 
@@ -149,6 +153,27 @@ class SensitivityFits:
         if isotope in self.typed:
             self.typed[isotope] = new["manual"] = self._typed_fit(isotope, self.typed[isotope]["slope"])
         return True
+
+    def without(self, isotope, path):
+        """The fits of an isotope as they would be without a standard. Nothing is changed.
+
+        Args:
+            isotope (str): Its name.
+            path (str): Path of the standard.
+
+        Returns:
+            dict | None: The fits; None when too few standards would be left.
+        """
+        found, before = self.results[isotope], self.left_out.get(isotope)
+        x, y, y_std = (np.asarray(found.get(f"{key}_raw", found[key]), dtype=float) for key in ("x", "y", "y_std"))
+        self.left_out[isotope] = {*(before or ()), path}
+        try:
+            return self._fit(isotope, x, y, y_std, found["folders"], found.get("density", "N/A"))
+        finally:
+            if before is None:
+                del self.left_out[isotope]
+            else:
+                self.left_out[isotope] = before
 
     def toggle(self, isotope, number):
         """Leave a standard out of the fits of an isotope, or take it back.
@@ -298,6 +323,41 @@ class SensitivityFits:
             else:
                 self.chosen[isotope] = self.best(isotope) if name == BEST else name
 
+    def used(self, isotope):
+        """The standards of an isotope that are not left out.
+
+        Args:
+            isotope (str): Its name.
+
+        Returns:
+            list[int]: Their numbers.
+        """
+        left_out = self.left_out.get(isotope, ())
+        return [number for number, path in enumerate(self.results[isotope]["folders"]) if path not in left_out]
+
+    def on_a_line(self, isotope):
+        """The standards that must be on a line, for the message "Not linear" and for the checks.
+
+        Args:
+            isotope (str): Its name.
+
+        Returns:
+            list[int]: Numbers of the standards that are used; empty with fewer
+            than four, or with a slope typed by hand.
+        """
+        used = self.used(isotope)
+        return used if len(used) >= LEAST_FOR_A_LINE and self.chosen.get(isotope) != MANUAL else []
+
+    def _linearity(self, isotope):
+        """dict | None: Whether the standards are on a line: up to which one, or which one is not."""
+        numbers = self.on_a_line(isotope)
+        if not numbers:
+            return None
+        x, y = (np.asarray(self.results[isotope][key], dtype=float)[numbers] for key in ("x", "y"))
+        off = find_off_line(x, y)
+        return {"flag": off is not None, "up_to": float(x.max()), "at_x": off and float(x[off.number]),
+                "deviation_pct": off and 100 * off.deviation}
+
     def checks(self, history):
         """Look for problems of the calibration.
 
@@ -326,7 +386,7 @@ class SensitivityFits:
             rows.append({
                 "isotope": name, "method": method, "slope": slope,
                 "ci95": slope_uncertainty(x, y, y_std, method)["ci95"] if len(x) and method != "manual" else NOTHING,
-                "linearity": sensitivity_checks.linearity_check(x, y), "drift": drift,
+                "linearity": self._linearity(name), "drift": drift,
                 "blank": sensitivity_checks.blank_source(x), "history": history.compare(name, slope)})
         abundance = sensitivity_checks.abundance_check(abundances)
         for row in rows:

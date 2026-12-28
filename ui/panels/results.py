@@ -28,17 +28,25 @@ from tools.theme import (
     results_title_qss,
     theme,
 )
+from ui.widgets.foldable import FoldTitle, fit_when_folded
+from utils.unit import units
 from widget.results_table_view import ResultsTableView
 
 PEAK_HEADERS = ["Peak Start (s)", "Peak End (s)", "Total Counts", "Peak Height (counts)",
                 "Height/Threshold"]
-PEAK_FORMATS = [".4f", ".4f", ".0f", ".0f", ".2f"]
+PEAK_FORMATS = [(None, ".4f"), (None, ".4f"), ("counts", ".0f"), ("counts", ".0f"), (None, ".2f")]
 PARTICLE_HEADERS = ["Particle #", "Start Time (s)", "End Time (s)"]
-PARTICLE_FORMATS = ["d", ".6f", ".6f"]
+PARTICLE_FORMATS = [(None, "d"), (None, ".6f"), (None, ".6f")]
 
 
 class ResultsPanel(QWidget):
-    """The peaks of the open isotope and the particles of the open sample."""
+    """The peaks of the open isotope and the particles of the open sample.
+
+    Attributes:
+        gets_room (bool): It uses the room of hidden panels, see :class:`ui.page.Page`.
+    """
+
+    gets_room = True
 
     def __init__(self, window):
         """Build the panel, still without results.
@@ -51,16 +59,15 @@ class ResultsPanel(QWidget):
         self._filled_with = {}
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(15, 10, 15, 10)
         layout.setSpacing(8)
         layout.addWidget(self._build_tabs())
         self.peaks_table = self._build_table(self._peak_chosen)
         self.peaks_table.set_table(PEAK_HEADERS, [])
         self.peaks_table.resizeColumnsToContents()
         self.particles_table = self._build_table(self._particle_chosen)
-        self.particles_table.hide()
         layout.addWidget(self.peaks_table)
         layout.addWidget(self.particles_table)
+        self._show_table()
 
     def _build_tabs(self):
         self._bar = QWidget()
@@ -68,7 +75,8 @@ class ResultsPanel(QWidget):
         row = QHBoxLayout(self._bar)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
-        self._title = QLabel("Results")
+        self._title = FoldTitle("Results", "results")
+        self._title.toggled.connect(lambda _folded: self._show_table())
         row.addWidget(self._title)
         row.addSpacing(14)
 
@@ -131,14 +139,34 @@ class ResultsPanel(QWidget):
         self._window().plot_widget.show_particle(
             table.cell_value(row, 1), table.cell_value(row, 2), counts)
 
+    def _show_table(self):
+        """Show the table of the chosen tab, or none while the panel is folded."""
+        folded, peaks = self._title.folded, self.peaks_tab.isChecked()
+        for tab in (self.peaks_tab, self.particles_tab):
+            tab.setHidden(folded)
+        self.peaks_table.setHidden(folded or not peaks)
+        self.particles_table.setHidden(folded or peaks)
+        around = 4 if folded else 10
+        self.layout().setContentsMargins(15, around, 15, around)
+        fit_when_folded(self, folded)
+
+    @property
+    def folded(self):
+        """bool: Whether only the title is left."""
+        return self._title.folded
+
+    @property
+    def open_room(self):
+        """int: The least height when it is open, in pixels."""
+        return self._bar.minimumSizeHint().height() + self.peaks_table.minimumHeight() + 28
+
     def _tab_changed(self, peaks):
         """Show the other table.
 
         Args:
             peaks (bool): The one with the peaks of the open isotope.
         """
-        self.peaks_table.setVisible(peaks)
-        self.particles_table.setVisible(not peaks)
+        self._show_table()
         if peaks:
             self._window().plot_widget.leave_particle()
             self.show_peaks()
@@ -152,11 +180,13 @@ class ResultsPanel(QWidget):
             table (ResultsTableView): The table.
             headers (list[str]): Its column titles.
             rows (list[list]): Its rows.
-            formats (list[str]): Format of each column.
+            formats (list[tuple[str | None, str]]): Kind of number and usual
+                format of each column, see :meth:`utils.unit.ExportUnits.form`.
         """
-        if table.rowCount() and self._filled_with.get(table) == (headers, rows):
+        formats = [units.form(*form) for form in formats]
+        if table.rowCount() and self._filled_with.get(table) == (headers, rows, formats):
             return
-        self._filled_with[table] = headers, rows
+        self._filled_with[table] = headers, rows, formats
         table.clearSelection()
         table.set_table(headers, rows, formats)
         table.resizeColumnsToContents()
@@ -188,7 +218,7 @@ class ResultsPanel(QWidget):
                                   particles.matrix("elements", names)])
         rows = [[number, *row] for number, row in enumerate(values.tolist(), 1)]
         self._fill(self.particles_table, PARTICLE_HEADERS + names, rows,
-                   PARTICLE_FORMATS + [".0f"] * len(names))
+                   PARTICLE_FORMATS + [("counts", ".0f")] * len(names))
 
     def _open_peaks(self):
         """The peaks of the open isotope in the open sample, None when not detected yet."""

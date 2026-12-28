@@ -8,7 +8,7 @@ Checks
 ------
 * :func:`core.calibration.regression.slope_uncertainty` – standard error and
   95 % interval of a slope
-* :func:`linearity_check` – does the top standard fall below the line?
+* :func:`core.checks.linearity.find_off_line` – is a standard not on the line?
 * :func:`abundance_check` – do isotopes of one element scale with abundance?
 * :func:`repeat_standard_drift` – do repeated standards agree over the run?
 * :func:`blank_source` – which standard the LOD/LOQ noise comes from
@@ -25,49 +25,9 @@ import numpy as np
 
 from core.io.isotopes import saved_name
 
-LINEARITY_LIMIT_PCT = 5.0
 ABUNDANCE_LIMIT_PCT = 10.0
 DRIFT_LIMIT_PCT = 5.0
 HISTORY_LIMIT_PCT = 20.0
-
-
-def linearity_check(x, y, limit_pct=LINEARITY_LIMIT_PCT):
-    """
-    Test whether the highest standard falls below the line of the others.
-
-    The line is refitted (ordinary least squares) without the top standard;
-    a top point more than *limit_pct* below that line suggests detector
-    saturation or another non-linearity.
-
-    Args:
-        x, y: Concentrations and mean signals of the included standards.
-        limit_pct: How far below the line (in %) is flagged.
-
-    Returns:
-        dict with ``top_x``, ``top_deviation_pct`` (top point vs the line of
-        the others), ``slope_change_pct`` (slope with vs without it) and
-        ``flag``; None with fewer than four standards.
-    """
-    x = np.asarray(x, float)
-    y = np.asarray(y, float)
-    if len(x) < 4:
-        return None
-    top = int(np.argmax(x))
-    rest = np.arange(len(x)) != top
-    if len(np.unique(x[rest])) < 2:
-        return None
-    slope_rest, icpt_rest = np.polyfit(x[rest], y[rest], 1)
-    slope_all, _ = np.polyfit(x, y, 1)
-    predicted = slope_rest * x[top] + icpt_rest
-    if predicted <= 0 or slope_rest == 0:
-        return None
-    deviation = (y[top] - predicted) / predicted * 100.0
-    return {
-        'top_x': float(x[top]),
-        'top_deviation_pct': float(deviation),
-        'slope_change_pct': float((slope_all - slope_rest) / slope_rest * 100.0),
-        'flag': bool(deviation < -limit_pct),
-    }
 
 
 def abundance_check(isotopes, limit_pct=ABUNDANCE_LIMIT_PCT):
@@ -217,13 +177,35 @@ class SensitivityHistory:
                 'flag': bool(abs(change) > limit_pct)}
 
 
+def drift_monitor(x, y, included=None):
+    """
+    The standard that shows the drift: the one that was measured most often.
+
+    With a tie it is the one with the highest concentration.
+
+    Args:
+        x, y: Concentrations and mean signals, in acquisition order.
+        included: Optional bool mask; only included points count.
+
+    Returns:
+        list of the positions of its measurements, or None when no standard
+        was repeated.
+    """
+    mask = np.ones(len(x), bool) if included is None else np.asarray(included, bool)
+    groups = defaultdict(list)
+    for i, (xi, yi) in enumerate(zip(np.asarray(x, float), np.asarray(y, float))):
+        if mask[i] and xi > 0 and yi > 0:
+            groups[round(float(xi), 9)].append(i)
+    repeated = [(len(idx), conc, idx) for conc, idx in groups.items() if len(idx) >= 2]
+    return max(repeated)[2] if repeated else None
+
+
 def drift_factors(x, y, included=None):
     """
     Relative sensitivity at each standard, from standards measured more than once.
 
     Points are taken in acquisition order (their position in the list). The
-    non-zero concentration measured most often (the highest one on a tie)
-    is the drift monitor: its first measurement defines a factor of 1, each
+    first measurement of the :func:`drift_monitor` defines a factor of 1, each
     later repeat gives the factor ``y_repeat / y_first`` at its position, and
     every other standard gets the factor interpolated linearly between the
     bracketing repeats (held constant before the first and after the last).
@@ -236,17 +218,8 @@ def drift_factors(x, y, included=None):
         numpy array of factors (divide signals by it to correct), or None
         when no standard was repeated.
     """
-    x = np.asarray(x, float)
-    y = np.asarray(y, float)
-    mask = np.ones(len(x), bool) if included is None else np.asarray(included, bool)
-    groups = defaultdict(list)
-    for i, (xi, yi) in enumerate(zip(x, y)):
-        if mask[i] and xi > 0 and yi > 0:
-            groups[round(float(xi), 9)].append(i)
-    repeated = [(len(idx), conc, idx) for conc, idx in groups.items() if len(idx) >= 2]
-    if not repeated:
+    idx = drift_monitor(x, y, included)
+    if idx is None:
         return None
-    _, _, idx = max(repeated)
-    positions = np.array(idx, float)
-    ratios = y[idx] / y[idx[0]]
-    return np.interp(np.arange(len(x), dtype=float), positions, ratios)
+    y = np.asarray(y, float)
+    return np.interp(np.arange(len(y), dtype=float), np.array(idx, float), y[idx] / y[idx[0]])

@@ -30,7 +30,8 @@ def test_redrawing_a_plot_layout_does_not_keep_old_plots(app):
     """Each redraw frees the plots it replaced, with their menus."""
     import pyqtgraph as pg
     import shiboken6
-    from results.shared_plot_utils import clear_plot_layout
+
+    from widget.windows import clear_plot_layout
     glw = pg.GraphicsLayoutWidget()
     replaced = []
     for _ in range(5):
@@ -48,7 +49,8 @@ def test_redrawing_a_plot_layout_does_not_keep_old_plots(app):
 def test_clearing_a_plot_layout_keeps_items_outside_it(app):
     """A crosshair added straight to the view is left alone."""
     import pyqtgraph as pg
-    from results.shared_plot_utils import clear_plot_layout
+
+    from widget.windows import clear_plot_layout
     glw = pg.GraphicsLayoutWidget()
     glw.addPlot()
     line = pg.InfiniteLine()
@@ -111,6 +113,7 @@ def test_figure_builder_insert_menu_does_not_pile_up_submenus(app):
     import sys
     sys.path.insert(0, "tests")
     from test_figure_builder import make_input
+
     from results.figure_builder import FigureBuilderNode
     from results.figure_builder.ui.editor import PanelEditor
     node = FigureBuilderNode()
@@ -133,24 +136,26 @@ def test_figure_builder_insert_menu_does_not_pile_up_submenus(app):
 
 def test_clearing_the_canvas_empties_the_insights_caches(app):
     """Insights stops holding the particles of a canvas that was cleared."""
-    from results.insights import engine
-    from widget.canvas_widgets import EnhancedCanvasScene
+    from results.canvas.scene import CanvasScene
+    from results.insights.context import _CTX_CACHE
+    from results.insights.scope import BATCH_SPLITS, _split_batch
     batch = [{"elements": {"56Fe": 1.0}, "source_sample": "A"}]
-    engine._split_batch(batch)
-    engine._CTX_CACHE["old"] = object()
-    EnhancedCanvasScene().clear_workflow()
-    assert engine._BATCH_SPLITS == {} and engine._CTX_CACHE == {}
+    _split_batch(batch)
+    _CTX_CACHE["old"] = object()
+    CanvasScene().clear_workflow()
+    assert BATCH_SPLITS == {} and _CTX_CACHE == {}
 
 
 def test_insights_menus_keep_one_action_group(app):
     """Refilling the element and node menus reuses their action group."""
     from PySide6.QtGui import QActionGroup
     from PySide6.QtWidgets import QMainWindow
-    from results.insights.panel import SmartInsightsPanel
-    from widget.canvas_widgets import EnhancedCanvasScene
+
+    from results.canvas.scene import CanvasScene
+    from results.insights.panel.main import InsightsPanel
     owner = QMainWindow()
     owner.sample_particle_data = {}
-    panel = SmartInsightsPanel(EnhancedCanvasScene(owner), owner)
+    panel = InsightsPanel(CanvasScene(owner), owner)
     panel._poll.stop()
     for symbols in (["Fe"], ["Fe", "Ti"], [], ["Ce", "La", "Fe"]):
         panel._fill_focus_menu(symbols)
@@ -168,23 +173,19 @@ def test_insights_menus_keep_one_action_group(app):
 
 def test_isotope_figure_natural_ratio_builds_no_periodic_table(app):
     """The natural ratio is read from the element data, not from a hidden periodic table."""
-    from types import SimpleNamespace
     from PySide6.QtWidgets import QApplication
-    from results import results_isotope
+
+    from results.figure_builder.core.isotopes import natural_ratio
     from results.results_periodic import CompactPeriodicTableWidget
 
     def tables():
         return [w for w in QApplication.allWidgets() if isinstance(w, CompactPeriodicTableWidget)]
 
     before = len(tables())
-    dialog = next(cls for cls in vars(results_isotope).values()
-                  if isinstance(cls, type) and "_auto_calc_natural" in vars(cls))
-    holder = SimpleNamespace(node=SimpleNamespace(config={"element1": "56Fe", "element2": "54Fe"}))
-    for _ in range(3):
-        dialog._auto_calc_natural(holder)
+    found = [natural_ratio("56Fe", "54Fe") for _ in range(3)]
     flush(app)
     assert len(tables()) == before
-    assert holder.node.config["natural_ratio"] == pytest.approx(91.754 / 5.845, rel=0.01)
+    assert found == pytest.approx([91.754 / 5.845] * 3, rel=0.01)
 
 
 def test_figure_render_releases_matplotlib_font_memory(app, monkeypatch):
@@ -196,6 +197,7 @@ def test_figure_render_releases_matplotlib_font_memory(app, monkeypatch):
     from matplotlib.figure import Figure
     from matplotlib.mathtext import MathTextParser
     from test_figure_builder import make_input
+
     from results.figure_builder import FigureBuilderNode
     from results.figure_builder.core import engine
     parser = MathTextParser("agg")

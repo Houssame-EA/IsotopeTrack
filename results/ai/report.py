@@ -48,7 +48,7 @@ def build_html(title, records, dataset_line=''):
         title (str): Report title.
         records (list): Transcript entries, each a dict with a ``kind`` of
             ``user``, ``assistant``, ``code``, ``table``, ``figure``,
-            ``text``, ``error`` or ``exploration``.
+            ``text``, ``finding``, ``notice``, ``error`` or ``exploration``.
         dataset_line (str): One line describing the data.
 
     Returns:
@@ -77,6 +77,10 @@ def build_html(title, records, dataset_line=''):
                        f"<img alt='figure' src='data:image/png;base64,{b64}'>")
         elif kind == 'text':
             out.append(f"<pre>{html.escape(r.get('text', ''))}</pre>")
+        elif kind == 'finding':
+            out.append(f"<div class='note'>Finding: {html.escape(r.get('text', ''))}</div>")
+        elif kind == 'notice' and r.get('level') == 'warn':
+            out.append(f"<div class='note'>⚠ {html.escape(r.get('text', ''))}</div>")
         elif kind == 'error':
             out.append(f"<div class='err'>{html.escape(r.get('text', ''))}</div>")
         elif kind == 'exploration':

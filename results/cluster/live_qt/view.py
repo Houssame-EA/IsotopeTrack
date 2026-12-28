@@ -844,7 +844,7 @@ class LiveView(QWidget):
             'QLabel#algoTitle{color:%(text)s;font-weight:600;}'
             'QLabel#note{color:%(muted)s;font-size:11px;}'
             'QLabel#empty{color:%(muted)s;}'
-            'QPushButton#menuBtn{background:%(chip)s;color:%(text)s;'
+            'QPushButton#menuBtn{padding:0;background:%(chip)s;color:%(text)s;'
             'border:1px solid %(stroke2)s;border-radius:6px;'
             'font-size:14px;}'
             'QPushButton#menuBtn:checked{background:%(accent)s;color:#fff;'

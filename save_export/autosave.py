@@ -62,6 +62,8 @@ _FINGERPRINT_FIELDS = (
     'selected_transport_rate_methods',
     'sample_dilutions',
     'overlap_threshold_percentage',
+    'coincidence_method',
+    'mass_rules',
     '_global_sigma',
     '_sigma_mode',
     'detection_states',
@@ -69,6 +71,8 @@ _FINGERPRINT_FIELDS = (
     'saturation_filter_enabled',
     'saturation_remove',
     'saturation_limit_overrides',
+    'saturation_sample_limits',
+    'saturation_calculated_limits',
 )
 
 

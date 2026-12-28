@@ -4,7 +4,7 @@
 isotopes, previews them, writes the corrected signals into the samples and
 restores the raw signals on revert. The correction science (reference table,
 abundance-based factors, equations) is in :mod:`utils.isobaric_correction`;
-the dialog is ``widget.isobaric_correction_dialog.IsobaricCorrectionDialog``,
+the dialog is ``ui.dialogs.isobaric_window.IsobaricCorrectionDialog``,
 opened through :mod:`ui.dialogs.isobaric`.
 """
 from __future__ import annotations

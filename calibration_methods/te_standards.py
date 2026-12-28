@@ -6,9 +6,11 @@ from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QMenu,
     QMessageBox,
+    QSplitter,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -17,8 +19,9 @@ from PySide6.QtWidgets import (
 )
 
 from app.samples import free_name
+from ui import icons
+from ui.widgets.amounts import UnitFollower, show_amounts, shown, unit_title
 from calibration_methods.te_common import (
-    NumericDelegate,
     action_button,
     confirm_remove_samples,
     fixed_item,
@@ -28,19 +31,24 @@ from calibration_methods.te_common import (
     panel_header,
     remove_menu_icon,
     remove_menu_label,
+    row_of,
     style_remove_button,
     texts_of,
-    theme_plot,
 )
 from calibration_methods.te_runs import add_runs, choose_runs, notes_of, run_from
-from core.calibration.concentrations import PPB, concentration_in, in_ppb
-from core.calibration.regression import compute_outlier_indices, run_all_fits_on_subset
+from core.calibration.concentrations import concentration_in, in_ppb
+from core.calibration.regression import run_all_fits_on_subset
+from core.checks.linearity import off_the_line
 from core.detection.exclusions import after_editing, kept_points, regions_of
 from core.io.isotopes import standard_ranges_from_project, standard_ranges_to_project
 from tools.theme import theme
+from ui.widgets.closed_bands import show_closed
 from ui.widgets.no_wheel import NoWheelComboBox
 from ui.widgets.signal_curves import add_line
-from widget.custom_plot_widget import CalibrationPlotWidget, EnhancedPlotWidget
+from ui.widgets.tight_table import TightTable
+from utils.unit import units
+from widget.calibration_plot import CalibrationPlotWidget
+from widget.custom_plot_widget import EnhancedPlotWidget
 
 FITS = {"Force through zero": "zero", "Simple linear": "simple", "Weighted": "weighted"}
 """The ways to draw the line, with their names in the result of the fit."""
@@ -52,7 +60,22 @@ LEFT_OUT = "-1"
 """The concentration of a standard that is not used."""
 
 COMMON = (0.1, 0.5, 1, 2, 5, 10, 20, 50, 100)
-"""Concentrations in the menu of the table, in ppb."""
+"""Concentrations in the menu of the table, in the unit of the Settings."""
+
+
+def text_in_ppb(text, unit=None):
+    """The text of a concentration, in ppb.
+
+    Args:
+        text (str): The concentration; ``"-1"`` and what is no number stay.
+        unit (str | None): Its unit, None for that of the Settings.
+    """
+    factor = in_ppb(1.0, units.unit("concentration") if unit is None else unit)
+    try:
+        value = float(text)
+    except ValueError:
+        return text
+    return text if value <= 0 or factor == 1 else str(float(f"{value * factor:.10g}"))
 
 
 class IonicStandards(QWidget):
@@ -65,6 +88,12 @@ class IonicStandards(QWidget):
 
     removed = Signal()
     """Standards were removed, so that there is no fit any more."""
+
+    signals_changed = Signal()
+    """There are other standards, or other time ranges are left out of them."""
+
+    fit_changed = Signal()
+    """There is another fit, or none any more."""
 
     def __init__(self, parent=None):
         """Build the part, still without standards.
@@ -79,50 +108,54 @@ class IonicStandards(QWidget):
         self._shown = None
         self._points_left_out = set()
         self._fits = None
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-        self._build_table(layout)
-        self._build_plots(layout)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        for build in (self._build_table, self._build_plots):
+            panel = QWidget()
+            column = QVBoxLayout(panel)
+            column.setContentsMargins(4, 0, 4, 0)
+            column.setSpacing(8)
+            build(column)
+            splitter.addWidget(panel)
+        splitter.setSizes([480, 620])
+        QVBoxLayout(self).addWidget(splitter)
+        self.layout().setContentsMargins(0, 0, 0, 0)
+        UnitFollower(self, self._draw_fit)
 
     def _build_table(self, layout):
         layout.addWidget(panel_header("Ionic Calibration Setup"))
         self.remove_standards_btn = make_remove_button(
             self.remove_selected_standards,
             "Remove every standard that has a selected cell: its data, concentration and points in the fit")
-        row = QHBoxLayout()
-        row.addWidget(action_button("Select Calibration Folders", self.select_standards, width=250))
-        row.addWidget(action_button("Auto-Fill Concentrations", self.auto_fill_concentrations,
-                                    tip="Auto-detect concentrations from sample names"))
-        row.addWidget(action_button("Fill Selected with -1", lambda: self.set_selected(LEFT_OUT),
-                                    tip="Fill selected cells with -1 to exclude from calibration"))
-        row.addStretch()
-        row.addWidget(self.remove_standards_btn)
-        layout.addLayout(row)
+        layout.addLayout(row_of(
+            action_button("Select Calibration Folders", self.select_standards, icon=icons.IMPORT), None, self.remove_standards_btn))
         layout.addWidget(hint_label("Select folders containing ionic standard solutions. "
                                     "Enter concentrations or use auto-fill. Set to -1 to exclude."))
-        table = self.concentration_table = QTableWidget(0, 3)
-        table.setHorizontalHeaderLabels(["Sample", "Concentration", "Unit"])
-        table.setItemDelegateForColumn(1, NumericDelegate(table))
-        table.setMinimumHeight(200)
+        table = self.concentration_table = QTableWidget(0, 2)
+        show_amounts(table, ("Sample", "Concentration (ppb)"), {1: "concentration"})
         table.setAlternatingRowColors(True)
-        for column, width in enumerate((200, 150, 100)):
-            table.setColumnWidth(column, width)
-        table.horizontalHeader().setStretchLastSection(True)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        table.setColumnWidth(1, 170)
+        TightTable(table, least=5)
         table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         table.customContextMenuRequested.connect(self._show_menu)
         table.cellClicked.connect(lambda row, _column: self.show_standard(row))
         layout.addWidget(table)
+        layout.addLayout(row_of(
+            action_button("Auto-Fill Concentrations", self.auto_fill_concentrations,
+                          tip="Auto-detect concentrations from sample names"),
+            action_button("Fill Selected with -1", lambda: self.set_selected(LEFT_OUT),
+                          tip="Fill selected cells with -1 to exclude from calibration")))
         self.calibration_method_combo = NoWheelComboBox()
         self.calibration_method_combo.addItems(FITS)
         self.calibration_method_combo.currentTextChanged.connect(lambda _text: self._draw_fit())
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Calibration Method:"))
-        row.addWidget(self.calibration_method_combo)
-        row.addStretch()
-        layout.addLayout(row)
-        layout.addWidget(action_button("Calculate Calibration", self.calculate_calibration, main=True, height=40))
+        self.calibration_method_combo.currentTextChanged.connect(lambda _text: self.fit_changed.emit())
+        layout.addLayout(row_of(
+            QLabel("Calibration Method:"), self.calibration_method_combo,
+            action_button("Calculate Calibration", self.calculate_calibration, main=True, height=36,
+                          icon=icons.CALCULATE)))
+        layout.addStretch()
 
     def _build_plots(self, layout):
         layout.addWidget(panel_header("Sample Data Visualization"))
@@ -140,7 +173,6 @@ class IonicStandards(QWidget):
         self.ionic_exclusion_status_label.setObjectName("hintLabel")
         layout.addWidget(self.ionic_exclusion_status_label)
         self.calibration_raw_plot = EnhancedPlotWidget()
-        self.calibration_raw_plot.showGrid(x=True, y=True, alpha=0.3)
         self.calibration_raw_plot.exclusionRegionsChanged.connect(self._keep_regions)
         self.calibration_widget = CalibrationPlotWidget()
         self.calibration_widget.point_exclusion_toggled.connect(self.toggle_point)
@@ -154,8 +186,6 @@ class IonicStandards(QWidget):
     def apply_theme(self):
         """Use the colours of the theme."""
         style_remove_button(self.remove_standards_btn, theme.palette)
-        for plot in (self.calibration_raw_plot, self.calibration_widget):
-            theme_plot(plot)
 
     @property
     def fit(self):
@@ -175,58 +205,49 @@ class IonicStandards(QWidget):
         """
         if add_runs(self, self.standards, paths, self.isotope, self.project):
             self._list_standards()
+            self.signals_changed.emit()
 
     def _typed(self):
-        """dict[str, tuple[str, str]]: The concentration and its unit in the table, by the path of the standard."""
+        """dict[str, str]: The concentration in the table, in ppb, by the path of the standard."""
         table = self.concentration_table
-        return {table.item(row, 0).data(Qt.ItemDataRole.UserRole): (text, table.cellWidget(row, 2).currentText())
-                for row, (_, text, _) in enumerate(texts_of(table))}
+        return {table.item(row, 0).data(Qt.ItemDataRole.UserRole): text for row, (_, text) in enumerate(texts_of(table))}
 
     def _list_standards(self, typed=None):
         """Give each standard a row, with what was typed for it.
 
         Args:
-            typed (dict | None): Concentrations and units as in :meth:`_typed`,
-                None for those in the table.
+            typed (dict | None): Concentrations as in :meth:`_typed`, None for
+                those in the table.
         """
         typed = self._typed() if typed is None else typed
         table = self.concentration_table
         table.setRowCount(len(self.standards))
         for row, run in enumerate(self.standards.values()):
-            text, unit = typed.get(run.path, (LEFT_OUT, "ppb"))
-            units = NoWheelComboBox()
-            units.addItems(PPB)
-            units.setCurrentText(unit)
             table.setItem(row, 0, fixed_item(run.name, run.path))
-            table.setItem(row, 1, QTableWidgetItem(text))
-            table.setCellWidget(row, 2, units)
-
-    def _set_concentration(self, row, text, unit=None):
-        """Write a concentration in the table, with its unit when it is known."""
-        self.concentration_table.setItem(row, 1, QTableWidgetItem(text))
-        if unit:
-            self.concentration_table.cellWidget(row, 2).setCurrentText(unit)
+            table.setItem(row, 1, QTableWidgetItem(typed.get(run.path, LEFT_OUT)))
 
     def auto_fill_concentrations(self):
-        """Take the concentrations and their units from the names, where none was typed."""
+        """Take the concentrations from the names, where none was typed.
+
+        A number without a unit is in the unit of the Settings.
+        """
         if not self.standards:
             QMessageBox.information(self, "Auto-Fill", "No samples available to auto-fill.")
-        for row, (path, (text, _)) in enumerate(self._typed().items()):
+        for row, (path, text) in enumerate(self._typed().items()):
             found = concentration_in(self.standards[path].name)
             if found and text in (LEFT_OUT, ""):
                 value, unit = found
-                self._set_concentration(row, str(value) if value else "0", unit)
+                self.concentration_table.item(row, 1).setText(text_in_ppb(str(value) if value else "0", unit))
 
-    def set_selected(self, value, unit=None):
+    def set_selected(self, value):
         """Write a concentration in the selected cells.
 
         Args:
-            value (float | str): The concentration.
-            unit (str | None): Its unit, None to leave the unit as it is.
+            value (float | str): The concentration, in the unit of the Settings.
         """
         for index in self.concentration_table.selectedIndexes():
             if index.column() == 1:
-                self._set_concentration(index.row(), str(value), unit)
+                self.concentration_table.item(index.row(), 1).setText(text_in_ppb(str(value)))
 
     def _show_menu(self, position):
         """Offer common concentrations, and to remove the selected standards.
@@ -238,9 +259,9 @@ class IonicStandards(QWidget):
         menu.addAction("Set to -1 (Exclude from Calibration)", lambda: self.set_selected(LEFT_OUT))
         menu.addAction("Set to 0 (Blank)", lambda: self.set_selected(0))
         menu.addSeparator()
-        common = menu.addMenu("Set Concentration")
+        common, unit = menu.addMenu("Set Concentration"), units.unit("concentration")
         for value in COMMON:
-            common.addAction(f"{value} ppb", lambda _checked=False, value=value: self.set_selected(value, "ppb"))
+            common.addAction(f"{value} {unit}", lambda _checked=False, value=value: self.set_selected(value))
         chosen = self._chosen()
         if chosen:
             menu.addSeparator()
@@ -271,6 +292,7 @@ class IonicStandards(QWidget):
         self.concentration_table.clearSelection()
         self._forget_fit()
         self.removed.emit()
+        self.signals_changed.emit()
         mark_project_unsaved(self)
 
     def use_isotope(self, isotope):
@@ -288,6 +310,7 @@ class IonicStandards(QWidget):
         self.view_toggle_button.setEnabled(False)
         self.ionic_exclusion_status_label.setText("")
         self._show_signal()
+        self.fit_changed.emit()
 
     def show_standard(self, row):
         """Show the signal of a standard. The user can leave out time ranges there.
@@ -319,9 +342,11 @@ class IonicStandards(QWidget):
         else:
             source = SOURCES[run.kind].upper()
             add_line(plot, run.time, run.signal, "Raw Signal")
+            show_closed(plot, run.time, run.signal)
             plot.setTitle(f"Raw Data - {run.name} ({self.isotope.name}) [{source}]")
+            plot.wear_look()
             self.calibration_sample_label.setText(
-                f"{run.name} - Avg: {np.mean(run.signal):.1f} counts [{source}]")
+                f"{run.name} - Avg: {units.text(np.nanmean(run.signal), 'counts', '.1f')} counts [{source}]")
 
     def _keep_regions(self):
         """Keep the time ranges on the plot, for the next calculation."""
@@ -330,6 +355,14 @@ class IonicStandards(QWidget):
             run.regions = after_editing(
                 run.regions, self.calibration_raw_plot.get_exclusion_regions(), self.isotope.name)
             mark_project_unsaved(self)
+            self.signals_changed.emit()
+
+    def regions_changed(self):
+        """Use the standards again after a warning left out a time range of one, or took it back."""
+        mark_project_unsaved(self)
+        if self._fits:
+            self.calculate_calibration()
+        self._show_signal()
 
     def calculate_calibration(self):
         """Fit a line through the standards: their mean signal at their concentration."""
@@ -349,7 +382,7 @@ class IonicStandards(QWidget):
         runs, *values = zip(*points)
         if self._fit(runs, *map(np.array, values)):
             self.view_toggle_button.setEnabled(True)
-            self._draw_fit()
+            self.show_fit()
         else:
             QMessageBox.warning(self, "Insufficient Data", "Need at least 2 included calibration points.")
 
@@ -364,7 +397,7 @@ class IonicStandards(QWidget):
             ValueError: A concentration is no number, or a standard has no signal.
         """
         points = []
-        for row, (path, (text, unit)) in enumerate(self._typed().items()):
+        for row, (path, text) in enumerate(self._typed().items()):
             run = self.standards[path]
             try:
                 concentration = float(text)
@@ -378,7 +411,7 @@ class IonicStandards(QWidget):
             kept = run.signal[kept_points(run.time, regions_of(run.regions, self.isotope.name))]
             if len(kept):
                 rates = kept / run.dwell
-                points.append((run, in_ppb(concentration, unit), float(np.mean(rates)), float(np.std(rates))))
+                points.append((run, concentration, float(np.mean(rates)), float(np.std(rates))))
         return points
 
     def _fit(self, runs, concentrations, signals, spreads):
@@ -391,7 +424,57 @@ class IonicStandards(QWidget):
         fits = run_all_fits_on_subset(concentrations, signals, spreads, used, "N/A")
         if fits is not None:
             self._fits = {**fits, "runs": runs}
+            self.fit_changed.emit()
         return fits is not None
+
+    def used_points(self):
+        """The points that the line goes through.
+
+        Returns:
+            list[tuple[Run, float, float]]: Each standard with its
+            concentration in ppb and its mean signal in counts/s; empty without
+            a fit.
+        """
+        if not self._fits:
+            return []
+        return [(run, x, y) for run, x, y in zip(self._fits["runs"], self._fits["x"], self._fits["y"])
+                if run.path not in self._points_left_out]
+
+    def is_left_out(self, path):
+        """Whether a standard is left out of the line.
+
+        Args:
+            path (str): Path of its run.
+        """
+        return path in self._points_left_out
+
+    def effect_without(self, path):
+        """What leaving a standard out does to the line that is chosen.
+
+        Args:
+            path (str): Path of its run.
+
+        Returns:
+            tuple[float, float, float] | None: R² with it and without it, and
+            the change of the slope; None when too few would be left.
+        """
+        used = np.array([run.path != path and run.path not in self._points_left_out for run in self._fits["runs"]])
+        fits = run_all_fits_on_subset(*(np.array(self._fits[key]) for key in ("x", "y", "y_std")), used, "N/A")
+        if fits is None or not self.fit["slope"]:
+            return None
+        after = fits[FITS[self.calibration_method_combo.currentText()]]
+        return self.fit["r_squared"], after["r_squared"], after["slope"] / self.fit["slope"] - 1
+
+    def leave_out(self, path, out):
+        """Leave a standard out of the line, or take it back.
+
+        Args:
+            path (str): Path of its run.
+            out (bool): False to take it back.
+        """
+        paths = [run.path for run in self._fits["runs"]] if self._fits else []
+        if path in paths and self.is_left_out(path) != out:
+            self.toggle_point(paths.index(path))
 
     def toggle_point(self, number):
         """Leave a point out of the fit, or take it in again.
@@ -414,9 +497,13 @@ class IonicStandards(QWidget):
         if self._plots.currentWidget() is self.calibration_widget:
             self._show_signal()
         else:
-            self._plots.setCurrentWidget(self.calibration_widget)
-            self.view_toggle_button.setText("📊 Show Raw Data")
-            self._draw_fit()
+            self.show_fit()
+
+    def show_fit(self):
+        """Show the points and the line instead of the signal of a standard."""
+        self._plots.setCurrentWidget(self.calibration_widget)
+        self.view_toggle_button.setText("📊 Show Raw Data")
+        self._draw_fit()
 
     def _draw_fit(self):
         """Draw the points and the chosen fit, when they are on the screen."""
@@ -426,13 +513,15 @@ class IonicStandards(QWidget):
         left_out = {number for number, run in enumerate(runs) if run.path in self._points_left_out}
         used = [number not in left_out for number in range(len(runs))]
         method = self.calibration_method_combo.currentText()
+        x = shown(np.asarray(self._fits["x"], dtype=float), "concentration")
+        stats = {key: fit[key] for key in ("slope", "intercept", "r_squared")}
         self.calibration_widget.update_plot(
-            x_data=self._fits["x"], y_data=self._fits["y"], y_std=self._fits["y_std"], method=FITS[method],
+            x_data=x, y_data=self._fits["y"], y_std=self._fits["y_std"], method=FITS[method],
             y_fit=fit["y_fit"], key="Ionic calibration", excluded_indices=left_out,
             folder_names=[run.name for run in runs],
-            fit_stats={key: fit[key] for key in ("slope", "intercept", "r_squared")},
-            outlier_indices=compute_outlier_indices(self._fits["y"], fit["y_fit"], used), unit_label="ppb")
-        self.calibration_widget.setLabel("bottom", "Concentration [ppb]")
+            fit_stats={**stats, "slope": shown(stats["slope"], "slope")},
+            outlier_indices=off_the_line(self._fits["x"], self._fits["y"], used), unit_label=units.unit("concentration"))
+        self.calibration_widget.setLabel("bottom", unit_title("Concentration [ppb]"))
         self.calibration_widget.setLabel("left", "Signal [cps]")
         self.calibration_widget.setTitle(f"Ionic Calibration Results ({method})")
         self.ionic_exclusion_status_label.setText(
@@ -462,7 +551,7 @@ class IonicStandards(QWidget):
             "calibration_folder_paths": list(self.standards),
             "calibration_meta": {run.path: {**notes_of(run), "source_type": SOURCES[run.kind], "run_info": run.info}
                                  for run in self.standards.values()},
-            "concentration_rows": [{"conc": text, "unit": unit} for text, unit in self._typed().values()],
+            "concentration_rows": [{"conc": text, "unit": "ppb"} for text in self._typed().values()],
             "ionic_method": self.calibration_method_combo.currentText(),
             "ionic_calibrated": self._fits is not None,
             "ionic_excl_element": of_isotope,
@@ -489,5 +578,5 @@ class IonicStandards(QWidget):
         self.project = project
         self._points_left_out = set(state.get("ionic_excluded_folders") or ())
         self.calibration_method_combo.setCurrentText(state.get("ionic_method") or "")
-        self._list_standards({path: (str(row.get("conc", LEFT_OUT)), row.get("unit") or "ppb") for path, row
+        self._list_standards({path: text_in_ppb(str(row.get("conc", LEFT_OUT)), row.get("unit") or "ppb") for path, row
                               in zip(self.standards, state.get("concentration_rows") or ())})

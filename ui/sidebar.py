@@ -38,7 +38,8 @@ from tools.theme import (
     sidebar_toggle_button_qss,
     theme,
 )
-from ui.attention import set_attention
+from ui import icons
+from ui.laser.entry import open_images
 from ui.panels.samples import SampleList
 
 _itk_log = logging.getLogger("IsotopeTrack.ui.sidebar")
@@ -48,16 +49,17 @@ SLIDE_MS = 240
 FRAME_MS = 16
 
 CALIBRATION = {
-    "Transport Rate": ("fa6s.scale-balanced", lambda window: window.open_transport_rate_calibration()),
-    "Sensitivity": ("fa6s.chart-line", lambda window: window.open_ionic_calibration()),
+    "Transport Rate": (icons.TRANSPORT_RATE, lambda window: window.open_transport_rate_calibration()),
+    "Sensitivity": (icons.SENSITIVITY, lambda window: window.open_ionic_calibration()),
     "Show Calibration Info": ("fa6s.eye", lambda window: window.show_calibration_info()),
 }
 SAMPLES = {
-    "Import Data": ("fa6s.file-import", lambda window: window.select_folder()),
-    "Add/Edit Elements": ("fa6s.plus-minus", lambda window: window.show_periodic_table()),
+    "Import Data": (icons.IMPORT, lambda window: window.select_folder()),
+    "Add/Edit Elements": (icons.ELEMENTS, lambda window: window.show_periodic_table()),
     "Results": ("fa6s.table-list", lambda window: window.show_results()),
-    "Export": ("fa6s.file-export", lambda window: window.export_data()),
+    "Export": (icons.EXPORT, lambda window: window.export_data()),
 }
+LASER = {"Laser Images": ("fa6s.bullseye", open_images)}
 """The buttons of the two groups: their icon, and what is called with the window."""
 
 install_window_attributes = forward_attributes("sidebar", {
@@ -100,7 +102,6 @@ class Sidebar(QWidget):
         self.is_open = True
         self.open_width = _last_width()
         self._in_title_bar = False
-        self._results_marked = False
 
         self._strip = _Strip()
         self._strip.hide()
@@ -135,6 +136,8 @@ class Sidebar(QWidget):
         self.samples = SampleList(window)
         samples.layout().addWidget(self.samples)
         layout.addWidget(samples)
+        self.laser = self._build_group("Laser", LASER, (0, 10, 0, 0))
+        layout.addWidget(self.laser)
         layout.addStretch()
         return body
 
@@ -178,9 +181,8 @@ class Sidebar(QWidget):
             f"QWidget#gripLine {{ background-color: {p.accent}; }}"
             f"QWidget#gripPill {{ background-color: {p.text_muted}; border-radius: 2px; }}")
         self._list_title.setStyleSheet(sidebar_list_label_qss(p))
-        for text, (icon, _start) in {**CALIBRATION, **SAMPLES}.items():
+        for text, (icon, _start) in {**CALIBRATION, **SAMPLES, **LASER}.items():
             self.buttons[text].setIcon(qta.icon(icon, color=p.text_on_sidebar))
-        self.mark_results(self._results_marked)
         self._color_toggle()
         self.toggle_button.setStyleSheet(sidebar_toggle_button_qss(p))
         self.samples.apply_theme(glass)
@@ -191,24 +193,6 @@ class Sidebar(QWidget):
         on_page = self._in_title_bar and not self.is_open
         self.toggle_button.setIcon(
             qta.icon("mdi6.dock-left", color=p.text_secondary if on_page else p.text_on_sidebar))
-
-    def mark_results(self, waiting):
-        """Let the Results button stand out while new results wait to be opened.
-
-        Args:
-            waiting (bool): Results changed since they were last opened.
-        """
-        self._results_marked = waiting
-        button, p = self.buttons["Results"], theme.palette
-        set_attention(button, waiting)
-        style = tip = ""
-        if waiting:
-            style = (f"QPushButton{{background:{p.accent};color:{p.text_inverse};"
-                     f"border:1px solid {p.accent};font-weight:700;}}"
-                     f"QPushButton:hover{{background:{p.accent};border-color:{p.accent};}}")
-            tip = "Something changed — click Results to update the results in the canvas."
-        button.setStyleSheet(style)
-        button.setToolTip(tip)
 
     def toggle(self):
         """Close the sidebar, or open it again."""

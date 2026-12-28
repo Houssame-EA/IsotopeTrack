@@ -109,14 +109,14 @@ def test_custom_api_gets_no_thinking_fields():
     assert 'think' not in payload and 'chat_template_kwargs' not in payload
 
 
-def test_settings_checkbox_default_and_tooltip():
-    """The settings show the option unticked, with a note that it is slower."""
+def test_settings_offer_the_effort():
+    """The settings show Medium at first, which does not think, and say what more effort costs."""
     QApplication.instance() or QApplication([])
+    from results.ai.effort import effort_of
     from results.ai.settings import BackendDialog
     d = BackendDialog({'backend': 'ollama', 'model': ''})
-    assert not d._think_chk.isChecked()
-    assert 'longer' in d._think_chk.toolTip()
-    assert d.get_config()['thinking'] is False
-    d._think_chk.setChecked(True)
-    assert d.get_config()['thinking'] is True
+    assert effort_of(d.get_config()).name == 'Medium' and not effort_of(d.get_config()).thinks
+    assert 'longer' in d._effort.toolTip()
+    d._effort.setCurrentIndex(d._effort.findData('High'))
+    assert effort_of(d.get_config()).thinks
     d.deleteLater()

@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from core.sample_names import without_time
+
 _ROOT_PATTERNS = (
     r"(?:^|[_\-\s])(?:replicate|replica|rep|r)[\s_\-]?\d+$",
     r"[_\-\s]?\d+[_\-\s]?(?:replicate|replica|rep|r)$",
@@ -36,7 +38,7 @@ def replicate_root(name: str) -> str:
     label and the label is kept, so replicates group within their window. A replicate marker such as ``r`` or ``rep`` only counts when
     it starts a word, so ``liver_1`` becomes ``liver`` and not ``live``. A strip
     that would leave fewer than two characters is ignored, so a name such as
-    ``S1`` is left as it is.
+    ``S1`` is left as it is. The date and time that an instrument wrote behind a name are not part of it.
 
     Args:
         name: A sample name.
@@ -49,6 +51,7 @@ def replicate_root(name: str) -> str:
     batch = _BATCH_LABEL.search(text)
     if batch and batch.start() > 0:
         return replicate_root(text[:batch.start()].rstrip()) + " " + batch.group().strip()
+    text = without_time(text)
     root = text
     for pattern in _ROOT_PATTERNS:
         stripped = re.sub(pattern, "", root, flags=re.IGNORECASE).strip("_- ")
