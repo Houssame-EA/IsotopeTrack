@@ -24,6 +24,10 @@ def window(project_window, monkeypatch):
             """Note the samples."""
             self.asked.append(samples)
 
+        def batched_windows(self):
+            """No Batch Windows node."""
+            return []
+
         def showMaximized(self):
             """Nothing to show."""
 

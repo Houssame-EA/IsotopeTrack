@@ -48,6 +48,14 @@ class CanvasResultsDialog(QDialog):
             _itk_log.exception("Could not start the canvas memory readings")
         log_action('NEW_WINDOW', 'Opened Workflow Builder canvas',
                        {'dialog': 'CanvasResultsDialog'})
+    def batched_windows(self):
+        """list[MainWindow]: The windows that the Batch Windows nodes take, also closed ones."""
+        found = []
+        for node in self.canvas.scene.node_items:
+            if node.node_type == "batch_sample_selector":
+                found += [window for window in node.selected_windows if window not in found]
+        return found
+
     def refresh_data(self, changed_samples=None):
         """Update the nodes that use samples whose results changed.
 

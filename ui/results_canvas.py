@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 from app.amounts import update_amounts
 from app.results import mean_signals
 from app.window_attributes import forward_attributes
+from results.canvas.samples import main_windows
 from results.canvas.window import CanvasResultsDialog
 from tools.dilution_utils import maybe_prompt_dilution
 from ui.busy_lock import busy, when_free
@@ -25,7 +26,8 @@ class ResultsCanvas:
 
     The canvas is kept once it was opened. After everything that changes the
     results it reads them again by itself, and only for the samples that
-    changed, so that nothing is left to do when the user opens it.
+    changed, so that nothing is left to do when the user opens it. A Batch
+    Windows node on it also follows the results of the other windows.
 
     Attributes:
         dialog (CanvasResultsDialog | None): The canvas, None until it is opened.
@@ -41,6 +43,7 @@ class ResultsCanvas:
         self.dialog = None
         self._changed = set()
         self._all_changed = False
+        self._others_changed = False
         self._means = {}
         self._later = QTimer(window)
         self._later.setSingleShot(True)
@@ -49,8 +52,8 @@ class ResultsCanvas:
 
     @property
     def is_outdated(self):
-        """bool: Results changed since the canvas read them."""
-        return self._all_changed or bool(self._changed)
+        """bool: Results changed since the canvas read them, here or in a window of its Batch Windows nodes."""
+        return self._all_changed or self._others_changed or bool(self._changed)
 
     def mark(self, samples=None):
         """Remember that results changed. An open canvas follows as soon as the app is free.
@@ -72,6 +75,18 @@ class ResultsCanvas:
             self._changed.update(samples)
         if self.dialog is not None and self.is_outdated:
             self._later.start()
+        for other in main_windows():
+            canvas = getattr(other, "results_canvas", None)
+            if canvas is not None and canvas is not self and window in canvas.batched_windows():
+                canvas._others_changed = True
+                canvas._later.start()
+
+    def batched_windows(self):
+        """list[MainWindow]: The other open windows whose samples the Batch Windows nodes of the canvas take."""
+        if self.dialog is None:
+            return []
+        own, open_now = self._window(), main_windows()
+        return [window for window in self.dialog.batched_windows() if window is not own and window in open_now]
 
     def _when_free(self):
         """Bring the canvas up to date, after what the app is doing now."""
@@ -89,11 +104,11 @@ class ResultsCanvas:
             of them.
         """
         changed = None if self._all_changed else self._changed
-        self._changed, self._all_changed = set(), False
+        self._changed, self._all_changed, self._others_changed = set(), False, False
         return changed
 
-    def update(self, progress=lambda percent: None):
-        """Work out what the canvas shows, and let it read what changed.
+    def work_out(self, progress=lambda percent: None):
+        """Work out the amounts and the mean signals of all samples, as a canvas shows them.
 
         Args:
             progress (callable): Called with how much is done, in percent.
@@ -107,6 +122,16 @@ class ResultsCanvas:
                 self._changed.add(sample)
         window.sample_mean_signal = mean_signals(
             window, self._means, lambda done: progress(100 * (len(particles) + done) // steps))
+
+    def update(self, progress=lambda percent: None):
+        """Work out what the canvas shows, and let it read what changed.
+
+        Args:
+            progress (callable): Called with how much is done, in percent.
+        """
+        self.work_out(progress)
+        for other in self.batched_windows():
+            other.results_canvas.work_out()
         if self.is_outdated:
             changed = self.take_changed()
             if self.dialog is not None:

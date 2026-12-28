@@ -213,7 +213,7 @@ class BatchSampleSelectorNode(SharesParticles, WorkflowNode):
         }
 
     def configure(self, parent_window):
-        """Open the window selector.
+        """Open the window selector. The amounts of the chosen windows are worked out with their calibration of now.
 
         Open windows can be ticked; windows closed since they were added (or
         restored from a saved project) are listed with their kept data and
@@ -229,6 +229,8 @@ class BatchSampleSelectorNode(SharesParticles, WorkflowNode):
             if not warn_before_changes(parent_window, self):
                 return False
             windows, kept = dlg.get_selection()
+            for window in windows:
+                window.results_canvas.work_out()
             before = (list(self.selected_windows), sorted(self._kept_parts))
             self.apply_selection(windows, kept)
             if self.has_data() or (list(self.selected_windows), sorted(self._kept_parts)) != before:
