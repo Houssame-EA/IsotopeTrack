@@ -221,7 +221,7 @@ class SignalPlot(EnhancedPlotWidget):
             if len(signal):
                 low, high = min(low, float(signal.min())), max(high, float(signal.max()))
             if trace.peaks is not None:
-                self._draw_peaks(trace, trace.peaks_between(start, end), dark, light)
+                self._draw_peaks(trace, trace.peaks_of(start, end, value), dark, light)
                 self._draw_threshold(trace, part, view, dark)
 
         self.setXRange(*view, padding=0)

@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import combinations
 
 import numpy as np
 
 from core.detection.exclusions import kept_points, regions_of
 from core.detection.points import peaks_in
 from core.model import Isotope
+
+MOST_TRIED = 8
+"""With more peaks than this in the time of a particle, all of them are taken as its own."""
 
 
 @dataclass(frozen=True)
@@ -31,20 +35,29 @@ class Trace:
     background: float | np.ndarray
     threshold: float | np.ndarray
 
-    def peaks_between(self, start, end):
-        """The peaks that have a part in a time range.
+    def peaks_of(self, start, end, counts):
+        """The peaks of this isotope in a particle, without those of the particles beside it.
+
+        A particle goes from the first point of its peaks to the last one, so
+        its peaks lie in it completely. A particle beside it can share the
+        point at its edge, because the isotopes do not end at the same point.
 
         Args:
-            start (float): Its start, in seconds.
+            start (float): Start of the particle, in seconds.
             end (float): Its end.
+            counts (float): Counts of this isotope in it.
 
         Returns:
             list[dict]: In the order of the peaks.
         """
         first = np.searchsorted(self.time, start)
         after = np.searchsorted(self.time, end, side="right")
-        return [peak for peak in self.peaks or ()
-                if peak["left_idx"] < after and peak["right_idx"] >= first]
+        inside = [peak for peak in self.peaks or ()
+                  if peak and peak["left_idx"] >= first and peak["right_idx"] < after]
+        if not 1 < len(inside) <= MOST_TRIED:
+            return inside
+        ways = (way for size in range(len(inside), 0, -1) for way in combinations(inside, size))
+        return list(min(ways, key=lambda way: abs(sum(peak["total_counts"] for peak in way) - counts)))
 
 
 def used_signal(window, sample, name, signal):
