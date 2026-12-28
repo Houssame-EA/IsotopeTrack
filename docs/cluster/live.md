@@ -109,7 +109,7 @@ shared ``node.config`` is written.
 | `_do_redraw_host` | `(self)` | Repaint the dialog's figures without re-running the clustering. |
 | `set_projection` | `(self, projection, dims)` | Change projection / dimensionality, persist to config, re-project. |
 | `set_config` | `(self, patch)` | Update the shared node config from the panel, then re-project. |
-| `_invalidate_host_matrix` | `(self)` | Drop the dialog's cached matrix so the next run re-prepares it. |
+| `_invalidate_host_matrix` | `(self)` | Have the window prepare its data again at the next run. |
 | `set_param` | `(self, algo, key, value)` | Persist one algorithm parameter to the shared node config. |
 | `run` | `(self, algo, params=None)` | Produce the tab's clustering result for ``algo``. |
 | `host_run_ended` | `(self)` | Clear the running message when ② Cluster ended without a result. |

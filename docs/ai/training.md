@@ -35,6 +35,7 @@ for Qwen3.5-family models plain ``mlx_lm.lora`` needs hundreds of GB.
 | Name | Value |
 |------|-------|
 | `HELDOUT_TEMPLATES` | `frozenset({'count_above', 'p90_ce', 'ti_differ', 'fig_ecd…` |
+| `QUALITY_ELEMENTS` | `('48Ti', '56Fe', '27Al')` |
 | `FIX_PREFIXES` | `('[SANDBOX ERROR]', '[FIGURE CHECK]', NO_CODE_PREFIX, EMP…` |
 | `TAKEAWAY_PREFIX` | `'Here are the EXACT results your code just produced:'` |
 | `ELEMENT_WORDS` | `{'Ti': 'titanium', 'Fe': 'iron', 'Ce': 'cerium', 'La': 'l…` |

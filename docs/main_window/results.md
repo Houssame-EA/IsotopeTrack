@@ -13,15 +13,18 @@ chooses in them is shown on the signal plot.
 | Name | Value |
 |------|-------|
 | `PEAK_HEADERS` | `['Peak Start (s)', 'Peak End (s)', 'Total Counts', 'Peak …` |
-| `PEAK_FORMATS` | `['.4f', '.4f', '.0f', '.0f', '.2f']` |
+| `PEAK_FORMATS` | `[(None, '.4f'), (None, '.4f'), ('counts', '.0f'), ('count…` |
 | `PARTICLE_HEADERS` | `['Particle #', 'Start Time (s)', 'End Time (s)']` |
-| `PARTICLE_FORMATS` | `['d', '.6f', '.6f']` |
+| `PARTICLE_FORMATS` | `[(None, 'd'), (None, '.6f'), (None, '.6f')]` |
 
 ## Classes
 
 ### `ResultsPanel` *(extends `QWidget`)*
 
 The peaks of the open isotope and the particles of the open sample.
+
+Attributes:
+    gets_room (bool): It uses the room of hidden panels, see :class:`ui.page.Page`.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -31,6 +34,9 @@ The peaks of the open isotope and the particles of the open sample.
 | `apply_theme` | `(self)` | Use the colours of the current theme. |
 | `_peak_chosen` | `(self)` | Show the chosen peak on the plot. |
 | `_particle_chosen` | `(self)` | Show the chosen particle on the plot. |
+| `_show_table` | `(self)` | Show the table of the chosen tab, or none while the panel is folded. |
+| `folded` | `(self)` | bool: Whether only the title is left. |
+| `open_room` | `(self)` | int: The least height when it is open, in pixels. |
 | `_tab_changed` | `(self, peaks)` | Show the other table. |
 | `_fill` | `(self, table, headers, rows, formats)` | Fill a table; a row stays chosen only when it has the same rows already. |
 | `show_peaks` | `(self)` | Show the peaks of the open isotope, after they or the isotope changed. |

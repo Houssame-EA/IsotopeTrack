@@ -11,6 +11,13 @@ tools/guide_content.py. This module only provides the widgets.
 
 ---
 
+## Constants
+
+| Name | Value |
+|------|-------|
+| `LARGEST` | `0.75` |
+| `BESIDE` | `24` |
+
 ## Classes
 
 ### `HotspotImage` *(extends `QWidget`)*
@@ -22,14 +29,16 @@ clickable, hover-highlighted hotspot regions.
 |--------|-----------|-------------|
 | `__init__` | `(self, image_path, hotspots, parent=None)` | Initialise the widget with an image and its hotspot list. |
 | `_aspect` | `(self)` | Return the height/width ratio of the loaded screenshot. |
-| `resizeEvent` | `(self, event)` | Keep the widget height locked to the image aspect ratio. |
+| `resizeEvent` | `(self, event)` | Give the widget the height of the image. |
+| `_image_height` | `(self)` | int: Height of the image in the width that it has now. |
 | `sizeHint` | `(self)` | Return the preferred size of the widget. |
 | `_hotspot_rect` | `(self, spot)` | Map a hotspot's normalised rect to widget coordinates. |
-| `_spot_at` | `(self, pos)` | Return the hotspot under a mouse position, if any. |
+| `_spot_at` | `(self, pos)` | Return the hotspot under a mouse position, the smallest one when there are more. |
 | `mouseMoveEvent` | `(self, event)` | Track hover state and switch the cursor over hotspots. |
 | `leaveEvent` | `(self, event)` | Clear the hover highlight when the mouse leaves the image. |
 | `mousePressEvent` | `(self, event)` | Emit hotspotClicked when a hotspot is left-clicked. |
 | `set_selected` | `(self, spot_id)` | Mark a hotspot as the current selection and repaint. |
+| `_picture` | `(self)` | The screenshot in the size it is shown, made once for each size so that its text stays readable. |
 | `paintEvent` | `(self, event)` | Draw the screenshot and the hotspot overlays. |
 | `_paint_badges` | `(self, painter, accent)` | Draw a numbered circle badge on each hotspot. |
 

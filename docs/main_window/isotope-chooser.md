@@ -19,6 +19,8 @@ Attributes:
 |--------|-----------|-------------|
 | `__init__` | `(self, window)` | Make the chooser, still without a table. |
 | `prepare` | `(self)` | Make the table if there is none, and tell it what was measured. |
+| `follow_masses` | `(self)` | Offer the isotopes that have a signal with other mass rules, and only those. |
+| `_open_masses` | `(self)` | Open the window with the masses of the isotopes, on top of the table. |
 | `mark_selection` | `(self)` | Mark the chosen isotopes in the table, and no others. |
 | `follow_sample` | `(self)` | Tell the table which sample is open, and what was measured in it. |
 | `follow_sample_on_screen` | `(self)` | The same after another sample was opened, for a table that is on screen. |

@@ -66,6 +66,7 @@ Attributes:
 | `runs` | `(self)` | Acquisition span of each run, the base of the coincidence estimates. |
 | `limits` | `(self)` | Calibrated detection limits, per element, quantity and sample. |
 | `acquisition` | `(self)` | Raw signals and per-sample results, or ``None`` when there are none. |
+| `quality` | `(self)` | What the checks of the app found about the signals. |
 | `set_limits` | `(self, limits)` | Replace the detection limits, mainly for tests and the benchmark. |
 | `_add_particle_limits` | `(self, limits)` | Add the compound-corrected limits next to the element ones. |
 | `lod` | `(self, element, quantity='mass_fg', sample=None)` | Detection limit of one element. |

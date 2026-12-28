@@ -36,6 +36,9 @@ The main window was closed meanwhile.
 | `_read_runs` | `(window, jobs, begin=0, stop_when_lost=False)` | Read signals from the runs in the background, and add them to the samples. |
 | `_read_reserve` | `(window, stored, missing, end)` | Read signals from the reserve of the open project, and add them to the samples. |
 | `change_isotopes` | `(window, chosen, from_calibration=False)` | Load the isotopes that were added and take out the ones that were removed. |
+| `change_masses` | `(window, rules)` | Let isotopes take other measured masses, and read their signals again. |
+| `_say_not_here` | `(window, lost)` | Say why isotopes cannot take another mass: the runs of some samples are not here. |
+| `_tell_calibrations` | `(window, moved)` | Let the open calibration windows take the same masses. |
 | `_load_isotopes` | `(window, added)` | Give the samples the signals of new isotopes: from memory, the project or the runs. |
 | `_in_reach` | `(window, jobs)` | What can be read, after asking the user to bring back a drive that is gone. |
 | `isotopes_from_calibration` | `(window, chosen)` | Use the isotopes chosen in the sensitivity window for the samples too. |

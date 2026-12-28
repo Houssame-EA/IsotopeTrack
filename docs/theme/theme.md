@@ -55,6 +55,7 @@ The saved setting can be ``'light'``, ``'dark'``, or ``'system'``
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `_detect_system_theme` | `() → str` | Detect the OS dark/light mode preference. |
+| `_marks_qss` | `(p: Palette, inside: str='', boxes: bool=False) → str` | The arrows of lists and number boxes and the tick of checkboxes. |
 | `main_window_qss` | `(p: Palette) → str` |  |
 | `_rgba` | `(hex_color: str, alpha: float) → str` | Return ``hex_color`` as a QSS ``rgba()`` string with the given opacity. |
 | `_glass_alpha` | `(p: Palette)` | Return (sidebar, panel) opacities for the frosted sidebar on this OS. |

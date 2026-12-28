@@ -23,6 +23,7 @@ Attributes:
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, window)` | Build the menus. |
+| `_look_for_a_step` | `(self)` | See whether something changed a moment ago, which can be undone too. |
 | `_command` | `(self, name, icon, shortcut, start)` |  |
 | `allow_undo` | `(self, undo, redo)` | Say whether there is something to undo and to redo. |
 | `apply_theme` | `(self)` | Use the colours of the current theme. |

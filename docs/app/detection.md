@@ -22,6 +22,7 @@ window shows; the open sample is a sample like the others.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `add_settings` | `(window, sample)` | Give the default settings to the selected isotopes that have none in a sample. |
+| `_first_settings` | `(window, others)` | The settings of an isotope that has none yet. It is split like the others of its sample. |
 | `choose_alphas` | `(window, sample, isotopes)` | Put the alpha that the automatic method takes in the settings, to show it. |
 | `measured` | `(window, sample)` | The selected isotopes that a sample was measured with. |
 | `included` | `(window, sample)` | The isotopes of a sample that the user does not leave out. |
@@ -37,7 +38,9 @@ window shows; the open sample is a sample like the others.
 | `_detect` | `(window, jobs, progress)` | Go through the jobs, and keep the peaks of each sample. |
 | `_searches` | `(window, sample, isotopes)` | What is needed to find the particles of a sample, read from the window. |
 | `_keep` | `(window, sample, isotopes, searches, found)` | Give a sample what was detected in it, in place of its earlier peaks. |
-| `build_particles` | `(window, sample)` | Put the peaks of a sample together into particles, after its peaks changed. |
+| `build_particles` | `(window, sample)` | Put the peaks of a sample together into particles with their amounts, after its peaks changed. |
+| `build_all` | `(window, samples, progress=lambda done: None)` | Put the peaks of samples together into particles, after several changed. |
+| `use_coincidence` | `(window, method, percentage, progress=lambda done: None)` | Put peaks together in another way, and do so in all samples. |
 | `clear` | `(window, samples)` | Forget what was detected in samples whose signals changed. |
 | `drop_isotopes` | `(window, names, progress=lambda done: None)` | Forget what was detected of isotopes that are not selected any more. |
 | `update_opened_project` | `(window)` | Bring what an older version saved in a project up to date. |

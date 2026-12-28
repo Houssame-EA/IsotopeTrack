@@ -21,6 +21,7 @@ Attributes:
     setup (dict | None): How a data file is read, see :mod:`loading.csv.reader`.
     info (dict): What is known about the run once it was read.
     stored (dict | None): Where its signal is in the open project.
+    rules (MassRules): Which measured mass each isotope takes.
     error (str): Why there is no signal; empty when there is one, or when
         no isotope was chosen yet.
     signal (np.ndarray | None): Counts of the chosen isotope.
@@ -49,6 +50,7 @@ Attributes:
 | `add_runs` | `(window, runs, paths, isotope=None, project=None)` | Add runs to a list, with their signals when the isotope is chosen already. |
 | `_data_files` | `(config)` | The data files of an import, and those without a column for an isotope. |
 | `_find` | `(window, paths, kind)` | The runs at some paths with their names and masses, and those that cannot be read. |
+| `mass_rules_of` | `(window)` | Which measured mass each isotope takes, as the main window above a calibration window says. |
 | `read_signals` | `(window, runs, isotope, project=None)` | Read the signal of an isotope from runs. What they had before is dropped. |
 | `_signal_of` | `(run, isotope, project)` | The signal of an isotope in a run, its times, and what is known about the run. |
 | `_dwell_time` | `(run)` | The time of one point in seconds, as a data file tells it or else from the times. |

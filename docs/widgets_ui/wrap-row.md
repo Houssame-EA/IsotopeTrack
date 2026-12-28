@@ -24,6 +24,8 @@ Args:
 | `_split` | `(self, width)` | Number of groups on each line for *width*. |
 | `_place` | `(self, lines)` |  |
 | `_height` | `(self)` |  |
+| `_fit_width` | `(self, width)` |  |
+| `event` | `(self, event)` | Place the groups again after one of them got another size. |
 | `resizeEvent` | `(self, event)` |  |
 | `minimumSizeHint` | `(self)` |  |
 

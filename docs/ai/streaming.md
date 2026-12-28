@@ -19,6 +19,8 @@ Stop really stops the model instead of only hiding its output.
 | Name | Value |
 |------|-------|
 | `READ_TIMEOUT` | `600` |
+| `CONNECT_TIMEOUT` | `15` |
+| `THOUGHT_STEP` | `200` |
 
 ## Classes
 
@@ -62,6 +64,8 @@ Stream one chat completion from Ollama, MLX or an OpenAI-compatible API.
 | `run` | `(self)` | Send the request, stream the reply, and stop as soon as asked. |
 | `_read_ndjson` | `(self, full, t0)` | Read Ollama's newline-delimited JSON stream. |
 | `_read_sse` | `(self, full, t0)` | Read an OpenAI-style server-sent event stream. |
+| `_think` | `(self, text)` | Count what the model thinks before it answers, and tell about it now and then. |
+| `only_thought` | `(self)` | Whether the model used its whole reply to think and wrote no answer. |
 | `_finish` | `(self, full, tc, t0)` | Emit the complete reply, or an error when it is empty. |
 
 ### `CodeWorker` *(extends `QThread`)*
@@ -85,6 +89,6 @@ first second or two after launch. Emits at most one ``ready`` signal.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, mlx_host=MLX_BASE, attempts=PROBE_ATTEMPTS)` | Prepare the probe. |
+| `__init__` | `(self, mlx_host=MLX_BASE, attempts=PROBE_ATTEMPTS, preferred=('', ''))` | Prepare the probe. |
 | `stop` | `(self)` | Ask the probe loop to end before its next retry. |
 | `run` | `(self)` | Look for Ollama, then MLX, retrying while servers start. |

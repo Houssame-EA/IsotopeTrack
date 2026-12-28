@@ -16,7 +16,7 @@ those of the open sample, and what the user changes is stored at once.
 
 ## Classes
 
-### `DetectionPanel` *(extends `QGroupBox`)*
+### `DetectionPanel` *(extends `FoldableBox`)*
 
 The detection settings of the open sample, and the buttons of the detection.
 
@@ -27,6 +27,7 @@ The detection settings of the open sample, and the buttons of the detection.
 | `_build_search` | `(self)` |  |
 | `_build_sigma` | `(self)` |  |
 | `_build_single_ion` | `(self, window)` |  |
+| `_build_coincidence` | `(self, window)` |  |
 | `_build_table` | `(self, window)` |  |
 | `_build_buttons` | `(self)` |  |
 | `apply_theme` | `(self)` | Use the colours of the current theme. |
@@ -35,7 +36,7 @@ The detection settings of the open sample, and the buttons of the detection.
 | `_color_rows` | `(self)` | Mark the isotopes whose peaks are nearly all close to the noise. |
 | `_filter_rows` | `(self)` | Show only the isotopes that have the text of the search box in their name. |
 | `_setting_edited` | `(self, row, column)` | Keep a setting that the user changed in the table. |
-| `show_choices` | `(self)` | Show the sigma, its mode and the linear-range filter of the project. |
+| `show_choices` | `(self)` | Show the sigma, its mode, the coincidence method and the linear-range filter. |
 | `use_sigma` | `(self, sigma)` | Use a sigma for the samples, as if the user had typed it. |
 | `_sigma_changed` | `(self, sigma)` | Use the sigma of the box, except for isotopes that may have and have their own. |
 | `_sigma_mode_changed` | `(self, same_for_all)` | Give all isotopes the same sigma, or let each one have its own. |

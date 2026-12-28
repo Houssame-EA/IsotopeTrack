@@ -4,8 +4,8 @@ Shared reader API for rendering Particle Classifier output in viz nodes.
 
 Pure Python, **no Qt** -- importable and unit-testable headless from
 anywhere. The matching UI piece (the role picker) lives beside the other
-reusable settings-group builders in ``results/shared_plot_utils.py``
-(``ClassifierViewGroup``), because that is where every settings dialog
+boxes of the settings windows in ``results/figures/base/boxes.py``
+(``ClassifierBox``), because that is where every settings dialog
 already looks for them.
 
 Why this module exists

@@ -14,7 +14,7 @@ The panel with the particle summary statistics.
 
 ## Classes
 
-### `SummaryPanel` *(extends `QGroupBox`)*
+### `SummaryPanel` *(extends `FoldableBox`)*
 
 The numbers of the open isotope in the open sample.
 

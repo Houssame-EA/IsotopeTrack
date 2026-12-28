@@ -9,6 +9,7 @@ The table with the detection settings of the samples in a Transport Rate window.
 | Name | Value |
 |------|-------|
 | `WATERSHED` | `'1D Watershed'` |
+| `WINDOW_POINTS` | `(500, 100000)` |
 | `COLUMNS` | `(('Sample Name', 150, ''), ('Element', 120, ''), ('Detect…` |
 
 ## Classes

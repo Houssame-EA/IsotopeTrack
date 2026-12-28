@@ -44,7 +44,7 @@ Attributes:
 | `_mark_changed` | `(self)` | Remember that the session was changed. |
 | `_slope_typed` | `(self, _to_save)` | Show and use the fits after a slope was typed by hand in its tab. |
 | `_fit_changed` | `(self, to_save)` | Use the fits after the user changed them. |
-| `_share_results` | `(self)` | Give the fits to the main window, which uses them from then on. |
+| `_share_results` | `(self)` | Give the fits to the main window, which uses them from then on, and show their drift again. |
 | `use_fits` | `(self, results, chosen)` | Work with the fits that the main window uses. |
 | `_isotopes` | `(self)` | list[Isotope]: The chosen isotopes, by mass. |
 | `use_isotopes` | `(self, selection)` | Calibrate these isotopes. |
@@ -57,9 +57,17 @@ Attributes:
 | `remove_selected_samples` | `(self)` | Remove the standards that have a selected cell, after the user agreed. The fits are cleared. |
 | `auto_fill_concentrations` | `(self)` | Take the concentrations from the names of the standards, where none was typed. |
 | `show_signal` | `(self, path, isotope)` | Show the signal of an isotope in a standard. The user can leave out time ranges there. |
+| `show_standard` | `(self, path, isotope)` | Go to the tab with the signals, and show an isotope of a standard. |
+| `show_fit` | `(self, isotope)` | Go to the tab with the results, and show the fit of an isotope. |
+| `leave_out` | `(self, isotopes, path, out)` | Leave a standard out of the fits of isotopes, or take it back. |
 | `_signal` | `(self)` | What is on the plot: the cell that was clicked last, or else the first one. |
 | `_draw_signal` | `(self)` | Draw the signal of a standard, and the time ranges of it that are left out. |
+| `_draw_drift` | `(self, isotope)` | Draw the runs of the standard that was measured several times, with the drift and its correction. |
+| `show_drift` | `(self, isotope)` | Go to the tab with the signals, and show the drift of an isotope with its correction. |
 | `_keep_regions` | `(self)` | Keep the time ranges that the user left out on the plot, for the next calculation. |
+| `_use_mass_rules` | `(self)` | Let the standards take the same masses as the samples. |
+| `masses_changed` | `(self)` | Show the signals of the masses that the isotopes take now. The slopes stay until they are calculated again. |
+| `regions_changed` | `(self)` | Use the standards again after a warning left out a time range of one, or took it back. |
 | `calculate_calibration` | `(self)` | Fit every isotope: the mean signal of the standards at their concentration. |
 | `_ask_about_single_points` | `(self, isotopes)` | Ask whether to go on when isotopes have one standard only. |
 | `_correct_drift` | `(self, on)` | Fit again with or without the drift correction. |

@@ -38,7 +38,7 @@ A chat message, from the user or the assistant.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, text, is_user=False)` | Create the message. |
+| `__init__` | `(self, text, is_user=False, at=None)` | Create the message. |
 | `_copy_text` | `(self)` | Copy the message text to the clipboard. |
 | `apply_theme` | `(self)` | Restyle for the current theme. |
 
@@ -53,6 +53,8 @@ The assistant's reply while it is being written.
 | `_flush` | `(self)` | Render the tokens received so far. |
 | `finalise` | `(self, full=None)` | Stop streaming and show the final text without code blocks. |
 | `get_text` | `(self)` | Return the raw text received. |
+| `text` | `(self)` | str: What was received so far, without the thinking of the model. |
+| `has_text` | `(self)` | bool: Whether something of it can be read, beside code. |
 | `apply_theme` | `(self)` | Restyle for the current theme. |
 
 ### `ExplorationBubble` *(extends `QFrame`)*
@@ -152,11 +154,17 @@ original size at publication resolution.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, figure, title='', code=None)` | Create the card. |
+| `__init__` | `(self, figure, title='', code=None, png=None, later=False)` | Create the card. |
+| `paintEvent` | `(self, event)` | Draw a figure that waits, once it stays on screen. |
+| `_draw_waiting` | `(self)` | Draw the figure in place of its picture, unless it was scrolled away meanwhile. |
 | `_render` | `(self)` | Draw the preview image in the current theme. |
 | `_fit` | `(self)` | Scale the preview to the available width. |
 | `resizeEvent` | `(self, event)` | Keep the preview within the chat width. |
-| `_copy_image` | `(self)` | Copy the figure, in its white publication version, to the clipboard. |
+| `_white` | `(self)` | The figure in its publication version, as a PNG file and its pixels per inch. |
+| `panels` | `(self)` | The figure for the Figure Builder: a panel for each plot, whose parts can be changed. |
+| `_copy_image` | `(self)` | Copy the figure for other programs, and for the Figure Builder. |
+| `_to_builder` | `(self)` | Put the figure on a page of the Figure Builder. |
+| `_say` | `(self, place, text)` | Show for a moment on a button that it worked. |
 | `_save` | `(self)` | Save the figure at its original size and publication resolution. |
 | `_pop_out` | `(self)` | Open the figure in its own window. |
 | `apply_theme` | `(self)` | Restyle for the current theme. |
@@ -205,6 +213,7 @@ bubbles alive when switching tabs (no rebuild needed).
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, title='New chat')` | Start an empty conversation. |
+| `apply_theme` | `(self)` | Restyle the page and everything on it for the current theme. |
 | `_on_scrolled` | `(self, value)` | Follow new output only while the view is at the bottom. |
 | `_on_range` | `(self, _minimum, maximum)` | Keep the newest output in view as it grows, unless the user scrolled away. |
 | `scroll_to_end` | `(self, force=False)` | Show the newest message. |
@@ -217,6 +226,8 @@ Sidebar entry: clickable title row with a hover-revealed delete button.
 |--------|-----------|-------------|
 | `__init__` | `(self, conv_id, title, is_current=False)` | Create the entry. |
 | `set_title` | `(self, t)` | Change the title shown. |
+| `_cut_title` | `(self)` | End a title that is too long with three points. |
+| `resizeEvent` | `(self, event)` | Cut the title to the new width. |
 | `set_current` | `(self, is_current)` | Mark the entry as the conversation on screen, or not. |
 | `enterEvent` | `(self, event)` | Reveal the delete button on hover. |
 | `leaveEvent` | `(self, event)` | Hide the delete button. |

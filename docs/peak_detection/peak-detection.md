@@ -7,7 +7,6 @@
 | Name | Value |
 |------|-------|
 | `INTEGRATION_METHODS` | `['Background', 'Threshold', 'Midpoint']` |
-| `AUTO_WATERSHED` | `'Auto Watershed (Dev new)'` |
 | `PEAK_SPLIT_METHODS` | `['No Splitting', '1D Watershed', AUTO_WATERSHED]` |
 | `AUTO_Z_LIMIT` | `3.0` |
 | `AUTO_NOISE_FACTOR` | `0.75` |

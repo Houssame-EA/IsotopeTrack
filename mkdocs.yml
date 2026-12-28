@@ -98,17 +98,40 @@ nav:
     - Overview: main_window/index.md
     - "attention.py": main_window/attention.md
     - "busy_lock.py": main_window/busy-lock.md
+    - "batch_settings.py": main_window/batch-settings.md
     - "calibration.py": main_window/calibration.md
+    - "calibration_info.py": main_window/calibration-info.md
     - "isobaric.py": main_window/isobaric.md
+    - "isobaric_window.py": main_window/isobaric-window.md
+    - "isotope_masses.py": main_window/isotope-masses.md
+    - "multi_signal.py": main_window/multi-signal.md
     - "open_data.py": main_window/open-data.md
     - "saturation.py": main_window/saturation.md
     - "settings_dialog.py": main_window/settings-dialog.md
+    - "history.py": main_window/history.md
+    - "plots.py": main_window/plots.md
+    - "window.py": main_window/window.md
+    - "three_isotopes.py": main_window/three-isotopes.md
+    - "icons.py": main_window/icons.md
     - "importing.py": main_window/importing.md
     - "isotope_chooser.py": main_window/isotope-chooser.md
+    - "entry.py": main_window/entry.md
+    - "facts.py": main_window/facts.md
+    - "look.py": main_window/look.md
+    - "panels.py": main_window/panels.md
+    - "picture.py": main_window/picture.md
+    - "profile.py": main_window/profile.md
+    - "saved.py": main_window/saved.md
+    - "share.py": main_window/share.md
+    - "shots.py": main_window/shots.md
+    - "shown.py": main_window/shown.md
+    - "window.py": main_window/window.md
     - "lazy_page.py": main_window/lazy-page.md
     - "main_window.py": main_window/main-window.md
     - "menu_bar.py": main_window/menu-bar.md
     - "native_picker.py": main_window/native-picker.md
+    - "page.py": main_window/page.md
+    - "coincidence.py": main_window/coincidence.md
     - "count_plot.py": main_window/count-plot.md
     - "detection.py": main_window/detection.md
     - "plots.py": main_window/plots.md
@@ -123,22 +146,49 @@ nav:
     - "sidebar.py": main_window/sidebar.md
     - "status_bar.py": main_window/status-bar.md
     - "wait_card.py": main_window/wait-card.md
+    - "board.py": main_window/board.md
+    - "card.py": main_window/card.md
+    - "closed.py": main_window/closed.md
+    - "drift.py": main_window/drift.md
+    - "main_window.py": main_window/main-window.md
+    - "runs.py": main_window/runs.md
+    - "saturation.py": main_window/saturation.md
+    - "sketch.py": main_window/sketch.md
+    - "steps.py": main_window/steps.md
+    - "amounts.py": main_window/amounts.md
+    - "breaking_label.py": main_window/breaking-label.md
+    - "choice_list.py": main_window/choice-list.md
+    - "click_away.py": main_window/click-away.md
+    - "closed_bands.py": main_window/closed-bands.md
     - "collapsible.py": main_window/collapsible.md
+    - "foldable.py": main_window/foldable.md
+    - "glass_card.py": main_window/glass-card.md
+    - "grip.py": main_window/grip.md
     - "no_wheel.py": main_window/no-wheel.md
+    - "overlay.py": main_window/overlay.md
     - "signal_curves.py": main_window/signal-curves.md
+    - "tight_table.py": main_window/tight-table.md
 - What the App Does:
     - Overview: app/index.md
     - "amounts.py": app/amounts.md
     - "calibration.py": app/calibration.md
+    - "closed.py": app/closed.md
+    - "coincidence.py": app/coincidence.md
     - "detection.py": app/detection.md
+    - "drift.py": app/drift.md
     - "isobaric.py": app/isobaric.md
+    - "isobaric_equations.py": app/isobaric-equations.md
+    - "isotope_masses.py": app/isotope-masses.md
     - "isotopes.py": app/isotopes.md
+    - "limit_history.py": app/limit-history.md
+    - "linear_limits.py": app/linear-limits.md
     - "results.py": app/results.md
     - "sample_info.py": app/sample-info.md
     - "samples.py": app/samples.md
     - "saturation.py": app/saturation.md
     - "signals.py": app/signals.md
     - "spectrum.py": app/spectrum.md
+    - "three_isotopes.py": app/three-isotopes.md
     - "window_attributes.py": app/window-attributes.md
 - Theme System:
     - Overview: theme/index.md
@@ -148,11 +198,14 @@ nav:
     - Overview: loading/index.md
     - "SIA_manager.py": loading/sia-manager.md
     - "instrument_tuning.py": loading/instrument-tuning.md
+    - "nu_autoblank.py": loading/nu-autoblank.md
     - "nu_blanking.py": loading/nu-blanking.md
+    - "nu_laser.py": loading/nu-laser.md
     - "nu_method.py": loading/nu-method.md
     - "nu_raw_spectrum.py": loading/nu-raw-spectrum.md
     - "nu_tuning.py": loading/nu-tuning.md
     - "sample_reader.py": loading/sample-reader.md
+    - "sia_reader.py": loading/sia-reader.md
     - "sia_stats.py": loading/sia-stats.md
     - "spectrum.py": loading/spectrum.md
     - "tofwerk_loading.py": loading/tofwerk-loading.md
@@ -162,11 +215,13 @@ nav:
     - Overview: project_io/index.md
     - "autosave.py": project_io/autosave.md
     - "calibration_store.py": project_io/calibration-store.md
+    - "concentrations.py": project_io/concentrations.md
     - "element_values.py": project_io/element-values.md
     - "export_utils.py": project_io/export-utils.md
     - "fast_project_io.py": project_io/fast-project-io.md
     - "ionic_session.py": project_io/ionic-session.md
     - "isotope_reserve.py": project_io/isotope-reserve.md
+    - "laser_project.py": project_io/laser-project.md
     - "project_manager.py": project_io/project-manager.md
     - "project_reader.py": project_io/project-reader.md
     - "te_store.py": project_io/te-store.md
@@ -183,69 +238,287 @@ nav:
     - "TE_mass.py": calibration/te-mass.md
     - "TE_number.py": calibration/te-number.md
     - "calibration_registry.py": calibration/calibration-registry.md
+    - "drift_plot.py": calibration/drift-plot.md
     - "ionic_CAL.py": calibration/ionic-cal.md
     - "ionic_checks.py": calibration/ionic-checks.md
     - "ionic_manual.py": calibration/ionic-manual.md
     - "ionic_results.py": calibration/ionic-results.md
     - "ionic_runs.py": calibration/ionic-runs.md
     - "ionic_table.py": calibration/ionic-table.md
+    - "ionic_warnings.py": calibration/ionic-warnings.md
+    - "result_tiles.py": calibration/result-tiles.md
+    - "run_warnings.py": calibration/run-warnings.md
     - "te_common.py": calibration/te-common.md
     - "te_detection.py": calibration/te-detection.md
     - "te_parameters.py": calibration/te-parameters.md
     - "te_runs.py": calibration/te-runs.md
     - "te_standards.py": calibration/te-standards.md
+    - "te_warnings.py": calibration/te-warnings.md
     - "te_window.py": calibration/te-window.md
 - Canvas & Shared:
     - Overview: canvas_shared/index.md
-    - "canvas_widgets.py": canvas_shared/canvas-widgets.md
     - "custom_plot_widget.py": canvas_shared/custom-plot-widget.md
-    - "shared_plot_utils.py": canvas_shared/shared-plot-utils.md
-    - "shared_annotation.py": canvas_shared/shared-annotation.md
+    - "plot_text.py": canvas_shared/plot-text.md
+    - "windows.py": canvas_shared/windows.md
+    - "actions.py": canvas_shared/actions.md
+    - "batch.py": canvas_shared/batch.md
+    - "batch_dialog.py": canvas_shared/batch-dialog.md
+    - "classifier_item.py": canvas_shared/classifier-item.md
+    - "connections.py": canvas_shared/connections.md
+    - "figure_items.py": canvas_shared/figure-items.md
+    - "figure_windows.py": canvas_shared/figure-windows.md
+    - "filter_item.py": canvas_shared/filter-item.md
+    - "flow.py": canvas_shared/flow.md
+    - "kinds.py": canvas_shared/kinds.md
+    - "layout.py": canvas_shared/layout.md
+    - "link_drag.py": canvas_shared/link-drag.md
+    - "links.py": canvas_shared/links.md
+    - "node.py": canvas_shared/node.md
+    - "node_item.py": canvas_shared/node-item.md
+    - "notes.py": canvas_shared/notes.md
+    - "palette.py": canvas_shared/palette.md
+    - "previews.py": canvas_shared/previews.md
+    - "rules.py": canvas_shared/rules.md
+    - "sample_dialog.py": canvas_shared/sample-dialog.md
+    - "samples.py": canvas_shared/samples.md
+    - "samples_dialog.py": canvas_shared/samples-dialog.md
+    - "scene.py": canvas_shared/scene.md
+    - "selector_items.py": canvas_shared/selector-items.md
+    - "selectors.py": canvas_shared/selectors.md
+    - "style.py": canvas_shared/style.md
+    - "tooltip.py": canvas_shared/tooltip.md
+    - "view.py": canvas_shared/view.md
+    - "window.py": canvas_shared/window.md
     - "utils_sort.py": canvas_shared/utils-sort.md
     - "classifier_view.py": canvas_shared/classifier-view.md
+- Figures:
+    - Overview: figures/index.md
+    - "catalog.py": figures/catalog.md
+    - "pairs.py": figures/pairs.md
+    - "bar_chart/data.py": figures/bar-chart-data.md
+    - "bar_chart/node.py": figures/bar-chart-node.md
+    - "bar_chart/settings.py": figures/bar-chart-settings.md
+    - "bar_chart/window.py": figures/bar-chart-window.md
+    - "box_plot/data.py": figures/box-plot-data.md
+    - "box_plot/node.py": figures/box-plot-node.md
+    - "box_plot/settings.py": figures/box-plot-settings.md
+    - "box_plot/shapes.py": figures/box-plot-shapes.md
+    - "box_plot/window.py": figures/box-plot-window.md
+    - "composition/data.py": figures/composition-data.md
+    - "composition/node.py": figures/composition-node.md
+    - "composition/settings.py": figures/composition-settings.md
+    - "composition/window.py": figures/composition-window.md
+    - "concentration/data.py": figures/concentration-data.md
+    - "concentration/node.py": figures/concentration-node.md
+    - "concentration/settings.py": figures/concentration-settings.md
+    - "concentration/window.py": figures/concentration-window.md
+    - "correlation/data.py": figures/correlation-data.md
+    - "correlation/dialogs.py": figures/correlation-dialogs.md
+    - "correlation/equations.py": figures/correlation-equations.md
+    - "correlation/loops.py": figures/correlation-loops.md
+    - "correlation/node.py": figures/correlation-node.md
+    - "correlation/settings.py": figures/correlation-settings.md
+    - "correlation/trends.py": figures/correlation-trends.md
+    - "correlation/window.py": figures/correlation-window.md
+    - "heatmap/data.py": figures/heatmap-data.md
+    - "heatmap/drawing.py": figures/heatmap-drawing.md
+    - "heatmap/node.py": figures/heatmap-node.md
+    - "heatmap/settings.py": figures/heatmap-settings.md
+    - "heatmap/window.py": figures/heatmap-window.md
+    - "histogram/boxes.py": figures/histogram-boxes.md
+    - "histogram/data.py": figures/histogram-data.md
+    - "histogram/limits.py": figures/histogram-limits.md
+    - "histogram/node.py": figures/histogram-node.md
+    - "histogram/settings.py": figures/histogram-settings.md
+    - "histogram/window.py": figures/histogram-window.md
+    - "isotope_ratio/correction.py": figures/isotope-ratio-correction.md
+    - "isotope_ratio/data.py": figures/isotope-ratio-data.md
+    - "isotope_ratio/node.py": figures/isotope-ratio-node.md
+    - "isotope_ratio/settings.py": figures/isotope-ratio-settings.md
+    - "isotope_ratio/window.py": figures/isotope-ratio-window.md
+    - "matrix/data.py": figures/matrix-data.md
+    - "matrix/node.py": figures/matrix-node.md
+    - "matrix/settings.py": figures/matrix-settings.md
+    - "matrix/window.py": figures/matrix-window.md
+    - "molar_ratio/data.py": figures/molar-ratio-data.md
+    - "molar_ratio/node.py": figures/molar-ratio-node.md
+    - "molar_ratio/settings.py": figures/molar-ratio-settings.md
+    - "molar_ratio/window.py": figures/molar-ratio-window.md
+    - "network/data.py": figures/network-data.md
+    - "network/node.py": figures/network-node.md
+    - "network/settings.py": figures/network-settings.md
+    - "network/window.py": figures/network-window.md
+    - "pie_chart/data.py": figures/pie-chart-data.md
+    - "pie_chart/node.py": figures/pie-chart-node.md
+    - "pie_chart/settings.py": figures/pie-chart-settings.md
+    - "pie_chart/window.py": figures/pie-chart-window.md
+    - "single_multiple/data.py": figures/single-multiple-data.md
+    - "single_multiple/node.py": figures/single-multiple-node.md
+    - "single_multiple/settings.py": figures/single-multiple-settings.md
+    - "single_multiple/window.py": figures/single-multiple-window.md
+    - "ternary/data.py": figures/ternary-data.md
+    - "ternary/drawing.py": figures/ternary-drawing.md
+    - "ternary/layout.py": figures/ternary-layout.md
+    - "ternary/node.py": figures/ternary-node.md
+    - "ternary/notes.py": figures/ternary-notes.md
+    - "ternary/settings.py": figures/ternary-settings.md
+    - "ternary/table.py": figures/ternary-table.md
+    - "ternary/window.py": figures/ternary-window.md
+    - "ternary/zoom.py": figures/ternary-zoom.md
+- Figure Base:
+    - Overview: figure_base/index.md
+    - "axes.py": figure_base/axes.md
+    - "bars.py": figure_base/bars.md
+    - "bins.py": figure_base/bins.md
+    - "boxes.py": figure_base/boxes.md
+    - "color_bars.py": figure_base/color-bars.md
+    - "cut_box.py": figure_base/cut-box.md
+    - "cuts.py": figure_base/cuts.md
+    - "defaults.py": figure_base/defaults.md
+    - "editors.py": figure_base/editors.md
+    - "export.py": figure_base/export.md
+    - "fonts.py": figure_base/fonts.md
+    - "grounds.py": figure_base/grounds.md
+    - "histograms.py": figure_base/histograms.md
+    - "layouts.py": figure_base/layouts.md
+    - "legends.py": figure_base/legends.md
+    - "marks.py": figure_base/marks.md
+    - "matplotlib_canvas.py": figure_base/matplotlib-canvas.md
+    - "matplotlib_window.py": figure_base/matplotlib-window.md
+    - "matplotlib_zoom.py": figure_base/matplotlib-zoom.md
+    - "names.py": figure_base/names.md
+    - "node.py": figure_base/node.md
+    - "order.py": figure_base/order.md
+    - "palette.py": figure_base/palette.md
+    - "particles.py": figure_base/particles.md
+    - "per_ml.py": figure_base/per-ml.md
+    - "pie_settings.py": figure_base/pie-settings.md
+    - "pies.py": figure_base/pies.md
+    - "plot_canvas.py": figure_base/plot-canvas.md
+    - "plot_editing.py": figure_base/plot-editing.md
+    - "plot_window.py": figure_base/plot-window.md
+    - "power_ticks.py": figure_base/power-ticks.md
+    - "quantities.py": figure_base/quantities.md
+    - "scatters.py": figure_base/scatters.md
+    - "settings.py": figure_base/settings.md
+    - "shares.py": figure_base/shares.md
+    - "tables.py": figure_base/tables.md
+    - "typed_texts.py": figure_base/typed-texts.md
+    - "values.py": figure_base/values.md
+    - "window.py": figure_base/window.md
 - Results:
     - Overview: results/index.md
-    - "results_bar_charts.py": results/results-bar-charts.md
-    - "results_box_plot.py": results/results-box-plot.md
-    - "results_composition_wheel.py": results/results-composition-wheel.md
-    - "results_concentration.py": results/results-concentration.md
-    - "results_correlation.py": results/results-correlation.md
-    - "results_heatmap.py": results/results-heatmap.md
-    - "results_isotope.py": results/results-isotope.md
-    - "results_matrix.py": results/results-matrix.md
-    - "results_molar_ratio.py": results/results-molar-ratio.md
-    - "results_network.py": results/results-network.md
     - "results_periodic.py": results/results-periodic.md
-    - "results_pie_charts.py": results/results-pie-charts.md
-    - "results_single_multiple.py": results/results-single-multiple.md
-    - "results_triangle.py": results/results-triangle.md
 - Insights:
     - Overview: insights/index.md
-    - "discovery.py": insights/discovery.md
-    - "engine.py": insights/engine.md
+    - "canvas_nodes.py": insights/canvas-nodes.md
+    - "context.py": insights/context.md
     - "evidence.py": insights/evidence.md
     - "explain.py": insights/explain.md
-    - "figures.py": insights/figures.md
-    - "panel.py": insights/panel.md
+    - "isotope_names.py": insights/isotope-names.md
+    - "quantities.py": insights/quantities.md
     - "replicates.py": insights/replicates.md
     - "robustness.py": insights/robustness.md
+    - "scope.py": insights/scope.md
+    - "search.py": insights/search.md
     - "series.py": insights/series.md
+    - "statistics.py": insights/statistics.md
+    - "suggestion.py": insights/suggestion.md
+    - "worker.py": insights/worker.md
+    - "figures/between.py": insights/figures-between.md
+    - "figures/build.py": insights/figures-build.md
+    - "figures/context.py": insights/figures-context.md
+    - "figures/correlation.py": insights/figures-correlation.md
+    - "figures/designs.py": insights/figures-designs.md
+    - "figures/group_rows.py": insights/figures-group-rows.md
+    - "figures/isotope_panels.py": insights/figures-isotope-panels.md
+    - "figures/isotopes.py": insights/figures-isotopes.md
+    - "figures/layout.py": insights/figures-layout.md
+    - "figures/panels.py": insights/figures-panels.md
+    - "figures/particles.py": insights/figures-particles.md
+    - "figures/ratios.py": insights/figures-ratios.md
+    - "figures/samples.py": insights/figures-samples.md
+    - "figures/types.py": insights/figures-types.md
+    - "panel/adding.py": insights/panel-adding.md
+    - "panel/card.py": insights/panel-card.md
+    - "panel/cards.py": insights/panel-cards.md
+    - "panel/describe.py": insights/panel-describe.md
+    - "panel/evidence_strip.py": insights/panel-evidence-strip.md
+    - "panel/main.py": insights/panel-main.md
+    - "panel/menus.py": insights/panel-menus.md
+    - "panel/placing.py": insights/panel-placing.md
+    - "panel/style.py": insights/panel-style.md
+    - "panel/toggle.py": insights/panel-toggle.md
+    - "panel/widgets.py": insights/panel-widgets.md
+    - "searches/clusters.py": insights/searches-clusters.md
+    - "searches/common.py": insights/searches-common.md
+    - "searches/company.py": insights/searches-company.md
+    - "searches/comparison.py": insights/searches-comparison.md
+    - "searches/composition.py": insights/searches-composition.md
+    - "searches/correlation.py": insights/searches-correlation.md
+    - "searches/distribution.py": insights/searches-distribution.md
+    - "searches/interference.py": insights/searches-interference.md
+    - "searches/interference_cards.py": insights/searches-interference-cards.md
+    - "searches/isotope_combinations.py": insights/searches-isotope-combinations.md
+    - "searches/isotope_ratios.py": insights/searches-isotope-ratios.md
+    - "searches/isotope_saturation.py": insights/searches-isotope-saturation.md
+    - "searches/isotope_values.py": insights/searches-isotope-values.md
+    - "searches/merge.py": insights/searches-merge.md
+    - "searches/outliers.py": insights/searches-outliers.md
+    - "searches/particle_types.py": insights/searches-particle-types.md
+    - "searches/ratio_split.py": insights/searches-ratio-split.md
+    - "searches/replicate_checks.py": insights/searches-replicate-checks.md
+    - "searches/signature.py": insights/searches-signature.md
+    - "searches/sizes.py": insights/searches-sizes.md
+    - "searches/stoichiometry.py": insights/searches-stoichiometry.md
+    - "searches/time.py": insights/searches-time.md
 - Clustering:
     - Overview: cluster/index.md
+    - "best_k.py": cluster/best-k.md
     - "detail.py": cluster/detail.md
     - "dialog.py": cluster/dialog.md
     - "eta.py": cluster/eta.md
+    - "evaluation_figure.py": cluster/evaluation-figure.md
     - "export_workbook.py": cluster/export-workbook.md
+    - "fits.py": cluster/fits.md
+    - "fitter.py": cluster/fitter.md
     - "helper.py": cluster/helper.md
     - "live.py": cluster/live.md
     - "live_engine.py": cluster/live-engine.md
+    - "look.py": cluster/look.md
+    - "methods_text.py": cluster/methods-text.md
+    - "metrics.py": cluster/metrics.md
+    - "names.py": cluster/names.md
+    - "node.py": cluster/node.md
+    - "options.py": cluster/options.md
     - "output.py": cluster/output.md
+    - "overview_figure.py": cluster/overview-figure.md
     - "palette.py": cluster/palette.md
     - "params.py": cluster/params.md
     - "particle_matrix.py": cluster/particle-matrix.md
     - "prep.py": cluster/prep.md
     - "safe_switch.py": cluster/safe-switch.md
-    - "tools.py": cluster/tools.md
+    - "sample_figures.py": cluster/sample-figures.md
+    - "som.py": cluster/som.md
+    - "fit.py": cluster/fit.md
+    - "known_samples.py": cluster/known-samples.md
+    - "options.py": cluster/options.md
+    - "ranking.py": cluster/ranking.md
+    - "run.py": cluster/run.md
+    - "setup.py": cluster/setup.md
+    - "widgets.py": cluster/widgets.md
+    - "window.py": cluster/window.md
+    - "clustering.py": cluster/clustering.md
+    - "evaluation.py": cluster/evaluation.md
+    - "figure_tools.py": cluster/figure-tools.md
+    - "main.py": cluster/main.md
+    - "overview.py": cluster/overview.md
+    - "progress.py": cluster/progress.md
+    - "results.py": cluster/results.md
+    - "settings.py": cluster/settings.md
+    - "stability.py": cluster/stability.md
+    - "style.py": cluster/style.md
+    - "workers.py": cluster/workers.md
 - AI Assistant:
     - Overview: ai/index.md
     - "acquisition.py": ai/acquisition.md
@@ -255,37 +528,49 @@ nav:
     - "crust.py": ai/crust.md
     - "data.py": ai/data.md
     - "dialog.py": ai/dialog.md
+    - "effort.py": ai/effort.md
     - "exploration.py": ai/exploration.md
     - "figures.py": ai/figures.md
     - "lora_train.py": ai/lora-train.md
     - "memory.py": ai/memory.md
+    - "model_menu.py": ai/model-menu.md
+    - "model_side.py": ai/model-side.md
     - "node.py": ai/node.md
     - "prompts.py": ai/prompts.md
+    - "queue_panel.py": ai/queue-panel.md
+    - "reopen_chats.py": ai/reopen-chats.md
     - "report.py": ai/report.md
     - "sandbox.py": ai/sandbox.md
+    - "saved_chats.py": ai/saved-chats.md
     - "servers.py": ai/servers.md
     - "settings.py": ai/settings.md
+    - "start_page.py": ai/start-page.md
     - "streaming.py": ai/streaming.md
     - "synthetic.py": ai/synthetic.md
     - "theme.py": ai/theme.md
+    - "to_builder.py": ai/to-builder.md
     - "training.py": ai/training.md
     - "widgets.py": ai/widgets.md
 - Widgets & UI:
     - Overview: widgets_ui/index.md
-    - "batch_parameters.py": widgets_ui/batch-parameters.md
-    - "calibration_info.py": widgets_ui/calibration-info.md
-    - "canvas_layout.py": widgets_ui/canvas-layout.md
+    - "calibration_plot.py": widgets_ui/calibration-plot.md
+    - "color_picker.py": widgets_ui/color-picker.md
     - "dilution_fields.py": widgets_ui/dilution-fields.md
     - "drag_table.py": widgets_ui/drag-table.md
+    - "exclusion_region.py": widgets_ui/exclusion-region.md
     - "flow_layout.py": widgets_ui/flow-layout.md
     - "frozen_column.py": widgets_ui/frozen-column.md
     - "interference_database.py": widgets_ui/interference-database.md
-    - "isobaric_correction_dialog.py": widgets_ui/isobaric-correction-dialog.md
     - "modern_controls.py": widgets_ui/modern-controls.md
     - "numeric_table.py": widgets_ui/numeric-table.md
+    - "page_window.py": widgets_ui/page-window.md
     - "periodic_table_widget.py": widgets_ui/periodic-table-widget.md
+    - "plot_look.py": widgets_ui/plot-look.md
+    - "plot_settings.py": widgets_ui/plot-settings.md
+    - "plot_tools.py": widgets_ui/plot-tools.md
     - "results_table_view.py": widgets_ui/results-table-view.md
     - "row_highlight.py": widgets_ui/row-highlight.md
+    - "spectrum_plot.py": widgets_ui/spectrum-plot.md
     - "theme_switch.py": widgets_ui/theme-switch.md
     - "unit_combo.py": widgets_ui/unit-combo.md
     - "wrap_row.py": widgets_ui/wrap-row.md
@@ -294,15 +579,19 @@ nav:
     - "element_picker.py": widgets_ui/element-picker.md
     - "parameters_table.py": widgets_ui/parameters-table.md
     - "info_file.py": widgets_ui/info-file.md
-    - "signal_selector_dialog.py": widgets_ui/signal-selector-dialog.md
 - Tools & Utilities:
     - Overview: tools_utilities/index.md
     - "bug_report_dialog.py": tools_utilities/bug-report-dialog.md
     - "crash_reporting.py": tools_utilities/crash-reporting.md
     - "dilution_utils.py": tools_utilities/dilution-utils.md
+    - "equations_figures.py": tools_utilities/equations-figures.md
     - "equations_reference.py": tools_utilities/equations-reference.md
     - "guide_content.py": tools_utilities/guide-content.md
+    - "help_coincidence.py": tools_utilities/help-coincidence.md
+    - "help_coincidence_data.py": tools_utilities/help-coincidence-data.md
     - "help_plot.py": tools_utilities/help-plot.md
+    - "help_warnings.py": tools_utilities/help-warnings.md
+    - "help_waves.py": tools_utilities/help-waves.md
     - "home_panel.py": tools_utilities/home-panel.md
     - "info_tofwerk.py": tools_utilities/info-tofwerk.md
     - "interactive_guide.py": tools_utilities/interactive-guide.md
@@ -336,6 +625,7 @@ nav:
     - Overview: utils/index.md
     - "__init__.py": utils/--init--.md
     - "app_version.py": utils/app-version.md
+    - "contrast.py": utils/contrast.md
     - "crash_trace.py": utils/crash-trace.md
     - "dialog_chrome.py": utils/dialog-chrome.md
     - "dilution.py": utils/dilution.md
@@ -345,6 +635,7 @@ nav:
     - "interference_detection.py": utils/interference-detection.md
     - "isobaric_correction.py": utils/isobaric-correction.md
     - "native_menu.py": utils/native-menu.md
+    - "notation.py": utils/notation.md
     - "numba_guard.py": utils/numba-guard.md
     - "numeric_format.py": utils/numeric-format.md
     - "optional_packages.py": utils/optional-packages.md

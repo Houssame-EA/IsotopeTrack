@@ -28,6 +28,7 @@ A row of a session file has no run until its folder is loaded again.
 | `isotope_of` | `(self, column)` | The isotope of a column. |
 | `set_isotopes` | `(self, isotopes)` | Have a column for each isotope. |
 | `_add_columns` | `(self, names)` |  |
+| `_title_columns` | `(self)` | Write the unit of the concentrations in the titles, after the user chose another one. |
 | `add` | `(self, standards)` | Give new standards a row. |
 | `_name` | `(self, row)` |  |
 | `_write` | `(self, row, column, text)` | Write a concentration, or that the run has no signal of the isotope. |

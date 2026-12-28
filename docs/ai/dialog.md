@@ -19,12 +19,14 @@ are trimmed, and writes its summary from that ledger.
 
 | Name | Value |
 |------|-------|
-| `MAX_FIX_ATTEMPTS` | `3` |
-| `MAX_FIGURE_FIXES` | `1` |
+| `MANY_PARTICLES` | `20000` |
+| `NOT_SAVED` | `('custom_api_key',)` |
+| `DEFAULT_QUESTION` | `'Explore the dataset for anything surprising: molar ratio…` |
+| `CHIPS` | `4` |
 
 ## Classes
 
-### `AIChatDialog` *(extends `QDialog`)*
+### `AIChatDialog` *(extends `ModelSide, SavedChats, SendsFigures, QDialog`)*
 
 Chat window of the AI Assistant node.
 
@@ -37,37 +39,42 @@ Chat window of the AI Assistant node.
 | `_cl` | `(self)` | Layout holding the conversation's bubbles. |
 | `_cw` | `(self)` | Widget holding the conversation's bubbles. |
 | `_scroll` | `(self)` | Scroll area of the conversation on screen. |
-| `_num_ctx` | `(self)` | Context window of the configured model. |
+| `_num_ctx` | `(self)` | Context window of the configured model, large enough for the chosen effort. |
+| `_reply_room` | `(self)` | Tokens kept free for a reply and the thinking before it. |
+| `_working` | `(self)` | Whether a question, an exploration or the start of a model is going on. |
 | `_worker_cfg` | `(self)` | Backend settings for one request, with the reply budget set. |
+| `_fit` | `(self, messages, system, pinned=0)` | The messages that fit beside the system prompt and the reply. |
 | `_system_prompt` | `(self, mode='chat')` | System prompt for the current data, cached until the data changes. |
 | `_add_widget` | `(self, w)` | Append a widget to the conversation on screen. |
-| `_record` | `(self, kind, **data)` | Add an entry to the conversation's report transcript. |
-| `_busy` | `(self, label)` | Lock the input while the model works. |
-| `_idle` | `(self)` | Unlock the input after the model finished and release the worker. |
-| `_arm_idle_timer` | `(self)` | Start the countdown after which the model's memory is freed. |
-| `_on_idle_timeout` | `(self)` | Free the model's memory after the idle time, unless work is still running. |
-| `_free_model_memory` | `(self, reason='')` | Unload the model so its memory goes back to other programs. |
-| `_mlx_needs_start` | `(self)` | Whether the chosen MLX model is on this computer but its server is not running. |
-| `_start_mlx_then` | `(self, action)` | Start the MLX server for the chosen model, then run *action* once it answers. |
-| `_poll_loading` | `(self)` | Wait for the MLX server to answer, then continue with the pending action. |
-| `_mark_reloaded` | `(self)` | Turn the status back to connected once a freed model is used again. |
+| `_busy` | `(self, label)` | Show that the model works. Another question can be written and waits in the line. |
+| `_idle` | `(self)` | Release the worker after the model finished, take over what waited, and go on with the line. |
+| `_next_question` | `(self)` | Ask the first question of the line, when nothing else is going on. |
+| `_begin` | `(self, waiting)` | Start with a question: with the model running and the particles read. |
+| `_await_particles` | `(self, state)` | Go on with a question once the particle table is there. |
+| `_put_back` | `(self, waiting)` | Put a question that could not be asked back: in the box, or at the start of the line. |
+| `_edit_waiting` | `(self, waiting)` | Put a question of the line into the box, to change it. |
 | `_start_worker` | `(self, messages, system, on_done, on_error=None, stream_to_bubble=True` | Start one streaming request. |
-| `_send` | `(self)` | Send the composer text as a question about the data. |
+| `_send` | `(self)` | Send the composer text as a question about the data, or put it in the line while the model works. |
+| `_submit` | `(self, waiting)` | Ask a question now, or after those before it. A line that is held stays held. |
+| `_start_question` | `(self, text, attachments)` | Ask the model a question. |
 | `_request_answer` | `(self)` | Ask the model for an answer to the latest message. |
 | `_run_codes` | `(self, codes, on_done)` | Run code blocks one after the other in the background. |
 | `_next_code` | `(self)` | Start the next queued code block, or hand all results on. |
 | `_hold_focus` | `(self)` | Keep the chat window in front while results are being added. |
 | `_on_code_result` | `(self, code, res)` | Keep one code block's result and move on to the next. |
 | `_show_result` | `(self, code, res)` | Put a result's tables, figures and text in the chat. |
-| `_record_result` | `(self, code, res)` | Add a successful result to the report transcript. |
 | `_on_done` | `(self, full)` | Handle the model's answer: run its code, fix problems, then explain. |
 | `_after_codes` | `(self, results)` | Show the results, ask for fixes when needed, then ask for the takeaway. |
 | `_on_interpret_done` | `(self, full)` | Show the grounded takeaway and check its numbers. |
+| `_check_answer` | `(self)` | Let the model test its own answer once with other code, for the effort Extra. |
 | `_finish_turn` | `(self)` | End a question: scroll, unlock the input. |
-| `_on_err` | `(self, err)` | Show a backend error and unlock the input. |
-| `_do_stop` | `(self)` | Stop the request in progress. |
+| `_on_err` | `(self, err)` | Show a backend error and unlock the input. The question goes back to the box. |
+| `_show_error` | `(self, text)` | Show what went wrong in the conversation, and in its report. |
+| `_drop_widget` | `(self, widget)` | Take a widget out of the conversation. |
+| `_do_stop` | `(self)` | Stop what is going on, wherever it is. The questions in the line are kept, but not asked. |
 | `_clear_chat` | `(self)` | Empty the conversation on screen. |
 | `_explore` | `(self)` | Start a multi-turn exploration of the data. |
+| `_start_exploration` | `(self, question)` | Begin an exploration. |
 | `_await_first_look` | `(self, thread, holder, state)` | Start the first turn once the first look is ready. |
 | `_run_exploration_turn` | `(self)` | Ask the model for its next query. |
 | `_on_exp_turn_done` | `(self, full)` | Run the turn's code, record findings and continue or finish. |
@@ -79,7 +86,12 @@ Chat window of the AI Assistant node.
 | `_keep_unfinished_exploration` | `(self, reason)` | Keep what an exploration found when it ends before its summary. |
 | `_teardown_exploration` | `(self)` | Forget the exploration state. |
 | `update_data_context` | `(self, data)` | Receive new particle data from the node. |
+| `_read_particles` | `(ds)` | Make the particle table. Runs in a thread. |
+| `_particles_read` | `(self, thread)` | Offer questions about the data once the particle table is there. |
 | `_update_sug` | `(self, data)` | Rebuild the suggestion chips for the current data and enable Explore. |
+| `_about_data` | `(self)` | str: What is connected, in a line. |
+| `_show_start` | `(self)` | Show the start page while the conversation has no messages, else the messages and the chips. |
+| `_ask` | `(self, question)` | Send a question that was clicked. What is written in the box stays there. |
 | `_export_report` | `(self)` | Save the conversation on screen as an HTML report. |
 | `_tool` | `(self, text, icon, tip, slot)` | A toolbar button in the Figure Builder style. |
 | `_sep` | `(self)` | A thin vertical separator for the toolbar. |
@@ -91,7 +103,7 @@ Chat window of the AI Assistant node.
 | `_update_toolbar_inset` | `(self)` | Keep the toolbar clear of the window buttons when the list is hidden. |
 | `_fit_toolbar` | `(self)` | Hide toolbar tools from the right when they do not fit, behind a » menu. |
 | `_fill_overflow_menu` | `(self)` | List the tools that did not fit in the toolbar. |
-| `_open_settings` | `(self)` | Open the backend settings and apply the chosen model. |
+| `_tell` | `(self, text)` | Write a remark into the conversation; an empty one keeps its start page. |
 | `_open_customize` | `(self)` | Open the appearance settings. |
 | `_update_counter` | `(self, n_chars)` | Show the composer's character count and token estimate. |
 | `eventFilter` | `(self, obj, event)` | Outline the message box while typing; re-fit the toolbar when it resizes. |
@@ -109,6 +121,7 @@ Chat window of the AI Assistant node.
 | `_reset_composer_height` | `(self)` | Double-click on the handle → back to auto-grow. |
 | `_on_tok` | `(self, t)` | Append a streamed token to the live reply. |
 | `_on_usage` | `(self, prompt_tokens, completion_tokens)` | Show the token counts reported by the backend for the last reply. |
+| `_on_thought` | `(self, characters)` | Show that the model is thinking, and how much it thought. |
 | `_on_stats` | `(self, n, el)` | Show the generation speed. |
 | `_enable` | `(self)` | Re-enable the composer and the sidebar. |
 | `_style_sug_btn` | `(self, btn)` | Mark a suggestion chip for the window stylesheet. |
@@ -120,15 +133,8 @@ Chat window of the AI Assistant node.
 | `_add_user` | `(self, t)` | Show a user message. |
 | `_add_ai` | `(self, t)` | Show an assistant message. |
 | `_scrollb` | `(self, force=False)` | Scroll the chat to the newest message, unless the user scrolled up to read. |
-| `_start_autodetect` | `(self)` | Probe loopback for a running model server and self-configure, so the |
-| `_on_autodetect` | `(self, backend, model, label)` | Apply a detected backend unless the user already picked one. |
-| `_on_autodetect_info` | `(self, msg)` | Show a hint from the server probe. |
-| `_eject_model` | `(self)` | Free the memory held by the model currently loaded. |
-| `_set_disconnected_status` | `(self)` | Reset the header indicator after a model has been unloaded. |
 | `shutdown` | `(self, release=False)` | Stop background work, and optionally free the model's memory. |
 | `closeEvent` | `(self, event)` | Stop any running request when the window closes, and free the model's memory if set to. |
-| `_set_connected_status` | `(self, label)` | Turn the header indicator green and show the active backend label. |
-| `_ensure_backend_ready` | `(self)` | Detect a local server on demand when nothing is configured yet. |
 
 ## Functions
 

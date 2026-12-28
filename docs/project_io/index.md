@@ -14,6 +14,11 @@ Storage of the sensitivity (ionic) calibration session inside a project file.
 
 **0** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **0** methods
 
+### [`concentrations.py`](concentrations.md)
+The concentrations of the exported files in the unit of the Settings.
+
+**0** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **0** methods
+
 ### [`element_values.py`](element-values.md)
 Mass, moles and diameter of the exported signals of one element.
 
@@ -39,6 +44,11 @@ Reserve of unselected isotopes stored inside an IsotopeTrack project file.
 
 **1** classes &nbsp;·&nbsp; **13** functions &nbsp;·&nbsp; **8** methods
 
+### [`laser_project.py`](laser-project.md)
+Files of the laser window: its images with their numbers, and how they were shown.
+
+**0** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **0** methods
+
 ### [`project_manager.py`](project-manager.md)
 
 
@@ -60,6 +70,6 @@ Copy entries between zip archives without decompressing them.
 **0** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **0** methods
 
 ### [`unit.py`](unit.md)
-Units dialog (visual): one choice of units for the whole app.
+The app's display units: definitions, conversion, formatting and persistence.
 
-**0** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **0** methods
+**2** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **37** methods

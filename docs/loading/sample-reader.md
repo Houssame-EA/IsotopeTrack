@@ -37,6 +37,7 @@ Attributes:
     masses (dict[str, float]): The mass of each isotope to read, by its name.
     setup (dict | None): How to read a data file, see
         :mod:`loading.csv.reader`.
+    rules (MassRules): Which measured mass each isotope takes.
 
 ### `SampleReader`
 
@@ -47,13 +48,13 @@ Args:
     selected_masses (dict[str, float]): The mass of each isotope to read, by its name.
     sample_name (str): Name of the sample, for the log.
     report (callable | None): Called with the percent that is done.
+    rules (MassRules): Which measured mass each isotope takes.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, folder_path, selected_masses, sample_name, report=None)` |  |
+| `__init__` | `(self, folder_path, selected_masses, sample_name, report=None, rules=M` |  |
 | `detect_data_format` | `(folder_path)` | Detect whether data is Nu Instruments or TOFWERK format. |
 | `get_masses_only` | `(folder_path)` | Extract only masses from the data directory without loading full signals. |
-| `_measured_masses` | `(self, available_masses)` | The measured mass that is closest to each selected isotope. |
 | `process_nu_data` | `(self)` | Process Nu Instruments data. |
 | `process_tofwerk_data` | `(self)` | Process TOFWERK data. |
 | `read` | `(self)` | Read the sample. |
@@ -71,3 +72,4 @@ Args:
 | `read_samples` | `(jobs, report)` | Read the signals of many samples, one after the other. |
 | `read_every_mass` | `(path, setup=None)` | Read the signals of all masses of a run, as the Sensitivity window needs them. |
 | `_read` | `(job, report)` |  |
+| `_measured_masses` | `(isotopes, masses, rules)` | The measured mass of each isotope. |

@@ -1,28 +1,28 @@
 # `mass_fraction_calculator.py`
 
-Mass-fraction calculator dialog is the widget that handles mass fraction
-definition based on known compounds or user entries.
+The mass fraction calculator: which compound each element of the project is in.
 
 ---
 
 ## Classes
 
-### `MassFractionCalculator` *(extends `QDialog`)*
+### `MassFractionCalculator` *(extends `PageWindow`)*
 
-Coordinates calculator widgets and commits their working state on Apply.
+Shows the compounds that the chosen samples have, and changes them on Apply.
+
+Attributes:
+    mass_fractions_updated (Signal): What the user applied, as
+        :func:`app.calibration.take_compounds` takes it.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, selected_isotopes: dict, periodic_table_info: PeriodicTableInfo` |  |
-| `_setup_ui` | `(self) → None` |  |
-| `_build_header` | `(self) → QHBoxLayout` |  |
-| `_connect_signals` | `(self) → None` |  |
-| `_refresh_database_status` | `(self) → None` |  |
-| `_manual_load_csv` | `(self) → None` |  |
-| `_apply_mass_fractions` | `(self) → None` |  |
-| `_save_state` | `(self) → None` |  |
-| `_restore_previous_state` | `(self) → None` |  |
-| `reject` | `(self) → None` | Cancel leaves MainWindow unchanged but retains this dialog's draft. |
-| `closeEvent` | `(self, event) → None` | Handles window closing that saves the state to reload |
-| `apply_theme` | `(self) → None` | Applies the theme to the window and it's component. |
-| `_build_stylesheet` | `() → str` |  |
+| `__init__` | `(self, window)` | Build the window. |
+| `apply_theme` | `(self, *_)` | Use the colours of the current theme, also for the list of the samples. |
+| `chosen_samples` | `(self)` | list[str]: The samples that Apply is for. |
+| `_show_compounds` | `(self)` | Show what the chosen samples have now, that of the open one when they differ. |
+| `_samples_changed` | `(self)` | Show the compounds of the samples, as long as the user has not changed any. |
+| `_changed` | `(self, *_)` |  |
+| `_say` | `(self)` | Say for which samples the compounds are, or why they cannot be used. |
+| `_show_database` | `(self)` | Say how many compounds the user can choose from. |
+| `_load_database` | `(self)` |  |
+| `_apply` | `(self)` | Give the compounds to the samples. |

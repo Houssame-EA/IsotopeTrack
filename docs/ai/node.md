@@ -17,6 +17,8 @@ and reopening it.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, pw=None)` | Create the node. |
+| `saved_chats` | `(self)` | dict: The conversations for the project, also when the window was not opened since the project was. |
+| `saved_chats` | `(self, saved)` | Take the conversations of a project. They are shown when the window opens. |
 | `set_position` | `(self, p)` | Move the node and tell the canvas. |
 | `process_data` | `(self, d)` | Receive new particle data from upstream. |
 | `get_data_summary` | `(self)` | Return a one-line description of the connected data. |

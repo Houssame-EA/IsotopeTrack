@@ -4,6 +4,12 @@ The signal of an isotope in a sample, with what was detected in it.
 
 ---
 
+## Constants
+
+| Name | Value |
+|------|-------|
+| `MOST_TRIED` | `8` |
+
 ## Classes
 
 ### `Trace`
@@ -21,10 +27,11 @@ Attributes:
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `peaks_between` | `(self, start, end)` | The peaks that have a part in a time range. |
+| `peaks_of` | `(self, start, end, counts)` | The peaks of this isotope in a particle, without those of the particles beside it. |
 
 ## Functions
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
+| `used_signal` | `(window, sample, name, signal)` | A signal without the times that the user leaves out. |
 | `trace_of` | `(window, sample, isotope)` | The signal of an isotope in a sample. |

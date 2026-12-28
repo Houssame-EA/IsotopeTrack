@@ -72,7 +72,7 @@ open and is debounced (~250 ms) after the last user change.
 | `get_merge_singles` | `(self)` | Report whether single-sample inputs should merge into one. |
 | `get_sample_groups` | `(self)` | Read the per-sample custom group names set for single-sample |
 | `_on_chips_changed` | `(self)` | React to a chip toggle: refresh threshold rows and the preview. |
-| `_on_unit_changed` | `(self)` | Relabel the threshold spinboxes for the newly selected unit. |
+| `_on_unit_changed` | `(self)` | Show the thresholds in boxes for counts, or for a mass. |
 | `_schedule_preview` | `(self, *_)` | Restart the debounce timer for the live preview. |
 | `_selected_isotopes` | `(self)` | Map the chip selection back to isotope dicts. |
 | `_sync_thr_values` | `(self)` | Persist the current spinbox values into the working dict. |
@@ -125,6 +125,7 @@ upstream data is never mutated.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `_ual` | `()` | Return the UserActionLogger, or None if logging isn't ready. |
+| `_shown_limits` | `(key, field)` | The limits of a Particle Data criterion, a mass in the units of the Settings. |
 | `_num_text` | `(v)` | Format a numeric filter value for a QLineEdit without trailing zeros. |
 | `_empty_conc_meta` | `()` | Build an empty concentration metadata entry. |
 | `_default_particle_data_field` | `()` | Build one (mass or counts) sub-filter's default (inactive) state. |
@@ -153,4 +154,3 @@ upstream data is never mutated.
 | `_apply_filt_provenance` | `(out)` | Stamp a filter output dict's sample names with ``"(filt xN)"``. |
 | `build_multi_sample_dict` | `(sources, parent_window=None)` | Assemble a ``multiple_sample_data`` dict from normalized source entries. |
 | `prune_config_to_labels` | `(config, labels)` | Copy a filter configuration keeping only criteria for given labels. |
-| `build_particle_filter_node_item` | `()` | Create the ParticleFilterNodeItem class bound to the canvas widgets. |

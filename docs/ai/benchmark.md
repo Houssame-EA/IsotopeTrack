@@ -134,6 +134,7 @@ Attributes:
 | `_hist_ref` | `(sym, quantity, label)` | Reference code for one log-binned histogram per sample. |
 | `build_questions` | `(name, dc, truth)` | The question set for one dataset. |
 | `_add_custom` | `(add, S, n_s, s0, tf)` | Single requests for detailed figure customisation. |
+| `_add_quality` | `(add, truth)` | Questions about what the checks of the app found, and what that means for a result. |
 | `_add_tables` | `(add, S, tf)` | Questions answered by one table over every element in every sample. |
 | `_add_edits` | `(add, S, n_s, burst_sample, b0, b1, span, cela, tf)` | Three-request conversations that each change the previous figure. |
 | `_name_pattern` | `(name, group=())` | A pattern for a sample name as people write it. |

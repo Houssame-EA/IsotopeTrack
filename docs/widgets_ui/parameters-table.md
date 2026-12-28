@@ -35,6 +35,7 @@ changes is reported by ``cellChanged``; keeping it is up to
 | `SIGMA_HIGHLIGHT_DARK` | `'#3a3a1f'` |
 | `_SUP` | `str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')` |
 | `COLUMN_OF` | `{'include': COL_INCLUDE, 'method': COL_METHOD, 'sigma': C…` |
+| `_NOT_USED` | `{COL_THRESHOLD: 'Only used with the method Manual.', COL_…` |
 | `_DEFAULT_COL_WIDTHS` | `{0: 80, 1: 50, 2: 155, 3: 130, 4: 130, 5: 100, 6: 130, 7:…` |
 
 ## Classes
@@ -114,4 +115,4 @@ One cell, with the ``text()`` of the items of a QTableWidget.
 | `_display` | `(d, col)` |  |
 | `_edit_value` | `(d, col)` |  |
 | `_apply_edit` | `(d, col, value)` |  |
-| `_is_cell_disabled` | `(d, col)` |  |
+| `_is_cell_disabled` | `(d, col)` | Whether a setting is not used with the others, such as an alpha beside a manual threshold. |

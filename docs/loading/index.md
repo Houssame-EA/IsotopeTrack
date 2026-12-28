@@ -5,19 +5,29 @@ Instrument data readers: Nu Vitesse, TOFWERK, CSV, and background threads.
 ---
 
 ### [`SIA_manager.py`](sia-manager.md)
+The single-ion distribution of a main window: loading it, σ that follows from it, and its history.
 
-
-**2** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **76** methods
+**1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **51** methods
 
 ### [`instrument_tuning.py`](instrument-tuning.md)
 Instrument settings of a sample, whichever instrument it comes from.
 
 **0** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **0** methods
 
+### [`nu_autoblank.py`](nu-autoblank.md)
+What the autoblanker of a Nu Vitesse closed, and when.
+
+**1** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **0** methods
+
 ### [`nu_blanking.py`](nu-blanking.md)
 Blanker windows and autoblank periods of a Nu Vitesse acquisition.
 
-**0** classes &nbsp;·&nbsp; **8** functions &nbsp;·&nbsp; **0** methods
+**0** classes &nbsp;·&nbsp; **6** functions &nbsp;·&nbsp; **0** methods
+
+### [`nu_laser.py`](nu-laser.md)
+Laser ablation runs of the Nu Vitesse: the lines that the laser drew, and the time of every shot.
+
+**0** classes &nbsp;·&nbsp; **10** functions &nbsp;·&nbsp; **0** methods
 
 ### [`nu_method.py`](nu-method.md)
 The acquisition method saved in a Nu run folder.
@@ -37,7 +47,12 @@ Reader for the instrument tuning snapshot written by Nu Instruments software.
 ### [`sample_reader.py`](sample-reader.md)
 Read samples from Nu Vitesse folders, TOFWERK files and data files.
 
-**3** classes &nbsp;·&nbsp; **9** functions &nbsp;·&nbsp; **8** methods
+**3** classes &nbsp;·&nbsp; **10** functions &nbsp;·&nbsp; **7** methods
+
+### [`sia_reader.py`](sia-reader.md)
+Reading a single-ion distribution from a Nu Vitesse folder or a TOFWERK file, in the background.
+
+**1** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **8** methods
 
 ### [`sia_stats.py`](sia-stats.md)
 Statistics and history for single-ion area (SIA) distributions.
@@ -62,4 +77,4 @@ Instrument settings saved inside a TOFWERK file.
 ### [`vitesse_loading.py`](vitesse-loading.md)
 Loading data from Nu Instruments.
 
-**0** classes &nbsp;·&nbsp; **19** functions &nbsp;·&nbsp; **0** methods
+**0** classes &nbsp;·&nbsp; **20** functions &nbsp;·&nbsp; **0** methods

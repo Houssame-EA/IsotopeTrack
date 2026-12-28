@@ -23,6 +23,6 @@ signal keeps most of the height.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `setup_appearance` | `(self)` | Set up the plot, then reduce the text of the axes and the legend. |
-| `apply_theme` | `(self, *args)` | Follow the theme, and keep the small axis labels. |
-| `_style_legend` | `(self, legend)` | Theme the legend and leave out its box. |
+| `setup_appearance` | `(self)` | Set up the plot, with a small legend in one row. |
+| `_write_axis` | `(self, side)` | Write the name and the numbers of an axis small. |
+| `_style_legend` | `(self, legend)` | Give the legend the colours of the theme, without its box. |

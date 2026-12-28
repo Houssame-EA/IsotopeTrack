@@ -12,8 +12,9 @@ The user can close it and drag it wider. Both are remembered for the next start.
 |------|-------|
 | `SLIDE_MS` | `240` |
 | `FRAME_MS` | `16` |
-| `CALIBRATION` | `{'Transport Rate': ('fa6s.scale-balanced', lambda window:…` |
-| `SAMPLES` | `{'Import Data': ('fa6s.file-import', lambda window: windo…` |
+| `CALIBRATION` | `{'Transport Rate': (icons.TRANSPORT_RATE, lambda window: …` |
+| `SAMPLES` | `{'Import Data': (icons.IMPORT, lambda window: window.sele…` |
+| `LASER` | `{'Laser Images': ('fa6s.bullseye', open_images)}` |
 
 ## Classes
 
@@ -37,7 +38,6 @@ Attributes:
 | `_build_group` | `(self, title, entries, margins)` |  |
 | `apply_theme` | `(self, glass=False)` | Use the colours of the current theme. |
 | `_color_toggle` | `(self)` | Keep the button readable, which lies on the page when it is in the title bar and the sidebar closed. |
-| `mark_results` | `(self, waiting)` | Let the Results button stand out while new results wait to be opened. |
 | `toggle` | `(self)` | Close the sidebar, or open it again. |
 | `_set_width` | `(self, width)` | One step of the way. |
 | `_slid` | `(self)` | Take the closed sidebar away, once it is as narrow as it can be. |

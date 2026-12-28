@@ -43,7 +43,7 @@
 | `get_selected_isotopes_data` | `(self)` | Return selected isotopes in a serializable format. |
 | `load_selected_isotopes` | `(self, isotopes_data)` | Load selected isotopes from saved data. |
 | `set_available_masses` | `(self, available_masses)` | Set the available masses from loaded data. |
-| `is_isotope_available` | `(self, isotope_mass, tolerance=0.5)` | Check if an isotope mass is available in the loaded data. |
+| `is_isotope_available` | `(self, isotope_mass)` | Whether an isotope was measured. |
 | `set_isotopes` | `(self, element)` | Set the isotopes to display for an element. |
 | `set_parent_button` | `(self, button)` | Set the parent button for this isotope display. |
 | `toggle_at_position` | `(self, pos)` | Toggle visibility of the display at a specific position. |
@@ -71,6 +71,7 @@
 | `_big_btn_style` | `(p, kind) → str` | Style for the big Save/Load Selections buttons. |
 | `_disabled_element_style` | `(self) → str` | Style for an element button whose isotopes aren't in the |
 | `add_control_panel` | `(self)` | Add control panel with preset lists and save/load buttons. |
+| `offer_masses` | `(self, opened)` | Show the button for the masses that the isotopes take. |
 | `confirm_selections` | `(self)` | Gather all selected elements and isotopes, close, then emit the signal. |
 | `add_save_load_buttons` | `(self)` | Add save and load buttons to the dialog. |
 | `save_selections` | `(self)` | Save selected isotopes to a simple text file. |
@@ -90,6 +91,8 @@
 | `_legend_swatch` | `(self, kind)` | Small picture of one element mark, drawn like the buttons. |
 | `_refresh_legend` | `(self)` | Redraw the legend for the current theme and show it while a sample is open. |
 | `_update_sample_label` | `(self)` | Show the followed sample, its mass range, dwell time, accumulations and cycles. |
+| `usual_isotope` | `(self, symbol)` | The isotope that a click on an element chooses. |
+| `_measured` | `(self, symbol, masses, only=None)` | The masses at which the isotopes of an element were measured. |
 | `update_available_masses` | `(self, available_masses)` | Update which elements are available based on detected masses. |
 | `get_element_by_symbol` | `(self, symbol)` | Get element data by symbol using O(1) lookup. |
 | `close_all_isotope_displays_except` | `(self, current_button)` | Close all isotope displays except for the specified button. |
@@ -105,3 +108,4 @@
 | `loaded_lists` | `()` | Element lists loaded from files in the periodic table, by name. |
 | `remember_loaded_list` | `(name, symbols)` | Remember the element list *name* (see :func:`loaded_lists`). |
 | `named_element_lists` | `()` | Built-in presets and the lists loaded from files, by name. |
+| `paint_chosen` | `(painter, tile, part)` | Show on the tile of an element that it is chosen: a grey level inside its frame, as high as its part. |

@@ -70,6 +70,7 @@ The Settings window: sidebar of pages on the left, page on the right.
 | `_sync_theme_cards` | `(self) → None` |  |
 | `_build_units` | `(self) → _Page` |  |
 | `_chosen_units` | `(self) → ExportUnits` |  |
+| `_decimals_field` | `(self, kind)` | The field for the decimals of a kind of number. Its lowest value leaves them to the app. |
 | `_load_units` | `(self, u: ExportUnits, commit: bool=False) → None` |  |
 | `_schedule_units` | `(self, *_)` |  |
 | `_update_preview` | `(self) → None` |  |

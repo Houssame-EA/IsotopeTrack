@@ -94,8 +94,10 @@ parameters table, using IsotopeTrack's own detection code:
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent=None)` | Initialise the peak integration page with its controls, result card and plot. |
+| `_show_waves` | `(self, method)` | Show the example with waves, and what each method makes of it. |
 | `_make_event` | `(self, lam, ions, shape)` | Simulate one particle on a background, with fixed random streams. |
 | `update_visualization` | `(self)` | Integrate the event with each method and redraw the result card and the plot. |
+| `_draw` | `(self, x, sig, lam, thr, parts, part, method, L, plot=None)` | Draw a signal with its particles, and the counts of one of them as an area. |
 
 ### `IterativeThresholdVisualizer` *(extends `QWidget`)*
 
@@ -145,7 +147,7 @@ Adapted to 1D peak splitting for spICP-ToF-MS by IsotopeTrack.
 |--------|-----------|-------------|
 | `__init__` | `(self, parent=None)` | Initialise the HelpManager and store dialog references. |
 | `show_user_guide` | `(self)` | Show the user guide dialog. |
-| `show_detection_methods` | `(self)` | Show the Detection Methods dialog, creating it on first call. |
+| `show_detection_methods` | `(self, page=None)` | Show the Detection Methods dialog, creating it on first call. |
 | `show_calibration_methods` | `(self)` | Show the Calibration Methods dialog, creating it on first call. |
 | `show_about` | `(self)` | Show the version of the app and its links. |
 
@@ -184,13 +186,18 @@ Threshold vs λ loaded directly from cpln_quantiles.npz.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, parent=None)` | Initialise the Detection Methods dialog with all five sub-tabs. |
+| `__init__` | `(self, parent=None)` | Initialise the Detection Methods dialog; each page is built when it is first shown. |
 | `apply_theme` | `(self)` | Reapply the palette-aware QSS whenever the theme changes. |
 | `showEvent` | `(self, event)` | Reapply the theme each time the dialog becomes visible. |
 | `_tab_simulator` | `(self)` | Build the Signal Simulator sub-tab containing the interactive visualiser. |
 | `_tab_integration` | `(self)` | Build the Peak Integration sub-tab. |
 | `_tab_iterative` | `(self)` | Build the Iterative Threshold sub-tab containing the convergence visualiser. |
 | `_tab_watershed` | `(self)` | Build the Watershed Splitting sub-tab containing the splitting visualiser. |
+| `open_page` | `(self, title)` | Go to a page. |
+| `_tab_coincidence` | `(self)` | Build the Coincidence page, with real events for both methods. |
+| `_tab_drift` | `(self)` | Build the Signal Drift page, with a simulated run. |
+| `_tab_saturation` | `(self)` | Build the Saturation page, with simulated particles. |
+| `_page_to_redraw` | `(self, page)` | Keep a page, so that it is drawn again in the colours of another theme. |
 | `_tab_lut` | `(self)` | CPLN lookup table — Heatmap and λ Profile sub-tabs. |
 | `_lut_sub_heatmap` | `(self)` | Build the Heatmap sub-tab with the interactive threshold grid and references. |
 | `_lut_sub_profile` | `(self)` | Build the λ Profile sub-tab with the threshold-vs-lambda line chart. |
@@ -204,12 +211,9 @@ Dialog displaying calibration method descriptions and equations.
 | `__init__` | `(self, parent=None)` | Initialise the Calibration Methods dialog with Overview, Ionic, and Transport tabs. |
 | `apply_theme` | `(self)` | Reapply the palette-aware QSS whenever the theme changes. |
 | `showEvent` | `(self, event)` | Reapply the theme each time the dialog becomes visible. |
-| `_img` | `(self, path, w=600, h=400)` | Load and scale an image resource into a QLabel. |
 | `_scroll` | `(self, *widgets)` | Wrap an arbitrary number of widgets inside a scrollable area. |
-| `_tab_ionic` | `(self)` | Build the Sensitivity tab: intro, figure, and the LaTeX equations |
 | `_topic_tab` | `(self, topic_key)` | Build a scrollable tab from one equations-reference topic, with |
 | `_equations_widget` | `(self, topic_key)` | Safely build the equations widget for one topic. |
-| `_tab_transport` | `(self)` | Build the Transport Rate tab with all three method equations. |
 
 ### `AboutDialog` *(extends `QDialog`)*
 
@@ -254,5 +258,3 @@ About IsotopeTrack: logo, version, short description and useful links.
 | `_plot_card` | `(plot, key=None)` | Put a plot in a rounded card that matches the help window style. |
 | `_build_sidebar_window` | `(dialog, title, pages)` | Lay out a help window as a sidebar of pages and the selected page. |
 | `_tint_nav` | `(dialog)` | Recolour the sidebar icons of *dialog* for the current theme. |
-| `_styled_label` | `(html, bg=None, border=None)` | Rich-text prose label styled by the help window style sheet. |
-| `_equation_label` | `(html)` | Equation block with a thin accent bar on the left. |

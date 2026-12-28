@@ -19,13 +19,28 @@ Dilution factor UI: the per-sample editor dialog and the one-time prompt.
 
 **1** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **2** methods
 
+### [`equations_figures.py`](equations-figures.md)
+The pictures of the Equations window.
+
+**3** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **9** methods
+
 ### [`equations_reference.py`](equations-reference.md)
 Equations & References — complete mathematical reference.
 
-**3** classes &nbsp;·&nbsp; **6** functions &nbsp;·&nbsp; **7** methods
+**4** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **9** methods
 
 ### [`guide_content.py`](guide-content.md)
 Content definitions for the interactive user guide.
+
+**0** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **0** methods
+
+### [`help_coincidence.py`](help-coincidence.md)
+The page "Coincidence" of the Detection Methods window.
+
+**1** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **5** methods
+
+### [`help_coincidence_data.py`](help-coincidence-data.md)
+Real events for the page "Coincidence" of the Detection Methods window.
 
 **0** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **0** methods
 
@@ -33,6 +48,16 @@ Content definitions for the interactive user guide.
 The signal plot of the main window, with text sized for a help page.
 
 **1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **3** methods
+
+### [`help_warnings.py`](help-warnings.md)
+The pages of the Detection Methods window about the warnings of the main window.
+
+**3** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **16** methods
+
+### [`help_waves.py`](help-waves.md)
+An example for the page Peak Integration: narrow particles on a high background with waves.
+
+**1** classes &nbsp;·&nbsp; **3** functions &nbsp;·&nbsp; **0** methods
 
 ### [`home_panel.py`](home-panel.md)
 Home panel for IsotopeTrack.
@@ -47,7 +72,7 @@ Method Information cards of a TOFWERK sample.
 ### [`interactive_guide.py`](interactive-guide.md)
 Interactive user-guide framework.
 
-**2** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **18** methods
+**2** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **20** methods
 
 ### [`logging_utils.py`](logging-utils.md)
 
@@ -55,19 +80,19 @@ Interactive user-guide framework.
 **10** classes &nbsp;·&nbsp; **12** functions &nbsp;·&nbsp; **66** methods
 
 ### [`mass_fraction_calculator.py`](mass-fraction-calculator.md)
-Mass-fraction calculator dialog is the widget that handles mass fraction
+The mass fraction calculator: which compound each element of the project is in.
 
-**1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **13** methods
+**1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **10** methods
 
 ### [`mass_fraction_calculator_widgets.py`](mass-fraction-calculator-widgets.md)
-Focused UI widgets used by the mass-fraction calculator dialog.
+The table of the mass fraction calculator: the fields for a compound and its density.
 
-**8** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **18** methods
+**5** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **11** methods
 
 ### [`mass_fraction_table_model.py`](mass-fraction-table-model.md)
-Model and calculation state for the mass-fraction table.
+The compounds of the elements, for the table of the mass fraction calculator.
 
-**3** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **21** methods
+**3** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **19** methods
 
 ### [`__init__.py`](--init--.md)
 This package ensures the logical/data part of the mass fraction and
@@ -107,7 +132,7 @@ Core expression-logic engine for the Particle Classifier node.
 ### [`particle_classifier_node.py`](particle-classifier-node.md)
 Particle Classifier canvas node.
 
-**1** classes &nbsp;·&nbsp; **6** functions &nbsp;·&nbsp; **12** methods
+**1** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **12** methods
 
 ### [`particle_classifier_relabel.py`](particle-classifier-relabel.md)
 Particle relabeling logic for the Particle Classifier node (Stage 4).
@@ -142,12 +167,12 @@ Persisted rendering and canvas preferences shared by the launcher and the UI.
 ### [`toast.py`](toast.md)
 Non-blocking toast notifications for IsotopeTrack.
 
-**2** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **18** methods
+**2** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **21** methods
 
 ### [`undo_manager.py`](undo-manager.md)
 In-session undo/redo for IsotopeTrack's editable analysis state.
 
-**1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **15** methods
+**1** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **20** methods
 
 ### [`update_checker.py`](update-checker.md)
 tools/update_checker.py

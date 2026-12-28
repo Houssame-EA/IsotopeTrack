@@ -16,10 +16,11 @@ Loading data from Nu Instruments.
 | `acquisition_summary` | `(run_info: dict \| None) → dict \| None` | Dwell time, accumulations, cycles and length of a run, from its run info. |
 | `run_attenuation` | `(run_info: dict \| None) → list[float]` | How many times the ion beam was weakened during a run. |
 | `acquisition_text` | `(summary: dict \| None) → tuple[str, str]` | Short line and tooltip describing a run's acquisition. |
-| `blank_nu_signal_data` | `(autob_events: list[np.ndarray], signals: np.ndarray, masses: np.ndarr` | Apply auto-blanking to the integrated data. |
+| `blank_nu_signal_data` | `(autob_events: list[np.ndarray], signals: np.ndarray, masses: np.ndarr` | Take out the points of the masses that the autoblanker closed. |
 | `collect_nu_autob_data` | `(root: Path, index: list[dict], cyc_number: int \| None=None, seg_numbe` | Collect Nu autoblank data from multiple files. |
 | `collect_nu_integ_data` | `(root: Path, index: list[dict], cyc_number: int \| None=None, seg_numbe` | Collect Nu integrated data from multiple files. |
 | `get_dwelltime_from_info` | `(info: dict) → float` | Read the dwell time (total acquisition time) from run.info. |
+| `get_cycle_lengths` | `(integs: list[np.ndarray], num_acc: int) → dict[int, int]` | Points of each cycle of a run. |
 | `get_signals_from_nu_data` | `(integs: list[np.ndarray], num_acc: int) → np.ndarray` | Convert signals from integ data to counts. |
 | `get_masses_from_nu_data` | `(integ: np.ndarray, cal_coef: tuple[float, float], segment_delays: dic` | Convert Nu peak centers into masses. |
 | `read_nu_autob_binary` | `(path: Path, first_cyc_number: int \| None=None, first_seg_number: int ` | Read Nu autoblank binary file. |

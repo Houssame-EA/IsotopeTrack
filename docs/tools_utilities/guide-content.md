@@ -19,7 +19,7 @@ Rendering is done by tools/interactive_guide.py.
 | `SECTION_GETTING_STARTED` | `dict(title='Getting Started', pages=[dict(title='Welcome …` |
 | `SECTION_MENUS` | `dict(title='Menus & Settings', pages=[dict(title='Edit Me…` |
 | `SECTION_ELEMENTS_SIGNALS` | `dict(title='Elements & Signals', pages=[dict(title='Perio…` |
-| `SECTION_DETECTION` | `dict(title='Detection', pages=[dict(title='Batch Edit Par…` |
+| `SECTION_DETECTION` | `dict(title='Detection', pages=[dict(title='Batch Paramete…` |
 | `SECTION_CALIBRATION` | `dict(title='Calibration', pages=[dict(title='Ionic Cal. —…` |
 | `SECTION_RESULTS` | `dict(title='Results Canvas', pages=[dict(title='Workflow …` |
 | `SECTION_EXPORT` | `dict(title='Export', pages=[dict(title='Export Options', …` |

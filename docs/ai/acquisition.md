@@ -21,6 +21,7 @@ tests, the benchmark and training data. Nothing here touches Qt.
 | Name | Value |
 |------|-------|
 | `SUMMARY_COLUMNS` | `['sample', 'run', 'element', 'particles', 'particles_per_…` |
+| `QUALITY_COLUMNS` | `['sample', 'run', 'element', 'particles', 'limit_counts',…` |
 
 ## Classes
 
@@ -46,6 +47,7 @@ Attributes:
 | `resolve_run` | `(self, name)` | Map a run or sample name to one run. |
 | `signal` | `(self, sample, element, t0=None, t1=None)` | Raw trace of one element in one run. |
 | `summary` | `(self)` | Per-run, per-element results, built once. |
+| `quality` | `(self)` | What the checks of the app found: particles above the detector limit, and backgrounds that change. |
 
 ### `StaticAcquisition` *(extends `Acquisition`)*
 
@@ -90,11 +92,13 @@ Args:
 | `_acquisition_s` | `(self, run, label)` | Analyzed acquisition time of a run, exclusions removed. |
 | `_analyzed` | `(self, run, label, y)` | Signal with excluded regions and non-finite points removed. |
 | `_rows` | `(self)` | Compute one row per run and selected isotope, as the summary export does. |
+| `quality` | `(self)` | The limits and drifts that the main window found; nothing is searched for here. |
 
 ## Functions
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
+| `quality_frame` | `(rows)` | The findings of the checks as a table. |
 | `match_label` | `(name, labels)` | Find the isotope label a user or model meant among *labels*. |
 | `_num` | `(v)` | Return *v* as a float, or NaN when it is missing or not a number. |
 | `from_dataset` | `(data_context, parent_window, run_to_sample=None)` | Pick the acquisition source for a dataset. |

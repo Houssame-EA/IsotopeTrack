@@ -28,7 +28,6 @@ distances are all read from one number that differs between the group names.
 | `series_panels` | `(order) → list[tuple[dict, str]]` | The three panels of a series page, each with its caption. |
 | `page_rects` | `(caption_height: float=0.0)` | Where the three panels go, and the caption under them. |
 | `series_spec` | `(order) → dict` | A Figure Builder page of the three series panels, without a caption. |
-| `_engine` | `()` | Return :mod:`results.insights.engine`, imported on first use to avoid a cycle. |
 | `series_order` | `(names) → list[str] \| None` | The names in series order, when exactly one number tells them apart. |
 | `_changes` | `(shares: list[np.ndarray]) → tuple[np.ndarray, np.ndarray, np.ndarray]` | Mean share per position and the q of "the share differs between positions". |
 | `analyse_series` | `(ctx, progress=None) → list` | Propose an ordered map when the groups form a numbered series. |

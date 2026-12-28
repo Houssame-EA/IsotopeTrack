@@ -12,7 +12,7 @@ All formulas mirror the actual implementation in
 core/calibration/regression.py, calibration_methods/te_common.py,
 calibration_methods/TE_mass.py, processing/peak_detection.py,
 loading/SIA_manager.py, core/calibration/, utils/dilution.py,
-tools/mass_fraction_calculator.py and results/cluster/dialog.py.
+tools/mass_fraction_calculator.py and results/cluster/.
 
 ---
 
@@ -21,15 +21,24 @@ tools/mass_fraction_calculator.py and results/cluster/dialog.py.
 | Name | Value |
 |------|-------|
 | `_PIXMAP_CACHE` | `{}` |
-| `REFERENCES` | `{'currie1968': dict(label='Currie 1968', citation='Currie…` |
-| `TOPIC_SENSITIVITY` | `[('h', '\n     <h2>Sensitivity — equations &amp; worked e…` |
-| `TOPIC_TRANSPORT` | `[('h', "\n     <h2>Transport Rate — equations &amp; worke…` |
+| `REFERENCES` | `{'rousseeuw1993': dict(label='Rousseeuw & Croux 1993', ci…` |
+| `TOPIC_SENSITIVITY` | `[('h', '\n     <h2>Equations &amp; worked examples</h2>\n…` |
+| `TOPIC_TRANSPORT` | `[('h', "\n     <h2>Equations &amp; worked examples</h2>\n…` |
 | `TOPIC_DETECTION` | `[('h', '\n     <h2>Detection &amp; Single-Ion Distributio…` |
 | `TOPIC_QUANTIFICATION` | `[('h', "\n     <h2>Quantification — from counts to mass, …` |
-| `TOPIC_CLUSTERING` | `[('h', '\n     <h2>Clustering — every method, explained</…` |
+| `TOPIC_CLUSTERING` | `[('h', "\n     <h2>Clustering — every method, explained</…` |
 | `TOPICS` | `{'sensitivity': TOPIC_SENSITIVITY, 'transport': TOPIC_TRA…` |
 
 ## Classes
+
+### `Prose` *(extends `QLabel`)*
+
+Rich text in the colours of the theme, with links that can be read on light and dark.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `__init__` | `(self, html, pixels=13, parent=None)` | Show the text. |
+| `apply_theme` | `(self, *_)` | Use the colours of the theme. |
 
 ### `EquationLabel` *(extends `QLabel`)*
 
@@ -37,7 +46,7 @@ Label displaying one LaTeX equation, re-rendered on theme change.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, latex, fontsize=13, parent=None)` | Store the LaTeX source and render it. |
+| `__init__` | `(self, latex, fontsize=15, parent=None)` | Store the LaTeX source and render it. |
 | `_render` | `(self)` | Render the equation with the current theme text color. |
 
 ### `ExampleBox` *(extends `QFrame`)*
@@ -64,9 +73,8 @@ is used in IsotopeTrack, and a clickable link to the study.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `render_latex` | `(latex, color, fontsize=13, scale=2.0)` | Render a LaTeX (mathtext) string to a high-DPI QPixmap. |
+| `render_latex` | `(latex, color, fontsize=15, scale=2.0)` | Render a LaTeX (mathtext) string to a high-DPI QPixmap. |
 | `_scroll_ancestor` | `(widget)` | Find the QScrollArea containing a widget, if any. |
 | `_handle_link` | `(href, container)` | Handle a clicked link: jump to a reference or open a URL. |
-| `_prose_label` | `(html)` | Create a themed rich-text prose label. |
 | `_where_html` | `(rows)` | Build the 'where:' parameter-definition table HTML. |
 | `build_topic_widget` | `(topic_key, parent=None)` | Build the widget for one equations topic. |

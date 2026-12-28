@@ -62,6 +62,7 @@ its own parts of the window and takes over what was detected:
 | `show_periodic_table` | `(self)` | Let the user choose the isotope of the particles. |
 | `handle_isotopes_selected` | `(self, selected)` | Use the isotope that was chosen in the periodic table, the first one of several. |
 | `use_isotope` | `(self, element)` | Read an isotope from all samples, to detect its particles. |
+| `masses_changed` | `(self, isotopes)` | Read the signals again when the chosen isotope takes another measured mass now. |
 | `_new_isotope` | `(self, before)` | Take away what was typed for another isotope. |
 | `_runs` | `(self)` | list[Run]: Everything that the isotope is read from. |
 | `_show_signals` | `(self)` | Show the samples that have a signal, in the tables and in the plot. |
@@ -71,12 +72,15 @@ its own parts of the window and takes over what was detected:
 | `_show_chosen_row` | `(self)` | Show the sample whose detection settings were clicked. |
 | `detect_particles_all_samples` | `(self)` | Detect the particles of every sample, each one with its own settings. |
 | `_detect` | `(self, run, settings)` | Detect the particles of a sample outside the ranges that are left out. |
+| `show_run` | `(self, path)` | Show a sample, and scroll to its plot. |
+| `use_settings` | `(self, path, settings)` | Change detection settings of a sample, and detect it again when it was detected before. |
 | `show_sample` | `(self)` | Show the sample above the plot: its signal, and its particles once they were detected. |
 | `_draw` | `(self, run)` | Draw a sample, and the time ranges that are left out of it. |
 | `_show_regions` | `(self, regions)` | Show the time ranges that are left out of the sample above the plot. |
 | `_keep_regions` | `(self)` | Keep the time ranges on the plot, and use the sample without them from now on. |
 | `_draw_again` | `(self)` | Draw the sample again after its particles changed, without moving the view. |
 | `_titles` | `(self)` | list[str]: The titles of the table with the particles. |
+| `_formats` | `(self)` | list[str \| None]: How the numbers of each column of that table are written. |
 | `_rows` | `(self, runs)` | The rows of the table with the particles; behind each row is its particle. |
 | `_show_particles` | `(self)` | Show the particles of the sample above the plot, and count those of all samples. |
 | `_show_particle` | `(self)` | Zoom to the particle whose row was clicked, and draw it in red. |

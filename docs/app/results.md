@@ -32,4 +32,5 @@ Attributes:
 | `_total_mean_median` | `(values)` |  |
 | `summary_of` | `(window, sample, isotope)` | The numbers of an isotope in a sample. |
 | `mean_counts` | `(window, sample)` | The mean signal of every selected isotope in a sample, and its spread. |
-| `mean_signals` | `(window)` | The mean signal of every selected isotope in every sample. |
+| `mean_signals` | `(window, known=None, progress=lambda done: None)` | The mean signal of every selected isotope in every sample. |
+| `_weak` | `(signal)` | How to find a signal again as long as it is in memory. |

@@ -12,7 +12,7 @@ divided by the number of particles per mL of the standard.
 | Name | Value |
 |------|-------|
 | `SOURCES` | `{'nu': 'Folder', 'data': 'CSV', 'tofwerk': 'TOFWERK'}` |
-| `NO_RATE` | `"<div style='text-align: center; color: red;'><h3>No succ…` |
+| `NO_RATE` | `('Transport rate', '—', 'no sample could be calculated')` |
 
 ## Classes
 
@@ -27,12 +27,13 @@ The window of the number method.
 | `_list_samples` | `(self)` |  |
 | `_build_results` | `(self)` |  |
 | `_calibration` | `(self)` | The panel with what is known about the standards, and the rates. |
+| `_show_whole_titles` | `(table)` | Give a table columns as wide as their titles, and the room that is left to the names. |
 | `_new_isotope` | `(self, before)` |  |
 | `_clear_results` | `(self)` |  |
 | `_typed` | `(self)` | What is in the rows of the samples. |
 | `fill_calibration_table` | `(self)` | Give each sample a row with its particles and the time they are from. |
 | `calculate_transport_rates` | `(self)` | Calculate the transport rate of each sample that is used, and their average. |
-| `refresh_efficiency` | `(self)` | Write the summary, also after the sample flow rate changed. |
-| `_summary` | `(self)` | str: The average rate with its spread, and the efficiency when a flow rate is set. |
+| `refresh_efficiency` | `(self)` | Show the average rate, also after the sample flow rate changed. |
+| `_summary` | `(self)` | str: The same for version 1.15, which shows it when it opens the project. |
 | `_more_state` | `(self)` |  |
 | `_restore_results` | `(self, state, names)` | Put back what was typed for each sample, and the rates. |
