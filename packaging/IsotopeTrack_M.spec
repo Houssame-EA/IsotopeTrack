@@ -322,6 +322,7 @@ a = Analysis(
         'results.ai.synthetic',
         'results.ai.theme',
         'results.ai.widgets',
+        'results.cluster.dialog',
         'results.cluster.node',
         'results.cluster.window.main',
         'results.cluster.sweep.window',
