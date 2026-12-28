@@ -785,8 +785,8 @@ app = BUNDLE(
     bundle_identifier='com.isotrack.app',
     info_plist={
         'NSHighResolutionCapable': 'True',
-        'CFBundleShortVersionString': '1.15.0',
-        'CFBundleVersion': '1.15.0',
+        'CFBundleShortVersionString': '1.16.0',
+        'CFBundleVersion': '1.16.0',
         'CFBundleDisplayName': 'IsotopeTrack',
         'CFBundleName': 'IsotopeTrack',
         'NSRequiresAquaSystemAppearance': 'False',
