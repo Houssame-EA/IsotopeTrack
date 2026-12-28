@@ -251,6 +251,12 @@ def test_a_folder_without_a_laser_has_no_lines(tmp_path):
     assert laser_folders(tmp_path / "sample") == []
 
 
+def test_folders_with_many_measurements(tmp_path):
+    first = write_image(tmp_path / "month" / "21", "A")
+    second = write_image(tmp_path / "month", "B")
+    assert laser_folders(tmp_path / "month") == [first / "Image001", second / "Image001"]
+
+
 def folder_with(tmp_path, *plans, group=1):
     """A folder with this plan, still without runs."""
     folder = tmp_path / "run" / "Image001"

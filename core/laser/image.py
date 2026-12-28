@@ -320,6 +320,27 @@ def isotopes_at(masses):
     return found
 
 
+def one_each(isotopes, preferred):
+    """One isotope for each element, chosen as in the periodic table.
+
+    Args:
+        isotopes (dict[str, int]): From :func:`isotopes_at`.
+        preferred (dict[str, str]): For each element its isotope with little interference and much abundance.
+
+    Returns:
+        dict[str, int]: That isotope of each element, or the most abundant one that was measured.
+    """
+    best = {}
+    for element in element_data():
+        symbol = element["symbol"]
+        names = {f"{round(one['mass'])}{symbol}": one.get("abundance") or 0
+                 for one in element.get("isotopes") or () if isinstance(one, dict)}
+        measured = [name for name in names if name in isotopes]
+        if measured:
+            best[max(measured, key=lambda name: (name == preferred.get(symbol), names[name]))] = symbol
+    return {name: place for name, place in isotopes.items() if name in best}
+
+
 def spread_of(values):
     """How much the pixels differ, as relative standard deviation in %; None without a mean above 0."""
     values = np.asarray(values)[np.isfinite(values)]

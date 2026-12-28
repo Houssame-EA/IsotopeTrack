@@ -10,6 +10,8 @@ from ui.laser.look import Look
 from utils.unit import units
 
 ALONG, ACROSS, SHOT = "Distance along the line (µm)", "Across the lines (µm)", "Shot"
+SHORT_NAMES = {ALONG: "Along (µm)", ACROSS: "Across (µm)"}
+"""The names of the axes for one of several panels, which have less room."""
 
 
 @dataclass
@@ -21,14 +23,12 @@ class Layer:
         values (np.ndarray): Row and pixel; not a number where nothing was measured.
         low (float): Lower end of the colour scale.
         top (float): Upper end of it.
-        color (str): Its colour among others in one image, empty for a colour map.
     """
 
     isotopes: list
     values: np.ndarray
     low: float
     top: float
-    color: str = ""
 
     @property
     def name(self):
@@ -43,10 +43,10 @@ class Layer:
 
 @dataclass
 class Shown:
-    """An image with one or more layers.
+    """An image, or the curves of several isotopes.
 
     Attributes:
-        layers (list[Layer]): One, or several that are laid over each other.
+        layers (list[Layer]): One for an image, or one for each curve.
         unit (str): Unit of the values, empty for a ratio.
         pixel (float): Width of a pixel in µm.
         spacing (float | None): Distance between the lines in µm; None when they

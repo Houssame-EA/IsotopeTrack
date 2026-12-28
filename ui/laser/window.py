@@ -5,57 +5,70 @@ import logging
 from pathlib import Path
 
 import numpy as np
+import qtawesome as qta
 from PySide6.QtCore import QSettings, Qt
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from core.laser.image import build, same_masses, spread_of
+from core.laser.image import build, one_each, same_masses, spread_of
 from core.laser.lines import images_of, is_even, row_names
 from core.laser.shots import delay_from
 from core.model import Isotope
-from loading.nu_laser import laser_folders, read_line, read_lines
+from loading.nu_laser import laser_folders, read_line, read_lines, why_no_lines
 from results.figure_builder.core.images import limits
+from save_export import laser_project
 from tools.theme import theme, view_switch_qss
+from ui import icons
 from ui.busy_lock import busy
 from ui.dialogs.open_data import choose_folders
-from ui.laser import share
+from ui.laser import saved, share
 from ui.laser.facts import FactsCard
-from ui.laser.look import MIX, RATIO, Look, LookRow
-from ui.laser.mix import MOST
-from ui.laser.picture import LargeImage, SmallImage
+from ui.laser.look import PANEL_COLORS, RATIO, Look, LookRow
+from ui.laser.panels import MOST_PANELS, ImagePanels
+from ui.laser.picture import SmallImage
 from ui.laser.profile import ProfilePlot
 from ui.laser.shots import ShotsView
 from ui.laser.shown import Layer, Shown, amount, written
 from ui.progress import each_in_background
 from utils.unit import units
 from widget.page_window import PageWindow, button, label, make_card
+from widget.periodic_table_widget import IsotopeDisplay
 
 _itk_log = logging.getLogger("IsotopeTrack.ui.laser.window")
 
+FILES = f"Laser project (*{laser_project.ENDING})"
+
 COUNTS, SHARE = "Counts/s", "% of total signal"
-WITH_SIGNAL, ONE_EACH, EVERY = "With a signal", "One for each element", "All measured"
+ONE_EACH, EVERY = "One for each element", "All measured"
 """Which isotopes are shown."""
 
 IMAGE, PROFILE, SHOTS = "Image", "Profile", "Shots"
 """What is in the middle: the pixels, the mean of the lines as curves, or the signal with a mark for each shot."""
 
-FIRST_MIX = 3
-"""A mix begins with so many elements."""
+MOST_CURVES = 6
+"""So many isotopes are shown with their shots."""
+
+PANELS = ("images", "Images"), ("facts", "Lines on the stage"), ("isotopes", "Isotopes")
+"""What is around the large image and can be hidden."""
 
 TO_MEASURE = 12
 """So many isotopes are used to measure the time from a shot to its signal."""
@@ -63,8 +76,7 @@ TO_MEASURE = 12
 MOST_TOLD = 6
 """So many isotopes are listed for the region."""
 
-CLICK, CLICK_MIX = ("Click one to see it large, Cmd- or Ctrl-click for several",
-                    f"Click to put one in the mix or to take it out, {MOST} at most")
+CLICK = "Click one to see it large, Cmd- or Ctrl-click to see several beside each other"
 
 
 def _settings():
@@ -95,6 +107,8 @@ class LaserWindow(PageWindow):
         self.chosen, self.unit = [], COUNTS
         self.look, self.builder = Look.saved(_settings()), None
         self._delays, self.single, self._read = {}, False, None
+        self.looks, self.typed, self._active = {}, {}, None
+        self.path, self.unsaved, self._page_design = None, False, None
         body = QHBoxLayout()
         body.setSpacing(12)
         body.addWidget(self._build_list())
@@ -107,9 +121,19 @@ class LaserWindow(PageWindow):
         self._connect_facts()
         top.addWidget(self.facts)
         middle.addLayout(top, 3)
-        middle.addWidget(self._build_isotopes(), 2)
+        self._isotopes_card = self._build_isotopes()
+        middle.addWidget(self._isotopes_card, 2)
         body.addLayout(middle, 1)
         self.page.addLayout(body, 1)
+        self._around = dict(zip((name for name, _ in PANELS), (self._list_card, self.facts, self._isotopes_card)))
+        self.only_figure = False
+        hidden = str(_settings().value("laser/hidden", "")).split()
+        for name, action in self._panel_actions.items():
+            action.setChecked(name not in hidden)
+        for keys, action in ((QKeySequence.StandardKey.Save, self.save_project),
+                             (QKeySequence.StandardKey.SaveAs, lambda: self.save_project(True)),
+                             (QKeySequence.StandardKey.Open, self.open_project)):
+            QShortcut(QKeySequence(keys), self).activated.connect(lambda action=action: action())
         units.unitsChanged.connect(self._draw)
         self.apply_theme()
         self._show()
@@ -117,6 +141,7 @@ class LaserWindow(PageWindow):
     def _build_list(self):
         card, inside = make_card("Images")
         card.setFixedWidth(220)
+        self._list_card = card
         self.list = QListWidget()
         self.list.setFrameShape(QFrame.Shape.NoFrame)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -127,12 +152,20 @@ class LaserWindow(PageWindow):
         inside.addWidget(self.import_button)
         self.remove_button = button("Remove image", self.remove, tip="Take the image out of the list. No file is changed.")
         inside.addWidget(self.remove_button)
+        row = QHBoxLayout()
+        self.open_button = button("Open…", self.open_project, tip="Open a laser project")
+        self.keep_button = button("Save project", self.save_project,
+                                  tip="Keep all images with their numbers, the colours, the scales and the page of the\n"
+                                      "Figure Builder in one file. It opens without the run folders.")
+        row.addWidget(self.open_button)
+        row.addWidget(self.keep_button, 1)
+        inside.addLayout(row)
         return card
 
     @property
     def isotope(self):
-        """str | None: The isotope that is shown large."""
-        return self.chosen[0] if self.chosen else None
+        """str | None: The isotope that is shown large, or that of the panel that was clicked."""
+        return self._active if self._active in self.chosen else self.chosen[0] if self.chosen else None
 
     def _build_image(self):
         card, inside = make_card()
@@ -152,12 +185,13 @@ class LaserWindow(PageWindow):
             (COUNTS, "Signal without the gas blank"),
             (SHARE, "Part of the signal of all isotopes that have one. It takes away how much\n"
                     "material the laser took, which can change along a line.")))
+        row.addWidget(self._build_panel_button())
         inside.addLayout(row)
         self.look_row = LookRow(self.look)
-        self.look_row.shown.connect(self._draw)
+        self.look_row.shown.connect(self._kind_changed)
         self.look_row.changed.connect(self._look_changed)
         inside.addWidget(self.look_row)
-        self.large, self.profile, self.shots = LargeImage(), ProfilePlot(), ShotsView()
+        self.large, self.profile, self.shots = ImagePanels(), ProfilePlot(), ShotsView()
         self.shots.line_chosen.connect(self._draw)
         self.shots.delay_chosen.connect(self._use_delay)
         self.middle = QStackedWidget()
@@ -172,6 +206,7 @@ class LaserWindow(PageWindow):
         self.status_label = label("", "cardNote")
         self.large.pointed.connect(self.status_label.setText)
         self.large.region_changed.connect(self._region_moved)
+        self.large.picked.connect(self._pick)
         row.addWidget(self.status_label, 1)
         self.copy_button = button("Copy", self.copy, tip="Copy what is chosen, then paste it in the Figure Builder, in\n"
                                                          "PowerPoint, Word or anywhere else")
@@ -181,9 +216,54 @@ class LaserWindow(PageWindow):
         for one in (self.copy_button, self.builder_button, self.save_button):
             row.addWidget(one)
         inside.addLayout(row)
+        self._below = self.status_label, self.copy_button, self.builder_button, self.save_button
         self.progress_bar = QProgressBar(self)
         self.progress_bar.hide()
         return card
+
+    def _build_panel_button(self):
+        """The button that leaves only the figure, with a menu for each panel around it."""
+        self.panel_button = QToolButton()
+        self.panel_button.setObjectName("panelButton")
+        self.panel_button.setCheckable(True)
+        self.panel_button.setFixedHeight(30)
+        self.panel_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.panel_button.setToolTip("Show only the figure; click again or press Esc to go back.\nThe arrow hides single panels.")
+        self.panel_button.clicked.connect(self.show_only_figure)
+        menu, self._panel_actions = QMenu(self.panel_button), {}
+        for name, text in PANELS:
+            action = QAction(text, menu, checkable=True, checked=True)
+            action.toggled.connect(lambda _on: self._panels_chosen())
+            menu.addAction(action)
+            self._panel_actions[name] = action
+        self.panel_button.setMenu(menu)
+        return self.panel_button
+
+    def _panels_chosen(self):
+        """Show the panels that are chosen in the menu, and keep that for the next start."""
+        _settings().setValue("laser/hidden", " ".join(name for name, one in self._panel_actions.items() if not one.isChecked()))
+        self.show_only_figure(False)
+
+    def show_only_figure(self, only):
+        """Hide everything around the figure, or show it again.
+
+        Args:
+            only (bool): Whether only the figure stays, with its name and the switches.
+        """
+        self.only_figure = only
+        self.panel_button.setChecked(only)
+        for name, card in self._around.items():
+            card.setVisible(not only and self._panel_actions[name].isChecked())
+        for widget in (*self._below, self.page.itemAt(0).widget()):
+            widget.setVisible(not only)
+        self.look_row.setVisible(not only and self.middle.currentWidget() is not self.shots)
+
+    def keyPressEvent(self, event):
+        """Esc shows everything again before it closes the window."""
+        if event.key() == Qt.Key.Key_Escape and self.only_figure:
+            self.show_only_figure(False)
+        else:
+            super().keyPressEvent(event)
 
     def _add_switch(self, row, choose, sides):
         """Add a switch with two or more sides to a row; the first one is on."""
@@ -212,7 +292,7 @@ class LaserWindow(PageWindow):
     def _connect_facts(self):
         """Do what the user sets in the card beside the image."""
         facts = self.facts
-        facts.scale_typed.connect(self._draw)
+        facts.scale_typed.connect(self._scale_typed)
         facts.square_chosen.connect(self._draw)
         facts.region_wanted.connect(self.large.set_region)
         facts.delay_typed.connect(self._use_delay)
@@ -223,11 +303,12 @@ class LaserWindow(PageWindow):
         card, inside = make_card()
         row = QHBoxLayout()
         row.addWidget(label("Isotopes", "cardTitle"))
-        self._how = label(CLICK, "cardNote")
-        row.addWidget(self._how)
+        row.addWidget(label(CLICK, "cardNote"))
         row.addStretch()
         self.which = QComboBox()
-        self.which.addItems([WITH_SIGNAL, ONE_EACH, EVERY])
+        self.which.addItems([ONE_EACH, EVERY])
+        self.which.setToolTip("One for each element: the isotope that a click in the periodic table chooses,\n"
+                              "with little interference and a high abundance")
         self.which.currentIndexChanged.connect(lambda _index: self._list_isotopes())
         row.addWidget(self.which)
         inside.addLayout(row)
@@ -250,6 +331,7 @@ class LaserWindow(PageWindow):
         if hasattr(self, "which"):
             for switch in self._switches:
                 switch.setStyleSheet(view_switch_qss(theme.palette))
+            self.panel_button.setIcon(qta.icon(icons.WIDE, color=theme.palette.text_primary))
             self.list.setStyleSheet(
                 f"QListWidget {{ background: transparent; color: {theme.palette.text_primary}; outline: none; }}"
                 f"QListWidget::item {{ padding: 6px 8px; border-radius: 5px; }}"
@@ -269,15 +351,16 @@ class LaserWindow(PageWindow):
         """Add the images of run folders.
 
         Args:
-            folders (Iterable[str]): Folders of measurements, with their ``laser.info``.
+            folders (Iterable[str]): Folders of measurements, or folders with many of them. Those without
+                a laser line are left out.
         """
-        found, told = [], []
+        found, told, without = [], [], {}
         for folder in folders:
             try:
-                places = laser_folders(folder)
-                found += [line for place in places for line in read_lines(place)]
-                if not places:
-                    told.append(f"{Path(folder).name}: there is no laser.info in it")
+                lines = [line for place in laser_folders(folder) for line in read_lines(place)]
+                found += lines
+                if not lines:
+                    without.setdefault(why_no_lines(folder), []).append(Path(folder).name)
             except (OSError, ValueError, KeyError) as error:
                 _itk_log.exception("Could not read the laser lines of %s", folder)
                 told.append(f"{Path(folder).name}: {error}")
@@ -291,7 +374,13 @@ class LaserWindow(PageWindow):
             self._made = {key: made for key, made in self._made.items() if key in now}
             first = next(number for number, (_, rows) in enumerate(self.images)
                          if _key_of(rows) not in before)
+            self.unsaved = True
             self._list_images(first)
+        if found and without:
+            number = sum(map(len, without.values()))
+            self.status_label.setText(f"{number} folder{'s' if number > 1 else ''} without a laser line left out.")
+        elif without:
+            told += [f"{names[0] if len(names) == 1 else f'{len(names)} folders'}: {why}" for why, names in without.items()]
         if told:
             QMessageBox.information(self, "Laser lines", "\n".join(told))
 
@@ -314,6 +403,7 @@ class LaserWindow(PageWindow):
             self._made.pop(_key_of(rows), None)
             for row in rows:
                 self._delays.pop(row.key, None)
+            self.unsaved = True
             self._list_images(number)
 
     @property
@@ -363,24 +453,38 @@ class LaserWindow(PageWindow):
         number = self.list.currentRow()
         if 0 <= number < len(self.images) and self.delay != delay:
             rows = self.images[number][1]
+            if not self._can_read(rows):
+                return
             for row in rows:
                 self._delays.pop(row.key, None)
                 if delay is not None:
                     self._delays[row.key] = delay
             self._made.pop(_key_of(rows), None)
+            self.unsaved = True
             self._open()
+
+    def _can_read(self, rows):
+        """Whether the run folders of an image are there; tells the user when they are not."""
+        gone = [row.path for row in rows if not Path(row.path).is_dir()]
+        if gone:
+            QMessageBox.information(self, "Laser lines", f"The run folder is not there any more:\n{gone[0]}\n\n"
+                                    "The image stays as it is. For another pixel or delay its lines have to be read again.")
+            self._show()
+        return not gone
 
     def _use_pixel(self, single):
         """Work all images out again with a pixel for each shot, or for each spot."""
-        if self.single != single:
+        number = self.list.currentRow()
+        if self.single != single and 0 <= number < len(self.images) and self._can_read(self.images[number][1]):
             self.single = single
-            self._made.clear()
+            self._made = {key: made for key, made in self._made.items() if not all(Path(path).is_dir() for path, _ in key)}
+            self.unsaved = True
             self._open()
 
     def _show(self):
         """Show what is open, or that there is nothing yet."""
         image = self.image
-        for widget in (*self._switches, self.look_row, self.remove_button, self.which,
+        for widget in (*self._switches, self.look_row, self.remove_button, self.which, self.keep_button,
                        self.copy_button, self.builder_button, self.save_button):
             widget.setEnabled(image is not None)
         self.facts.show_image(image, self.single, self.delay is not None)
@@ -407,17 +511,10 @@ class LaserWindow(PageWindow):
 
     def _places(self):
         """dict[str, int]: The isotopes that are shown, and the place of their mass."""
-        image, which = self.image, self.which.currentText()
-        if image is None:
+        if self.image is None:
             return {}
-        if which != ONE_EACH:
-            return image.isotopes if which == EVERY else image.with_signal
-        best = {}
-        for name, place in image.with_signal.items():
-            element, rate = Isotope.named(name).element, np.nanmean(image.rate(name))
-            if element not in best or rate > best[element][0]:
-                best[element] = rate, name, place
-        return {name: place for _, name, place in best.values()}
+        measured = self.image.isotopes
+        return measured if self.which.currentText() == EVERY else one_each(measured, IsotopeDisplay.PREFERRED_ISOTOPES)
 
     def _list_isotopes(self):
         """Give every isotope that is shown its small image."""
@@ -433,19 +530,13 @@ class LaserWindow(PageWindow):
         self._arrange()
         self.chosen = [name for name in self.chosen if name in self._small]
         if self._small and not self.chosen:
-            self.chosen = self._strongest(1)
-        self._draw_small()
+            self.chosen = [max(self._small, key=self._strength)]
         self._draw()
 
-    def _strongest(self, count, besides=()):
-        """The isotopes with the highest signal, each of another element."""
-        found, taken = [], {Isotope.named(name).element for name in besides}
-        for name in sorted(self._small, key=lambda name: -np.nan_to_num(np.nanmean(self.image.rate(name)))):
-            element = Isotope.named(name).element
-            if element not in taken and len(found) < count:
-                found.append(name)
-                taken.add(element)
-        return found
+    def _strength(self, name):
+        """How strong the signal of an isotope is; one above the gas blank comes before all others."""
+        values = self.image.rate(name)
+        return name in self.image.with_signal, float(np.nanmean(values)) if np.isfinite(values).any() else -np.inf
 
     def _arrange(self):
         """Put the small images in as many columns as there is room for."""
@@ -477,42 +568,64 @@ class LaserWindow(PageWindow):
         """The unit of the values, as it stands behind a number."""
         return "" if self.look_row.shows == RATIO else "counts/s" if self.unit == COUNTS else "% of total"
 
-    def _layer(self, isotopes, values, color="", typed=False):
+    def _layer(self, isotopes, values):
         """An isotope or a ratio with the ends of its colour scale."""
-        ends = self.facts.limits if typed else [None, None]
+        ends = self.typed.get((" / ".join(isotopes), self._unit_text()), (None, None))
         seen = np.nanpercentile(values, 99.5) if np.isfinite(values).any() else 1.0
         low, top = limits(values, ends[0], rounded_up(seen) if ends[1] is None else ends[1], self.look.log)
-        return Layer(isotopes, values, low, top, color)
+        return Layer(isotopes, values, low, top)
 
-    def _shown(self, layers):
-        """An image with these layers."""
+    def look_of(self, name):
+        """How an isotope is drawn: like all, or with colours of its own when several are shown.
+
+        Args:
+            name (str): The isotope.
+
+        Returns:
+            Look: The colours; what else is chosen is the same for all.
+        """
+        if len(self.chosen) < 2 or not self.look.own or name not in self.chosen:
+            return self.look
+        if name not in self.looks:
+            taken = [(look.colors, look.reverse) for one, look in self.looks.items() if one in self.chosen]
+            free = [colors for colors in PANEL_COLORS if colors not in taken] or PANEL_COLORS
+            self.looks[name] = Look(*free[0])
+        own = self.looks[name]
+        vars(own).update({**vars(self.look), "colors": own.colors, "reverse": own.reverse})
+        return own
+
+    def _shown(self, layers, look=None):
+        """An image or curves with these layers."""
         image = self.image
         spacing = image.spacing if is_even(image.rows) else None
         return Shown(layers, self._unit_text(), image.pixel, spacing, row_names(image.rows),
-                     bool(spacing) and self.facts.square.isChecked(), Look(**vars(self.look)), image.rows[0].is_spot)
+                     bool(spacing) and self.facts.square.isChecked(), Look(**vars(look or self.look)), image.rows[0].is_spot)
 
     def shown(self, name=None):
         """What the large image shows.
 
         Args:
-            name (str | None): The first isotope; None for the one that is chosen.
+            name (str | None): One of the chosen isotopes; None for the active one.
 
         Returns:
             Shown: The image.
         """
         name, below = name or self.isotope, self.look_row.below
-        if below:
-            return self._shown([self._layer([name, below], self.image.ratio(name, below), typed=True)])
-        if self.look_row.shows == MIX:
-            return self._shown([self._layer([one], self.values_of(one), color)
-                                for one, color in self.look_row.mix.colors.items()])
-        return self._shown([self._layer([name], self.values_of(name), typed=True)])
+        layer = self._layer([name, below], self.image.ratio(name, below)) if below else self._layer([name], self.values_of(name))
+        return self._shown([layer], self.look_of(name))
 
     def all_shown(self):
-        """list[Shown]: An image for each chosen isotope; a single one for a mix."""
-        if self.look_row.shows == MIX:
-            return [self.shown()]
-        return [self.shown(name) for name in self.chosen]
+        """list[Shown]: An image for each chosen isotope; with the same scale when the user wants that."""
+        images = [self.shown(name) for name in self.chosen]
+        if len(images) > 1 and self.look.same:
+            layers = [image.layers[0] for image in images]
+            active = layers[self.chosen.index(self.isotope)]
+            low, top = self.typed.get((active.name, images[0].unit), (None, None))
+            low = min(layer.low for layer in layers) if low is None else active.low
+            top = max(layer.top for layer in layers) if top is None else active.top
+            for layer in layers:
+                layer.low, layer.top = low, top
+        return images
 
     def curves(self):
         """Shown: The chosen isotopes together, for the profile."""
@@ -525,71 +638,58 @@ class LaserWindow(PageWindow):
         for name, small in self._small.items():
             values = self.values_of(name)
             spread = spread_of(values)
-            small.show_image(self._layer([name], values), self.look, "" if spread is None else f"RSD {spread:.0f} %")
+            about = ("no signal" if name not in self.image.with_signal else "" if spread is None else f"RSD {spread:.0f} %")
+            small.show_image(self._layer([name], values), self.look_of(name), about)
             small.setChecked(name in self.chosen)
 
     def _draw(self, *_):
         """Draw the image, the profile or the shots, and tell about it."""
-        image, view, kind = self.image, self.middle.currentWidget(), self.look_row.shows
+        image, view = self.image, self.middle.currentWidget()
         for action in (self.copy_button, self.builder_button, self.save_button):
             action.setEnabled(bool(image and self.chosen))
-        self._how.setText(CLICK_MIX if kind == MIX else CLICK)
         if image is None or not self.chosen:
             if image is not None:
-                self._show_nothing("No signal", "No isotope is above the gas blank. “All measured” shows them anyway.")
+                self._show_nothing("No isotope", "No isotope of an element was measured.")
                 self.facts.told["Mean"].setText("–")
                 self.facts.in_region.clear()
-                self._fill_mix()
             return
         self.look_row.list_isotopes(list(self._small), self.isotope)
-        self._fill_mix()
-        shown = self.shown()
+        images, active = self.all_shown(), self.chosen.index(self.isotope)
+        shown = images[active]
+        self.look_row.show_colors(self.look_of(self.isotope), len(self.chosen) > 1)
+        self.facts.show_limits(self.typed.get((shown.layers[0].name, shown.unit), (None, None)))
         self.nothing.hide()
         self.middle.show()
-        self.large.show_image(shown)
+        self.large.show_images(images, active)
         if view is self.profile:
             self.profile.show_layers(self.curves(), self.large.region)
         elif view is self.shots:
             self._draw_shots()
         self._tell(shown, view)
-        for name, small in self._small.items():
-            small.setChecked(name in self.chosen)
-
-    def _fill_mix(self):
-        """Give the isotopes of a mix their colours; a new mix begins with the strongest elements."""
-        if self.look_row.shows != MIX:
-            return
-        if len(self.chosen) == 1 and not self.look_row.mix.buttons:
-            self.chosen += self._strongest(FIRST_MIX - 1, self.chosen)
-        self.chosen = self.chosen[:MOST]
-        self.look_row.mix.show_isotopes(self.chosen)
+        self._draw_small()
 
     def _tell(self, shown, view):
         """Write what is shown, and set what can be used for it."""
-        first, one, kind = shown.layers[0], len(shown.layers) == 1, self.look_row.shows
+        first = shown.layers[0]
         spread = spread_of(first.values)
-        alone = one and view is not self.shots and (len(self.chosen) == 1 or view is self.large)
-        told = one and np.isfinite(first.values).any()
+        alone = view is not self.shots and (len(self.chosen) == 1 or view is self.large)
+        told = np.isfinite(first.values).any()
         self._name.setText(self._title_of(shown, view))
         self._spread.setText("" if spread is None or not alone else f"pixel variation (RSD) {spread:.0f} %")
         self.facts.told["Mean"].setText(written(np.nanmean(first.values), shown.unit) if told else "–")
-        for end in (self.facts.low, self.facts.top):
-            end.setEnabled(one)
         self.facts.square.setEnabled(bool(shown.spacing))
         for side in self.units.values():
-            side.setEnabled(kind != RATIO and view is not self.shots)
-        self.look_row.setVisible(view is not self.shots)
+            side.setEnabled(self.look_row.shows != RATIO and view is not self.shots)
+        self.look_row.setVisible(view is not self.shots and not self.only_figure)
         self._tell_region()
-        many = len(self.chosen) if kind != MIX and view is self.large else 1
+        many = len(self.chosen) if view is self.large else 1
         self.copy_button.setText(f"Copy {many} images" if many > 1 else "Copy")
 
     def _title_of(self, shown, view):
-        """What is shown; the isotopes of a mix have their names and colours in the row below."""
+        """What is shown."""
         if view is self.shots:
-            return ", ".join(Isotope.named(name).superscript for name in self.chosen[:MOST])
-        if view is self.profile:
-            return self.curves().title
-        return f"Mix of {len(shown.layers)}" if shown.layers[0].color else shown.title
+            return ", ".join(Isotope.named(name).superscript for name in self.chosen[:MOST_CURVES])
+        return self.curves().title if view is self.profile else shown.title
 
     # ── The shots ──────────────────────────────────────────────────────
 
@@ -613,7 +713,7 @@ class LaserWindow(PageWindow):
             self.shots.show_signal(signal, delay, measured)
         else:
             self.shots.show_delay(delay)
-        self.shots.show_isotopes({name: image.isotopes[name] for name in self.chosen[:MOST]})
+        self.shots.show_isotopes({name: image.isotopes[name] for name in self.chosen[:MOST_CURVES]})
 
     @staticmethod
     def _read_shots(image, row):
@@ -659,19 +759,36 @@ class LaserWindow(PageWindow):
 
         Args:
             name (str): The isotope.
-            besides (bool): Whether the others stay chosen, as they always do in a mix; a chosen one is
-                taken out then.
+            besides (bool): Whether the others stay chosen; a chosen one is taken out then.
         """
-        mixes = self.look_row.shows == MIX
-        if not besides and not mixes:
-            self.chosen = [name]
-            self.facts.forget_scale()
-        elif name not in self.chosen:
-            if not mixes or len(self.chosen) < MOST:
-                self.chosen.append(name)
-        elif len(self.chosen) > 1:
-            self.chosen.remove(name)
+        if not besides:
+            self.chosen, self._active = [name], name
+        elif name in self.chosen:
+            if len(self.chosen) > 1:
+                self.chosen.remove(name)
+        elif len(self.chosen) < MOST_PANELS:
+            self._active = self.isotope
+            self.chosen.append(name)
         self._draw()
+        if besides and name not in self.chosen and len(self.chosen) == MOST_PANELS:
+            self.status_label.setText(f"At most {MOST_PANELS} isotopes can be beside each other.")
+
+    def _pick(self, number):
+        """Make a panel the one whose colours and scale the user changes."""
+        if number < len(self.chosen) > 1 and self.chosen[number] != self.isotope:
+            self._active = self.chosen[number]
+            self._draw()
+
+    def _scale_typed(self):
+        """Keep the typed ends of the colour scale for what is shown."""
+        shown = self.shown()
+        self.typed[(shown.layers[0].name, shown.unit)] = tuple(self.facts.limits)
+        self._draw()
+
+    def _kind_changed(self):
+        """Show isotopes or ratios."""
+        if self.image is not None:
+            self._draw()
 
     def show_unit(self, unit):
         """Show the images in another unit.
@@ -681,8 +798,6 @@ class LaserWindow(PageWindow):
         """
         self.unit = unit
         self.units[unit].setChecked(True)
-        self.facts.forget_scale()
-        self._draw_small()
         self._draw()
 
     def show_view(self, view):
@@ -701,7 +816,6 @@ class LaserWindow(PageWindow):
     def _look_changed(self):
         """Draw in the new colours, and keep them."""
         self.look.save(_settings())
-        self._draw_small()
         self._draw()
 
     # ── Other places ───────────────────────────────────────────────────
@@ -724,7 +838,7 @@ class LaserWindow(PageWindow):
     def open_in_figure_builder(self):
         """Put what is chosen on the page of the Figure Builder that belongs to this window."""
         if self.builder is None:
-            self.builder = share.new_builder(self)
+            self.builder = share.new_builder(self, self._page_design)
         self.builder.add_images(self.panels())
         self.builder.show()
         self.builder.raise_()
@@ -740,6 +854,84 @@ class LaserWindow(PageWindow):
             shown = [self.curves()] if view is self.profile else self.all_shown()
             table = share.table_of(shown, [row.across for row in self.image.rows])
         share.save(self, name, self.panels(), table)
+
+
+    # ── The project ────────────────────────────────────────────────────
+
+    def may_go(self):
+        """Offer to save the images before they are gone.
+
+        Returns:
+            bool: False when the user wants to keep them open.
+        """
+        if not self.unsaved or not self.images:
+            return True
+        button_ = QMessageBox.StandardButton
+        over = self if self.isVisible() else self.parentWidget()
+        answer = QMessageBox.question(over, "Save laser project?", "The laser images are not saved. Do you want to save them?",
+                                      button_.Save | button_.Discard | button_.Cancel, button_.Save)
+        return self.save_project() if answer == button_.Save else answer != button_.Cancel
+
+    def save_project(self, other=False):
+        """Keep all images and how they are shown in a file.
+
+        Args:
+            other (bool): Whether to ask for a file although there is one already.
+
+        Returns:
+            bool: Whether it is saved.
+        """
+        path = self.path
+        if not self.images:
+            return False
+        if path is None or other:
+            first = str(path or Path.home() / f"{self.images[0][0]}{laser_project.ENDING}".replace("/", "-"))
+            path, _ = QFileDialog.getSaveFileName(self, "Save laser project", first, FILES)
+            if not path:
+                return False
+            path = Path(path)
+            path = path if path.suffix == laser_project.ENDING else path.with_name(path.name + laser_project.ENDING)
+        made, shown = [self._made.get(_key_of(rows)) for _, rows in self.images], saved.state_of(self)
+        try:
+            with busy(self, "Saving the laser project"):
+                each_in_background(lambda _report: iter([laser_project.save(path, self.images, made, shown)]), lambda _: None)
+        except OSError as error:
+            _itk_log.exception("Could not save the laser project %s", path)
+            QMessageBox.warning(self, "Save laser project", f"It could not be saved: {error}")
+            return False
+        self._is_kept_in(path)
+        self.status_label.setText(f"Saved as {path.name}")
+        return True
+
+    def open_project(self, path=None):
+        """Show the images of a file instead of those that are open.
+
+        Args:
+            path (str | Path | None): The file; None to ask for it.
+        """
+        if not self.may_go():
+            return
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Open laser project", str(self.path.parent if self.path else Path.home()), FILES)
+        if not path:
+            return
+        found = []
+        try:
+            with busy(self, "Opening the laser project"):
+                each_in_background(lambda _report: iter([laser_project.load(path)]), found.append)
+        except (OSError, ValueError) as error:
+            _itk_log.warning("Could not open the laser project %s: %s", path, error)
+            QMessageBox.warning(self, "Open laser project", str(error))
+            return
+        images, made, shown = found[0]
+        self.images = images
+        self._made = {_key_of(rows): image for (_, rows), image in zip(images, made) if image is not None}
+        saved.show_state(self, shown)
+        self._is_kept_in(Path(path))
+
+    def _is_kept_in(self, path):
+        self.path, self.unsaved = path, False
+        self.setWindowTitle(f"Laser images: {path.stem}")
 
 
 def _key_of(rows):

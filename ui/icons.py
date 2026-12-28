@@ -24,6 +24,9 @@ REMOVE = "fa6s.file-circle-minus"
 SENSITIVITY, TRANSPORT_RATE = "fa6s.chart-line", "fa6s.scale-balanced"
 """The two calibrations."""
 
+WIDE = "fa6s.up-right-and-down-left-from-center"
+"""Hide what is around a figure."""
+
 CALCULATE = "fa6s.calculator"
 """Work out a result."""
 

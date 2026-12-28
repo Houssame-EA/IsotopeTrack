@@ -35,15 +35,14 @@ def image_panel(shown):
     Returns:
         dict: Settings of the panel.
     """
-    one, look = shown.layers[0] if len(shown.layers) == 1 else None, shown.look
+    layer, look = shown.layers[0], shown.look
     return {
-        "kind": "image", "title": one.name if one else "", "colormap": look.colors, "reverse_cmap": look.reverse,
-        "log_color": look.log, "smooth": look.smooth, "aspect_equal": shown.square, "legend_loc": "best" if one else "outside right",
-        "c_min": f"{one.low:g}" if one else "", "c_max": f"{one.top:g}" if one else "",
+        "kind": "image", "title": layer.name, "colormap": look.colors, "reverse_cmap": look.reverse,
+        "log_color": look.log, "smooth": look.smooth, "aspect_equal": shown.square,
+        "c_min": f"{layer.low:g}", "c_max": f"{layer.top:g}",
         "image": {
-            "layers": [{"name": layer.name, "values": pack(layer.values), "top": layer.top, "color": layer.color}
-                       for layer in shown.layers],
-            "isotopes": sorted({name for layer in shown.layers for name in layer.isotopes}),
+            "layers": [{"name": layer.name, "values": pack(layer.values), "top": layer.top, "color": ""}],
+            "isotopes": sorted(layer.isotopes),
             "width": shown.width, "height": shown.height if shown.spacing else None,
             "rows": [] if shown.spacing else list(shown.rows), "unit": shown.unit or "ratio",
             "x_name": shown.along, "y_name": ACROSS if shown.spacing else "", "length_unit": "µm"}}
@@ -185,17 +184,18 @@ def table_of(shown_images, heights):
     return pd.concat(parts, ignore_index=True)
 
 
-def new_builder(parent):
-    """An empty Figure Builder that belongs to a window, without a sample.
+def new_builder(parent, design=None):
+    """A Figure Builder that belongs to a window, without a sample.
 
     Args:
         parent (QWidget): The window.
+        design (dict | None): The page that it begins with; None for an empty one.
 
     Returns:
         FigureBuilderDialog: The Figure Builder, not shown yet.
     """
     node = FigureBuilderNode()
-    node.config["panels"] = []
+    node.config.update(design or {"panels": []})
     builder = FigureBuilderDialog(node, parent)
     builder.setWindowModality(Qt.WindowModality.NonModal)
     return builder

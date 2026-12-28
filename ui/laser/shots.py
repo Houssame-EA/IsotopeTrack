@@ -178,6 +178,8 @@ class ShotsView(QWidget):
         self._legend.setBrush(ground)
         self._legend.setLabelTextColor(ink)
         self._legend.setLabelTextSize("13pt")
+        for _, name in self._legend.items:
+            name.setText(name.text)
         for marks in (self.marks, self.mean_marks):
             marks.color = QColor(MARKS[theme.is_dark])
             marks.update()

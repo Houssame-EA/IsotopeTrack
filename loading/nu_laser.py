@@ -27,6 +27,9 @@ PAUSE = 1.6
 TWICE = 0.5
 """A trigger that comes sooner than this part of a period after another one is the same shot, told twice."""
 
+DEEP = 3
+"""How many folders below a chosen one the lines are looked for: the day, the measurement and its image."""
+
 NEAR = 0.1
 """How much the shots of a line may differ from the plan, when several lines are in one run."""
 
@@ -35,7 +38,7 @@ def laser_folders(path):
     """The folders with the lines of an image in a run folder.
 
     Args:
-        path (str | Path): The folder of a measurement, or one inside it.
+        path (str | Path): The folder of a measurement, one inside it, or one with many measurements.
 
     Returns:
         list[Path]: The folders with a ``laser.info``, in the order of their names.
@@ -45,12 +48,30 @@ def laser_folders(path):
         return [path]
     if (path.parent / INFO).is_file():
         return [path.parent]
-    return sorted(info.parent for info in path.glob(f"*/{INFO}")) or sorted(
-        info.parent for info in path.glob(f"*/*/{INFO}"))
+    return sorted(info.parent for level in range(1, DEEP + 1) for info in path.glob("*/" * level + INFO))
+
+
+def why_no_lines(path):
+    """Why a folder has no laser line.
+
+    Args:
+        path (str | Path): A folder without a line from :func:`read_lines`.
+
+    Returns:
+        str: The reason, to be read after "the folder" or "it".
+    """
+    path = Path(path)
+    if not any(path.iterdir()):
+        return "empty"
+    if laser_folders(path):
+        return "the laser did not shoot"
+    if (path / "run.info").is_file():
+        return "a normal run without laser lines, open it in the main window"
+    return "no laser line in it"
 
 
 def read_lines(folder):
-    """The lines and spots of an image that were measured.
+    """The lines and spots of an image that were measured. A run that was stopped before the first shot has none.
 
     Args:
         folder (str | Path): A folder from :func:`laser_folders`.
@@ -65,7 +86,7 @@ def read_lines(folder):
     (transit, changes), gas, lines = read_transit(folder), read_cell_gas(folder.parent), []
     for run in sorted(info.parent for info in folder.glob("*/run.info")):
         about = read_run_info(run) or {}
-        if about.get("FirstLaserLineNumber") not in told:
+        if about.get("FirstLaserLineNumber") not in told or not _has_shots(run):
             continue
         first = told.index(about["FirstLaserLineNumber"])
         group = plan["LaserLineInfo"][first:first + max(1, int(plan.get("AcquisitionLineGroupSize") or 1))]
@@ -75,6 +96,11 @@ def read_lines(folder):
             if made is not None:
                 lines.append(replace(made, transit=transit, changes=changes, cell_gas=gas, part=part, together=together))
     return sorted(lines, key=lambda line: line.number)
+
+
+def _has_shots(run):
+    """Whether the laser shot during a run."""
+    return any(file.stat().st_size for file in run.glob("*.pulse"))
 
 
 def _line(line, run, about, folder_name):

@@ -168,10 +168,14 @@ class FactsCard(QWidget):
         """list[float | None]: The typed ends of the colour scale; None for one that the app chooses."""
         return [None if end.value() == NO_LIMIT else end.value() for end in (self.low, self.top)]
 
-    def forget_scale(self):
-        """Let the app choose the colour scale again: what was typed was for other values."""
-        for end in (self.low, self.top):
-            end.setValue(NO_LIMIT)
+    def show_limits(self, limits):
+        """Show the typed ends of the colour scale of an image.
+
+        Args:
+            limits (Iterable[float | None]): As in :attr:`limits`.
+        """
+        for end, value in zip((self.low, self.top), limits):
+            end.setValue(NO_LIMIT if value is None else value)
 
 
 def _fields(inside, name, low, high, digits, tip, count=1):

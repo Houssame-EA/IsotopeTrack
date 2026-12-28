@@ -7,10 +7,10 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
-from results.figure_builder.core.images import levels, mixed
+from results.figure_builder.core.images import levels
 from tools.theme import theme
 from ui.laser.look import color_table
-from ui.laser.shown import ACROSS, kind_of_unit, written
+from ui.laser.shown import ACROSS, SHORT_NAMES, kind_of_unit, written
 from utils import notation
 
 FONT = "Times New Roman"
@@ -23,26 +23,26 @@ FEW_ROWS = 4
 ONE_TWO_FIVE = (1, 2, 5)
 """The numbers of each decade at a log scale."""
 
+ROOM = 36
+"""The least distance between two numbers at the horizontal axis, in pixels of the screen."""
 
-def colored(layers, look):
+BESIDE = 24
+"""How far the last number may reach over the end of the horizontal axis, in pixels of the screen."""
+
+
+def colored(layer, look):
     """An image in colours.
 
     Args:
-        layers (list[ui.laser.shown.Layer]): One, or several that are laid over each other.
+        layer (ui.laser.shown.Layer): The isotope.
         look (ui.laser.look.Look): The colour map and the scale.
 
     Returns:
         np.ndarray: Red, green and blue of each pixel, as ``uint8``.
     """
-    parts = [levels(layer.values, layer.low, layer.top, look.log) for layer in layers]
-    if len(layers) == 1:
-        level = parts[0]
-        picture = color_table(look.map_name)[(np.nan_to_num(level) * 255).astype(np.uint8)]
-        empty = np.isnan(level)
-    else:
-        level = mixed(zip(parts, (layer.color for layer in layers)))
-        picture, empty = (np.nan_to_num(level) * 255).astype(np.uint8), np.isnan(level).any(axis=-1)
-    picture[empty] = NO_SIGNAL["dark" if theme.is_dark else "light"]
+    level = levels(layer.values, layer.low, layer.top, look.log)
+    picture = color_table(look.map_name)[(np.nan_to_num(level) * 255).astype(np.uint8)]
+    picture[np.isnan(level)] = NO_SIGNAL["dark" if theme.is_dark else "light"]
     return picture
 
 
@@ -59,6 +59,23 @@ def log_ticks(low, top):
     steps = ONE_TWO_FIVE if last - first <= 3 else (1,)
     return [step * 10.0 ** power for power in range(first, last + 1) for step in steps
             if low * 0.999 <= step * 10.0 ** power <= top * 1.001]
+
+
+class _Along(pg.AxisItem):
+    """The horizontal axis: only as many numbers as there is room for, also in a small panel."""
+
+    def __init__(self):
+        super().__init__("bottom")
+        self.setStyle(maxTextLevel=0, hideOverlappingLabels=BESIDE)
+
+    def tickSpacing(self, minVal, maxVal, size):
+        """Steps of 1, 2 or 5 of a decade, with four short ticks between two numbers."""
+        least = abs(maxVal - minVal) * ROOM / max(size, 1)
+        if not least > 0:
+            return super().tickSpacing(minVal, maxVal, size)
+        decade = 10.0 ** np.floor(np.log10(least))
+        step = next(part * decade for part in (*ONE_TWO_FIVE, 10) if part * decade >= least * 0.999)
+        return [(step, 0), (step / 5, 0)]
 
 
 class _Pixels(pg.ImageItem):
@@ -80,11 +97,15 @@ class LargeImage(pg.GraphicsLayoutWidget):
     region_changed = Signal()
     """The region is somewhere else, or it came or went."""
 
+    clicked = Signal()
+    """The user clicked on it."""
+
     def __init__(self, parent=None):
         """Make the plot, still empty."""
         super().__init__(parent)
-        self._shown, self._wanted = None, False
-        self._plot = self.addPlot(row=0, col=0)
+        self._shown, self._wanted, self._place, self.is_active = None, False, {}, False
+        self._other = None
+        self._plot = self.addPlot(row=0, col=0, axisItems={"bottom": _Along()})
         self._plot.setMenuEnabled(False)
         self._plot.hideButtons()
         self._plot.invertY(True)
@@ -93,6 +114,7 @@ class LargeImage(pg.GraphicsLayoutWidget):
         self._plot.addItem(self._image)
         self._bar = pg.ColorBarItem(colorMap=pg.ColorMap(None, color_table("inferno")), interactive=False, width=16)
         self.addItem(self._bar, row=0, col=1)
+        self.ci.layout.setColumnSpacing(0, BESIDE)
         self._region = pg.RectROI((0, 0), (1, 1), pen=pg.mkPen("#ffffff", width=2), hoverPen=pg.mkPen("#ffd54f", width=2),
                                   handlePen=pg.mkPen("#ffffff", width=2), handleHoverPen=pg.mkPen("#ffd54f", width=2))
         self._region.addScaleHandle((0, 0), (1, 1))
@@ -101,51 +123,69 @@ class LargeImage(pg.GraphicsLayoutWidget):
         self._plot.addItem(self._region, ignoreBounds=True)
         self._region.sigRegionChangeFinished.connect(self._region_moved)
         self.scene().sigMouseMoved.connect(self._point)
+        self.scene().sigMouseClicked.connect(lambda _event: self.clicked.emit())
         self.apply_theme()
 
     def apply_theme(self):
         """Use the colours of the theme, and the font of the figures."""
         p = theme.palette
         self.setBackground(p.plot_bg)
-        font, ink = QFont(FONT, 14), QColor(p.plot_fg)
+        ink = QColor(p.plot_fg)
         for axis in (*(self._plot.getAxis(side) for side in ("left", "bottom")), self._bar.axis):
-            axis.setStyle(tickFont=font, autoExpandTextSpace=True)
             axis.setPen(ink)
             axis.setTextPen(ink)
-        self._bar.axis.setWidth(78)
         if self._shown:
-            self.show_image(self._shown)
+            self.show_image(self._shown, **self._place)
 
-    def show_image(self, shown):
+    def follow(self, other):
+        """Zoom and move together with another image, unless both have their real shape.
+
+        Args:
+            other (LargeImage): The other one.
+        """
+        self._other = other
+
+    def show_image(self, shown, title="", active=False, left=True, bottom=True):
         """Draw an image.
 
         Args:
             shown (ui.laser.shown.Shown): What to draw.
+            title (str): What stands above it, for one of several panels.
+            active (bool): Whether it is the panel whose colours and scale the user changes.
+            left (bool): Whether the vertical axis has its name.
+            bottom (bool): Whether the horizontal axis has its name.
         """
         before, self._shown = self._shown, shown
+        self._place = {"title": title, "active": active, "left": left, "bottom": bottom}
+        self.is_active = active
+        size = 11 if title else 14
+        for axis in (*(self._plot.getAxis(side) for side in ("left", "bottom")), self._bar.axis):
+            axis.setStyle(tickFont=QFont(FONT, size), autoExpandTextSpace=True)
+        self._bar.axis.setWidth(62 if title else 78)
+        self._plot.setTitle(f"<span style='font-family: {FONT}'>{title}</span>" if title else None, size=f"{size + 2}pt",
+                            bold=active, color=theme.palette.accent if active else theme.palette.plot_fg)
         self._image.smooth = shown.look.smooth
-        self._image.setImage(colored(shown.layers, shown.look), autoLevels=False)
+        self._image.setImage(colored(shown.layers[0], shown.look), autoLevels=False)
         place = QRectF(0, 0, shown.width, shown.height)
         self._image.setRect(place)
-        style = {"font-family": FONT, "font-size": "15pt", "color": theme.palette.plot_fg}
-        self._plot.setLabel("bottom", shown.along, **style)
-        left = self._plot.getAxis("left")
-        self._plot.setLabel("left", ACROSS if shown.spacing else "", **style)
-        left.setTicks(None if shown.spacing else [[(row + 0.5, name) for row, name in enumerate(shown.rows)]])
+        style = {"font-family": FONT, "font-size": f"{size + 1}pt", "color": theme.palette.plot_fg}
+        along, across = (SHORT_NAMES.get(name, name) if title else name for name in (shown.along, ACROSS))
+        self._plot.setLabel("bottom", along if bottom else "", **style)
+        self._plot.setLabel("left", across if shown.spacing and left else "", **style)
+        self._plot.getAxis("left").setTicks(None if shown.spacing else [[(row + 0.5, name) for row, name in enumerate(shown.rows)]])
         box = self._plot.getViewBox()
-        box.setAspectLocked(shown.square and bool(shown.spacing))
+        real = shown.square and bool(shown.spacing)
+        if self._other is not None:
+            self._plot.setXLink(None if real else self._other._plot)
+            self._plot.setYLink(None if real else self._other._plot)
+        box.setAspectLocked(real)
         box.setRange(place, padding=0)
         self._show_bar(shown, style)
         if before is None or (before.width, before.height) != (shown.width, shown.height):
             self._place_region()
 
     def _show_bar(self, shown, style):
-        """The colour bar; several isotopes in one image have none."""
-        one = len(shown.layers) == 1
-        if one != (self._bar.scene() is not None):
-            (self.addItem if one else self.removeItem)(*((self._bar, 0, 1) if one else (self._bar,)))
-        if not one:
-            return
+        """The colour bar with its numbers."""
         layer, look = shown.layers[0], shown.look
         self._bar.setColorMap(pg.ColorMap(None, color_table(look.map_name)))
         self._bar.setLevels((np.log10(layer.low), np.log10(layer.top)) if look.log else (layer.low, layer.top))
@@ -177,6 +217,19 @@ class LargeImage(pg.GraphicsLayoutWidget):
         self._region.setVisible(wanted)
         self.region_changed.emit()
 
+    def take_region(self, other, wanted):
+        """Put the region where it is in another image, without telling it.
+
+        Args:
+            other (LargeImage): An image with the same pixels.
+            wanted (bool): Whether it is shown.
+        """
+        self._wanted = wanted
+        self._region.maxBounds = other._region.maxBounds
+        place, size = other._region.pos(), other._region.size()
+        self._set_region(place.x(), place.y(), size.x(), size.y())
+        self._region.setVisible(wanted)
+
     def _place_region(self):
         """Put the region in the middle of the image; it takes all lines when there are few."""
         shown = self._shown
@@ -185,6 +238,16 @@ class LargeImage(pg.GraphicsLayoutWidget):
         self._set_region(shown.width / 3, 0 if few else shown.height / 4,
                          shown.width / 3, shown.height if few else shown.height / 2)
         self._snap()
+
+    def place_region(self, rows, columns):
+        """Put the region on some pixels.
+
+        Args:
+            rows, columns (tuple[int, int]): The first one, and the one after the last.
+        """
+        line, pixel = self._shown.spacing or 1.0, self._shown.pixel
+        self._set_region(columns[0] * pixel, rows[0] * line, (columns[1] - columns[0]) * pixel, (rows[1] - rows[0]) * line)
+        self.region_changed.emit()
 
     def _set_region(self, left, top, width, height):
         self._region.blockSignals(True)
@@ -230,13 +293,10 @@ class LargeImage(pg.GraphicsLayoutWidget):
         if not (0 <= row < shown.shape[0] and 0 <= column < shown.shape[1]):
             self.pointed.emit("")
             return
-        texts = []
-        for layer in shown.layers:
-            value = layer.values[row, column]
-            text = "no signal measured" if np.isnan(value) else written(value, shown.unit)
-            texts.append(f"{layer.title} {text}" if len(shown.layers) > 1 else text)
+        value = shown.layers[0].values[row, column]
+        text = "no signal measured" if np.isnan(value) else written(value, shown.unit)
         self.pointed.emit(f"{shown.rows[row]}, {shown.place(column)}: "
-                          + ", ".join(texts))
+                          + (f"{shown.title} {text}" if self._place["title"] else text))
 
 
 class SmallImage(QAbstractButton):
@@ -283,7 +343,7 @@ class SmallImage(QAbstractButton):
             look (ui.laser.look.Look): The colours and the scale.
             about (str): What stands beside the name.
         """
-        self._picture, self._about, self._smooth = as_qimage(colored([layer], look)), about, look.smooth
+        self._picture, self._about, self._smooth = as_qimage(colored(layer, look)), about, look.smooth
         self.update()
 
     def paintEvent(self, _event):

@@ -142,7 +142,11 @@ def may_close(window):
         bool: False when it has to stay open, because the user wants that or
         because the project could not be saved.
     """
-    if not window.unsaved_changes or window not in main_windows():
+    if window not in main_windows():
+        return True
+    if window.laser_window is not None and not window.laser_window.may_go():
+        return False
+    if not window.unsaved_changes:
         return True
     button = QMessageBox.StandardButton
     answer = QMessageBox.question(

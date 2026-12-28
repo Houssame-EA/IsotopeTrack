@@ -11,13 +11,17 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QSizePolicy, QW
 
 from core.model import Isotope
 from results.figure_builder.core.styles import COLORMAPS
-from ui.laser.mix import MixRow
 from widget.page_window import label
 
-ONE, RATIO, MIX = "One isotope", "Ratio of two", "Mix"
+ONE, RATIO = "Isotopes", "Ratio of two"
 """What an image shows."""
 
 USUAL_COLORS = "inferno"
+
+PANEL_COLORS = (("inferno", False), ("viridis", False), ("Blues", True), ("Reds", True), ("Greens", True),
+                ("cividis", False), ("Greys", True), ("plasma", False), ("YlOrRd", True), ("magma", False),
+                ("turbo", False), ("coolwarm", False))
+"""Colour maps of images beside each other, and whether each goes the other way round, in the order they are taken."""
 
 
 @dataclass
@@ -29,12 +33,16 @@ class Look:
         reverse (bool): Whether it goes the other way round.
         log (bool): Whether the scale is a log one.
         smooth (bool): Whether the colours go smoothly from pixel to pixel.
+        own (bool): Whether each of several images has colours of its own.
+        same (bool): Whether several images have the same scale.
     """
 
     colors: str = USUAL_COLORS
     reverse: bool = False
     log: bool = False
     smooth: bool = False
+    own: bool = True
+    same: bool = False
 
     @property
     def map_name(self):
@@ -98,13 +106,13 @@ class LookRow(QWidget):
             parent (QWidget | None): Parent widget.
         """
         super().__init__(parent)
-        self.look = look
+        self.look, self._colored = look, look
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
         self.kind = QComboBox()
-        self.kind.addItems([ONE, RATIO, MIX])
-        self.kind.setToolTip("What the large image shows. A mix has several isotopes over each other,\neach in its colour.")
+        self.kind.addItems([ONE, RATIO])
+        self.kind.setToolTip("What the large image shows. Several chosen isotopes are beside each other.")
         self.kind.currentIndexChanged.connect(self._kind_chosen)
         row.addWidget(self.kind)
         self._between = label("", "pageAbout")
@@ -113,9 +121,6 @@ class LookRow(QWidget):
         self.other.currentIndexChanged.connect(lambda _index: self.shown.emit())
         self.other.setMinimumContentsLength(6)
         row.addWidget(self.other)
-        self.mix = MixRow()
-        self.mix.changed.connect(self.changed)
-        row.addWidget(self.mix)
         row.addStretch()
         self.colors = QComboBox()
         self.colors.setIconSize(QSize(72, 14))
@@ -129,7 +134,9 @@ class LookRow(QWidget):
         self.boxes = {}
         for name, text, tip in (("reverse", "Reverse", "The colours the other way round"),
                                 ("log", "Log", "A log colour scale, to see weak and strong pixels together"),
-                                ("smooth", "Smooth", "Colours go smoothly from pixel to pixel. The values stay the same.")):
+                                ("smooth", "Smooth", "Colours go smoothly from pixel to pixel. The values stay the same."),
+                                ("own", "Own colours", "Each image has colours of its own. Click an image, then choose its colours."),
+                                ("same", "Same scale", "All images have the same scale, to compare their amounts")):
             box = QCheckBox(text)
             box.setToolTip(tip)
             box.setChecked(getattr(look, name))
@@ -140,21 +147,44 @@ class LookRow(QWidget):
 
     @property
     def shows(self):
-        """str: :data:`ONE`, :data:`RATIO` or :data:`MIX`."""
+        """str: :data:`ONE` or :data:`RATIO`."""
         return self.kind.currentText()
 
     def _set(self, name, value):
-        setattr(self.look, name, value)
+        setattr(self._colored if name in ("colors", "reverse") else self.look, name, value)
         self.changed.emit()
+
+    def show_colors(self, look, many):
+        """Show the colours of the image that the user changes.
+
+        Args:
+            look (Look): The look of all images, or of a single one with colours of its own.
+            many (bool): Whether several images are shown.
+        """
+        self._colored = look
+        with QSignalBlocker(self.colors), QSignalBlocker(self.boxes["reverse"]):
+            self.colors.setCurrentText(look.colors)
+            self.boxes["reverse"].setChecked(look.reverse)
+        for name in ("own", "same"):
+            self.boxes[name].setVisible(many)
+
+    def show_look(self, look):
+        """Take over another look, such as that of a file.
+
+        Args:
+            look (Look): What to show from now on.
+        """
+        vars(self.look).update(vars(look))
+        for name, box in self.boxes.items():
+            with QSignalBlocker(box):
+                box.setChecked(getattr(look, name))
+        self.show_colors(self.look, False)
 
     def _kind_chosen(self, _index=0, tell=True):
         kind = self.shows
         self._between.setText("over" if kind == RATIO else "")
         self._between.setVisible(kind == RATIO)
         self.other.setVisible(kind == RATIO)
-        self.mix.setVisible(kind == MIX)
-        for widget in (self.colors, self.boxes["reverse"]):
-            widget.setVisible(kind != MIX)
         if tell:
             self.shown.emit()
 
