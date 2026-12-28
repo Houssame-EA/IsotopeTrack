@@ -42,6 +42,10 @@ install_window_attributes = forward_attributes("plot_panel", {
 """Class decorator: the widgets of the panel that the main window shows by name."""
 
 
+LEAST_HEIGHT = 400
+"""Least height of a plot, in pixels, unless the user makes it lower."""
+
+
 class PlotStack(QStackedWidget):
     """Stack of the plots with a fixed preferred size.
 
@@ -137,10 +141,19 @@ class PlotPanel(QWidget):
         self._stack = PlotStack()
         for plot in self._plots.values():
             plot.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-            plot.setMinimumHeight(400)
+            plot.setMinimumHeight(LEAST_HEIGHT)
             self._stack.addWidget(plot)
         layout.addWidget(self._stack)
         return self._card
+
+    def allow_low(self, low):
+        """Let the user make the plot lower than its usual least height.
+
+        Args:
+            low (bool): Whether that is allowed.
+        """
+        for plot in self._plots.values():
+            plot.setMinimumHeight(0 if low else LEAST_HEIGHT)
 
     def apply_theme(self):
         """Use the colours of the current theme."""

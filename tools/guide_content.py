@@ -177,6 +177,9 @@ SECTION_MAIN_WINDOW = dict(
                     its edges with the mouse; right-click it to edit or remove it.
                     Before any data is loaded, the <i>Get started</i> card lists
                     the formats that can be imported.</p>
+                    <p>Drag the short line below the plot to make it higher or
+                    lower. A double click on it goes back to the automatic
+                    height. The app keeps the height for the next start.</p>
                     """),
                 dict(
                     id="summary_stats",

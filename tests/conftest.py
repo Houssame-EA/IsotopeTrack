@@ -69,10 +69,12 @@ def folded_panels(monkeypatch):
     """
     import types
 
+    from ui import page
     from ui.widgets import foldable
     kept = {}
-    monkeypatch.setattr(foldable, "_settings", lambda: types.SimpleNamespace(
-        value=lambda name, usual, type: kept.get(name, usual), setValue=kept.__setitem__))
+    for module in (foldable, page):
+        monkeypatch.setattr(module, "_settings", lambda: types.SimpleNamespace(
+            value=lambda name, usual, type: kept.get(name, usual), setValue=kept.__setitem__))
     return kept
 
 
