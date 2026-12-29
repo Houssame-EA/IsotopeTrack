@@ -147,6 +147,8 @@ def tissue(n, fe_mu, seed, drift=0.0):
     ("HgSe_1mg_r1", "HgSe_1mg"),
     ("2024_Au_A", "2024_Au"),
     ("blank 3", "blank"),
+    ("MTL22_MIL_30A(2)", "MTL22_MIL_30A"),
+    ("snow (12)", "snow"),
     ("S1", "S1"),
     ("Au_10nm", "Au_10nm"),
     ("B7_10X_1 [W2 (B7-8)]", "B7_10X [W2 (B7-8)]"),

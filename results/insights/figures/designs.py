@@ -7,6 +7,7 @@ from results.insights.figures.correlation import (
     interference_story,
     network_story,
 )
+from results.insights.figures.difference import difference_figure
 from results.insights.figures.isotopes import (
     isotope_combinations_story,
     isotope_groups_story,
@@ -75,6 +76,10 @@ Each design returns ``(panel, caption)`` pairs in story order: the pattern,
 the evidence, the meaning, then the limits. The captions become the
 figure's legend.
 """
+
+SHORT_FIGURES = {"comparison": difference_figure, "signature": difference_figure}
+"""Findings with a short figure over all samples (see :mod:`results.insights.figures.short`). It is used unless the
+groups are clusters or it has nothing to compare; the design of :data:`DESIGNS` is used then."""
 
 ISOTOPE_DESIGNS = {isotope_pair_story, isotope_track_story, isotope_groups_story, isotope_combinations_story,
                    isotope_saturation_story}

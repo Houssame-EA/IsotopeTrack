@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import logging
 
 from PySide6.QtCore import QPointF
@@ -20,7 +21,7 @@ from results.insights.canvas_nodes import (
     node_number,
     selector_nodes,
 )
-from results.insights.figures.build import figure_for
+from results.insights.figures.build import about_all_samples, figure_for
 from results.insights.figures.context import context_from
 from results.insights.panel.describe import (
     OWN_SELECTOR_CATEGORIES,
@@ -136,6 +137,8 @@ class AddingPart:
             s: The finding.
         """
         direct = self._direct_node(s)
+        if direct is None and about_all_samples(s) and not self._scope.clusters:
+            s = dataclasses.replace(s, samples=(), sample_groups={})
         units = self._units_of(direct) if direct is not None else selection_units(s, self._scope)
         samples = [m for _label, members in units for m in members]
         pool = raw_pool(self._scene, self._pw, self._scope)

@@ -17,7 +17,12 @@ from results.insights.figures.correlation import (
     matrix_story,
     network_story,
 )
-from results.insights.figures.designs import BETWEEN_DESIGNS, DESIGNS, ISOTOPE_DESIGNS
+from results.insights.figures.designs import (
+    BETWEEN_DESIGNS,
+    DESIGNS,
+    ISOTOPE_DESIGNS,
+    SHORT_FIGURES,
+)
 from results.insights.figures.group_rows import by_groups, group_names
 from results.insights.figures.isotopes import isotope_saturation_story
 from results.insights.figures.layout import (
@@ -40,6 +45,11 @@ from results.insights.figures.types import (
     particle_type_story,
     types_overview_story,
 )
+
+
+def about_all_samples(s) -> bool:
+    """Whether the figure of a finding compares all samples, and not only those that the finding names."""
+    return (s.explain_key or s.category) in SHORT_FIGURES
 
 
 def figure_for(s, ctx: FigureContext) -> dict | None:
@@ -69,6 +79,11 @@ def figure_for(s, ctx: FigureContext) -> dict | None:
     )
 
     key = s.explain_key or s.category
+    short_figure = None if ctx.clusters else SHORT_FIGURES.get(key)
+    if short_figure is not None:
+        page = short_figure(s, ctx)
+        if page is not None:
+            return page
     design = DESIGNS.get(key) or DESIGNS.get(s.category)
     if design is None:
         return None

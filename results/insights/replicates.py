@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from core.sample_names import without_time
 
 _ROOT_PATTERNS = (
+    r"\s*\(\d+\)$",
     r"(?:^|[_\-\s])(?:replicate|replica|rep|r)[\s_\-]?\d+$",
     r"[_\-\s]?\d+[_\-\s]?(?:replicate|replica|rep|r)$",
     r"[_\-\s]?\d+$",
@@ -32,7 +33,7 @@ _BATCH_LABEL = re.compile(r"\s*\[W[^\[\]]*\]\s*$")
 def replicate_root(name: str) -> str:
     """Strip a replicate suffix from a sample name.
 
-    Handles ``liver_rep1``, ``ctrl_R2``, ``sample_3``, ``HgSe_1mg_r1`` and
+    Handles ``30A(1)``, ``liver_rep1``, ``ctrl_R2``, ``sample_3``, ``HgSe_1mg_r1`` and
     ``2024_Au_A``. Samples from a Batch Windows node carry their window label,
     ``B7_10X_1 [W2 (B7-8)]``; the suffix is stripped from the name before the
     label and the label is kept, so replicates group within their window. A replicate marker such as ``r`` or ``rep`` only counts when

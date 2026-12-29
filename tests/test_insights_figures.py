@@ -582,7 +582,7 @@ def test_band_on_wrong_axes_is_left_out_with_a_note(app, stream):
     assert any("band left out" in line for line in report.stats)
 
 
-def _legend_story(stream, key="comparison", title="56Fe mass: S1 vs S2",
+def _legend_story(stream, key="correlation", title="56Fe mass: S1 vs S2",
                   reasoning="The median 56Fe mass is 1.09x apart."):
     """A story figure over the two-sample stream, with its measured checks."""
     parts, table = stream
@@ -614,7 +614,7 @@ def test_legend_without_checks_goes_straight_to_the_panels(app, stream):
     assert "Checks" not in text and text.split("\n")[1].startswith("**(a)** ")
 
 
-@pytest.mark.parametrize("key", ["comparison", "correlation", "isotope", "stoichiometry"])
+@pytest.mark.parametrize("key", ["cooccurrence_with", "correlation", "isotope", "stoichiometry"])
 def test_legend_stays_inside_its_panel(app, stream, key):
     """Every legend line ends before the figure's edge and above its bottom."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg

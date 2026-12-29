@@ -172,8 +172,9 @@ def test_stories_draw_with_their_checks(app, pooled, key, elements):
     _pool, _units, table = pooled
     assert render_problems(spec, table) == []
     plots = [p for p in spec["panels"] if p["kind"] != "text"]
-    assert all(p.get("legend_loc") in ("below", "ternary") for p in plots)
-    assert all(p.get("marks_in_legend") for p in plots)
+    with_legend = [p for p in plots if p.get("legend", True)]
+    assert all(p.get("legend_loc") in ("below", "ternary") for p in with_legend)
+    assert all(p.get("marks_in_legend") for p in with_legend)
 
 
 def test_legends_never_cover_the_plot(app, pooled):

@@ -24,6 +24,7 @@ from results.insights.searches.composition import (
     analyse_ternary,
 )
 from results.insights.searches.correlation import analyse_correlation
+from results.insights.searches.differences import said_again
 from results.insights.searches.distribution import analyse_distribution
 from results.insights.searches.interference_cards import analyse_interference
 from results.insights.searches.isotope_ratios import (
@@ -314,7 +315,8 @@ def run_detector(ctx: AnalysisContext, analyser: InsightCategory, progress=None,
     """
     if ctx.scope.clusters and analyser.key in CLUSTER_SKIPPED:
         return []
-    return _readable(ctx, _run_detector(ctx, analyser, progress, should_stop))
+    found = _run_detector(ctx, analyser, progress, should_stop)
+    return _readable(ctx, found if ctx.scope.clusters else said_again(ctx, found))
 
 
 def _readable(ctx, found):
