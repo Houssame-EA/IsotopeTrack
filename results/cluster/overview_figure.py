@@ -20,6 +20,26 @@ from results.figures.base.per_ml import format_per_ml, per_ml_active
 from results.utils_sort import sort_elements_by_mass
 
 
+def cluster_means(description):
+    """The mean of each element over all particles of a cluster, also over those without the element.
+
+    ``element_stats`` has the mean of the particles that hold the element. Taken as the composition of the
+    cluster, it would make an element that only one particle holds as large as one that all of them hold.
+
+    Args:
+        description (dict): What :func:`results.cluster.fitter.describe` found for the cluster.
+
+    Returns:
+        dict[str, float]: Element -> mean, for the elements that were found.
+    """
+    found = {}
+    for element, stats in (description.get('element_stats') or {}).items():
+        mean = float(stats.get('mean') or 0.0) * float(stats.get('frequency') or 0.0)
+        if mean > 0:
+            found[element] = mean
+    return found
+
+
 def build_sample_data_from_characterisation(char_for_algo, elements,
                                              threshold_pct=0.1,
                                              max_elems=5,
@@ -57,12 +77,8 @@ def build_sample_data_from_characterisation(char_for_algo, elements,
 
         if label in out:
             label = f"{label} #{cid}"
-        total_values = {}
-        estats = cd.get('element_stats', {})
-        for el in elements:
-            mean = estats.get(el, {}).get('mean', 0)
-            if mean and mean > 0:
-                total_values[el] = [float(mean)]
+        means = cluster_means(cd)
+        total_values = {el: [means[el]] for el in elements if el in means}
         out[label] = {
             'count': cd.get('particle_count', 0),
             'particle_count': cd.get('particle_count', 0),
@@ -132,14 +148,9 @@ def draw_composition_strips(ax, char_for_algo, elements, cfg,
     for (cid, _), y in zip(ordered, y_pos):
         cd = char_for_algo[cid]
 
-        estats = cd.get('element_stats') or {}
-        raw = {e: float(estats.get(e, {}).get('mean', 0.0) or 0.0)
-               for e in sorted_elements}
-        raw_total = sum(v for v in raw.values() if v > 0)
-        if raw_total > 0:
-            pcts = {e: (v / raw_total * 100.0) for e, v in raw.items() if v > 0}
-        else:
-            pcts = cd.get('element_pcts') or {}
+        means = cluster_means(cd)
+        whole = sum(means.values())
+        pcts = {e: v / whole * 100.0 for e, v in means.items()} if whole else cd.get('element_pcts') or {}
 
         ordered_pcts = [(e, pcts.get(e, 0.0)) for e in sorted_elements
                         if pcts.get(e, 0.0) > 0]

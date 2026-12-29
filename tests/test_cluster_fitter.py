@@ -100,3 +100,19 @@ def test_the_axis_stays_even_without_a_larger_k(k_values, tested):
 def test_small_parts_of_the_look():
     assert mix("#000000", "#ffffff", 0.5) == "#808080"
     assert summary_height(3) == 3.0 < summary_height(33) <= 4.6
+
+
+def test_the_bars_show_what_the_cluster_is_made_of():
+    """One particle with much Fe among a hundred of Cu does not turn a cluster of Cu into Fe."""
+    from results.cluster.fitter import describe_clusters
+    from results.cluster.overview_figure import build_sample_data_from_characterisation, draw_composition_strips
+
+    amounts = {"63Cu": np.full(100, 100.0), "56Fe": np.r_[np.zeros(99), 500.0]}
+    values = SimpleNamespace(count=100, column=amounts.get)
+    described = describe_clusters(np.zeros(100, int), values, list(amounts), None, None)
+    assert described[0]["element_stats"]["56Fe"]["mean"] == 500.0
+    axes = Figure().add_subplot()
+    draw_composition_strips(axes, described, list(amounts), {"display_min_pct": 0.1})
+    assert sorted(bar.get_width() for bar in axes.patches) == pytest.approx([100 / 21, 2000 / 21])
+    (row,) = build_sample_data_from_characterisation(described, list(amounts)).values()
+    assert row["total_values"] == {"63Cu": [pytest.approx(100.0)], "56Fe": [pytest.approx(5.0)]}
