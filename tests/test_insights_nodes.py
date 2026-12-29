@@ -236,7 +236,7 @@ def test_sample_nodes_have_one_highlight(canvas):
     for hovered in (False, True):
         if hovered:
             item.hoverEnterEvent(QGraphicsSceneHoverEvent(QEvent.GraphicsSceneHoverEnter))
-            item.hover_timer.stop()
+            item._hide_card()
         image = QImage(200, 200, QImage.Format_ARGB32)
         image.fill(QColor("white"))
         painter = QPainter(image)

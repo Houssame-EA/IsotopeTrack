@@ -1,30 +1,39 @@
 """What is drawn of the nodes that choose samples."""
 
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication
-
+from results.canvas.node_card import (
+    CardText,
+    HoverCardMixin,
+    count_text,
+    element_part,
+    particles_in,
+)
 from results.canvas.node_item import NodeItem, StatusNodeMixin
-from results.canvas.samples import available_samples, main_windows
+from results.canvas.samples import available_samples, main_windows, window_label
 from results.canvas.style import DS
-from results.canvas.tooltip import ModernNodeTooltip
+from results.insights.canvas_nodes import checked_samples
 
 
-class SampleSelectorNodeItem(NodeItem, StatusNodeMixin):
+def gone_text(item):
+    """What the card says when the node uses a sample that is no longer in the project, or an empty text.
+
+    Args:
+        item (NodeItem): A Single or Multi-Sample node on the canvas.
+    """
+    used, there = item.samples_used(), available_samples(item.parent_window, item.workflow_node)
+    gone = sorted(set(used or ()) - set(there)) if there is not None else []
+    return f"Not in the project any more: {', '.join(gone[:3])}{' …' if len(gone) > 3 else ''}" if gone else ""
+
+
+class SampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
     """Single beaker icon."""
+    CARD_COLOR = "#6366F1"
+
     def __init__(self, wf, pw=None):
         super().__init__(wf)
         self.parent_window = pw
         wf.configuration_changed.connect(self.update)
         wf.configuration_changed.connect(self._trigger)
-        self.setAcceptHoverEvents(True)
-
-        self._tooltip_widget = ModernNodeTooltip()
-        self._tooltip_widget.hide()
-
-        self.hover_timer = QTimer()
-        self.hover_timer.setSingleShot(True)
-        self.hover_timer.timeout.connect(self._show_tooltip)
-        self.hover_pos = None
+        self._start_card()
 
     def paint(self, painter, option, widget=None):
         wf = self.workflow_node
@@ -87,75 +96,27 @@ class SampleSelectorNodeItem(NodeItem, StatusNodeMixin):
             else [wf.selected_sample]
         return any(s not in available for s in wanted)
 
-    def _build_tooltip_lines(self):
+    def card_text(self):
+        """The sample, how many particles it has, its replicates and the elements that are sent on."""
         wf = self.workflow_node
-        lines = ["Single Sample"]
-        if wf.selected_sample:
-            lines.append(f"Sample: {wf.selected_sample}")
-            if wf.sum_replicates and wf.replicate_samples:
-                lines.append(f"Replicates: {', '.join(wf.replicate_samples)}")
-            if wf.selected_isotopes:
-                lines.append(f"Isotopes: {', '.join(i['label'] if isinstance(i, dict) else str(i) for i in wf.selected_isotopes)}")
+        if not (wf.selected_sample or (wf.sum_replicates and wf.replicate_samples)):
+            return CardText("Single Sample", "No sample is chosen yet", hint="Double-click to choose one")
+        together = list(wf.replicate_samples or []) if wf.sum_replicates else []
+        names = together or [wf.selected_sample]
+        found = particles_in(self.parent_window, names)
+        parts = [("Put together" if len(names) > 1 else "Sample", names), *element_part(wf.selected_isotopes)]
+        return CardText("Single Sample", count_text(found, "particle") if found else "", parts, gone_text(self))
 
 
-        else:
-            lines.append("Status: Not configured")
-        return lines
+class MultipleSampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
+    CARD_COLOR = "#8B5CF6"
 
-    def _show_tooltip(self):
-        if not self.isUnderMouse() or self.hover_pos is None:
-            return
-        lines = self._build_tooltip_lines()
-        self._tooltip_widget.set_content(lines, accent_color="#6366F1")
-        pos = self.hover_pos
-        tw = self._tooltip_widget
-        x = pos.x() + 14
-        y = pos.y() - tw.height() - 8
-        screen = (QApplication.screenAt(pos) or QApplication.primaryScreen()).availableGeometry()
-        if x + tw.width() > screen.right():
-            x = pos.x() - tw.width() - 14
-        if y < screen.top():
-            y = pos.y() + 20
-        tw.move(int(x), int(y))
-        tw.show()
-        tw.raise_()
-
-    def hoverEnterEvent(self, event):
-        super().hoverEnterEvent(event)
-        self.hover_pos = event.screenPos()
-        self.hover_timer.start(400)
-        self.update()
-
-    def hoverMoveEvent(self, event):
-        super().hoverMoveEvent(event)
-        self.hover_pos = event.screenPos()
-        if not self._tooltip_widget.isVisible():
-            self.hover_timer.start(400)
-
-    def hoverLeaveEvent(self, event):
-        self.hover_timer.stop()
-        self._tooltip_widget.hide()
-        super().hoverLeaveEvent(event)
-        self.hover_pos = None
-        self.update()
-
-
-class MultipleSampleSelectorNodeItem(NodeItem, StatusNodeMixin):
     def __init__(self, wf, pw=None):
         super().__init__(wf)
         self.parent_window = pw
         wf.configuration_changed.connect(self.update)
         wf.configuration_changed.connect(self._trigger)
-        self.setAcceptHoverEvents(True)
-
-        self._tooltip_widget = ModernNodeTooltip()
-        self._tooltip_widget.hide()
-
-        self.hover_timer = QTimer()
-        self.hover_timer.setSingleShot(True)
-        self.hover_timer.timeout.connect(self._show_tooltip)
-
-        self.hover_pos = None
+        self._start_card()
 
     def paint(self, painter, option, widget=None):
         wf = self.workflow_node
@@ -221,70 +182,39 @@ class MultipleSampleSelectorNodeItem(NodeItem, StatusNodeMixin):
             return True
         return bool(available - self._known_samples)
 
-    def _build_tooltip_lines(self):
+    def card_text(self):
+        """How many samples and particles there are, the groups or samples, and the elements that are sent on."""
         wf = self.workflow_node
-        lines = ["Multi-Sample"]
-        if wf.selected_samples:
-            lines.append(f"Total: {len(wf.selected_samples)} samples")
-            if hasattr(wf, 'sample_config') and wf.sample_config:
-                groups = set()
-                for config in wf.sample_config.values():
-                    if config.get('included', False):
-                        group = config.get('sum_group', '').strip()
-                        if group:
-                            groups.add(group)
-                if groups:
-                    lines.append(f"Groups: {', '.join(sorted(groups))}")
-            if wf.selected_isotopes:
-                lines.append(f"Isotopes: {', '.join(i['label'] if isinstance(i, dict) else str(i) for i in wf.selected_isotopes)}")
-
-        else:
-            lines.append("Status: Not configured")
-        return lines
-
-    def _show_tooltip(self):
-        if not self.isUnderMouse() or self.hover_pos is None:
-            return
-        lines = self._build_tooltip_lines()
-        self._tooltip_widget.set_content(lines, accent_color="#8B5CF6")
-        pos = self.hover_pos
-        tw = self._tooltip_widget
-        x = pos.x() + 14
-        y = pos.y() - tw.height() - 8
-        screen = (QApplication.screenAt(pos) or QApplication.primaryScreen()).availableGeometry()
-        if x + tw.width() > screen.right():
-            x = pos.x() - tw.width() - 14
-        if y < screen.top():
-            y = pos.y() + 20
-        tw.move(int(x), int(y))
-        tw.show()
-        tw.raise_()
-
-    def hoverEnterEvent(self, event):
-        super().hoverEnterEvent(event)
-        self.hover_pos = event.screenPos()
-        self.hover_timer.start(400)
-
-    def hoverMoveEvent(self, event):
-        super().hoverMoveEvent(event)
-        self.hover_pos = event.screenPos()
-        if not self._tooltip_widget.isVisible():
-            self.hover_timer.start(400)
-
-    def hoverLeaveEvent(self, event):
-        self.hover_timer.stop()
-        self._tooltip_widget.hide()
-        super().hoverLeaveEvent(event)
-        self.hover_pos = None
+        names = checked_samples(wf)
+        if not names:
+            return CardText("Multi-Sample", "No sample is chosen yet", hint="Double-click to choose samples")
+        config = getattr(wf, "sample_config", None) or {}
+        groups = {}
+        for name in names:
+            group = str((config.get(name) or {}).get("sum_group") or "").strip()
+            groups.setdefault(group or name, []).append(name)
+        together = any(len(members) > 1 for members in groups.values())
+        found = particles_in(self.parent_window, names)
+        said = [f"{count_text(len(groups), 'group')} from {count_text(len(names), 'sample')}" if together
+                else count_text(len(names), "sample")]
+        if found:
+            said.append(count_text(found, "particle"))
+        parts = [("Groups" if together else "Samples",
+                  [f"{name} ({len(members)})" if len(members) > 1 else name for name, members in groups.items()]),
+                 *element_part(wf.selected_isotopes)]
+        return CardText("Multi-Sample", " · ".join(said), parts, gone_text(self))
 
 
-class BatchSampleSelectorNodeItem(NodeItem, StatusNodeMixin):
+class BatchSampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
     """Globe / multi-window icon."""
+    CARD_COLOR = "#14B8A6"
+
     def __init__(self, wf, pw=None):
         super().__init__(wf)
         self.parent_window = pw
         wf.configuration_changed.connect(self.update)
         wf.configuration_changed.connect(self._trigger)
+        self._start_card()
 
     def paint(self, painter, option, widget=None):
         wf = self.workflow_node
@@ -338,3 +268,18 @@ class BatchSampleSelectorNodeItem(NodeItem, StatusNodeMixin):
             self.acknowledge_attention()
             return False
         return any(id(w) not in self._known_windows for w in main_windows())
+
+    def card_text(self):
+        """The windows that are put together, and how many samples they have."""
+        wf = self.workflow_node
+        if not wf.has_data():
+            return CardText("Batch Windows", "No window is chosen yet", hint="Double-click to choose windows")
+        kept = wf.kept_parts()
+        names = [window_label(window) for window in wf.selected_windows]
+        samples = (sum(len(getattr(window, "sample_particle_data", None) or ()) for window in wf.selected_windows)
+                   + sum(len(part.get("names") or ()) for part in kept.values()))
+        parts = [("Open windows", names)] if names else []
+        if kept:
+            parts.append(("Kept from closed windows", list(kept)))
+        return CardText("Batch Windows", f"{count_text(len(names) + len(kept), 'window')} · {count_text(samples, 'sample')}",
+                        parts)
