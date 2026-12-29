@@ -12,6 +12,8 @@ often is wasteful.
 
 from __future__ import annotations
 
+from html import escape
+
 import numpy as np
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
@@ -19,6 +21,8 @@ from PySide6.QtWidgets import (QColorDialog, QDialog, QFrame,
                                QGraphicsOpacityEffect, QGridLayout,
                                QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+
+from results.cluster.names import usual_isotopes
 
 from .state import (DIM_ALPHA, MARKER_UNITS, PICKER_EXTRA, THEME, cluster_tag,
                     element_label_html, element_token_html)
@@ -66,9 +70,10 @@ def _glyph_pixmap(shape, color, px=13, dpr=2.0):
 
 
 def cluster_top_elements(S, labels, c):
-    """Return the elements dominating a cluster's mean composition.
+    """Return the elements that a cluster is named after, the largest part of its signal first.
 
-    Applies the same limits as the ② Cluster legends: elements contributing
+    At least half of its particles must have an element (see :func:`results.cluster.names.usual_isotopes`).
+    Applies the same limits as the “Find groups” legends: elements contributing
     less than ``S.ui.min_pct`` are dropped, the top ``S.ui.max_iso`` are kept,
     and any remainder is reported as a ``'+N…'`` token.
 
@@ -94,9 +99,10 @@ def cluster_top_elements(S, labels, c):
     if not (total > 0):
         return []
     pct = sums / total * 100.0
-    ranked = [(els[j], pct[j]) for j in range(len(els)) if pct[j] >= S.ui.min_pct]
-    ranked.sort(key=lambda p: -p[1])
-    keep = [p[0] for p in ranked[:S.ui.max_iso]]
+    held = (R[m] > 0).mean(0)
+    order = [els[j] for j in np.argsort(-pct) if pct[j] >= S.ui.min_pct]
+    ranked = usual_isotopes({els[j]: float(held[j]) for j in range(len(els)) if els[j] in order}, order)
+    keep = ranked[:S.ui.max_iso]
     if len(ranked) > S.ui.max_iso:
         keep.append('+%d…' % (len(ranked) - S.ui.max_iso))
     return keep
@@ -531,6 +537,9 @@ class LegendPanel(QWidget):
         Returns:
             str: Markup such as ``'C1 · Fe·Si'``.
         """
+        given = ((self.S.data or {}).get('given_names') or {}).get(int(c))
+        if given:
+            return f"{cluster_tag(c)} · {escape(given)}"
         if labels is not self._top_labels:
             self._top_labels = labels
             self._top_cache = {}

@@ -12,7 +12,6 @@ from results.cluster.evaluation_figure import (
     draw_line_legend,
     eval_font,
     fit_k_axis,
-    k_text,
     style_eval_ax,
 )
 from results.cluster.look import (
@@ -30,13 +29,15 @@ from results.cluster.options import DENSITY_BASED_ALGOS
 
 
 def _draw_ps_card(ax, cfg, pal, used_k, sample_picks, k_rule):
-    """Draw the per-sample card: the pooled K ② Cluster uses and what each sample alone suggests."""
+    """Draw the per-sample card: the pooled K ② Cluster uses.
+
+    What each sample alone suggests is in the table beside it.
+    """
     from matplotlib.patches import FancyBboxPatch
     ax.set_axis_off()
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
     accent = pal.get('accent', '#2563EB')
-    text = pal.get('text', '#1E293B')
     muted = pal.get('text_muted', '#64748B')
     ax.add_patch(FancyBboxPatch((0.01, 0.01), 0.98, 0.98,
                                 boxstyle='round,pad=0,rounding_size=0.03',
@@ -52,26 +53,7 @@ def _draw_ps_card(ax, cfg, pal, used_k, sample_picks, k_rule):
     ax.text(0.07, 0.62, 'all samples in one fit, so a cluster is the\nsame particle type in every sample',
             fontproperties=fp_small, color=muted, va='top', transform=ax.transAxes,
             linespacing=1.25)
-    ax.text(0.07, 0.45, 'Each sample alone suggests', fontproperties=fp_small,
-            color=text, va='top', transform=ax.transAxes)
     names = list(sample_picks)
-    shown = names[:5]
-    step = min(0.075, 0.27 / max(len(shown), 1))
-    y = 0.37
-    for name in shown:
-        ks = list((sample_picks[name] or {}).values())
-        bold = fp_small.copy()
-        if used_k is not None and used_k in ks:
-            bold.set_weight('bold')
-        label = str(name) if len(str(name)) <= 22 else str(name)[:21] + '…'
-        ax.text(0.07, y, label, fontproperties=fp_small, color=text, va='top',
-                transform=ax.transAxes)
-        ax.text(0.93, y, f"K = {k_text(ks)}" if ks else '—', fontproperties=bold,
-                color=text, va='top', ha='right', transform=ax.transAxes)
-        y -= step
-    if len(names) > len(shown):
-        ax.text(0.07, y, f"+ {len(names) - len(shown)} more in the table",
-                fontproperties=fp_small, color=muted, va='top', transform=ax.transAxes)
     agree = sum(1 for n in names if used_k in (sample_picks[n] or {}).values())
     ax.text(0.07, 0.07, f"{agree} of {len(names)} samples include K = {used_k}"
             if used_k is not None else '', fontproperties=fp_small, color=muted,
@@ -133,7 +115,7 @@ def draw_evaluation_per_sample(fig, per_sample_eval, cfg,
                                 view_algo='All Algorithms',
                                 selected_metric=None, used_k=None,
                                 pooled_picks=None):
-    """Draw the per-sample check of ① Evaluation.
+    """Draw the per-sample check of ① How many groups?.
 
     ② Cluster always fits every sample together with one K, so this view
     compares each sample on its own against that pooled K. The top row has a

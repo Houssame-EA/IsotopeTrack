@@ -270,13 +270,12 @@ def test_per_sample_view_compares_each_sample_with_the_pooled_k():
                                   per_sample_optk=optk, used_k=3, pooled_picks=pooled)
     texts = _texts(fig)
     assert '② Cluster uses the pooled K' in texts and 'K = 3' in texts
-    assert 'K = 3 or 5' in texts and 'K = 4' in texts
     assert '1 of 2 samples include K = 3' in texts
     table = next(im for ax in fig.axes for im in ax.images)
     assert table._eval_k_grid.tolist() == [[3, 5, 3], [3, 5, 3], [4, 4, 4]]
     assert table.get_array().tolist() == [[1, 0, 1], [1, 0, 1], [0, 0, 0]]
     names = [c.get_text() for ax in fig.axes for c in ax.texts if c.get_text() in ('A', 'B')]
-    assert sorted(names) == ['A', 'A', 'B', 'B']
+    assert sorted(names) == ['A', 'B']
 
 
 def test_per_sample_empty_states():

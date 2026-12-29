@@ -59,28 +59,17 @@ class FigurePart:
         cfg_action = menu.addAction("⚙  Configure…")
         cfg_action.triggered.connect(self._open_settings)
 
-        fig_map = {'eval': self.eval_fig, 'overview': self.overview_fig}
-        names   = {'eval': 'evaluation', 'overview': 'overview'}
-        dl = menu.addAction("Export Figure…")
-        dl.triggered.connect(
-            lambda: export_figure(fig_map.get(tab, self.eval_fig), self, names.get(tab, 'figure')))
-
-        canvas_map = {'eval': self.eval_canvas,
-                      'overview': self.overview_canvas}
+        menu.addAction("Export Figure…").triggered.connect(
+            lambda: export_figure(self.eval_fig, self, 'evaluation'))
         menu.addSeparator()
-        act_copy_fig = menu.addAction("Copy figure")
-        act_copy_fig.triggered.connect(
-            lambda: copy_figure_to_clipboard(
-                canvas_map.get(tab) or self.eval_canvas))
+        menu.addAction("Copy figure").triggered.connect(lambda: copy_figure_to_clipboard(self.eval_canvas))
 
         menu.exec(QCursor.pos())
 
-    def _pop_out_figure(self, tab: str):
-        """Redraw the requested figure into a standalone resizable window."""
-        titles = {'eval': 'Evaluation Metrics',
-                  'overview': 'Overview Heatmap'}
+    def _pop_out_scores(self):
+        """Draw the scores in a window of their own."""
         dlg = QDialog(self)
-        dlg.setWindowTitle(f"Clustering — {titles.get(tab, tab)}")
+        dlg.setWindowTitle("Clustering: how many groups?")
         dlg.setMinimumSize(900, 620)
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         vl = QVBoxLayout(dlg)
@@ -107,30 +96,27 @@ class FigurePart:
             "QPushButton { background:#2563EB; color:white; padding:5px 12px; "
             "border-radius:4px; font-size:11px; }")
         dl_btn.clicked.connect(
-            lambda: export_figure(new_fig, dlg, f'{tab}_figure'))
+            lambda: export_figure(new_fig, dlg, 'evaluation'))
         btn_hl.addStretch()
         btn_hl.addWidget(dl_btn)
         vl.addLayout(btn_hl)
 
-        if tab == 'eval':
-            view = self.algo_view.currentText() or 'All Algorithms'
-            scope = (self.eval_scope_combo.currentText()
-                     if hasattr(self, 'eval_scope_combo') else 'Pooled')
-            if (scope == 'Per-sample' and self.fitter.is_multi()
-                    and self.per_sample_eval):
-                draw_evaluation_per_sample(
-                    new_fig, self.per_sample_eval, self.node.config,
-                    per_sample_optk=self.per_sample_optk, view_algo=view,
-                    selected_metric=self.selected_metric, used_k=self._k_in_use(),
-                    pooled_picks=self.optimal_per_metric)
-            else:
-                draw_evaluation(new_fig, self.eval_results, self.node.config,
-                                 self._k_in_use(), view,
-                                 optimal_per_metric=self.optimal_per_metric,
-                                 selected_metric=self.selected_metric,
-                                 bootstrap_stability=self.bootstrap_stability)
-        elif tab == 'overview':
-            self._draw_overview_into(new_fig)
+        view = self.algo_view.currentText() or 'All Algorithms'
+        scope = (self.eval_scope_combo.currentText()
+                 if hasattr(self, 'eval_scope_combo') else 'Pooled')
+        if (scope == 'Per-sample' and self.fitter.is_multi()
+                and self.per_sample_eval):
+            draw_evaluation_per_sample(
+                new_fig, self.per_sample_eval, self.node.config,
+                per_sample_optk=self.per_sample_optk, view_algo=view,
+                selected_metric=self.selected_metric, used_k=self._k_in_use(),
+                pooled_picks=self.optimal_per_metric)
+        else:
+            draw_evaluation(new_fig, self.eval_results, self.node.config,
+                             self._k_in_use(), view,
+                             optimal_per_metric=self.optimal_per_metric,
+                             selected_metric=self.selected_metric,
+                             bootstrap_stability=self.bootstrap_stability)
 
         new_canvas.draw()
         dlg.show()

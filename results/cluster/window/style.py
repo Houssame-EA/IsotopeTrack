@@ -165,6 +165,27 @@ def window_style(p):
         selection-background-color: {p['accent']};
         selection-color: white;
     }}
+    QTableView#groups {{
+        background: {p['plot_bg']}; border: 1px solid {p['border']}; border-radius: 10px;
+        selection-background-color: transparent; selection-color: {p['text']}; outline: none;
+    }}
+    QTableView#groups QHeaderView {{ background: transparent; }}
+    QTableView#groups QHeaderView::section {{
+        background: transparent; color: {p['text_muted']}; border: none;
+        border-bottom: 1px solid {p['border']}; padding: 9px 10px; font-weight: 600;
+    }}
+    QFrame#card {{ background: {p['plot_bg']}; border: 1px solid {p['border']}; border-radius: 10px; }}
+    QFrame#card QWidget {{ background: transparent; }}
+    QFrame#card QPushButton {{ background: {p['surface_alt']}; }}
+    QScrollArea#side, QWidget#clear {{ background: transparent; border: none; }}
+    QSplitter::handle {{ background: transparent; }}
+    QLabel#question {{ padding-top: 8px; }}
+    QFrame#card QLabel#said {{ background: {soft}; border-radius: 8px; padding: 9px 12px; }}
+    QPushButton#menuBtn {{ padding: 4px 26px 4px 12px; }}
+    QPushButton#menuBtn::menu-indicator {{
+        image: url({down}); width: 10px; height: 10px;
+        subcontrol-origin: padding; subcontrol-position: center right; right: 9px;
+    }}
     QHeaderView::section {{
         background: {p['surface_alt']}; color: {p['text']};
         border: 1px solid {p['border']}; padding: 3px;

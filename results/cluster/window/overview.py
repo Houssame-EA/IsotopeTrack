@@ -1,4 +1,4 @@
-"""The tab with what each cluster is made of."""
+"""The figure with what each group is made of."""
 
 from __future__ import annotations
 
@@ -8,14 +8,12 @@ from matplotlib.figure import Figure
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QLabel,
     QMenu,
-    QPushButton,
     QVBoxLayout,
-    QWidget,
 )
 
 from results.cluster.look import font_scale, mix, plot_theme
@@ -25,95 +23,74 @@ from results.cluster.overview_figure import (
     draw_detection_panel,
     draw_sample_share_strip,
 )
-from results.cluster.window.figure_tools import SafeFigureCanvas, popout_button
+from results.cluster.window.figure_tools import SafeFigureCanvas
+from results.figures.base.export import copy_figure_to_clipboard, export_figure
 from results.figures.heatmap.drawing import Panel, draw_heatmap
 from results.utils_sort import sort_elements_by_mass
+from widget.windows import is_alive
 
 _itk_log = logging.getLogger('IsotopeTrack.results.cluster.window.overview')
 
 
+class OverviewWindow(QDialog):
+    """The figure of all groups in a window of its own, to copy, export and edit."""
+
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.setWindowTitle("Clustering: all groups")
+        self.setMinimumSize(980, 660)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(10, 10, 10, 10)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("View:"))
+        self.view = QComboBox()
+        self.view.addItems(['Strips', 'Heatmap'])
+        self.view.setCurrentText(owner.node.config.get('overview_view', 'Strips'))
+        self.view.currentTextChanged.connect(owner._on_overview_view_changed)
+        row.addWidget(self.view)
+        row.addSpacing(12)
+        row.addWidget(QLabel("Particles that have:"))
+        self.elements = owner._make_btn("Choose…", owner._open_overview_element_picker)
+        row.addWidget(self.elements)
+        row.addStretch()
+        row.addWidget(owner._make_btn("Edit…", lambda: owner._edit_figure('overview')))
+        row.addWidget(owner._make_btn("Copy", lambda: copy_figure_to_clipboard(self.canvas)))
+        row.addWidget(owner._make_btn("Export…", lambda: export_figure(self.figure, self, 'overview')))
+        column.addLayout(row)
+        self.figure = Figure(figsize=(14, 7), dpi=110, tight_layout=True)
+        self.canvas = SafeFigureCanvas(self.figure)
+        column.addWidget(self.canvas, stretch=1)
+
+
 class OverviewPart:
-    """The overview tab and its figure."""
+    """The figure with what every group is made of; its window opens from the tab with the groups."""
 
-    def _build_overview_tab(self):
-        tab = QWidget()
-        vl = QVBoxLayout(tab)
-        vl.setContentsMargins(4, 4, 4, 4)
+    def _open_overview_figure(self):
+        """Open the figure of all groups, or bring its window to the front."""
+        if not is_alive(getattr(self, '_overview_window', None)):
+            self._overview_window = OverviewWindow(self)
+            self._refresh_overview_elem_btn()
+        self._redraw_overview_figure()
+        self._overview_window.show()
+        self._overview_window.raise_()
 
-        hl = QHBoxLayout()
-        hl.addWidget(QLabel("Algorithm:"))
-        self.ov_algo = QComboBox()
-        self.ov_algo.setToolTip("The clusters shown here are also the ones sent to connected nodes.")
-        self.ov_algo.currentTextChanged.connect(self._draw_overview)
-        self.ov_algo.currentTextChanged.connect(lambda _t: self._send_on())
-        hl.addWidget(self.ov_algo)
-
-        hl.addSpacing(12)
-        hl.addWidget(QLabel("Cluster names:"))
-        from results.cluster.output import NAME_MODES
-        self.ov_names = QComboBox()
-        for key, text in NAME_MODES.items():
-            self.ov_names.addItem(text, key)
-        self.ov_names.setCurrentIndex(max(0, self.ov_names.findData(
-            self.node.config.get('output_names', 'composition'))))
-        self.ov_names.setToolTip("How the clusters are named in connected nodes. When the node is\n"
-                                 "fed more than one sample, each cluster is sent on once per\n"
-                                 "sample, as 'Cluster 1 (Al, Fe) · Sample A'.")
-        self.ov_names.currentIndexChanged.connect(self._on_output_names_changed)
-        hl.addWidget(self.ov_names)
-        self.ov_unclassified = QCheckBox("Send unclassified")
-        self.ov_unclassified.setChecked(bool(self.node.config.get('output_unclassified', True)))
-        self.ov_unclassified.setToolTip(
-            "Send the particles the clustering left out (filtered, too rare, noise)\n"
-            "to connected nodes as an 'Unclassified' sample, one per sample\n"
-            "when the node is fed more than one.")
-        self.ov_unclassified.toggled.connect(self._on_output_unclassified_changed)
-        hl.addWidget(self.ov_unclassified)
-
-        hl.addSpacing(12)
-        hl.addWidget(QLabel("View:"))
-        self.ov_view = QComboBox()
-        self.ov_view.addItems(['Strips', 'Heatmap'])
-        self.ov_view.setCurrentText(
-            self.node.config.get('overview_view', 'Strips'))
-        self.ov_view.currentTextChanged.connect(self._on_overview_view_changed)
-        hl.addWidget(self.ov_view)
-
-        hl.addSpacing(12)
-        hl.addWidget(QLabel("Detections for:"))
-        self.ov_elem_btn = QPushButton("(none)")
-        self.ov_elem_btn.setObjectName("toolBtn")
-        self.ov_elem_btn.setMinimumWidth(140)
-        self.ov_elem_btn.clicked.connect(self._open_overview_element_picker)
-        hl.addWidget(self.ov_elem_btn)
-
-        clear_btn = QPushButton("Clear")
-        clear_btn.setObjectName("toolBtn")
-        clear_btn.clicked.connect(self._clear_overview_elements)
-        hl.addWidget(clear_btn)
-
-        hl.addStretch()
-        po = popout_button(lambda: self._pop_out_figure('overview'))
-        hl.addWidget(po)
-        vl.addLayout(hl)
-
-        self.overview_fig = Figure(figsize=(14, 7), dpi=110, tight_layout=True)
-        self.overview_canvas = SafeFigureCanvas(self.overview_fig)
-        self.overview_canvas.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.overview_canvas.customContextMenuRequested.connect(
-            lambda pos: self._ctx_menu(pos, 'overview'))
-        vl.addWidget(self.overview_canvas, stretch=1)
-
-        self.tabs.addTab(tab, "② Overview")
+    def _redraw_overview_figure(self):
+        """Draw the figure again when its window is open."""
+        window = getattr(self, '_overview_window', None)
+        if is_alive(window):
+            window.figure.patch.set_facecolor(self._pal['plot_bg'])
+            self._draw_overview_into(window.figure)
+            window.canvas.draw()
 
     def _on_overview_view_changed(self, text):
-        """Handle a change to the Strips/Heatmap toggle in the Overview toolbar.
+        """Change between strips and a heatmap.
 
-    Args:
-        text (str): Newly selected view mode ('Strips' or 'Heatmap').
-    """
+        Args:
+            text (str): ``'Strips'`` or ``'Heatmap'``.
+        """
         self.node.config['overview_view'] = text
-        self._draw_overview()
+        self._redraw_overview_figure()
 
     def _open_overview_element_picker(self):
         """Pop a small multi-select menu of available elements.
@@ -128,13 +105,21 @@ class OverviewPart:
             return
         sorted_elems = sort_elements_by_mass(elements)
         current = set(self.node.config.get('overview_selected_elements', []))
-        menu = QMenu(self.ov_elem_btn)
+        menu = QMenu(self._overview_window)
+        none = menu.addAction("None")
+        none.setEnabled(bool(current))
+        menu.addSeparator()
         for el in sorted_elems:
             act = menu.addAction(el)
             act.setCheckable(True)
             act.setChecked(el in current)
 
         def _accept(action):
+            if action is none:
+                self.node.config['overview_selected_elements'] = []
+                self._refresh_overview_elem_btn()
+                self._redraw_overview_figure()
+                return
             el = action.text()
             sel = list(self.node.config.get('overview_selected_elements', []))
             if action.isChecked():
@@ -145,32 +130,16 @@ class OverviewPart:
                     sel.remove(el)
             self.node.config['overview_selected_elements'] = sel
             self._refresh_overview_elem_btn()
-            self._draw_overview()
+            self._redraw_overview_figure()
 
         menu.triggered.connect(_accept)
         menu.exec(QCursor.pos())
 
-    def _clear_overview_elements(self):
-        """Empty the selected-elements list and redraw."""
-        self.node.config['overview_selected_elements'] = []
-        self._refresh_overview_elem_btn()
-        self._draw_overview()
-
     def _refresh_overview_elem_btn(self):
         """Sync the picker button's label with the current selection."""
-        sel = list(self.node.config.get('overview_selected_elements', []))
-        if not sel:
-            self.ov_elem_btn.setText("(none)")
-        elif len(sel) <= 3:
-            self.ov_elem_btn.setText(", ".join(sel))
-        else:
-            self.ov_elem_btn.setText(f"{len(sel)} elements")
-
-    def _draw_overview(self):
-        """Render the Overview tab: composition strips (or heatmap) on the
-        left, detection / sample-share panel on the right."""
-        self._draw_overview_into(self.overview_fig)
-        self.overview_canvas.draw()
+        sel = [el for el in self.node.config.get('overview_selected_elements', []) if el in (self._elements_cache or [])]
+        self._overview_window.elements.setText(
+            "Choose…" if not sel else ", ".join(sel) if len(sel) <= 3 else f"{len(sel)} elements")
 
     def _draw_overview_into(self, target_fig):
         """Draw the Overview content into an arbitrary Figure.
@@ -183,7 +152,7 @@ class OverviewPart:
     Args:
         target_fig (Figure): Target matplotlib Figure (cleared on entry).
     """
-        algo = self.ov_algo.currentText()
+        algo = self._algorithm()
         if not algo or algo not in self.characterisation:
             return
         char = self.characterisation[algo]
@@ -196,7 +165,7 @@ class OverviewPart:
 
         view = cfg.get('overview_view', 'Strips')
         group = cfg.get('overview_group_by_dominant', True)
-        sel = list(cfg.get('overview_selected_elements', []) or [])
+        sel = [el for el in cfg.get('overview_selected_elements', []) or [] if el in elements]
 
         is_multi = (self.node.input_data is not None
                     and self.node.input_data.get('type') == 'multiple_sample_data')
@@ -316,21 +285,13 @@ class OverviewPart:
                     other.yaxis.label.set_color(col)
 
     def _on_color_by_changed(self, text):
-        """Redraw the cluster scatter when the user changes the Color-by selection.
+        """Give each sample its own colour in the groups, or only mark the sample that is different.
 
-    Only the scatter fill changes; clustering, characterisation, overview,
-    dendrogram, and SOM grid are unaffected.
-
-    Args:
-        text (str): Newly selected value, either 'Cluster' or 'Sample'.
-    """
+        Args:
+            text (str): ``'Cluster'`` or ``'Sample'``.
+        """
         self.node.config['cluster_color_by'] = text
-        if not self.final_results:
-            return
-        try:
-            self._draw_overview()
-        except Exception:
-            _itk_log.exception("Handled exception in _on_color_by_changed")
+        self._color_groups()
 
     def _update_color_by_visibility(self):
         """Hide the Color-by picker for single-sample input."""
@@ -354,5 +315,6 @@ class OverviewPart:
             return
         self._rebuild_display_labels()
         self._draw_overview()
+        self._redraw_overview_figure()
         if self.eval_results:
             self._refresh_eval_plot()

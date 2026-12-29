@@ -9,6 +9,7 @@ from PySide6.QtCore import Signal
 from results.canvas.node import WorkflowNode, deep_copy_config
 from results.cluster.best_k import K_RULE_USUAL
 from results.cluster.metrics import DEFAULT_METRICS
+from results.cluster.output import TWO_MOST_COMMON, USUAL
 from results.cluster.params import (
     SOM_INIT_LINEAR,
     SOM_LEGACY,
@@ -30,13 +31,12 @@ class ClusteringPlotNode(WorkflowNode):
         'data_type_display': 'Counts',
         'scaling': 'CLR',
         'output_algorithm': '',
-        'output_names': 'composition',
+        'output_names': USUAL,
         'output_unclassified': True,
         'dim_reduction': 'None',
         'dim_reduction_params': {},
         'filter_zeros': True,
         'min_particle_type_count': 5,
-        'cluster_color_by': 'Cluster',
         'bootstrap_n': 50,
         'bootstrap_seed': 42,
         'selected_algorithm': 'K-Means',
@@ -113,12 +113,14 @@ class ClusteringPlotNode(WorkflowNode):
         Manual size and Random start it was fitted with, in the node settings
         and in a saved sweep set-up, so its maps come out exactly as before.
         New nodes start from :attr:`DEFAULT_CONFIG`, which picks Auto and
-        Linear.
+        Linear. A project from before the names could be chosen keeps the two
+        most common elements in them, because other nodes may use the names.
         """
         cfg = self.config if isinstance(self.config, dict) else None
         if cfg is not None:
             for key, value in SOM_LEGACY.items():
                 cfg.setdefault(key, value)
+            cfg.setdefault('output_names', TWO_MOST_COMMON)
         state = getattr(self, '_cluster_test_state', None)
         som = ((state or {}).get('algos') or {}).get('SOM') if isinstance(state, dict) else None
         if isinstance(som, dict) and isinstance(som.get('params'), dict):

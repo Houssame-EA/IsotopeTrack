@@ -15,10 +15,14 @@ Pure logic, no Qt dependency.
 
 from __future__ import annotations
 
-import re
-
 import numpy as np
 
+from results.cluster.names import (
+    element_of,
+    isotopes_in_name,
+    short_name,
+    usual_isotopes,
+)
 from results.detected import detected
 from results.particle_reader import particle_values, take_particles, with_values
 from results.utils_sort import isotope_mass_key
@@ -26,11 +30,16 @@ from results.utils_sort import isotope_mass_key
 UNCLASSIFIED = "Unclassified"
 """Name of the particles the clustering left out."""
 
-NAME_MODES = {"composition": "Cluster 4 (Al, Fe)", "number": "Cluster 4"}
-"""How the clusters are named."""
+USUAL, TWO_MOST_COMMON, NUMBER = "elements", "composition", "number"
+NAME_MODES = {USUAL: "Cluster 4 (Fe + Al)", NUMBER: "Cluster 4"}
+"""How the clusters are named: after the elements that at least half of their particles have, or by number only.
+
+Projects saved before 1.16.1 have :data:`TWO_MOST_COMMON`. They keep those names, which other nodes may use, until they
+are clustered again.
+"""
 
 NAME_ISOTOPES = 2
-"""Isotopes named after the cluster number."""
+"""Elements in the names of :data:`TWO_MOST_COMMON`."""
 
 SAMPLE_SEP = " · "
 """Between a cluster and its sample in the name of a cluster split by sample."""
@@ -128,18 +137,19 @@ def matches(state: dict, particles) -> bool:
                for i, s in zip(indices.tolist(), samples))
 
 
-def _symbol(label: str) -> str:
-    """The element of an isotope label: ``27Al`` → ``Al``."""
-    found = re.search(r"[A-Z][a-z]?", str(label))
-    return found.group(0) if found else str(label)
+def cluster_names(particles, rows: np.ndarray, labels: np.ndarray, mode: str, described=None, given=None) -> dict:
+    """The name of every cluster, from its number and, by default, the elements that most of its particles have.
 
-
-def cluster_names(particles, rows: np.ndarray, labels: np.ndarray, mode: str) -> dict:
-    """The name of every cluster, from its number and, by default, its main isotopes.
-
-    The isotopes named are those detected in the largest share of the
-    cluster's particles; between equally common ones, the lighter first.
+    Args:
+        particles: The particles that reached the node.
+        rows: Which of them were clustered.
+        labels: The cluster of each of those.
+        mode: One of :data:`NAME_MODES`, or :data:`TWO_MOST_COMMON`.
+        described: What is known of each cluster (see :func:`~results.cluster.fitter.describe_clusters`); its elements
+            are then named in the order of the window.
+        given: Names that the user typed, by cluster.
     """
+    described, given = described or {}, given or {}
     found = None
     if mode != "number":
         found = detected(particles, "elements")
@@ -151,6 +161,9 @@ def cluster_names(particles, rows: np.ndarray, labels: np.ndarray, mode: str) ->
         if label < 0:
             continue
         number = f"Cluster {label + 1}"
+        if given.get(label):
+            names[label] = f"{number} ({given[label]})"
+            continue
         if mode == "number":
             names[label] = number
             continue
@@ -159,9 +172,17 @@ def cluster_names(particles, rows: np.ndarray, labels: np.ndarray, mode: str) ->
         order = np.argsort(first)
         counts = {found.labels[i]: n
                   for i, n in zip(isotope[order].tolist(), count[order].tolist())}
+        common = sorted(counts, key=lambda k: (-counts[k], isotope_mass_key(k)))
+        if mode != TWO_MOST_COMMON:
+            members = int(np.count_nonzero(labels == label))
+            known = described.get(label)
+            usual = isotopes_in_name(known) if known else usual_isotopes(
+                {iso: counts[iso] / members for iso in common})
+            names[label] = f"{number} ({short_name(usual)})" if usual else number
+            continue
         top = []
-        for iso in sorted(counts, key=lambda k: (-counts[k], isotope_mass_key(k))):
-            symbol = _symbol(iso)
+        for iso in common:
+            symbol = element_of(iso)
             if symbol not in top:
                 top.append(symbol)
             if len(top) == NAME_ISOTOPES:
@@ -305,7 +326,9 @@ def cluster_output(input_data: dict | None, state: dict | None, config: dict | N
     rows = np.arange(len(particles)) if indices is None else np.asarray(indices, dtype=int)
     if len(rows) != len(labels):
         return None
-    names = cluster_names(particles, rows, labels, config.get("output_names", "composition"))
+    names = cluster_names(particles, rows, labels, config.get("output_names", USUAL),
+                          (state.get("characterisation") or {}).get(algorithm),
+                          (state.get("given_names") or {}).get(algorithm))
     given = np.full(len(particles), UNCLASSIFIED, dtype=object)
     given[rows] = [names.get(lab, UNCLASSIFIED) for lab in labels.tolist()]
     kept = np.full(len(particles), True)

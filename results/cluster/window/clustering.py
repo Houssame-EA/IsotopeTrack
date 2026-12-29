@@ -10,6 +10,7 @@ from sklearn.cluster import KMeans
 
 from results.cluster import eta, safe_switch
 from results.cluster.names import write_cluster_names
+from results.cluster.output import TWO_MOST_COMMON, USUAL
 from results.cluster.window.workers import ClusterWorker
 from tools.theme import theme
 
@@ -122,7 +123,6 @@ class ClusteringPart:
             self.node.config['overview_selected_elements'] = [
                 e for e in prev_sel if e in elements_eff
             ]
-            self._refresh_overview_elem_btn()
 
             self.ov_algo.blockSignals(True)
             self.ov_algo.clear()
@@ -131,7 +131,12 @@ class ClusteringPart:
             if self.optimal_algo and self.optimal_algo in self.characterisation:
                 self.ov_algo.setCurrentText(self.optimal_algo)
             self.ov_algo.blockSignals(False)
+            self.given_names = {}
+            if self.node.config.get('output_names') == TWO_MOST_COMMON:
+                self.node.config['output_names'] = USUAL
+                self._fill_name_modes()
             self._draw_overview()
+            self._redraw_overview_figure()
 
             self.export_btn.setEnabled(True)
             self.methods_btn.setEnabled(True)
@@ -153,7 +158,7 @@ class ClusteringPart:
                 self.status.setText(
                     self.status.text() + " — "
                     + "; ".join(safe_switch.describe(e) for e in sampled))
-            self._persist_results_to_node(sel_k)
+            self._persist_results_to_node(sel_k, new_fit=True)
 
 
         except Exception as e:

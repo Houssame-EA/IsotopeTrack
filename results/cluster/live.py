@@ -1180,6 +1180,8 @@ class ClusterLiveController(QObject):
                 "noise_color": NOISE_COLOR,
                 "cluster_colors": {str(k): v
                                    for k, v in color_overrides(cfg).items()},
+                "given_names": dict((getattr(self._dialog, "given_names", None) or {}).get(
+                    self._cfg_snapshot()["algorithm"]) or {}),
                 "sample_shapes": sample_shape_overrides(cfg),
                 "overlay_colormap": overlay_colormap(cfg),
                 "algorithm": self._cfg_snapshot()["algorithm"], "seq": self._state_seq,

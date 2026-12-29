@@ -31,6 +31,7 @@ from results.cluster.sweep.window import attach_to_dialog
 from results.cluster.window.clustering import ClusteringPart
 from results.cluster.window.evaluation import EvaluationPart
 from results.cluster.window.figure_tools import FigurePart
+from results.cluster.window.groups import GroupsPart
 from results.cluster.window.overview import OverviewPart
 from results.cluster.window.progress import ProgressPart
 from results.cluster.window.results import ResultsPart
@@ -44,7 +45,7 @@ from widget.windows import release_window
 _itk_log = logging.getLogger('IsotopeTrack.results.cluster.window.main')
 
 
-class ClusteringDisplayDialog(FigurePart, OverviewPart, EvaluationPart, StabilityPart,
+class ClusteringDisplayDialog(FigurePart, GroupsPart, OverviewPart, EvaluationPart, StabilityPart,
                               ClusteringPart, ProgressPart, ResultsPart, QDialog):
     """The clustering window: the toolbar, the tabs and the line at the bottom.
 
@@ -85,6 +86,9 @@ class ClusteringDisplayDialog(FigurePart, OverviewPart, EvaluationPart, Stabilit
         self._live_k_timer.setInterval(150)
         self._live_k_timer.timeout.connect(self._do_live_k)
         self._tree_info = None
+        self.given_names = {}
+        self._shown_number = None
+        self._overview_window = None
 
         self._pal = current_plot_palette()
         self._dark = self._pal['dark']
@@ -151,16 +155,18 @@ class ClusteringDisplayDialog(FigurePart, OverviewPart, EvaluationPart, Stabilit
                 f"padding: 2px 8px; background: transparent;")
 
         for fig in (getattr(self, n, None) for n in (
-                'eval_fig', 'overview_fig')):
+                'eval_fig',)):
             if fig is not None:
                 fig.patch.set_facecolor(p['plot_bg'])
         for canvas in (getattr(self, n, None) for n in (
-                'eval_canvas', 'overview_canvas')):
+                'eval_canvas',)):
             if canvas is not None:
                 try:
                     canvas.draw_idle()
                 except Exception:
                     _itk_log.exception("Handled exception in _apply_theme")
+        if hasattr(self, 'table'):
+            self._color_groups()
         if hasattr(self, 'metric_picks_layout') and getattr(self, 'optimal_per_metric', None):
             self._update_metric_picks_ui()
 
@@ -313,7 +319,7 @@ class ClusteringDisplayDialog(FigurePart, OverviewPart, EvaluationPart, Stabilit
         self.tabs = QTabWidget()
 
         self._build_eval_tab()
-        self._build_overview_tab()
+        self._build_groups_tab()
         self._build_live_tab()
 
         layout.addWidget(self.tabs)
@@ -414,7 +420,7 @@ class ClusteringDisplayDialog(FigurePart, OverviewPart, EvaluationPart, Stabilit
                 return
         try:
             self._live_tab = ClusterLiveTab(self)
-            self.live_tab_idx = self.tabs.addTab(self._live_tab, "③ Clusters")
+            self.live_tab_idx = self.tabs.addTab(self._live_tab, "③ Where is each particle?")
         except Exception:
             _itk_log.exception("Handled exception building live tab")
             self._live_tab = None

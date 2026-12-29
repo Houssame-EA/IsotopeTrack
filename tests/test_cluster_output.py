@@ -47,22 +47,22 @@ def test_clusters_become_the_samples_and_left_out_particles_are_unclassified():
     source = data()
     out = cluster_output(source, state(), {})
     clusters = [p["cluster"] for p in as_dicts(out["particle_data"])]
-    assert clusters == ["Cluster 1 (Al, Fe)", "Cluster 2 (Fe, Cu)", "Cluster 1 (Al, Fe)",
-                        UNCLASSIFIED, "Cluster 2 (Fe, Cu)"]
+    assert clusters == ["Cluster 1 (Al + Fe)", "Cluster 2 (Fe + Cu)", "Cluster 1 (Al + Fe)",
+                        UNCLASSIFIED, "Cluster 2 (Fe + Cu)"]
     assert [p["source_sample"] for p in as_dicts(out["particle_data"])] == [
-        "Cluster 1 (Al, Fe) · A", "Cluster 2 (Fe, Cu) · A", "Cluster 1 (Al, Fe) · B",
-        "Unclassified · B", "Cluster 2 (Fe, Cu) · B"]
-    assert out["sample_names"] == ["Cluster 1 (Al, Fe) · A", "Cluster 1 (Al, Fe) · B",
-                                   "Cluster 2 (Fe, Cu) · A", "Cluster 2 (Fe, Cu) · B",
+        "Cluster 1 (Al + Fe) · A", "Cluster 2 (Fe + Cu) · A", "Cluster 1 (Al + Fe) · B",
+        "Unclassified · B", "Cluster 2 (Fe + Cu) · B"]
+    assert out["sample_names"] == ["Cluster 1 (Al + Fe) · A", "Cluster 1 (Al + Fe) · B",
+                                   "Cluster 2 (Fe + Cu) · A", "Cluster 2 (Fe + Cu) · B",
                                    "Unclassified · B"]
     assert [p["original_sample"] for p in as_dicts(out["particle_data"])] == ["A_1", "A_2", "B", "B", "B"]
     assert [p["cluster_sample"] for p in as_dicts(out["particle_data"])] == ["A", "A", "B", "B", "B"]
-    assert out["concentration_meta"] == {"Cluster 1 (Al, Fe) · A": {"volume_ml": 1.0},
-                                         "Cluster 2 (Fe, Cu) · A": {"volume_ml": 1.0}}
+    assert out["concentration_meta"] == {"Cluster 1 (Al + Fe) · A": {"volume_ml": 1.0},
+                                         "Cluster 2 (Fe + Cu) · A": {"volume_ml": 1.0}}
     src = out["cluster_source"]
     assert src["algorithm"] == "K-Means" and src["by_sample"] and src["samples"] == ["A", "B"]
-    assert src["names"] == ["Cluster 1 (Al, Fe)", "Cluster 2 (Fe, Cu)", UNCLASSIFIED]
-    assert src["groups"]["Cluster 2 (Fe, Cu) · B"] == {"cluster": "Cluster 2 (Fe, Cu)",
+    assert src["names"] == ["Cluster 1 (Al + Fe)", "Cluster 2 (Fe + Cu)", UNCLASSIFIED]
+    assert src["groups"]["Cluster 2 (Fe + Cu) · B"] == {"cluster": "Cluster 2 (Fe + Cu)",
                                                        "sample": "B"}
     assert list(src["groups"]) == out["sample_names"]
     assert source["particle_data"][0]["source_sample"] == "A"
@@ -116,7 +116,7 @@ def one_sample_state():
 
 def test_one_sample_keeps_the_cluster_names_and_its_concentration():
     out = cluster_output(one_sample(), one_sample_state(), {})
-    assert out["sample_names"] == ["Cluster 1 (Al, Fe)", "Cluster 2 (Fe, Cu)", UNCLASSIFIED]
+    assert out["sample_names"] == ["Cluster 1 (Al + Fe)", "Cluster 2 (Fe + Cu)", UNCLASSIFIED]
     assert [p["source_sample"] for p in as_dicts(out["particle_data"])] == [
         p["cluster"] for p in as_dicts(out["particle_data"])]
     assert not out["cluster_source"]["by_sample"]
@@ -137,7 +137,7 @@ def test_a_single_sample_node_summing_replicates_is_one_sample():
                    "concentration_meta": {"Summed: A, B": {"volume_ml": 1.0}}})
     source.pop("sample_names")
     out = cluster_output(source, state(), {})
-    assert out["sample_names"] == ["Cluster 1 (Al, Fe)", "Cluster 2 (Fe, Cu)", UNCLASSIFIED]
+    assert out["sample_names"] == ["Cluster 1 (Al + Fe)", "Cluster 2 (Fe + Cu)", UNCLASSIFIED]
     assert not out["cluster_source"]["by_sample"]
     assert out["cluster_source"]["samples"] == ["Summed: A, B"]
     assert set(out["concentration_meta"]) == set(out["sample_names"])
@@ -152,7 +152,7 @@ def test_split_samples_follow_the_input_order():
     source = data()
     source["sample_names"] = ["B", "A"]
     out = cluster_output(source, state(), {})
-    assert out["sample_names"][:2] == ["Cluster 1 (Al, Fe) · B", "Cluster 1 (Al, Fe) · A"]
+    assert out["sample_names"][:2] == ["Cluster 1 (Al + Fe) · B", "Cluster 1 (Al + Fe) · A"]
     assert out["cluster_source"]["samples"] == ["B", "A"]
 
 
@@ -163,8 +163,8 @@ def test_per_ml_is_right_for_every_split_sample():
     source["concentration_meta"] = {"A": {"volume_ml": 1.0, "dilution_factor": 4.0},
                                     "B": {"volume_ml": 2.0, "dilution_factor": 1.0}}
     out = cluster_output(source, state(), {})
-    assert per_ml_factor(out, "Cluster 1 (Al, Fe) · A") == 4.0
-    assert per_ml_factor(out, "Cluster 1 (Al, Fe) · B") == 0.5
+    assert per_ml_factor(out, "Cluster 1 (Al + Fe) · A") == 4.0
+    assert per_ml_factor(out, "Cluster 1 (Al + Fe) · B") == 0.5
     table = ParticleTable.from_input(out)
     assert table.column("per_ml").tolist() == [4.0, 4.0, 0.5, 0.5, 0.5]
 
@@ -175,11 +175,11 @@ def test_figure_builder_groups_by_cluster_or_by_cluster_and_sample():
     from results.figure_builder.core.groups import resolve_groups
     table = ParticleTable.from_input(cluster_output(data(), state(), {}))
     by_cluster = resolve_groups({"group_by": "cluster"}, table)
-    assert [g.key for g in by_cluster] == ["Cluster 1 (Al, Fe)", "Cluster 2 (Fe, Cu)",
+    assert [g.key for g in by_cluster] == ["Cluster 1 (Al + Fe)", "Cluster 2 (Fe + Cu)",
                                            UNCLASSIFIED]
     assert [int(g.mask.sum()) for g in by_cluster] == [2, 2, 1]
     by_sample = resolve_groups({"group_by": "sample"}, table)
-    assert [g.key for g in by_sample][:2] == ["Cluster 1 (Al, Fe) · A", "Cluster 1 (Al, Fe) · B"]
+    assert [g.key for g in by_sample][:2] == ["Cluster 1 (Al + Fe) · A", "Cluster 1 (Al + Fe) · B"]
     assert set(_cluster_colours({}, table)) == {g.key for g in by_cluster}
     assert table.column("cluster").tolist()[3] == UNCLASSIFIED
 
@@ -220,7 +220,7 @@ def test_the_node_has_an_output_and_pushes_it_to_connected_nodes(qapp):
     scene.addItem(item)
     node.output_changed.emit()
     qapp.processEvents()
-    assert sink.got and sink.got[-1]["sample_names"][0] == "Cluster 1 (Al, Fe) · A"
+    assert sink.got and sink.got[-1]["sample_names"][0] == "Cluster 1 (Al + Fe) · A"
     node.input_data = dict(data(), particle_data=data()["particle_data"][:2])
     item._push_downstream()
     assert cleared == [sink]

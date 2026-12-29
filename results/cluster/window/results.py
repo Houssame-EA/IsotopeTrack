@@ -26,7 +26,7 @@ _itk_log = logging.getLogger('IsotopeTrack.results.cluster.window.results')
 class ResultsPart:
     """The results: saved with the node, sent to the next node, exported."""
 
-    def _persist_results_to_node(self, sel_k=None):
+    def _persist_results_to_node(self, sel_k=None, new_fit=False):
         """Store the full clustering state on the workflow node so it is
         saved with the project and restored when the dialog is reopened,
         without re-running the analysis.
@@ -37,9 +37,11 @@ class ResultsPart:
         bootstrap saves the state again without a new clustering.
 
         Args:
-            sel_k (int): K used for the final clustering, when known.
+            sel_k (int): K used for the final clustering; the one before stays when it is not given.
+            new_fit (bool): Whether the clusters were just found, so that their tree is read from the fit.
         """
-        if sel_k is not None:
+        self._shown_number = sel_k if sel_k is not None else self._shown_number
+        if new_fit:
             self._tree_info = tree_info((self.fitter.fitted.get('Hierarchical')
                                          if 'Hierarchical' in (self.final_results or {}) else None),
                                         self.node.config.get('hier_linkage', 'ward'))
@@ -66,7 +68,8 @@ class ResultsPart:
                 'particle_indices': self.fitter.rows,
                 'som_obj': self.fitter.som,
                 'som_neuron_labels': self.fitter.som_labels,
-                'sel_k': sel_k,
+                'sel_k': self._shown_number,
+                'given_names': self.given_names,
                 'reduction': getattr(self.fitter, 'reduction', None),
                 'tree': getattr(self, '_tree_info', None),
             }
@@ -107,6 +110,9 @@ class ResultsPart:
             self.fitter.som_labels = st.get('som_neuron_labels')
             self.fitter.reduction = st.get('reduction')
             self._tree_info = st.get('tree')
+            self.given_names = {name: {int(cluster): text for cluster, text in names.items()}
+                                for name, names in (st.get('given_names') or {}).items()}
+            self._shown_number = st.get('sel_k')
 
             data = self.fitter.matrix
             if data is None:
@@ -128,8 +134,9 @@ class ResultsPart:
             elif self.optimal_algo and self.optimal_algo in self.characterisation:
                 self.ov_algo.setCurrentText(self.optimal_algo)
             self.ov_algo.blockSignals(False)
-            self._refresh_overview_elem_btn()
             self._draw_overview()
+            if self.eval_results:
+                self._show_why()
 
             self.export_btn.setEnabled(True)
             self.methods_btn.setEnabled(True)

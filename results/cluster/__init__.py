@@ -9,6 +9,9 @@ The computing knows no window, the window computes nothing itself:
     ``metrics`` (the scores), ``best_k`` (the number of clusters they pick),
     ``prep`` (reductions), ``particle_matrix``, ``options`` and ``params``
     (what can be chosen) and ``names`` (names and order of the clusters).
+``groups``
+    What is said about each group: its elements, where it is, which sample is
+    different.
 ``helper``, ``eta``, ``safe_switch``
     The helper process that makes Stop immediate, the time estimates and the
     memory check.
@@ -16,7 +19,8 @@ The computing knows no window, the window computes nothing itself:
     The matplotlib figures of the window and their fonts and colours.
 ``window``
     The clustering window: ``main`` puts the parts together, one file each
-    (evaluation, overview, clustering, stability, progress, results, figure
+    (evaluation, groups with their table and charts, overview, clustering,
+    stability, progress, results, figure
     tools), with ``settings``, ``style`` and the background ``workers``.
 ``sweep``
     "Everything at once": trying many preparations and algorithms, with or

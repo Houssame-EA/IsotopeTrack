@@ -3080,7 +3080,13 @@ SECTION_RESULTS = dict(
                     figure puts it on a page of the Figure Builder, where its
                     colours, names, lines, axes and texts can be
                     changed.</p>
-                    <p><b>Clustering</b> also has an output: each cluster is
+                    <p><b>Clustering</b> puts particles with about the same
+                    elements together. Its table shows what each group is made
+                    of, how common it is in every sample, and which sample is
+                    different. A group is named after the elements that at
+                    least half of its particles have; it can be renamed or
+                    joined with another one. The node also has an output:
+                    each cluster is
                     then a sample for every node connected to it, with the
                     real samples of its particles as replicates. <b>Isotopic
                     Ratio</b> holds the mass-bias correction for the isotope

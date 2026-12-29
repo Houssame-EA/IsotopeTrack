@@ -20,7 +20,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from results.cluster.best_k import K_RULE_OPTIONS, K_RULE_USUAL, vote_optimal_per_metric
+from results.cluster.best_k import (
+    K_RULE_OPTIONS,
+    K_RULE_USUAL,
+    vote_optimal_per_metric,
+    why_this_number,
+)
 from results.cluster.evaluation_figure import (
     METRIC_CHIP,
     draw_evaluation,
@@ -32,6 +37,9 @@ from results.cluster.sample_figures import draw_evaluation_per_sample
 from results.cluster.window.figure_tools import SafeFigureCanvas, popout_button
 from results.cluster.window.workers import EvalWorker
 
+NOT_TESTED = ("“① Evaluate K” gives each number of groups a score: how close the particles of one group are, and how far "
+              "apart the groups are.")
+
 
 class EvaluationPart:
     """The evaluation tab: the scores and the number of clusters they pick."""
@@ -40,6 +48,12 @@ class EvaluationPart:
         tab = QWidget()
         vl = QVBoxLayout(tab)
         vl.setContentsMargins(4, 4, 4, 4)
+
+        self.why_label = QLabel(NOT_TESTED)
+        self.why_label.setObjectName("summary")
+        self.why_label.setWordWrap(True)
+        self.why_label.setTextFormat(Qt.RichText)
+        vl.addWidget(self.why_label)
 
         hl = QHBoxLayout()
         hl.addWidget(QLabel("View:"))
@@ -69,7 +83,7 @@ class EvaluationPart:
         self.k_rule_combo.currentTextChanged.connect(self._on_k_rule_changed)
         hl.addWidget(self.k_rule_combo)
         hl.addStretch()
-        po = popout_button(lambda: self._pop_out_figure('eval'))
+        po = popout_button(self._pop_out_scores)
         hl.addWidget(po)
         vl.addLayout(hl)
 
@@ -86,7 +100,7 @@ class EvaluationPart:
         self.eval_scroll.setWidget(self.eval_canvas)
         vl.addWidget(self.eval_scroll, stretch=1)
 
-        self.eval_tab_idx = self.tabs.addTab(tab, "① Evaluation")
+        self.eval_tab_idx = self.tabs.addTab(tab, "① How many groups?")
 
     def _update_eval_scope_visibility(self):
         """Hide the Pooled/Per-sample scope toggle for single-sample input.
@@ -186,6 +200,7 @@ class EvaluationPart:
 
             self._refresh_eval_plot()
             self._update_optimal_label()
+            self._show_why()
             self._update_metric_picks_ui()
 
             self._set_progress(100.0)
@@ -277,6 +292,11 @@ class EvaluationPart:
             self.selected_metric = None
             self.optimal_k = None
             self.optimal_algo = None
+
+    def _show_why(self):
+        """Say in words which number each score picks, and how sure that is."""
+        first, rest = why_this_number(self.optimal_per_metric, self.selected_metric, self.eval_results)
+        self.why_label.setText(f"<b>{first}</b> {rest}" if first else NOT_TESTED)
 
     def _update_optimal_label(self):
         """Show the K that ② Cluster will use, marking whether it is the suggested one."""
@@ -406,6 +426,7 @@ class EvaluationPart:
         if idx >= 0:
             self.k_combo.setCurrentIndex(idx)
         self._update_optimal_label()
+        self._show_why()
         self._update_metric_picks_ui()
         self._refresh_eval_plot()
         self.status.setText(
@@ -532,6 +553,7 @@ class EvaluationPart:
         if self.optimal_k:
             self.k_combo.setCurrentText(str(self.optimal_k))
         self._update_optimal_label()
+        self._show_why()
         self._update_metric_picks_ui()
         self._refresh_eval_plot()
         if self.optimal_k:

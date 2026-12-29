@@ -75,10 +75,10 @@ def test_with_two_samples_each_cluster_is_split_by_sample_with_its_replicates():
     node = two_sample_node()
     scope = resolve_scope(Scene([node]), None, number=2)
     names = {g.name: g.members for g in scope.groups}
-    assert list(names) == ["Cluster 1 (Fe, Cu) · A", "Cluster 1 (Fe, Cu) · B",
-                           "Cluster 2 (Al, Fe) · A", "Cluster 2 (Al, Fe) · B"]
-    assert names["Cluster 2 (Al, Fe) · B"] == ("Cluster 2 (Al, Fe) · B · B_1",
-                                               "Cluster 2 (Al, Fe) · B · B_2")
+    assert list(names) == ["Cluster 1 (Fe + Cu) · A", "Cluster 1 (Fe + Cu) · B",
+                           "Cluster 2 (Al + Fe) · A", "Cluster 2 (Al + Fe) · B"]
+    assert names["Cluster 2 (Al + Fe) · B"] == ("Cluster 2 (Al + Fe) · B · B_1",
+                                               "Cluster 2 (Al + Fe) · B · B_2")
     first, _second = describe_scope(scope)
     assert first.startswith("2 clusters and 120 particles from the Clustering node 2, split by "
                             "sample into 4 groups")
@@ -91,8 +91,8 @@ def test_a_single_sample_node_gives_one_group_per_cluster_with_its_replicates():
     node.input_data.pop("sample_names")
     scope = resolve_scope(Scene([node]), None, number=2)
     names = {g.name: g.members for g in scope.groups}
-    assert list(names) == ["Cluster 1 (Fe, Cu)", "Cluster 2 (Al, Fe)"]
-    assert names["Cluster 1 (Fe, Cu)"] == tuple(f"Cluster 1 (Fe, Cu) · {r}"
+    assert list(names) == ["Cluster 1 (Fe + Cu)", "Cluster 2 (Al + Fe)"]
+    assert names["Cluster 1 (Fe + Cu)"] == tuple(f"Cluster 1 (Fe + Cu) · {r}"
                                                 for r in ("A_1", "A_2", "B_1", "B_2"))
 
 
@@ -107,8 +107,8 @@ def test_each_cluster_is_a_group_of_its_real_samples():
     scope = resolve_scope(Scene([node]), None, number=2)
     assert scope.clusters and scope.origin == "node"
     names = {g.name: g.members for g in scope.groups}
-    assert set(names) == {"Cluster 1 (Fe, Cu)", "Cluster 2 (Al, Fe)", "Unclassified"}
-    assert names["Cluster 2 (Al, Fe)"] == tuple(f"Cluster 2 (Al, Fe) · S_{i}" for i in (1, 2, 3))
+    assert set(names) == {"Cluster 1 (Fe + Cu)", "Cluster 2 (Al + Fe)", "Unclassified"}
+    assert names["Cluster 2 (Al + Fe)"] == tuple(f"Cluster 2 (Al + Fe) · S_{i}" for i in (1, 2, 3))
     assert scope.total_particles == 121
     again = resolve_scope(Scene([node]), None, number=2)
     assert again.key == scope.key

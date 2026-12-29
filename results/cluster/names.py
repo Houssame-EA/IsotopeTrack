@@ -4,10 +4,72 @@ from __future__ import annotations
 
 import logging
 
+from core.model import Isotope
 from results.figures.base.names import Renderer, format_element_label
 from results.figures.base.per_ml import format_per_ml, per_ml_active, per_ml_factor
 
 _itk_log = logging.getLogger('IsotopeTrack.results.cluster.names')
+
+
+NAMED_FROM = 0.5
+"""Share of the particles of a cluster that must have an element before the cluster is named after it."""
+
+MOST_NAMED = 5
+"""Most elements in the name of a cluster."""
+
+
+def element_of(label) -> str:
+    """The element of an isotope, or the label itself when it is not the name of one."""
+    try:
+        return Isotope.named(str(label)).element
+    except ValueError:
+        return str(label)
+
+
+def usual_isotopes(shares, order=None):
+    """The isotopes that a typical particle of a cluster has, one for each element.
+
+    A few particles with a lot of an element must not name the whole cluster, so the amounts do not count: at least
+    half of the particles must have the isotope (:data:`NAMED_FROM`). When no isotope is that common, the most common
+    one is named.
+
+    Args:
+        shares (dict): Isotope -> share of the particles of the cluster that have it, 0 to 1.
+        order: Isotopes in the order they are named; the most common first when it is not given.
+
+    Returns:
+        list[str]: Isotopes; empty when no particle has any.
+    """
+    found = sorted((label for label, share in shares.items() if share > 0), key=lambda label: -shares[label])
+    if not found:
+        return []
+    usual = [label for label in found if shares[label] >= NAMED_FROM] or found[:1]
+    if order is not None:
+        place = {label: index for index, label in enumerate(order)}
+        usual.sort(key=lambda label: place.get(label, len(place)))
+    chosen = {}
+    for label in usual:
+        chosen.setdefault(element_of(label), label)
+    return list(chosen.values())
+
+
+def isotopes_in_name(description):
+    """The isotopes that a described cluster is named after, the largest part of its signal first.
+
+    Args:
+        description (dict): One cluster, see :func:`results.cluster.fitter.describe_clusters`.
+    """
+    stats = description.get('element_stats') or {}
+    parts = [label for label, _percent in description.get('composition') or []]
+    if not stats:
+        return parts[:1]
+    return usual_isotopes({label: one.get('frequency', 0) for label, one in stats.items()}, parts)
+
+
+def short_name(isotopes, joined=' + ', most=MOST_NAMED):
+    """``Fe + Si + Al`` for isotopes, with an ellipsis when there are more than *most*."""
+    symbols = [element_of(label) for label in isotopes]
+    return joined.join(symbols[:most]) + (joined + '…' if len(symbols) > most else '')
 
 
 def cluster_label_short(cid):
@@ -85,14 +147,13 @@ def _cluster_size_str(cd, cfg, input_data, renderer=Renderer.MATHTEXT):
 
 def build_cluster_label(cd, threshold_pct=0.1, max_elems=5, include_count=True,
                          label_mode='Symbol', cfg=None, input_data=None):
-    """Build a "Fe, O, Si (1,234)" style row label from a cluster's
-    characterisation dict, honouring the user's threshold + cap settings.
+    """Build a "Fe, O, Si (1,234)" style row label of a cluster.
 
-    Uses ``composition`` (already sorted descending) if present, else
-    falls back to ``dominant_elements``. Caps the element list so a really
-    mixed cluster doesn't produce a 12-element label that breaks the axis.
+    The elements are those that at least half of its particles have (see :func:`isotopes_in_name`). The list is cut
+    so that a really mixed cluster does not give a label that breaks the axis.
 
     Args:
+        threshold_pct: Smallest share of the signal, in percent, that is named.
         include_count: When False, returns the bare element signature with no
             trailing "(count)". The heatmap renderer appends the count itself,
             so the count-free form avoids a doubled "(245) (245)" label.
@@ -104,8 +165,8 @@ def build_cluster_label(cd, threshold_pct=0.1, max_elems=5, include_count=True,
     Returns:
         str: Formatted label such as ``'Fe, O, Si (1,234)'``.
     """
-    sig = cd.get('composition') or []
-    keep = [e for e, p in sig if p >= threshold_pct]
+    share = dict(cd.get('composition') or [])
+    keep = [e for e in isotopes_in_name(cd) if share.get(e, 0) >= threshold_pct]
     if not keep:
         dom = cd.get('dominant_elements') or []
         keep = [e for e, _ in dom[:1]] or ['?']
@@ -186,8 +247,9 @@ def order_clusters(char_for_algo, group_by_dominant=True):
 def write_cluster_names(characterisation, cfg):
     """Write the names shown for the clusters from what they are made of.
 
-    ``display_min_pct`` and ``display_max_isotopes`` of the settings say which
-    elements are named, so a changed setting shows without clustering again.
+    The full text lists every element above ``display_min_pct``. The short one, used in legends, has the elements that
+    at least half of the particles have (see :func:`isotopes_in_name`), at most ``display_max_isotopes``. A changed
+    setting shows without clustering again.
 
     Args:
         characterisation (dict): ``{algorithm: {cluster id: description}}``;
@@ -201,17 +263,19 @@ def write_cluster_names(characterisation, cfg):
         for cd in characterisation[algo].values():
             full_sig = cd.get('composition', [])
             sig = [(e, p) for e, p in full_sig if p >= _min_pct]
+            usual = [e for e in isotopes_in_name(cd) if (e in dict(sig))]
             if sig:
+                usual = usual or [sig[0][0]]
                 ctype_full = '  '.join(
                     f"{format_element_label(e, _lm, Renderer.MATHTEXT)} {p:.1f}%"
                     for e, p in sig
                 )
                 ctype_short = '+'.join(
                     format_element_label(e, _lm, Renderer.MATHTEXT)
-                    for e, _ in sig[:_max_iso]
+                    for e in usual[:_max_iso]
                 )
-                if len(sig) > _max_iso:
-                    ctype_short += f'+{len(sig) - _max_iso}…'
+                if len(usual) > _max_iso:
+                    ctype_short += f'+{len(usual) - _max_iso}…'
             else:
                 ctype_full = 'No signal'
                 ctype_short = 'No signal'

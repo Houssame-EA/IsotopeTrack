@@ -180,4 +180,37 @@ def vote_optimal_per_metric(eval_results, enabled_metrics=None,
     return out, scores_at_k
 
 
+NEAR_THE_END = 1
+"""How close to the largest tested number a best score may be before the best number is called unclear."""
+
+
+def why_this_number(picks, chosen, results) -> tuple[str, str]:
+    """Why a number of groups is suggested, in words.
+
+    Args:
+        picks (dict[str, int]): Score -> the number it picks.
+        chosen (str | None): The score that decides.
+        results (dict): ``{algorithm: {'k_values': [...], ...}}``.
+
+    Returns:
+        tuple[str, str]: The sentence in bold and those after it; empty when nothing was tested.
+    """
+    if not picks or chosen not in picks:
+        return "", ""
+    number = picks[chosen]
+    others = [(metric, pick) for metric, pick in picks.items() if metric != chosen]
+    same = [metric for metric, pick in others if pick == number]
+    apart = [f"{metric} says {pick}" for metric, pick in others if pick != number]
+    rest = []
+    if same:
+        rest.append(f"{' and '.join(same)} say{'s' if len(same) == 1 else ''} the same.")
+    if apart:
+        rest.append(f"{', '.join(apart)}." + ("" if same else " The scores do not agree, so look at the groups yourself."))
+    largest = max((max(one["k_values"]) for one in results.values() if one.get("k_values")), default=0)
+    if largest and number >= largest - NEAR_THE_END:
+        rest.append(f"The score was still getting better at the largest numbers tested (up to {largest}), so there is no "
+                    "clear best one. Fewer groups can be easier to understand.")
+    return f"{number} groups have the best {chosen} score.", " ".join(rest)
+
+
 DEFAULT_K_RANGE = list(range(2, 16))
