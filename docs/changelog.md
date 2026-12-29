@@ -5,6 +5,20 @@ All notable changes to IsotopeTrack are documented here.
 
 ---
 
+## v1.16.0 - 2026-12-29
+
+### What’s Changed
+
+- Dev ([#63](https://github.com/Houssame-EA/IsotopeTrack/pull/63)) [@Houssame-EA](https://github.com/Houssame-EA)
+- Improvement v16 ([#62](https://github.com/Houssame-EA/IsotopeTrack/pull/62)) [@Houssame-EA](https://github.com/Houssame-EA)
+- Correct calibrations, less memory, and work while samples load ([#61](https://github.com/Houssame-EA/IsotopeTrack/pull/61)) [@Houssame-EA](https://github.com/Houssame-EA)
+
+### Contributors
+
+@Houssame-EA and [@github-actions[bot]](https://github.com/apps/github-actions)
+
+**Full Changelog**: [v1.15.0...v1.16.0](https://github.com/Houssame-EA/IsotopeTrack/compare/v1.15.0...v1.16.0)
+
 ## v1.15.0 - 2026-12-23
 
 ### What’s Changed
