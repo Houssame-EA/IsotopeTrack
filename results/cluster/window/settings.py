@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from results.cluster.best_k import MANY_REPEATS, REPEATS
 from results.cluster.look import current_plot_palette
 from results.cluster.metrics import DEFAULT_METRICS, METRICS
 from results.cluster.options import (
@@ -519,7 +520,9 @@ class ClusteringSettingsDialog(QDialog):
         self.bs_n = QSpinBox()
         self.bs_n.setRange(10, 1000)
         self.bs_n.setSingleStep(10)
-        self.bs_n.setValue(self._cfg.get('bootstrap_n', 50))
+        self.bs_n.setValue(self._cfg.get('bootstrap_n', REPEATS))
+        self.bs_n.setToolTip(f"How often the particles are drawn again, for Bootstrap K and Stability. "
+                             f"{REPEATS} is a quick check; use {MANY_REPEATS} or more for a paper.")
         self.bs_n.setMaximumWidth(70)
         self.bs_seed = QSpinBox()
         self.bs_seed.setRange(0, 2_000_000_000)

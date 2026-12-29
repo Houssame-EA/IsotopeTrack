@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from results.cluster import eta
+from results.cluster.best_k import REPEATS
 from results.cluster.groups import stability_said
 from results.cluster.metrics import DEFAULT_METRICS, METRIC_REGISTRY
 from results.cluster.sample_figures import draw_stability
@@ -52,7 +53,7 @@ class StabilityPart:
 
         data = self.fitter.matrix
         cfg = self.node.config
-        n_boot = int(cfg.get('bootstrap_n', 50))
+        n_boot = int(cfg.get('bootstrap_n', REPEATS))
         seed = int(cfg.get('bootstrap_seed', 42))
         n_rows = len(data)
         if n_rows < 10:
@@ -188,7 +189,7 @@ class StabilityPart:
                 self, "Stability", "No labels available — re-run ② Cluster.")
             return
         cfg = self.node.config
-        n_boot = int(cfg.get('bootstrap_n', 50))
+        n_boot = int(cfg.get('bootstrap_n', REPEATS))
         seed = int(cfg.get('bootstrap_seed', 42))
         sel_k = int(self.final_results[algo].get('n_clusters')
                     or cfg.get('min_clusters', 2))

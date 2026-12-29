@@ -105,11 +105,12 @@ def test_why_this_number():
 
 
 @pytest.mark.parametrize("number, times, ending", [(6, {6: 45, 7: 5}, "best in 90%. This number is sure."),
+                                                   (6, {6: 9, 7: 1}, "best in 90%. This number looks sure."),
                                                    (6, {6: 10, 9: 40}, "This number is not sure, 9 was picked more often."),
                                                    (20, {20: 50}, "Only because more groups always score better here.")])
 def test_what_the_bootstrap_says_about_the_number(number, times, ending):
     tested = {"K-Means": {"k_values": list(range(2, 21))}}
-    rest = why_this_number({"Silhouette": number}, "Silhouette", tested, {"n": 50, "distribution": times})[1]
+    rest = why_this_number({"Silhouette": number}, "Silhouette", tested, {"n": sum(times.values()), "distribution": times})[1]
     assert rest.endswith(ending)
 
 
@@ -268,3 +269,13 @@ def test_stability_is_shown_in_the_window(window):
         group.name for group in sorted(d.groups, key=lambda group: group.cluster)]
     cluster(app, d, 2)
     assert d.stable_canvas.isHidden()
+
+
+def test_ten_repeats_unless_a_project_says_more(window):
+    from results.cluster.node import ClusteringPlotNode
+    from results.cluster.window.settings import ClusteringSettingsDialog
+    assert ClusteringPlotNode(None).config["bootstrap_n"] == 10
+    _app, d = window
+    dialog = ClusteringSettingsDialog({**d.node.config, "bootstrap_n": 50}, d, d.node.input_data)
+    assert dialog.bs_n.value() == 50
+    dialog.close()

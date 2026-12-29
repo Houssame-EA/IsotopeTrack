@@ -7,7 +7,7 @@ import logging
 from PySide6.QtCore import Signal
 
 from results.canvas.node import WorkflowNode, deep_copy_config
-from results.cluster.best_k import K_RULE_USUAL
+from results.cluster.best_k import K_RULE_USUAL, REPEATS
 from results.cluster.metrics import DEFAULT_METRICS
 from results.cluster.output import TWO_MOST_COMMON, USUAL
 from results.cluster.params import (
@@ -37,7 +37,7 @@ class ClusteringPlotNode(WorkflowNode):
         'dim_reduction_params': {},
         'filter_zeros': True,
         'min_particle_type_count': 5,
-        'bootstrap_n': 50,
+        'bootstrap_n': REPEATS,
         'bootstrap_seed': 42,
         'selected_algorithm': 'K-Means',
         'enabled_algorithms': ['K-Means'],

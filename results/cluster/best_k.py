@@ -188,6 +188,26 @@ SURE = 0.7
 """Share of the repeats that must pick a number before it is called sure."""
 
 
+REPEATS = 10
+"""How often the particles are drawn again unless another number is set: a quick check."""
+
+MANY_REPEATS = 50
+"""Repeats from which the words about a number are certain; good for a paper."""
+
+
+def _said_again(number, again, at_the_end) -> str:
+    """What the bootstrap says about a number, for :func:`why_this_number`."""
+    share = again.get("distribution", {}).get(number, 0) / again["n"]
+    most = max(again["distribution"], key=again["distribution"].get, default=number)
+    if share < SURE:
+        verdict = "This number is not sure" + (f", {most} was picked more often." if most != number else ".")
+    elif at_the_end:
+        verdict = "Only because more groups always score better here."
+    else:
+        verdict = "This number is sure." if again["n"] >= MANY_REPEATS else "This number looks sure."
+    return f"Bootstrap: the particles were drawn again {again['n']} times, and {number} was the best in {share:.0%}. {verdict}"
+
+
 def why_this_number(picks, chosen, results, again=None) -> tuple[str, str]:
     """Why a number of groups is suggested, in words.
 
@@ -218,10 +238,7 @@ def why_this_number(picks, chosen, results, again=None) -> tuple[str, str]:
         rest.append(f"The score was still getting better at the largest numbers tested (up to {largest}), so there is no "
                     "clear best one. Fewer groups can be easier to understand.")
     if again and again.get("n"):
-        share = again.get("distribution", {}).get(number, 0) / again["n"]
-        most = max(again["distribution"], key=again["distribution"].get, default=number)
-        rest.append(f"Bootstrap: the particles were drawn again {again['n']} times, and {number} was the best in {share:.0%}. " + (
-            ("Only because more groups always score better here." if at_the_end else "This number is sure.") if share >= SURE else "This number is not sure" + (f", {most} was picked more often." if most != number else ".")))
+        rest.append(_said_again(number, again, at_the_end))
     return f"{number} groups have the best {chosen} score.", " ".join(rest)
 
 
