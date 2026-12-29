@@ -25,6 +25,7 @@ from results.figure_builder.core.isotopes import counts_for_isotope_ratios
 from results.figure_builder.core.legends import fit_outside_legend, merge_legend
 from results.figure_builder.core.marks import annotate, draw_shapes
 from results.figure_builder.core.report import RenderReport
+from results.figure_builder.core.spec import RIGHT_AXIS_KINDS
 
 SHAPE_KINDS = {'scatter', 'line', 'density', 'hexbin', 'contour', 'histogram', 'box', 'violin',
                'strip', 'bar', 'combinations', 'composition', 'ridgeline', 'code', 'ecdf',
@@ -107,7 +108,7 @@ def _inner_rect(rect, fig_w, fig_h, panel):
     """
     kind = panel.get('kind', 'scatter')
     has_title = bool(panel.get('title'))
-    has_y2 = kind == 'scatter' and bool((panel.get('y2') or '').strip())
+    has_y2 = kind in RIGHT_AXIS_KINDS and bool((panel.get('y2') or '').strip())
     one_image = (kind == 'image' and len((panel.get('image') or {}).get('layers') or ()) == 1
                  or kind == 'drawn' and bool(((panel.get('drawn') or {}).get('scale') or {}).get('bar')))
     has_cbar = kind in ('density', 'hexbin') or one_image or (kind in ('scatter', 'ternary')
@@ -420,7 +421,9 @@ def _render_panel(fig, index, panel, spec, table, report, style, fw, fh, bg, Rec
         if kind not in ('text', 'code'):
             tidy_log_ticks(ax)
             if (panel.get('label_style') or style) == 'isotope':
-                raise_isotopes(ax, [*ptable.labels, *((panel.get('image') or {}).get('isotopes') or ())])
+                shown = [*ptable.labels, *((panel.get('image') or {}).get('isotopes') or ())]
+                for one in filter(None, (ax, report.artists[panel['id']].get('ax2'))):
+                    raise_isotopes(one, shown)
         textstyle.apply_panel(report.artists[panel['id']], panel, figcfg)
         hd = report.artists[panel['id']]
         if hd.get('cbar') is not None:

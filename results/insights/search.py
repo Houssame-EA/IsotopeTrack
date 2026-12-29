@@ -35,6 +35,7 @@ from results.insights.searches.isotope_saturation import analyse_isotope_saturat
 from results.insights.searches.merge import merge_group_findings
 from results.insights.searches.outliers import analyse_outliers
 from results.insights.searches.particle_types import analyse_particle_types
+from results.insights.searches.populations import analyse_populations
 from results.insights.searches.ratio_split import analyse_ratio_split
 from results.insights.searches.replicate_checks import analyse_replicates
 from results.insights.searches.signature import analyse_signature
@@ -43,6 +44,7 @@ from results.insights.searches.sizes import (
     analyse_size_composition,
 )
 from results.insights.searches.stoichiometry import analyse_stoichiometry
+from results.insights.searches.third_element import analyse_third_element
 from results.insights.searches.time import analyse_time
 from results.insights.suggestion import (
     CATEGORY_META,
@@ -84,6 +86,7 @@ _SEARCHES = (
     ("interference", analyse_interference, "within", {"interference", "correlation_plot"}),
     ("isotope", analyse_isotope_ratios, "within", {"isotopic_ratio_plot"}),
     ("isotope_groups", analyse_isotope_groups, "across", {"isotopic_ratio_plot"}),
+    ("third_element", analyse_third_element, "across", {"isotopic_ratio_plot"}),
     ("isotope_saturation", analyse_isotope_saturation, "across",
      {"isotopic_ratio_plot", "figure_builder"}),
     ("comparison", analyse_comparison, "across", {"concentration_comparison"}),
@@ -96,6 +99,7 @@ _SEARCHES = (
     ("stoichiometry", analyse_stoichiometry, "within",
      {"molar_ratio_plot", "correlation_plot"}),
     ("ratio_split", analyse_ratio_split, "within", {"figure_builder"}),
+    ("two_kinds", analyse_populations, "across", {"figure_builder"}),
     ("cooccurrence", analyse_cooccurrence, "within", {"heatmap_plot"}),
     ("rare", analyse_rare, "within", {"heatmap_plot"}),
     ("quality", analyse_detection_limit, "within", {"histogram_plot"}),

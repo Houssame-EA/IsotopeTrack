@@ -15,6 +15,11 @@ from results.insights.figures.isotopes import (
     isotope_saturation_story,
     isotope_track_story,
 )
+from results.insights.figures.pairs import (
+    fixed_figure,
+    split_figure,
+    together_figure,
+)
 from results.insights.figures.particles import (
     composition_story,
     cooccurrence_story,
@@ -22,6 +27,11 @@ from results.insights.figures.particles import (
     outlier_story,
     rare_story,
     size_trend_story,
+)
+from results.insights.figures.populations import (
+    correlation_figure,
+    kinds_figure,
+    sizes_figure,
 )
 from results.insights.figures.ratios import ratio_split_story, stoichiometry_story
 from results.insights.figures.samples import (
@@ -31,6 +41,7 @@ from results.insights.figures.samples import (
     signature_story,
     time_story,
 )
+from results.insights.figures.third_element import third_figure
 from results.insights.figures.types import (
     clusters_story,
     particle_type_story,
@@ -55,6 +66,7 @@ DESIGNS = {
     "ratio_split": ratio_split_story,
     "correlation": correlation_story,
     "cooccurrence_with": cooccurrence_story,
+    "two_kinds": cooccurrence_story,
     "cooccurrence_avoid": cooccurrence_story,
     "rare": rare_story,
     "quality": distribution_story,
@@ -77,7 +89,18 @@ the evidence, the meaning, then the limits. The captions become the
 figure's legend.
 """
 
-SHORT_FIGURES = {"comparison": difference_figure, "signature": difference_figure}
+SHORT_FIGURES = {
+    "comparison": difference_figure,
+    "signature": difference_figure,
+    "correlation": correlation_figure,
+    "cooccurrence_with": together_figure,
+    "cooccurrence_avoid": together_figure,
+    "stoichiometry": fixed_figure,
+    "ratio_split": split_figure,
+    "two_kinds": kinds_figure,
+    "isotope_track": third_figure,
+    "distribution_two": sizes_figure,
+}
 """Findings with a short figure over all samples (see :mod:`results.insights.figures.short`). It is used unless the
 groups are clusters or it has nothing to compare; the design of :data:`DESIGNS` is used then."""
 

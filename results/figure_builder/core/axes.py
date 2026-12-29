@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from results.figure_builder.core.expressions import pretty
+from results.figure_builder.core.spec import RIGHT_AXIS_KINDS
 from results.figure_builder.core.values import float_or_none, numbers
 from results.figures.base.power_ticks import write_powers
 
@@ -41,7 +42,7 @@ def style_axes(ax, panel, table, style, x_default='', y_default='', swap=False):
                     zorder=0)
         ax.set_axisbelow(True)
     frame = panel.get('frame', 'open')
-    keep_right = bool(panel.get('y2')) and panel.get('kind') == 'scatter'
+    keep_right = bool(panel.get('y2')) and panel.get('kind') in RIGHT_AXIS_KINDS
     for side in ('top', 'right', 'left', 'bottom'):
         if frame == 'box':
             visible = True

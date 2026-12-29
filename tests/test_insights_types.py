@@ -270,7 +270,8 @@ def test_focus_finds_everything_about_one_element():
         assert any(symbol_of(e) == "Ce" for e in s.elements), s.title
     titles = {s.title for s in found}
     assert "Ce against every element" in titles and "What Ce comes with" in titles
-    assert {"140Ce vs 139La", "140Ce vs 146Nd"} <= titles
+    rising = {s.elements for s in found if s.explain_key == "correlation" and "rise together" in s.title}
+    assert {("140Ce", "139La"), ("140Ce", "146Nd")} <= rising
     assert any(s.category == "stoichiometry" for s in found)
     plain = []
     for key in category_keys():

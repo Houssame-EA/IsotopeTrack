@@ -41,7 +41,7 @@ from results.insights.replicates import (
     user_group_map,
 )
 from results.insights.scope import resolve_scope
-from results.insights.search import DETECTORS, analyse, analysers_for
+from results.insights.search import DETECTORS, analyse, analysers_for, run_detector
 from results.insights.searches.company import analyse_cooccurrence, analyse_rare
 from results.insights.searches.comparison import analyse_comparison
 from results.insights.searches.correlation import analyse_correlation
@@ -643,7 +643,7 @@ def test_isotope_ratio_differs_between_sites():
     assert len(cards) == 1
     assert cards[0].elements == ("206Pb", "207Pb")
     assert "ANOVA on replicate values" in cards[0].reasoning
-    assert "isotope signature" in cards[0].reasoning
+    assert "The Pb itself is different" in cards[0].reasoning
 
 
 def test_isotope_ratio_is_not_compared_within_one_material():
@@ -654,11 +654,11 @@ def test_isotope_ratio_is_not_compared_within_one_material():
 
 def test_isotope_ratio_tracks_a_different_element_only():
     """A ratio set by a Zn-rich source is reported against Zn, never against another Pb isotope."""
-    cards = analyse_isotope_ratios(context({"S": lead(1500, 1.18, 5, zinc_source=True)}))
-    tracking = [c for c in cards if "with" in c.title]
+    ctx = context({"S": lead(1500, 1.18, 5, zinc_source=True)})
+    tracking = run_detector(ctx, DETECTORS["third_element"])
     assert tracking and tracking[0].config["x_axis_element"] == "66Zn"
-    assert "different element" in tracking[0].reasoning
-    for card in cards:
+    assert "particles with" in tracking[0].title and "66Zn" in tracking[0].title
+    for card in analyse_isotope_ratios(ctx) + tracking:
         x_axis = card.config["x_axis_element"]
         assert x_axis in (card.config["element2"], "66Zn", "56Fe")
 

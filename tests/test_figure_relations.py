@@ -202,40 +202,30 @@ def test_ratio_peaks_tells_two_populations_from_one(name, two):
     assert ev.ratio_peaks(data[:20]) is None
 
 
-def test_correlation_story_names_two_ratio_populations():
-    """Two branches: each population coloured and fitted on its own, no wedge, no ratio lines."""
+def test_correlation_with_two_ratios_names_and_colours_both():
+    """Two lines in the cloud are two kinds of particles, not one correlation."""
     t = powder()
     spec = figure_for(card('correlation', ('28Si', '56Fe'), '28Si vs 56Fe'), context(t))
-    scatters = [p for p in spec['panels'] if p['kind'] == 'scatter' and p.get('group_by') == 'rules']
-    assert len(scatters) == 4
-    cloud = next(p for p in scatters if p['x'] == '56Fe' or p['x'].endswith(':56Fe'))
-    assert cloud['show_fit'] and cloud['show_rho'] and not cloud.get('fit_range')
-    assert not cloud.get('ratio_lines')
-    low, high = cloud['rules']
-    assert '< ' in low['when'] and '>= ' in high['when']
-    split = float(low['when'].rsplit('< ', 1)[1])
-    assert 3.2 < split < 20
-    assert low['color'] != high['color']
-    hist = next(p for p in spec['panels'] if p['kind'] == 'histogram')
-    assert hist['group_by'] == 'sample' and float(hist['vlines']) == pytest.approx(split)
-    legend = spec['panels'][-1]['text']
-    assert '✗ The 28Si/56Fe ratio falls into two populations, near 3.' in legend
-    assert 'Measured within each population:' in legend
-    assert 'shaded wedge' not in legend
+    assert [p['kind'] for p in spec['panels']] == ['scatter', 'histogram', 'bar', 'text']
+    cloud, hist, share, text = spec['panels']
+    assert cloud['rules'] == hist['rules'] and hist['y2'] == '27Al'
+    split = float(cloud['rules'][0]['when'].rsplit('>= ', 1)[1].rstrip(')'))
+    assert 3.2 < split < 20 and share['value'].endswith(f'>= {split:.6g}')
+    assert text['text'].startswith('**28Si / 56Fe has two values in every sample: there are two kinds')
+    assert 'are around 3.' in text['text'] and text['text'].endswith('also have 27Al, of the others 100%.')
     fig = Figure()
     FigureCanvasAgg(fig)
-    assert render(fig, spec, t).errors == {}
+    report = render(fig, spec, t)
+    assert report.errors == {}
 
 
-def test_one_sample_colours_the_ratio_histogram_by_population():
-    """With one sample, the histogram itself is split into the two coloured populations."""
+def test_two_ratios_in_one_sample():
+    """With one sample there is nothing to compare, so the panel for the samples is left out."""
     t = powder(n=(0, 4000), clay=(0.22, 0.22))
     ctx = FigureContext({'counts', 'mass'}, {}, {}, False, 1, table=t)
     spec = figure_for(card('correlation', ('28Si', '56Fe'), '28Si vs 56Fe'), ctx)
-    hist = next(p for p in spec['panels'] if p['kind'] == 'histogram')
-    assert hist['group_by'] == 'rules' and hist['mark_stats'] == 'median' and hist['mark_labels']
-    cloud = next(p for p in spec['panels'] if p['kind'] == 'scatter')
-    assert cloud['rules'] == hist['rules']
+    assert [p['kind'] for p in spec['panels']] == ['scatter', 'histogram', 'text']
+    assert spec['panels'][-1]['text'].startswith('**28Si / 56Fe has two values: ')
     fig = Figure()
     FigureCanvasAgg(fig)
     assert render(fig, spec, t).errors == {}
@@ -251,19 +241,12 @@ def test_ratio_peaks_split_sits_between_the_two_centres():
     assert 10 ** 0.8 < found['split'] < 10 ** 1.1
 
 
-def test_correlation_story_of_one_population_passes_and_shows_the_counting_band():
-    """One ratio population is a pass; the ratio against signal carries its counting band."""
+def test_correlation_with_one_ratio_says_it():
+    """One ratio population is one kind of particle: both rise together, with the median ratio."""
     t = powder(clay=(0.0, 0.0))
-    spec = figure_for(card('correlation', ('28Si', '56Fe')), context(t))
-    legend = spec['panels'][-1]['text']
-    assert '✓ The 28Si/56Fe ratio forms one population (median ' in legend
-    median = float(legend.split('forms one population (median ')[1].split(')')[0])
-    assert median == pytest.approx(20, rel=0.1)
-    scatter = next(p for p in spec['panels'] if p.get('fit_range'))
-    assert scatter['ratio_lines'] == 'median'
-    band = [p for p in spec['panels'] if p.get('poisson_band')]
-    assert band and band[0]['y'] == '28Si / 56Fe' and band[0]['x'] == '56Fe'
-    assert 'excess scatter' in legend and 'the composition itself varies' in legend
+    text = figure_for(card('correlation', ('28Si', '56Fe')), context(t))['panels'][-1]['text']
+    assert text.startswith('**28Si and 56Fe rise together in every sample.**')
+    assert float(text.split('28Si / 56Fe is ')[1].split(' ')[0]) == pytest.approx(20, rel=0.1)
 
 
 def test_size_classes_are_not_a_check_when_the_two_elements_are_the_particle():

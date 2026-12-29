@@ -32,7 +32,7 @@ ALL_ELEMENTS = {**PANEL_ELEMENTS, **FIGURE_ELEMENTS}
 KIND_ELEMENTS = {
     'scatter': ['title', 'x_label', 'y_label', 'y2_label', 'ticks', 'legend', 'cbar_label'],
     'line': ['title', 'x_label', 'y_label', 'ticks', 'legend'],
-    'histogram': ['title', 'x_label', 'y_label', 'ticks', 'legend'],
+    'histogram': ['title', 'x_label', 'y_label', 'y2_label', 'ticks', 'legend'],
     'box': ['title', 'x_label', 'y_label', 'ticks'],
     'violin': ['title', 'x_label', 'y_label', 'ticks'],
     'bar': ['title', 'x_label', 'y_label', 'ticks', 'legend'],

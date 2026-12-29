@@ -133,4 +133,4 @@ def test_the_card_says_the_same_as_the_figure():
 def test_which_findings_compare_all_samples():
     def of(key):
         return about_all_samples(Suggestion("t", "r", key, 0.5, "x"))
-    assert of("comparison") and of("signature") and not of("correlation")
+    assert of("comparison") and of("signature") and of("correlation") and not of("composition")

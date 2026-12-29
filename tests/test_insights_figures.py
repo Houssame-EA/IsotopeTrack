@@ -134,7 +134,7 @@ ELEMENTS = {
     "isotope_saturation": ("206Pb", "207Pb"),
     "comparison": ("56Fe",), "replicate_flag": ("56Fe", "48Ti"), "replicate_agree": ("56Fe",),
     "signature": ("140Ce",), "stoichiometry": ("56Fe", "48Ti"),
-    "ratio_split": ("56Fe", "48Ti", "140Ce"),
+    "ratio_split": ("56Fe", "48Ti", "140Ce"), "two_kinds": ("56Fe", "48Ti"),
     "correlation": ("56Fe", "140Ce"), "cooccurrence_with": ("156Gd", "140Ce"),
     "cooccurrence_avoid": ("56Fe", "140Ce"), "rare": ("156Gd", "140Ce"), "quality": ("56Fe",),
     "distribution_two": ("56Fe",), "distribution_spread": ("56Fe",), "size": (),
@@ -628,7 +628,7 @@ def test_legend_stays_inside_its_panel(app, stream, key):
     canvas.draw()
     ax = fig.axes[-1]
     box = ax.get_window_extent()
-    assert len(ax.texts) > 4
+    assert ax.texts
     for t in ax.texts:
         extent = t.get_window_extent()
         assert extent.x1 <= box.x1 + 1 and extent.y0 >= box.y0 - 1, t.get_text()

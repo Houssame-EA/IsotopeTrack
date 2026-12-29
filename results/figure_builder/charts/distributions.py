@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from results.figure_builder.charts import right_axis
 from results.figure_builder.core.axes import style_axes
 from results.figure_builder.core.colors import ink
 from results.figure_builder.core.density import density_on
@@ -122,6 +123,8 @@ def draw_histogram(fig, ax, panel, table, report, style):
     style_axes(ax, panel, table, style, panel['value'], '')
     if not panel.get('y_label'):
         ax.set_ylabel(ylabel)
+    if right_axis.expression(panel) and not cumulative:
+        right_axis.along_histogram(ax, panel, table, report, style, [g for g, _v in groups], edges)
     add_legend(ax, panel)
     draw_summary_box(ax, panel, [(g.label, v) for g, v in groups], kind_of_values(panel['value'], table))
 

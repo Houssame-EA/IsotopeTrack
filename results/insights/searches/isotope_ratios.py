@@ -7,7 +7,7 @@ import warnings
 import numpy as np
 from scipy import stats as _stats
 
-from results.insights.isotope_names import mass_symbol
+from results.insights.figures.third_element import VARIES
 from results.insights.searches.common import say
 from results.insights.searches.comparison import comparison_groups, group_selection
 from results.insights.searches.isotope_combinations import (
@@ -25,7 +25,6 @@ from results.insights.searches.isotope_values import (
 from results.insights.searches.replicate_checks import REPLICATE_MARGIN
 from results.insights.statistics import (
     MIN_BIMODALITY_PARTICLES,
-    MIN_CORR_OVERLAP,
     benjamini_hochberg,
     detect_bimodality,
     fmt_q,
@@ -44,8 +43,13 @@ ISOTOPE_REPLICATE_PARTICLES = 10
 ISOTOPE_MODE_SEPARATION = 0.01
 """Smallest gap between two ratio populations, in log10 units (about 2.3 %)."""
 
-ISOTOPE_TRACK_MIN_RHO = 0.40
-"""Rank correlation between a ratio and another element needed for a card."""
+
+def _reason(symbol) -> str:
+    """What a difference in an isotope ratio of an element can mean."""
+    if symbol in VARIES:
+        return f"The {symbol} itself is different, whatever its amount."
+    return (f"The isotopes of {symbol} are normally the same everywhere: check for an overlap on one mass, saturation, or "
+            "an enriched isotope first.")
 
 
 def analyse_isotope_ratios(ctx, progress=None) -> list:
@@ -59,10 +63,10 @@ def analyse_isotope_ratios(ctx, progress=None) -> list:
       interference on one mass or a real isotopic difference;
     * whether the particles split into two ratio populations, the mark of two
       sources mixed in one sample;
-    * whether the ratio tracks a *different* element, which points to mixing
-      between sources with different signatures. Isotopes of the same element
-      are never used for this comparison, and the family of tests is corrected
-      for false discovery.
+    * for lead (:data:`~results.insights.figures.third_element.VARIES`), whether the ratio differs between particles
+      with other elements. Other elements have nearly one ratio everywhere, so that a difference comes from the
+      measurement. A single other element is looked for over all samples, see
+      :func:`~results.insights.searches.third_element.analyse_third_element`.
 
     Args:
         ctx: Analysis context for one replicate group.
@@ -76,7 +80,6 @@ def analyse_isotope_ratios(ctx, progress=None) -> list:
         return []
     say(progress, "Examining isotope ratios…")
     out = []
-    tracking_tests = []
     combo_tests = []
     for symbol, num, den in pairs:
         use, ratios = ratio_values(ctx, num, den)
@@ -135,8 +138,7 @@ def analyse_isotope_ratios(ctx, progress=None) -> list:
                 reasoning=(
                     f"The {symbol} isotope ratio splits into groups near {low:.4g} and "
                     f"{high:.4g}; the smaller holds {split['minor_share']:.0%} of {n:,} "
-                    "particles. Two ratios in one sample usually means two sources of "
-                    f"{symbol}."
+                    f"particles. {_reason(symbol)}"
                 ),
                 category="isotope",
                 confidence=min(0.6 + split["valley_depth"] * 0.3, 0.9),
@@ -149,56 +151,9 @@ def analyse_isotope_ratios(ctx, progress=None) -> list:
                 elements=(num, den),
                 facts=facts,
             ))
-        found = combination_test(ctx, symbol, num, den, use)
+        found = combination_test(ctx, symbol, num, den, use) if symbol in VARIES else None
         if found is not None:
             combo_tests.append(found)
-        log_ratio_all = np.full(ctx.n, np.nan)
-        log_ratio_all[use] = np.log10(ratios)
-        for other in ctx.frequent_elements():
-            if mass_symbol(other)[1] == symbol:
-                continue
-            both = use & ctx.det_mask[other]
-            if int(both.sum()) < MIN_CORR_OVERLAP:
-                continue
-            x = np.log10(ctx.matrix[other][both])
-            y = log_ratio_all[both]
-            if x.std() < 1e-9 or y.std() < 1e-9:
-                continue
-            rho, p = _stats.spearmanr(x, y)
-            if np.isfinite(rho) and np.isfinite(p):
-                tracking_tests.append((symbol, num, den, other, float(rho), float(p),
-                                       int(both.sum())))
-
-    if tracking_tests:
-        significant, adjusted = benjamini_hochberg([t[5] for t in tracking_tests])
-        best: dict[tuple, tuple] = {}
-        for k, test in enumerate(tracking_tests):
-            if not significant[k] or abs(test[4]) < ISOTOPE_TRACK_MIN_RHO:
-                continue
-            key = (test[1], test[2])
-            if key not in best or abs(test[4]) > abs(best[key][0][4]):
-                best[key] = (test, float(adjusted[k]))
-        for (symbol, num, den, other, rho, _p, n), q in best.values():
-            direction = "rises" if rho > 0 else "falls"
-            out.append(Suggestion(
-                title=f"{num}/{den} ratio {direction} with {other}",
-                reasoning=(
-                    f"The {symbol} isotope ratio {num}/{den} {direction} as {other} increases "
-                    f"(ρ = {rho:+.2f}, {fmt_q(q)}, {n:,} particles). {other} is a different "
-                    f"element, so this points to mixing between sources whose {symbol} carries "
-                    f"different isotope signatures, one of them rich in {other}."
-                ),
-                category="isotope",
-                confidence=min(0.55 + abs(rho) * 0.4, 0.92),
-                explain_key="isotope_track",
-                details=[("Ratio", f"{num}/{den}"), ("Compared with", other),
-                         ("Rank correlation (ρ)", f"{rho:+.2f}"), ("Particles", f"{n:,}"),
-                         ("False discovery", fmt_q(q))],
-                node_type="isotopic_ratio_plot",
-                config=ratio_config(num, den, other),
-                elements=(num, den, other),
-                facts=ratio_facts(ctx, num, den),
-            ))
     out.extend(combination_findings(ctx, combo_tests))
     return out
 
@@ -289,9 +244,8 @@ def analyse_isotope_groups(ctx, progress=None) -> list:
             title=f"{num}/{den}: {hi_g.name} vs {lo_g.name}",
             reasoning=(
                 f"The {num}/{den} of the summed counts is {hi_v:.4g} in {hi_g.name} and "
-                f"{lo_v:.4g} in {lo_g.name}, {10 ** gap - 1:.1%} apart{rep}. Both are {symbol} isotopes, so "
-                f"this is a difference in isotope signature, not in how much {symbol} there "
-                f"is. {method}, {fmt_q(q)}."
+                f"{lo_v:.4g} in {lo_g.name}, {10 ** gap - 1:.1%} apart{rep}. "
+                f"{_reason(symbol)} {method}, {fmt_q(q)}."
             ),
             category="isotope",
             confidence=min(0.6 + (10 ** gap - 1) * 3.0, 0.93),

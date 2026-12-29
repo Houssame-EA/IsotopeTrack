@@ -1,77 +1,86 @@
-"""The card that says what is in a node, shown while the mouse is on it."""
+"""The small card that says what is in a node, shown while the mouse is on it."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
 from core.model import Isotope
+from results.figure_builder.core.ordering import natural_key
 from tools.theme import theme as _app_theme
 
-WIDTH = 320
+WIDTH = 230
 """How wide a card is, at most."""
 
-MOST_CHIPS = 12
-"""How many samples or elements a card names before it says how many more there are."""
-
-LONGEST_CHIP = 270
-"""How wide the name of a sample gets before its middle is left out."""
+FEW_ISOTOPES = 5
+"""Up to this many, the isotopes are written with their masses; more of them as elements."""
 
 WAIT = 350
 """How long the mouse rests on a node before the card is shown, in milliseconds."""
 
-PAD, GAP = 14, 6
-CHIP_HEIGHT, CHIP_PAD = 21, 8
+PAD, GAP, DOT = 10, 6, 8
 
 
 @dataclass
 class CardText:
-    """What a card says.
+    """What a card says, each part in one line.
 
     Attributes:
         title (str): The name of the node.
-        summary (str): The most important numbers, in one line.
-        parts (list): ``(heading, names)`` for each list of samples, elements or filters.
+        count (str): How much is in it, written beside the title.
+        lines (list): A text, or a list of names of which as many are written as there is room for.
         warning (str): What the user has to look at.
-        hint (str): What the user can do.
     """
 
     title: str
-    summary: str = ""
-    parts: list = field(default_factory=list)
+    count: str = ""
+    lines: list = field(default_factory=list)
     warning: str = ""
-    hint: str = "Double-click to change"
 
 
-def elements_of(labels):
-    """Isotopes put together by element: ``["107Ag", "109Ag", "197Au"]`` is ``["Ag 107, 109", "Au 197"]``.
-
-    Args:
-        labels (Iterable[str]): The isotopes.
-    """
-    masses = {}
-    for label in labels:
-        try:
-            isotope = Isotope.named(str(label))
-        except ValueError:
-            masses.setdefault(str(label), [])
-            continue
-        masses.setdefault(isotope.element, []).append(isotope.name.removesuffix(isotope.element))
-    return [f"{symbol} {', '.join(found)}".strip() for symbol, found in masses.items()]
-
-
-def element_part(isotopes):
-    """The part of a card with the elements that a node sends on: a list with one ``(heading, names)``, or an empty one.
+def isotope_names(isotopes):
+    """The isotopes that a node sends on, from light to heavy.
 
     Args:
         isotopes (list | None): The isotopes that the node keeps, as names or as dicts with a ``label``.
+
+    Returns:
+        list[str]: Such as ``["⁵⁶Fe", "¹⁹⁷Au"]``; with more than :data:`FEW_ISOTOPES` the elements, each once.
     """
-    labels = [str(i["label"]) if isinstance(i, dict) else str(i) for i in isotopes or []]
-    names = elements_of(labels)
-    return [(f"{count_text(len(names), 'element')}, {count_text(len(labels), 'isotope')}", names)] if names else []
+    known, others = [], []
+    for item in isotopes or []:
+        label = str(item["label"]) if isinstance(item, dict) else str(item)
+        try:
+            known.append(Isotope.named(label))
+        except ValueError:
+            others.append(label)
+    known.sort()
+    few = len(known) + len(others) <= FEW_ISOTOPES
+    return [*dict.fromkeys(isotope.superscript if few else isotope.element for isotope in known), *others]
+
+
+def different_parts(names):
+    """Only what is different in the names: ``["snow_30A_x", "snow_31A_x"]`` is ``["30A", "31A"]``, in natural order.
+
+    Args:
+        names (Iterable[str]): The names of samples or groups.
+    """
+    names = sorted(dict.fromkeys(map(str, names)), key=natural_key)
+    parts = [re.split(r"(?<=[_\s])", name) for name in names]
+    if len(names) < 2:
+        return names
+    first = last = 0
+    shortest = min(map(len, parts))
+    while first < shortest - 1 and len({part[first] for part in parts}) == 1:
+        first += 1
+    while last < shortest - first - 1 and len({part[-1 - last] for part in parts}) == 1:
+        last += 1
+    short = ["".join(part[first:len(part) - last]).strip("_ ") for part in parts]
+    return short if all(short) and len(set(short)) == len(names) else names
 
 
 def count_text(number, one, many=None):
@@ -93,6 +102,23 @@ def particles_in(window, samples):
         return 0
 
 
+def fitted(names, metrics, room, between=", "):
+    """As many names as there is room for, and how many more there are: ``A6, A7, A8 +12``.
+
+    Args:
+        names (list[str]): The names.
+        metrics (QFontMetrics): Of the font they are written in.
+        room (int): The width, in pixels.
+        between (str): Written between two names.
+    """
+    for shown in range(len(names), 0, -1):
+        text = between.join(names[:shown]) + (f" +{len(names) - shown}" if shown < len(names) else "")
+        if metrics.horizontalAdvance(text) <= room:
+            return text
+    more = f" +{len(names) - 1}" if len(names) > 1 else ""
+    return metrics.elidedText(names[0], Qt.ElideMiddle, room - metrics.horizontalAdvance(more)) + more if names else ""
+
+
 class NodeCard(QWidget):
     """Draws a :class:`CardText` in the colours of the app, light or dark."""
 
@@ -101,6 +127,7 @@ class NodeCard(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self._text = CardText("")
+        self._rows = []
         self._accent = "#2196F3"
 
     def set_text(self, text, accent):
@@ -111,9 +138,22 @@ class NodeCard(QWidget):
             accent (str): The colour of the node.
         """
         self._text, self._accent = text, accent
-        width, height = self._lay_out(None)
-        self.setFixedSize(QSize(width, height))
+        title, small = QFontMetrics(self._font(12, True)), QFontMetrics(self._font(11))
+        room = WIDTH - 2 * PAD
+        self._rows = [fitted(line, small, room, "  " if place else ", ") if isinstance(line, list)
+                      else small.elidedText(line, Qt.ElideRight, room) for place, line in enumerate(text.lines) if line]
+        if text.warning:
+            self._rows.append(small.elidedText(text.warning, Qt.ElideRight, room))
+        widths = [small.horizontalAdvance(row) for row in self._rows]
+        widths.append(DOT + 6 + title.horizontalAdvance(text.title)
+                      + (14 + small.horizontalAdvance(text.count) if text.count else 0))
+        self.setFixedSize(QSize(max(widths) + 2 * PAD + 2,
+                                2 * PAD - 4 + title.height() + len(self._rows) * (small.height() + 3)))
         self.update()
+
+    def rows(self):
+        """list[str]: The lines below the title, as they are written."""
+        return list(self._rows)
 
     @staticmethod
     def _font(size, bold=False):
@@ -124,96 +164,30 @@ class NodeCard(QWidget):
 
     def paintEvent(self, event):
         """Draw the card."""
+        colors, text = _app_theme.palette, self._text
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        colors = _app_theme.palette
         painter.setPen(QPen(QColor(colors.border), 1))
         painter.setBrush(QColor(colors.bg_secondary))
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 9, 9)
-        self._lay_out(painter)
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+        title, small = QFontMetrics(self._font(12, True)), QFontMetrics(self._font(11))
+        base = PAD - 2 + title.ascent()
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(self._accent))
+        painter.drawEllipse(QRectF(PAD, base - DOT, DOT, DOT))
+        painter.setFont(self._font(12, True))
+        painter.setPen(QColor(colors.text_primary))
+        painter.drawText(PAD + DOT + 6, base, text.title)
+        painter.setFont(self._font(11))
+        painter.setPen(QColor(colors.text_muted))
+        painter.drawText(self.width() - PAD - small.horizontalAdvance(text.count), base, text.count)
+        for place, row in enumerate(self._rows):
+            base += small.height() + 3
+            last = place == len(self._rows) - 1
+            painter.setPen(QColor(colors.danger if text.warning and last else
+                                  colors.text_primary if place == 0 else colors.text_secondary))
+            painter.drawText(PAD, base, row)
         painter.end()
-
-    def _lay_out(self, painter):
-        """Place all texts, and draw them when there is a painter.
-
-        Args:
-            painter (QPainter | None): None to only measure.
-
-        Returns:
-            tuple[int, int]: The width and the height that the card needs.
-        """
-        text, colors = self._text, _app_theme.palette
-        inside = WIDTH - 2 * PAD
-        widest, y = 0, PAD - 2
-
-        def write(words, size, color, bold=False, x=PAD, room=inside):
-            """One text that goes on in the next line when it is long; the new y is returned."""
-            nonlocal widest
-            font = self._font(size, bold)
-            area = QFontMetrics(font).boundingRect(QRect(0, 0, room, 2000), Qt.TextWordWrap, words)
-            widest = max(widest, x - PAD + area.width() + 2)
-            if painter is not None:
-                painter.setFont(font)
-                painter.setPen(QColor(color))
-                painter.drawText(QRect(x, y, room, area.height() + 2), Qt.TextWordWrap, words)
-            return y + area.height()
-
-        if painter is not None:
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(self._accent))
-            painter.drawEllipse(PAD, y + 4, 9, 9)
-        y = write(text.title, 13, colors.text_primary, True, PAD + 16, inside - 16) + 2
-        if text.summary:
-            y = write(text.summary, 12, colors.text_secondary)
-        for heading, names in text.parts:
-            y += 9
-            y = write(heading, 11, colors.text_muted) + 4
-            y, right = self._chips(painter, names, y, inside)
-            widest = max(widest, right)
-        if text.warning:
-            y += 9
-            y = write(text.warning, 12, colors.danger, True)
-        if text.hint:
-            y += 9
-            y = write(text.hint, 11, colors.text_muted)
-        return min(WIDTH, widest + 2 * PAD), y + PAD - 2
-
-    def _chips(self, painter, names, y, inside):
-        """Place small boxes with names, on as many lines as they need.
-
-        Args:
-            painter (QPainter | None): None to only measure.
-            names (list[str]): What stands in the boxes.
-            y (int): Where the first line starts.
-            inside (int): The room for them.
-
-        Returns:
-            tuple[int, int]: Where the last line ends, and the widest line.
-        """
-        colors, font = _app_theme.palette, self._font(12)
-        metrics = QFontMetrics(font)
-        shown = list(names)
-        if len(shown) > MOST_CHIPS:
-            shown = [*shown[:MOST_CHIPS - 1], f"+{len(names) - MOST_CHIPS + 1} more"]
-        x, right = 0, 0
-        for place, name in enumerate(shown):
-            words = metrics.elidedText(name, Qt.ElideMiddle, LONGEST_CHIP)
-            width = metrics.horizontalAdvance(words) + 2 * CHIP_PAD
-            if x and x + width > inside:
-                x, y = 0, y + CHIP_HEIGHT + 4
-            if painter is not None:
-                more = len(names) > MOST_CHIPS and place == len(shown) - 1
-                box = QRectF(PAD + x, y, width, CHIP_HEIGHT)
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(Qt.NoBrush if more else QColor(colors.bg_primary if colors.name == "light"
-                                                                else colors.border))
-                painter.drawRoundedRect(box, 6, 6)
-                painter.setFont(font)
-                painter.setPen(QColor(colors.text_muted if more else colors.text_primary))
-                painter.drawText(box, Qt.AlignCenter, words)
-            x += width + 4
-            right = max(right, x - 4)
-        return y + CHIP_HEIGHT, right
 
 
 class HoverCardMixin:

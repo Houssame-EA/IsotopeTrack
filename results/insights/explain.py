@@ -132,8 +132,8 @@ EXPLANATIONS: dict[str, Explanation] = {
             "smaller group holding at least 10 % of the particles."
         ),
         meaning=(
-            "Two ratio populations in one sample usually mean particles from two sources with "
-            "different isotope signatures."
+            "For lead, the particles have two different kinds of lead. The isotopes of most other elements are nearly the "
+            "same everywhere, so there first think of an overlap on one mass, saturation or an enriched isotope."
         ),
         check=(
             "Counting noise widens the ratio of small particles. If one population is made of "
@@ -143,21 +143,19 @@ EXPLANATIONS: dict[str, Explanation] = {
     ),
     "isotope_track": Explanation(
         found=(
-            "For particles carrying both isotopes and another element, the rank correlation "
-            "(Spearman) between the log ratio and the log signal of that element was tested. "
-            "Isotopes of the same element were never used for this. The tests were corrected "
-            "for false discovery and |ρ| had to reach 0.4."
+            "For lead only, the ratio of the summed counts was compared between the particles with more of another "
+            "element and all others, inside each sample. The difference has to be 4 times its standard error, at least "
+            "1 %, the same way in at least three of four samples, and still there when only particles with about the "
+            "same lead signal are compared."
         ),
         meaning=(
-            "When an isotope ratio rises or falls with a different element, the particles "
-            "likely mix two sources: one whose isotope signature comes with that element and "
-            "one without it."
+            "Lead is one of the few elements whose isotopes really differ from one material to another, so the lead in "
+            "the two kinds of particles is not the same. For other elements the ratio is nearly the same everywhere; "
+            "a change there comes from an overlap on one mass or from saturation, and is not shown as a finding."
         ),
         check=(
-            "A trend can also appear if the other element grows with particle size and the "
-            "ratio is biased at small signals by counting statistics. Check that the trend "
-            "holds among large particles, and that the other element does not interfere with "
-            "either isotope."
+            "See if the change is in every sample, and if a second lead ratio changes too. Correct for mass bias "
+            "before comparing with published values; the difference between the two groups does not need it."
         ),
     ),
     "isotope_combo": Explanation(
@@ -304,6 +302,24 @@ EXPLANATIONS: dict[str, Explanation] = {
             "Moles depend on the calibration of both elements; an error in either shifts the "
             "ratio but not its tightness. Compare with a reference material of known "
             "composition if available."
+        ),
+    ),
+    "two_kinds": Explanation(
+        found=(
+            "For every pair of frequent isotopes of different elements, the particles with the first one were divided "
+            "into those with and without the second. Only particles with enough of the first to show the second were "
+            "counted, because in a small particle it can be below the detection limit. Two kinds are reported when "
+            "20 to 80 % of them have none of the second, and both rise together in the others (r of at least 0.5 on a "
+            "log scale)."
+        ),
+        meaning=(
+            "The particles are not all the same: in one kind both isotopes belong together, the other kind has only "
+            "the first. A mean over all particles describes neither. In the plot, the line on the right axis is the "
+            "share of the particles that have the second isotope."
+        ),
+        check=(
+            "See if both kinds are in every run. Two particles that arrive together also look like one with both, so "
+            "check that the suspension was dilute enough."
         ),
     ),
     "ratio_split": Explanation(

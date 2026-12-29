@@ -72,6 +72,10 @@ KINDS_TO_ADD = {kind: name for kind, name in PANEL_KINDS.items() if kind not in 
 """The kinds in the menus. An image is only there once it was pasted, and a figure of the assistant once it was sent."""
 
 
+RIGHT_AXIS_KINDS = frozenset({'scatter', 'histogram'})
+"""Kinds that can have a second Y axis on the right."""
+
+
 GROUP_MODES = {
     'none': 'No grouping',
     'sample': 'By sample',
@@ -276,6 +280,7 @@ PANEL_DEFAULTS = {
     'x': '',
     'y': '',
     'y2': '',
+    'y2_mode': 'share',
     'value': '',
     'a': '',
     'b': '',

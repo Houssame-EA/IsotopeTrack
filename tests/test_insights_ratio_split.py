@@ -95,8 +95,8 @@ def test_split_is_checked_in_each_replicate():
     assert card.evidence.n_ok == 2 and card.evidence.reproducible is True
 
 
-def test_explained_figure_draws_and_reports_checks():
-    """The five-panel story draws without errors and its legend carries the checks."""
+def test_figure_draws_and_says_both_ratios():
+    """The figure draws without errors and says both ratios."""
     from tests.figure_checks import render_problems, table_for
     pool = {"Powder_1": powder(5), "Powder_2": powder(6)}
     parts = []
@@ -112,9 +112,8 @@ def test_explained_figure_draws_and_reports_checks():
                    elements=("28Si", "24Mg", "27Al"), explain_key="ratio_split")
     ctx = context_from(parts, s.elements, {}, table=table)
     spec = figure_for(s, ctx)
-    assert spec is not None and len(spec["panels"]) == 6
-    legend = spec["panels"][-1]["text"]
-    assert "Checks:" in legend and "✓ The two populations' ratios differ" in legend
+    assert spec is not None and [panel["kind"] for panel in spec["panels"]] == ["histogram", "text"]
+    assert spec["panels"][-1]["text"].startswith("**28Si / 24Mg is ") and "with 27Al and" in spec["panels"][-1]["text"]
     assert render_problems(spec, table) == []
 
 

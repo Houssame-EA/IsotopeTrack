@@ -8,13 +8,21 @@ from PySide6.QtWidgets import (
     QGraphicsItem,
 )
 
-from results.canvas.node_card import CardText, HoverCardMixin, count_text
+from results.canvas.node_card import (
+    CardText,
+    HoverCardMixin,
+    count_text,
+    different_parts,
+)
 from results.canvas.node_item import NodeItem, StatusNodeMixin
 from results.canvas.style import DS
 from tools.particle_filter import active_axes, summarize_config
 from tools.theme import theme as _app_theme
 
 _itk_log = logging.getLogger("IsotopeTrack.results.canvas.filter_item")
+
+MOST_RULES = 3
+"""How many different filters the card of the node writes."""
 
 
 class ParticleFilterNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
@@ -89,12 +97,16 @@ class ParticleFilterNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
         wf = self.workflow_node
         incoming = list(getattr(wf, '_incoming_names', []) or [])
         chosen = wf.selected_sources
-        said = ("" if not incoming else count_text(len(incoming), 'sample') if chosen is None
-                else f"{len(chosen)} of {count_text(len(incoming), 'sample')}")
-        rules = [f"{name}: {summarize_config(cfg)}" for name, cfg in wf.sample_filters.items() if active_axes(cfg)]
-        parts = [("Filters", rules)] if rules else []
-        if not rules:
-            said = " · ".join(filter(None, ("No filter yet: all particles pass", said)))
+        count = ("" if not incoming else count_text(len(incoming), 'sample') if chosen is None
+                 else f"{len(chosen)} of {count_text(len(incoming), 'sample')}")
+        rules = {}
+        for name, cfg in wf.sample_filters.items():
+            if active_axes(cfg):
+                rules.setdefault(summarize_config(cfg), []).append(name)
+        lines = [f"{rule}  ({different_parts(names)[0] if len(names) == 1 else len(names)})" if len(rules) > 1 else rule
+                 for rule, names in rules.items()]
         gone = wf.stale_labels()
-        return CardText("Particle Filter", said, parts,
-                        f"Not in the data any more: {', '.join(map(str, gone))}" if gone else "")
+        return CardText("Particle Filter", count,
+                        [*lines[:MOST_RULES], *([f"+{len(lines) - MOST_RULES} more"] if len(lines) > MOST_RULES else [])]
+                        or ["No filter yet"],
+                        f"Gone from the data: {', '.join(map(str, gone))}" if gone else "")

@@ -1,16 +1,35 @@
 """What is drawn of the nodes that choose samples."""
 
+from collections import Counter
+
+from core.sample_names import without_time
 from results.canvas.node_card import (
     CardText,
     HoverCardMixin,
     count_text,
-    element_part,
+    different_parts,
+    isotope_names,
     particles_in,
 )
 from results.canvas.node_item import NodeItem, StatusNodeMixin
 from results.canvas.samples import available_samples, main_windows, window_label
 from results.canvas.style import DS
+from results.figure_builder.core.ordering import natural_key
 from results.insights.canvas_nodes import checked_samples
+from results.insights.replicates import auto_group_map, replicate_root
+
+
+def runs_together(names):
+    """The different part of the names, repeats as one: ``["30A(1)", "30A(2)", "31A"]`` is ``["30A ×2", "31A"]``.
+
+    Args:
+        names (Iterable[str]): The names of samples.
+    """
+    roots = auto_group_map(names)
+    times = Counter(roots.get(name, name) for name in names)
+    order = sorted(times, key=natural_key)
+    return [f"{short} ×{times[root]}" if times[root] > 1 else short
+            for root, short in zip(order, different_parts(order))]
 
 
 def gone_text(item):
@@ -21,7 +40,7 @@ def gone_text(item):
     """
     used, there = item.samples_used(), available_samples(item.parent_window, item.workflow_node)
     gone = sorted(set(used or ()) - set(there)) if there is not None else []
-    return f"Not in the project any more: {', '.join(gone[:3])}{' …' if len(gone) > 3 else ''}" if gone else ""
+    return f"Gone from the project: {', '.join(gone)}" if gone else ""
 
 
 class SampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
@@ -97,15 +116,17 @@ class SampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
         return any(s not in available for s in wanted)
 
     def card_text(self):
-        """The sample, how many particles it has, its replicates and the elements that are sent on."""
+        """The sample, how many particles it has, and the isotopes that are sent on."""
         wf = self.workflow_node
         if not (wf.selected_sample or (wf.sum_replicates and wf.replicate_samples)):
-            return CardText("Single Sample", "No sample is chosen yet", hint="Double-click to choose one")
+            return CardText("Single Sample", "", ["No sample yet"])
         together = list(wf.replicate_samples or []) if wf.sum_replicates else []
         names = together or [wf.selected_sample]
         found = particles_in(self.parent_window, names)
-        parts = [("Put together" if len(names) > 1 else "Sample", names), *element_part(wf.selected_isotopes)]
-        return CardText("Single Sample", count_text(found, "particle") if found else "", parts, gone_text(self))
+        name = replicate_root(names[0]) if len(names) > 1 else names[0]
+        return CardText("Single Sample", count_text(len(names), "run") if together else "",
+                        [[without_time(name)], count_text(found, "particle") if found else "",
+                         isotope_names(wf.selected_isotopes)], gone_text(self))
 
 
 class MultipleSampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
@@ -183,11 +204,11 @@ class MultipleSampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
         return bool(available - self._known_samples)
 
     def card_text(self):
-        """How many samples and particles there are, the groups or samples, and the elements that are sent on."""
+        """How many groups or samples there are, their names, their particles, and the isotopes that are sent on."""
         wf = self.workflow_node
         names = checked_samples(wf)
         if not names:
-            return CardText("Multi-Sample", "No sample is chosen yet", hint="Double-click to choose samples")
+            return CardText("Multi-Sample", "", ["No samples yet"])
         config = getattr(wf, "sample_config", None) or {}
         groups = {}
         for name in names:
@@ -195,14 +216,13 @@ class MultipleSampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
             groups.setdefault(group or name, []).append(name)
         together = any(len(members) > 1 for members in groups.values())
         found = particles_in(self.parent_window, names)
-        said = [f"{count_text(len(groups), 'group')} from {count_text(len(names), 'sample')}" if together
-                else count_text(len(names), "sample")]
+        said = [count_text(len(names), "run")] if together else []
         if found:
             said.append(count_text(found, "particle"))
-        parts = [("Groups" if together else "Samples",
-                  [f"{name} ({len(members)})" if len(members) > 1 else name for name, members in groups.items()]),
-                 *element_part(wf.selected_isotopes)]
-        return CardText("Multi-Sample", " · ".join(said), parts, gone_text(self))
+        return CardText("Multi-Sample", count_text(len(groups), "group" if together else "sample"),
+                        [different_parts(groups) if together else runs_together(groups), " · ".join(said),
+                         isotope_names(wf.selected_isotopes)],
+                        gone_text(self))
 
 
 class BatchSampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
@@ -273,13 +293,10 @@ class BatchSampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
         """The windows that are put together, and how many samples they have."""
         wf = self.workflow_node
         if not wf.has_data():
-            return CardText("Batch Windows", "No window is chosen yet", hint="Double-click to choose windows")
+            return CardText("Batch Windows", "", ["No windows yet"])
         kept = wf.kept_parts()
         names = [window_label(window) for window in wf.selected_windows]
         samples = (sum(len(getattr(window, "sample_particle_data", None) or ()) for window in wf.selected_windows)
                    + sum(len(part.get("names") or ()) for part in kept.values()))
-        parts = [("Open windows", names)] if names else []
-        if kept:
-            parts.append(("Kept from closed windows", list(kept)))
-        return CardText("Batch Windows", f"{count_text(len(names) + len(kept), 'window')} · {count_text(samples, 'sample')}",
-                        parts)
+        return CardText("Batch Windows", count_text(len(names) + len(kept), "window"),
+                        [[*names, *kept], count_text(samples, "sample")])

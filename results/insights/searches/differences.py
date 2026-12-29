@@ -1,4 +1,4 @@
-"""Gives the cards about different samples the words of their figure, so that both always say the same."""
+"""Gives the cards the words of their figure, so that both always say the same."""
 
 from __future__ import annotations
 
@@ -12,10 +12,22 @@ from results.insights.figures.difference import (
     said_of_amounts,
     said_of_shares,
 )
+from results.insights.figures.pairs import (
+    fixed_ratio,
+    found_together,
+    split_ratio,
+)
+from results.insights.figures.populations import two_kinds, two_ratios_or_one, two_sizes
+from results.insights.figures.view import view_of_search
 from results.insights.searches.comparison import comparison_groups
 from utils.unit import units
 
 MASS = "element_mass_fg"
+
+PAIRS = {"correlation": (two_ratios_or_one, 2), "cooccurrence_with": (found_together, 2),
+         "cooccurrence_avoid": (found_together, 2), "stoichiometry": (fixed_ratio, 2), "ratio_split": (split_ratio, 3),
+         "two_kinds": (two_kinds, 2), "distribution_two": (two_sizes, 1)}
+"""What says the conclusion of a finding about particles with one or more isotopes, and how many isotopes it is about."""
 
 
 def _runs(ctx: AnalysisContext, measure):
@@ -37,13 +49,22 @@ def said_again(ctx: AnalysisContext, found):
 
     Args:
         ctx: Context over the whole scope.
-        found: Findings of any kind; only those of comparison and signature with one isotope are changed.
+        found: Findings of any kind; those about one isotope in different samples, and about pairs of isotopes
+            (:data:`PAIRS`), are changed.
 
     Returns:
         list: The findings to show.
     """
-    kept = []
+    kept, view = [], None
     for s in found:
+        about_pairs = PAIRS.get(s.explain_key)
+        if about_pairs and len(s.elements) == about_pairs[1]:
+            view = view or view_of_search(ctx)
+            said = about_pairs[0](view, *s.elements)
+            if said is not None:
+                s.title, s.reasoning, s.samples, s.sample_groups = said.headline, said.measured, (), {}
+                kept.append(s)
+            continue
         if s.explain_key not in ("comparison", "signature") or len(s.elements) != 1:
             kept.append(s)
             continue

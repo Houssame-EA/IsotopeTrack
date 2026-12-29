@@ -15,6 +15,7 @@ from results.figure_builder.charts.overlays import (
     poisson_band,
     sd_envelope,
 )
+from results.figure_builder.charts.right_axis import add_right_axis
 from results.figure_builder.core.axes import style_axes
 from results.figure_builder.core.colorbars import add_colorbar
 from results.figure_builder.core.colors import (
@@ -33,7 +34,6 @@ from results.figure_builder.core.groups import resolve_groups
 from results.figure_builder.core.legends import add_legend, label_n
 from results.figure_builder.core.marks import draw_marks
 from results.figure_builder.core.report import handles
-from results.figure_builder.core.spec import PALETTE
 from results.figure_builder.core.values import (
     bin_edges,
     finite_mask,
@@ -159,27 +159,16 @@ def draw_scatter(fig, ax, panel, table, report, style):
         ax.plot([lo, hi], [lo, hi], color='#555555', lw=1, ls=':', zorder=1)
     extra = None
     if (panel.get('y2') or '').strip():
-        ax2 = ax.twinx()
-        handles(report, panel)['ax2'] = ax2
-        ax2.set_zorder(ax.get_zorder() + 0.1)
-        ax2.patch.set_visible(False)
         y2 = evaluate(panel['y2'], table)
-        if panel.get('log_y2'):
-            ax2.set_yscale('log')
+        ax2, color = add_right_axis(ax, panel, report, pretty(panel['y2'], table, style))
         base = np.zeros(len(table), dtype=bool)
         for g in groups:
             base |= g.mask
         m = base & nonzero_mask(panel, x, y2) & finite_mask(x, y2, log_flags=(log_x, panel.get('log_y2')))
-        color = panel.get('y2_color') or PALETTE[1]
         extra = ax2.scatter(x[m], y2[m], s=size, facecolors='none', edgecolors=color,
                             linewidths=0.8, alpha=alpha, marker=marker if marker not in ('+', 'x', '.') else 'o',
                             rasterized=True,
                             label=f'{pretty(panel["y2"], table, style)} (right axis)')
-        ax2.set_ylabel(panel.get('y2_label') or pretty(panel['y2'], table, style), color=color)
-        ax2.tick_params(axis='y', colors=color, direction=panel.get('tick_dir') or 'out')
-        ax2.spines['right'].set_color(color)
-        for side in ('top', 'left', 'bottom'):
-            ax2.spines[side].set_visible(False)
     if mappable is not None:
         add_colorbar(fig, ax, mappable, panel, report, pretty(panel['color_by'], table, style))
     report.counts[panel['id']] = total
