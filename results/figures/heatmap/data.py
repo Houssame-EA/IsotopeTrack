@@ -5,7 +5,8 @@ classifier. It is a dictionary with
 
 - ``particle_count``: the number of its particles,
 - ``pml``: the number of its particles in a mL of the sample,
-- ``total_values``: isotope → its amount in each particle.
+- ``total_values``: isotope → its amount in each particle, NaN where it is not
+  known, such as the mass of an isotope without a calibration.
 """
 
 import re
@@ -13,7 +14,7 @@ import re
 import numpy as np
 
 from results import classifier_view
-from results.detected import detected
+from results.detected import detected_amounts
 from results.figures.base.defaults import EXPORT, FONT
 from results.figures.base.names import chosen_number
 from results.particle_reader import as_dicts
@@ -30,6 +31,9 @@ SORTS = (BY_NUMBER, BY_SHARE, BY_TOTAL, BY_MEAN)
 
 CENTERS = ("Mean", "Median", "Mode", "Geometric Mean")
 """What a cell shows of the amounts in the particles of its row."""
+
+UNKNOWN = "–"
+"""What a cell shows of an isotope that was detected but has no mass."""
 
 SPREADS = ("None", "SD", "SEM", "IQR (Q1–Q3)", "Min–Max", "CV %")
 """What a cell shows of how much these amounts differ."""
@@ -90,7 +94,10 @@ DEFAULT_CONFIG = {
 
 
 def combination_rows(particles, field, factor=0.0):
-    """A row for each combination of isotopes that the particles hold.
+    """A row for each combination of isotopes that were detected together.
+
+    What was detected is told by the counts, so that the rows and their numbers
+    of particles are the same for every kind of data.
 
     Args:
         particles (ParticleTable): The particles of a sample.
@@ -102,7 +109,7 @@ def combination_rows(particles, field, factor=0.0):
     """
     return {", ".join(sort_elements_by_mass(list(one.labels))): {
         "particle_count": one.count, "pml": factor * one.count, "total_values": one.values}
-        for one in detected(particles, field, raw=True).combinations()}
+        for one in detected_amounts(particles, field, raw=True).combinations()}
 
 
 def together(samples):
@@ -309,7 +316,14 @@ def cells(rows, keys, isotopes, config):
                 values[place, column] = middle
                 texts[place, column] = number_text(middle, kind) + spread_text(
                     mine, config.get("cell_spread", "None"), kind)
+            elif _is_unknown(rows[key]["total_values"].get(isotope)):
+                texts[place, column] = UNKNOWN
     return values, texts
+
+
+def _is_unknown(values):
+    """Whether an isotope is in the particles of a row, but none of its amounts is known."""
+    return values is not None and len(values) > 0 and bool(np.isnan(np.asarray(values, dtype=float)).all())
 
 
 def particle_shares(amounts):
@@ -322,7 +336,7 @@ def particle_shares(amounts):
         dict | None: Isotope → its share in each particle. None when the
         amounts are not one for each particle, such as the mean of a cluster.
     """
-    amounts = {isotope: np.nan_to_num(np.asarray(values, dtype=float)) for isotope, values in amounts.items()
+    amounts = {isotope: np.nan_to_num(np.asarray(values, dtype=float), posinf=np.inf) for isotope, values in amounts.items()
                if len(values)}
     if not amounts or len({len(values) for values in amounts.values()}) != 1:
         return None

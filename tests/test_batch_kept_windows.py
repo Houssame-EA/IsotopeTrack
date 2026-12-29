@@ -137,3 +137,16 @@ def test_open_window_replaces_a_kept_window_of_the_same_project(windows):
 def test_unsaved_windows_are_never_treated_as_the_same_project():
     assert samples.project_key("W1 (Unnamed)") is None
     assert samples.project_key("W3 (B7-8)") == "b7-8"
+
+
+def test_a_window_without_a_transport_rate_is_named(app):
+    """Its particles have no mass, which the list of windows says."""
+    from PySide6.QtWidgets import QLabel
+    from results.canvas.batch_dialog import BatchSampleSelectorDialog
+
+    def part(known):
+        return {"names": ["S"], "particles": [], "concentration_meta": {"S": {"te_available": known}}}
+
+    dialog = BatchSampleSelectorDialog(None, kept_parts={"W1 (A)": part(True), "W2 (B)": part(False)})
+    assert len(dialog.findChildren(QLabel, "batchNoRate")) == 1
+    assert dialog.kept_rows["W2 (B)"].findChild(QLabel, "batchNoRate") is not None

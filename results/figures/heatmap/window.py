@@ -14,7 +14,7 @@ from results.figures.base.fonts import font_of, font_properties
 from results.figures.base.names import count_of, get_display_name
 from results.figures.base.particles import by_sample
 from results.figures.base.quantities import field_of
-from results.figures.base.tables import TableWindow
+from results.figures.base.tables import MOST_SIDE_BY_SIDE, TableWindow
 from results.figures.base.window import file_name
 from results.figures.heatmap import data
 from results.figures.heatmap.drawing import Heatmaps, Panel, draw_heatmap
@@ -121,10 +121,11 @@ class HeatmapWindow(TableWindow):
                                "No classified data available")
             return True
         heatmaps = Heatmaps(panels, config)
-        columns = len(panels) if self._value("display_mode") == data.SIDE_BY_SIDE and panels[0].sample else (
-            self._best_columns(heatmaps, config))
+        one_row = (self._value("display_mode") == data.SIDE_BY_SIDE and panels[0].sample
+                   and len(panels) <= MOST_SIDE_BY_SIDE)
+        columns = len(panels) if one_row else self._best_columns(heatmaps, config)
         rows, bar = math.ceil(len(panels) / columns), self._value("show_colorbar")
-        grid = self.figure.add_gridspec(rows, columns + bar, width_ratios=[1] * columns + [0.02] * bar)
+        grid = self.figure.add_gridspec(rows, columns + bar, width_ratios=[1] * columns + [0.02 * columns] * bar)
         for place, panel in enumerate(panels):
             table = heatmaps.draw(place, self.figure.add_subplot(grid[place // columns, place % columns]))
             if table is not None:

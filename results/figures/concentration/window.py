@@ -1,5 +1,6 @@
 """The window of the Concentration figure."""
 
+import math
 import re
 
 import numpy as np
@@ -30,6 +31,15 @@ TOGGLES = (
 
 LANES = 0.84
 """Part of a row that the samples share; the rest separates the rows."""
+
+SMALLEST_NAME = 4.5
+"""The height that the name of a row needs, in points."""
+
+CIRCLE_ROWS = 1.4
+"""How many rows high the circle of an average may be."""
+
+MANY_DOTS, LEAST_DOTS = 200_000, 200
+"""With more particles than the first, every isotope of a sample shows only some, but not fewer than the second."""
 
 VALUE_COLUMN = 6
 """Least width of the column with the averages of a sample, in letters."""
@@ -65,11 +75,21 @@ class ConcentrationWindow(MatplotlibWindow):
         self._letters = max([VALUE_COLUMN] + [1 + len(re.sub(r"[${}^]", "", amount_text(average, kind).replace(
             r"\times", "×"))) for group in groups.values() for average in group["agg"].values()
                                              if average > 0])
+        self._step = self._crowded(len(elements))
+        self._circle_room = (CIRCLE_ROWS * 0.8 * self.figure.get_figheight() * 72 / (len(elements) + 1)) ** 2
+        dots = sum(len(values) for group in groups.values() for values in group["values"].values())
+        lanes = max(1, len(elements) * len(groups))
+        self._most = None if dots <= MANY_DOTS else max(LEAST_DOTS, MANY_DOTS // lanes)
+        self._dots, self._circles = [[] for _ in groups], [[] for _ in groups]
         for row, element in enumerate(reversed(elements)):
             self._draw_row(axes, row, element, groups, text, kind)
+        self._draw_marks(axes, groups)
         self._draw_axes(axes, shown, text)
         self._draw_names(axes, groups, text)
-        self._show_info(count_of(len(elements), "isotope"), count_of(len(groups), "sample"), shown["subtitle"])
+        self._show_info(count_of(len(elements), "isotope"), count_of(len(groups), "sample"), shown["subtitle"],
+                        f"at most {self._most:,} dots per isotope and sample" if self._most else "",
+                        "choose fewer isotopes to see the averages" if self._step > 1 and self._value("show_values")
+                        else "")
         return True
 
     def _text(self, config, rows):
@@ -84,6 +104,11 @@ class ConcentrationWindow(MatplotlibWindow):
         """
         text, room = text_style(config), 0.8 * self.figure.get_figheight() * 72 / (rows + 1)
         return {**text, "fontsize": max(5, min(text["fontsize"], room))}
+
+    def _crowded(self, rows):
+        """How many rows share the height that a name needs; 1 when every row has enough."""
+        room = 0.8 * self.figure.get_figheight() * 72 / (rows + 1)
+        return max(1, math.ceil(SMALLEST_NAME / room))
 
     def _draw_row(self, axes, row, element, groups, text, kind):
         """Draw the particles of every sample that hold an isotope, and their average.
@@ -107,16 +132,27 @@ class ConcentrationWindow(MatplotlibWindow):
             if not amounts or average <= 0:
                 continue
             if self._value("show_individual"):
-                axes.scatter(amounts, height + random.uniform(-spread, spread, len(amounts)),
-                             s=self._value("dot_size") ** 2, color=group["color"], alpha=self._value("dot_alpha"),
-                             linewidths=0, zorder=2)
-            if self._value("show_mean_circle"):
-                axes.scatter([average], [height], s=self._value("circle_size"), facecolors="white",
-                             edgecolors=group["mean_color"], linewidths=2.0, zorder=4)
-            if self._value("show_values"):
+                if self._most:
+                    amounts = some_of(amounts, self._most, random)
+                self._dots[place].append((amounts, height + random.uniform(-spread, spread, len(amounts))))
+            self._circles[place].append((average, height))
+            if self._value("show_values") and self._step == 1:
                 axes.annotate(amount_text(average, kind), xy=(1.0, row), xycoords=("axes fraction", "data"),
                               xytext=(self._column(place, text), 0), textcoords="offset points",
                               va="center", ha="right", zorder=5, **text)
+
+    def _draw_marks(self, axes, groups):
+        """Draw the dots and the circles of every sample, all rows together, which is much faster than one by one."""
+        whole = self._value("circle_size")
+        size = min(whole, self._circle_room)
+        for group, dots, circles in zip(groups.values(), self._dots, self._circles):
+            if dots:
+                axes.scatter(np.concatenate([x for x, _ in dots]), np.concatenate([y for _, y in dots]),
+                             s=self._value("dot_size") ** 2, color=group["color"], alpha=self._value("dot_alpha"),
+                             linewidths=0, zorder=2)
+            if circles and self._value("show_mean_circle"):
+                axes.scatter(*zip(*circles), s=size, facecolors="white", edgecolors=group["mean_color"],
+                             linewidths=2.0 * min(1, math.sqrt(size / whole)) if whole > 0 else 0, zorder=4)
 
     def _column(self, place, text):
         """Where the averages of a sample end, in points to the right of the plot."""
@@ -126,9 +162,9 @@ class ConcentrationWindow(MatplotlibWindow):
         """Name the isotopes and the quantity."""
         elements = shown["elements"]
         mode, config = self._value("label_mode"), self.node.config
-        axes.set_yticks(range(len(elements)))
-        axes.set_yticklabels([format_element_label(name, mode, Renderer.MATHTEXT, config)
-                              for name in reversed(elements)], **text)
+        names = [format_element_label(name, mode, Renderer.MATHTEXT, config) for name in reversed(elements)]
+        axes.set_yticks(range(0, len(elements), self._step))
+        axes.set_yticklabels(names[::self._step], **text)
         axes.set_ylim(-0.5, len(elements) - 0.5)
         axes.set_xlabel(units.relabel(shown["unit"]), **text)
         axes.tick_params(labelsize=text["fontsize"], colors=text["color"], labelfontfamily=text["fontfamily"])
@@ -156,11 +192,27 @@ class ConcentrationWindow(MatplotlibWindow):
                              frameon=False, borderaxespad=0.4, handletextpad=0.2, columnspacing=1.4)
         for label in legend.get_texts():
             label.set(**text)
-        if self._value("show_values"):
+        if self._value("show_values") and self._step == 1:
             for place, group in enumerate(groups.values()):
                 axes.annotate("●", xy=(1.0, 1.0), xycoords="axes fraction", ha="right", va="bottom",
                               xytext=(self._column(place, text), 5), textcoords="offset points",
                               color=group["color"], fontsize=text["fontsize"], fontfamily="DejaVu Sans")
+
+
+def some_of(amounts, most, random):
+    """Some of the values, always with the smallest and the largest.
+
+    Args:
+        amounts (list): The values.
+        most (int): How many to keep.
+        random (numpy.random.Generator): Chooses them.
+    """
+    amounts = np.asarray(amounts, dtype=float)
+    if len(amounts) <= most:
+        return amounts
+    chosen = random.choice(amounts, most, replace=False)
+    chosen[:2] = amounts.min(), amounts.max()
+    return chosen
 
 
 def amount_text(amount, kind=None):

@@ -19,8 +19,29 @@ from results.figures.base.window import file_name
 SMALLER = (1, 0.92, 0.85, 0.78, 0.7, 0.62, 0.55)
 """How much smaller the labels are written when they leave too little room for the pie."""
 
+SMALLEST_LABEL = 7
+"""The smallest font in points that labels and titles of crowded pies get."""
+
+EVEN_SMALLER = (0.47, 0.4, 0.34)
+"""How much smaller labels in a large font can still be written before slices lose theirs."""
+
 ENOUGH = 0.55
 """A pie of this part of the largest possible size is large enough to keep larger labels."""
+
+CROWDED = 0.32
+"""Below this part of the largest possible size, the smallest slices lose their label so that the pies stay visible."""
+
+MOST_LABELS = (12, 8, 6, 4, 3, 2, 0)
+"""How many slices of a crowded pie keep a label, the first number that leaves enough room."""
+
+CROWDED_HINT = "only the largest slices have a label"
+NO_LABELS_HINT = "choose fewer samples to see the shares"
+
+LEGEND_SIZE = 10
+"""The largest font in points of that legend."""
+
+MOST_IN_LEGEND = 24
+"""How many colours the legend of crowded pies explains."""
 
 WRITTEN = (("\n", " · "), ("  ", " · "), ("\n", "\n"))
 """The ways to write a label: what stands between the name and the numbers, and between the numbers."""
@@ -82,6 +103,7 @@ class _Drawn:
     axes: object
     title: object
     labels: list = field(default_factory=list)
+    every: list = field(default_factory=list)
 
 
 @dataclass
@@ -96,6 +118,7 @@ class _Fit:
         texts (list): The labels of each pie.
         sizes (list): Width and height of each label.
         places (list): The middle of each label, from the middle of its pie.
+        possible (float): The largest radius that there is room for without labels.
     """
 
     columns: int
@@ -105,6 +128,7 @@ class _Fit:
     texts: list
     sizes: list
     places: list = field(default_factory=list)
+    possible: float = 0.0
 
 
 class PieDrawing:
@@ -132,9 +156,15 @@ class PieDrawing:
         self._columns = [columns] if columns else range(group, len(pies) + 1, group)
         self._font = font_properties(config)
         self._ink = font_of(config).color
-        self._legend = self._add_legend(pies) if config.get("legend_show") else None
+        self._pies, self._own_legend = pies, bool(config.get("legend_show"))
+        self._legend = self._add_legend(pies) if self._own_legend else None
         self._drawn = [self._draw(pie) for pie in pies]
-        self._measured = None
+        self._sizes, self._crowded = {}, False
+
+    @property
+    def is_crowded(self):
+        """bool: Whether some slices have no label, because there is no room for all."""
+        return any(len(drawn.labels) < len(drawn.every) for drawn in self._drawn)
 
     @property
     def movable(self):
@@ -171,7 +201,8 @@ class PieDrawing:
         for wedge, part in zip(wedges, pie.slices):
             angle = math.radians((wedge.theta1 + wedge.theta2) / 2)
             right = moved.get(part.key, (math.cos(angle),))[0] >= 0
-            drawn.labels.append(_Label(part, angle, self._write(axes, part, angle, right)))
+            drawn.every.append(_Label(part, angle, self._write(axes, part, angle, right)))
+        drawn.labels = list(drawn.every)
         return drawn
 
     def _moved(self, pie):
@@ -192,12 +223,26 @@ class PieDrawing:
         label.draggable(True)
         return label
 
-    def _add_legend(self, pies):
-        """Explain the colours once for all pies."""
-        entries = {}
-        for part in (part for pie in pies for part in pie.slices):
-            entries.setdefault(part.key, Patch(facecolor=part.color, label=part.name))
-        return self._figure.legend(handles=list(entries.values()), loc=self._legend_place(), prop=self._font,
+    def _add_legend(self, pies, most=None):
+        """Explain the colours once for all pies.
+
+        Args:
+            pies (list[Pie]): The pies.
+            most (int | None): How many colours to explain, those of the largest slices, or None for all.
+        """
+        entries, largest = {}, {}
+        for pie in pies:
+            whole = sum(part.value for part in pie.slices) or 1
+            for part in pie.slices:
+                entries.setdefault(part.key, Patch(facecolor=part.color, label=part.name))
+                largest[part.key] = max(largest.get(part.key, 0), part.value / whole)
+        if most and len(entries) > most:
+            kept = set(sorted(largest, key=lambda key: -largest[key])[:most])
+            entries = {key: entry for key, entry in entries.items() if key in kept}
+        font = self._font.copy()
+        if most:
+            font.set_size(min(font.get_size_in_points(), LEGEND_SIZE))
+        return self._figure.legend(handles=list(entries.values()), loc=self._legend_place(), prop=font,
                                    labelcolor=self._ink, frameon=False) if entries else None
 
     def _legend_place(self):
@@ -214,12 +259,16 @@ class PieDrawing:
     # ── The layout ─────────────────────────────────────────────────────
 
     def lay_out(self):
-        """Give every pie its place, and write the labels as large as there is room for."""
-        whole, area, count = self._figure.bbox, self._free_room(), len(self._drawn)
-        fits = [fit for columns in self._columns if (fit := self._fit(area, columns)) is not None]
-        if not fits:
+        """Give every pie its place, and write the labels as large as there is room for.
+
+        With many pies there is no room for the labels of all slices. Then only
+        the largest slices keep theirs, and a legend explains the colours.
+        """
+        whole, count = self._figure.bbox, len(self._drawn)
+        best = self._best_fit()
+        if best is None:
             return
-        best = max(fits, key=lambda fit: fit.radius * fit.smaller)
+        area = self._free_room()
         size, radius, gap = self._font.get_size_in_points(), best.radius, self._gap()
         width, height = (area[2] - area[0]) / best.columns, (area[3] - area[1]) / math.ceil(count / best.columns)
         tops = [max([1.04 * radius] + [y + box[1] / 2 for (_, y), box in zip(places, sizes)])
@@ -231,10 +280,63 @@ class PieDrawing:
                                      best.room[0] / whole.width, best.room[1] / whole.height))
             drawn.axes.set(xlim=(-best.room[0] / 2 / radius, best.room[0] / 2 / radius),
                            ylim=(-best.room[1] / 2 / radius, best.room[1] / 2 / radius), aspect="auto")
+            drawn.title.set_fontsize(self._title_size(best.room[0]) if self._crowded else self._heading().get_size())
             drawn.title.set_y((max(tops[row * best.columns:(row + 1) * best.columns]) + gap) / radius)
             for label, text, (x, y) in zip(drawn.labels, best.texts[place], best.places[place]):
                 label.artist.set(text=text, fontsize=best.smaller * size, multialignment="left" if x > 0 else "right")
                 label.artist.xyann = label.placed = (x / radius, y / radius)
+
+    def _best_fit(self):
+        """How the pies fit best, with the labels of as many slices as there is room for.
+
+        Returns:
+            _Fit | None: None when there is no room for any pie.
+        """
+        if not self._own_legend and self._legend is not None:
+            self._legend.remove()
+            self._legend = None
+        self._crowded = False
+        self._keep_labels(None)
+        best = self._largest_fit()
+        if best is None or best.radius >= CROWDED * best.possible or len(self._drawn) < 2:
+            return best
+        self._crowded = True
+        if self._legend is None:
+            self._legend = self._add_legend(self._pies, MOST_IN_LEGEND)
+        for most in MOST_LABELS:
+            self._keep_labels(most)
+            best = self._largest_fit() or best
+            if best.radius >= CROWDED * best.possible:
+                break
+        return best
+
+    def _largest_fit(self):
+        """How the pies fit with the labels they have now, in the best number of columns."""
+        area = self._free_room()
+        fits = [fit for columns in self._columns if (fit := self._fit(area, columns)) is not None]
+        return max(fits, key=lambda fit: fit.radius * fit.smaller, default=None)
+
+    def _title_size(self, room):
+        """The font size with which every title fits in a width in pixels, at most the usual one."""
+        size = self._heading().get_size_in_points()
+        widest = max((self._measure([drawn.pie.title])[0][0] for drawn in self._drawn), default=0)
+        usual = widest * size / self._font.get_size_in_points()
+        return min(size, size * room / usual) if usual > 0 else size
+
+    def _keep_labels(self, most):
+        """Show only the labels of the largest slices of every pie, and those that the user moved.
+
+        Args:
+            most (int | None): How many, or None for all.
+        """
+        for drawn in self._drawn:
+            moved = self._moved(drawn.pie)
+            ranked = sorted(drawn.every, key=lambda label: -label.part.value)
+            kept = {id(label) for label in (ranked if most is None else ranked[:most])}
+            drawn.labels = [label for label in drawn.every if id(label) in kept or label.part.key in moved]
+            shown = {id(label) for label in drawn.labels}
+            for label in drawn.every:
+                label.artist.set_visible(id(label) in shown)
 
     def _gap(self):
         """The room that is left between the pies and around them, in pixels."""
@@ -269,11 +371,13 @@ class PieDrawing:
         rows = math.ceil(len(self._drawn) / columns)
         room = ((area[2] - area[0]) / columns - 2 * self._gap(),
                 (area[3] - area[1]) / rows - 1.2 * line - 2 * self._gap())
-        if min(room) <= 0:
+        if min(room) <= 0 or (self._crowded and self._title_size(room[0]) < SMALLEST_LABEL):
             return None
         reach = 1.08 + max((label.part.out for drawn in self._drawn for label in drawn.labels), default=0)
         possible, best = min(room[0] / 2, max(0.7 * room[1] / 2, room[1] / 2 - line)) / reach, None
-        for smaller in SMALLER:
+        size = self._font.get_size_in_points()
+        steps = SMALLER + tuple(step for step in EVEN_SMALLER if self._crowded and step * size >= SMALLEST_LABEL)
+        for smaller in steps:
             for texts, sizes in self._ways():
                 sizes = [size * smaller for size in sizes]
                 radius = self._largest(room, sizes, possible)
@@ -281,28 +385,28 @@ class PieDrawing:
                     best = _Fit(columns, room, radius, smaller, texts, sizes)
             if best.radius >= ENOUGH * possible:
                 break
-        best.radius = max(best.radius, 0.15 * possible)
+        best.radius, best.possible = max(best.radius, 0.15 * possible), possible
         best.places = [self._place(drawn, size, best.radius, room)[0] for drawn, size in zip(self._drawn, best.sizes)]
         return best
 
     def _ways(self):
         """The texts of the labels of every pie and their sizes in pixels, for each way to write them."""
-        if self._measured is None or self._measured[0] != self._figure.dpi:
-            ways = []
-            for after_name, between in WRITTEN:
-                texts = [[after_name.join(filter(None, (label.part.name, between.join(label.part.numbers))))
-                          for label in drawn.labels] for drawn in self._drawn]
-                ways.append((texts, [self._measure(names) for names in texts]))
-            self._measured = self._figure.dpi, ways
-        return self._measured[1]
+        ways = []
+        for after_name, between in WRITTEN:
+            texts = [[after_name.join(filter(None, (label.part.name, between.join(label.part.numbers))))
+                      for label in drawn.labels] for drawn in self._drawn]
+            ways.append((texts, [self._measure(names) for names in texts]))
+        return ways
 
     def _measure(self, texts):
         """Width and height of labels in pixels, as an array with a row for each."""
-        renderer, found = self._figure.canvas.get_renderer(), np.zeros((len(texts), 2))
-        around = 0.5 * self._font.get_size_in_points() * self._figure.dpi / 72
+        renderer, found, dpi = self._figure.canvas.get_renderer(), np.zeros((len(texts), 2)), self._figure.dpi
+        around = 0.5 * self._font.get_size_in_points() * dpi / 72
         for place, text in enumerate(texts):
-            box = Text(0, 0, text, fontproperties=self._font, figure=self._figure).get_window_extent(renderer)
-            found[place] = box.width + around, box.height + around
+            if (dpi, text) not in self._sizes:
+                box = Text(0, 0, text, fontproperties=self._font, figure=self._figure).get_window_extent(renderer)
+                self._sizes[dpi, text] = box.width + around, box.height + around
+            found[place] = self._sizes[dpi, text]
         return found
 
     def _largest(self, room, sizes, possible):
@@ -477,6 +581,13 @@ class PieWindow(MatplotlibWindow):
             super()._lay_out()
         else:
             self._pies.lay_out()
+            self.canvas.own_drag = self._pies.movable
+
+    def _hint(self):
+        """Say that the smallest slices have no label when there are many pies."""
+        if self._pies is None or not self._pies.is_crowded:
+            return ""
+        return CROWDED_HINT if self._pies.movable else NO_LABELS_HINT
 
     def _reset_layout(self):
         self.node.config["label_positions"] = {}

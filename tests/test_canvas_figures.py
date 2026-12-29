@@ -46,7 +46,7 @@ def test_heatmap_cell_numbers_fit_their_cells():
     table.write_numbers({(row, column): "416889\n(188853–519731)" for row in range(3) for column in range(4)}, 18)
     canvas.draw()
     renderer = canvas.get_renderer()
-    numbers = [text for text in axes.get_children() if isinstance(text, Text) and "416889" in text.get_text()]
+    numbers = table.numbers.written()
     (left, _), (right, _) = axes.transData.transform([(0, 0), (1, 0)])
     assert len(numbers) == 12
     assert all(Text.get_window_extent(text, renderer).width <= abs(right - left) for text in numbers)
@@ -58,9 +58,9 @@ def test_heatmap_cell_numbers_fit_their_cells():
 def test_heatmap_cell_text_reads_on_its_colour():
     """Pale cells get black text and dark cells white, on a log scale too."""
     from matplotlib.colors import LogNorm
-    _, axes, table = _table(np.array([[600.0, 30000.0]]), LogNorm(500, 30000), "Greens")
+    _, _, table = _table(np.array([[600.0, 30000.0]]), LogNorm(500, 30000), "Greens")
     table.write_numbers({(0, 0): "pale", (0, 1): "dark"})
-    colors = {text.get_text(): text.get_color() for text in axes.get_children() if isinstance(text, Text)}
+    colors = {text.get_text(): text.get_color() for text in table.numbers.written()}
     assert colors["pale"] == "black" and colors["dark"] == "white"
 
 

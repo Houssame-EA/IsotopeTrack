@@ -65,6 +65,9 @@ class MatplotlibWindow(FigureWindow):
                 self._show_message(self._why_empty())
             else:
                 self._lay_out()
+            self._show_missing()
+            self._shown_info = self.info.text()
+            self._show_hint()
             self.canvas.draw()
             self.canvas.snapshot_positions()
         except Exception:
@@ -103,12 +106,21 @@ class MatplotlibWindow(FigureWindow):
         """Give the plots the room that their labels leave."""
         self.figure.tight_layout(rect=self._room())
 
+    def _hint(self):
+        """What to say about texts that were left out because there is no room for them, or an empty text."""
+        return ""
+
+    def _show_hint(self):
+        """Add the hint to the line of text, as the figure is laid out now."""
+        self._show_info(self._shown_info, "" if self._empty else self._hint())
+
     def _lay_out_again(self):
         """Lay the figure out for the new size of the window, unless the user moved a plot."""
         if self._empty or self.canvas.moved:
             return
         try:
             self._lay_out()
+            self._show_hint()
             self.canvas.draw()
         except Exception:
             _itk_log.exception("%s could not be laid out", type(self).__name__)

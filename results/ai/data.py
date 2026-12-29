@@ -18,8 +18,9 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
+from results.ai.large_table import LARGE, LargeTable, sparse_column
 from results.detected import detected
-from results.particle_reader import as_dicts, particle_totals, particle_values
+from results.particle_reader import as_dicts, isotope_labels, particle_totals, particle_values
 from tools.particle_classifier_relabel import BUCKET_KEY
 
 _itk_log = logging.getLogger("IsotopeTrack.results.ai.data")
@@ -164,12 +165,16 @@ def particle_frame(particles, default_sample='Sample'):
     }
     per_q = {}
     detect = {}
+    is_large = n * len(isotope_labels(particles)) * len(QUANTITIES) * 8 > LARGE
     for q, field in QUANTITIES.items():
         found = detected(particles, field)
         store = per_q[q] = {}
         order = np.argsort(found.isotope, kind='stable')
         ends = np.cumsum(np.bincount(found.isotope, minlength=len(found.labels)))
         for el, mine in zip(found.labels, np.split(order, ends[:-1])):
+            if is_large:
+                store[el] = sparse_column(n, found.particle[mine], found.value[mine])
+                continue
             store[el] = np.full(n, np.nan)
             store[el][found.particle[mine]] = found.value[mine]
         if q == 'counts':
@@ -193,7 +198,7 @@ def particle_frame(particles, default_sample='Sample'):
         for el in order:
             if el in store:
                 cols[f'{q}_{el}'] = store[el]
-    df = pd.DataFrame(cols)
+    df = LargeTable(cols, copy=False) if is_large else pd.DataFrame(cols)
     df.attrs['elements'] = order
     return df
 

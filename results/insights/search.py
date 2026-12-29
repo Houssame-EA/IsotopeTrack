@@ -338,6 +338,8 @@ def _run_detector(ctx, analyser, progress, should_stop):
             return []
         for s in analyser.run(sub, progress):
             items.append((s, group))
+        if sub is not ctx:
+            sub.forget()
     if all(group is None for _s, group in items):
         return _robustness.attach(ctx, _about_focus(ctx, [s for s, _g in items]))
     merged = merge_group_findings(items, ctx.sample_names, len(units))
@@ -388,6 +390,7 @@ def findings_by_search(ctx: AnalysisContext, categories=None, node_types=None, p
             return
         if node_types is not None:
             found = [s for s in found if any(shows_in(s, k) for k in node_types)]
+        ctx.forget()
         yield key, found
 
 

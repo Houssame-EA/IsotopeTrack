@@ -1,6 +1,7 @@
 """Names of samples: short ones for figures, those of one material measured again, and blanks."""
 from __future__ import annotations
 
+import functools
 import re
 
 LONG = 20
@@ -138,7 +139,11 @@ def shortened(text, short):
     Returns:
         str: The text.
     """
-    changed = sorted((name for name in short if short[name] != name), key=len, reverse=True)
-    if not text or not changed:
-        return text
-    return re.sub("|".join(map(re.escape, changed)), lambda found: short[found.group()], text)
+    found = _pattern(tuple(name for name in short if short[name] != name)) if text else None
+    return found.sub(lambda name: short[name.group()], text) if found else text
+
+
+@functools.lru_cache(maxsize=16)
+def _pattern(names):
+    """What finds any of some names in a text, the longest first; None without names."""
+    return re.compile("|".join(map(re.escape, sorted(names, key=len, reverse=True)))) if names else None

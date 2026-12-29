@@ -82,11 +82,16 @@ def view_and_dialog(qapp):
     return view, dlg
 
 
+def _numbers(axes):
+    """The numbers written in the cells of a table."""
+    return [number for child in axes.get_children() if hasattr(child, "written") for number in child.written()]
+
+
 def _cell_texts(dlg):
     """Cell labels in (i, j) order -- they are added row-major
     and skips NaN cells, so callers that disable cells must not index."""
     ax = [a for a in dlg.figure.get_axes() if a.get_xticklabels()][0]
-    return [t.get_text() for t in ax.texts]
+    return [t.get_text() for t in (*ax.texts, *_numbers(ax))]
 
 
 def _classified_stream(sample='E1', overlap='priority', seed=7):
@@ -695,7 +700,7 @@ class TestExplicitTrivialityMasks:
         ax = dlg.figure.add_subplot(111)
         dlg._draw_matrix(ax, {'elements': ['A', 'B', 'C'], 'matrix': self.MAT, 'exact_trivial': exact,
                               'partial_trivial': partial}, {})
-        return [t.get_text() for t in ax.texts]
+        return [t.get_text() for t in (*ax.texts, *_numbers(ax))]
 
     def test_partial_mask_annotates_without_destroying_the_value(self, view_and_dialog):
         _, dlg = view_and_dialog
@@ -755,4 +760,4 @@ class TestFastPathMatchesReadingEveryLabel:
             particles.append({key: dict(zip(mine.tolist(), values.tolist()), other=5.0)})
         fast = _matrix(particles, labels, key, 5, mode)
         for got, expected in zip(fast, self._slow(particles, labels, key, 5, mode)):
-            assert np.array_equal(got, expected, equal_nan=True)
+            np.testing.assert_allclose(got, expected, rtol=1e-9, atol=1e-12, equal_nan=True)

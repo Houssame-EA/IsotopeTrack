@@ -451,6 +451,8 @@ ELEMENTS_NEEDED = {
 def _times(ctx) -> tuple[np.ndarray, np.ndarray]:
     """Arrival time and event duration of every particle, cached on the context."""
     found = ctx.cache.get("robustness_times")
+    if found is None and ctx.whole is not None:
+        found = ctx.cache["robustness_times"] = tuple(column[ctx.rows] for column in _times(ctx.whole))
     if found is None:
         starts = np.array([_num(t) for t in particle_values(ctx.particles, "start_time")])
         ends = np.array([_num(t) for t in particle_values(ctx.particles, "end_time")])

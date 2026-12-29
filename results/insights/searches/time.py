@@ -108,13 +108,28 @@ def _rate_finding(name: str, t: np.ndarray):
                       **sample_cfg)
 
 
+def _timed_hits(ctx, t_all: np.ndarray) -> dict:
+    """In how many particles of every sample each element was detected, only those with a time."""
+    hits = ctx.cache.get("timed_hits")
+    if hits is None:
+        timed = np.isfinite(t_all)
+        hits = ctx.cache["timed_hits"] = {
+            el: np.bincount(ctx.sample_idx[mask & timed], minlength=len(ctx.sample_names))
+            for el, mask in ctx.det_mask.items()}
+    return hits
+
+
 def _signal_drift(ctx, name: str, in_sample: np.ndarray, t_all: np.ndarray):
     """Follow the median signal of the main elements in one sample over time."""
-    ranked = sorted(ctx.det_mask, key=lambda e: -int((ctx.det_mask[e] & in_sample).sum()))
+    here = np.flatnonzero(in_sample)
+    if not len(here):
+        return None
+    hits, sample = _timed_hits(ctx, t_all), ctx.sample_idx[here[0]]
+    ranked = sorted(ctx.det_mask, key=lambda e: -int(hits[e][sample]))
     drifting = []
     for el in ranked[:6]:
-        m = ctx.det_mask[el] & in_sample
-        if int(m.sum()) < 100:
+        m = here[ctx.det_mask[el][here]]
+        if len(m) < 100:
             continue
         v = np.log10(ctx.matrix[el][m])
         t = t_all[m]

@@ -20,7 +20,8 @@ class Combination:
 
     Attributes:
         labels (tuple[str]): The isotopes, as listed by the first such particle.
-        values (dict[str, list]): Isotope -> its value in each particle.
+        values (dict[str, list]): Isotope -> its value in each particle, NaN
+            where :func:`detected_amounts` found none.
         sums (dict[str, float]): Isotope -> sum of its values.
         total (float): Sum of all values.
         count (int): Number of particles.
@@ -170,7 +171,8 @@ class Detected:
         if not len(self.value):
             return []
         held, starts, at, first, which = self._sets()
-        sums = np.bincount(at, weights=self.value)
+        known = np.where(np.isnan(self.value), 0.0, self.value)
+        sums = np.bincount(at, weights=known)
         totals = np.bincount(which, weights=sums).tolist()
         counts = np.bincount(which).tolist()
         members = np.split(held[np.argsort(which, kind='stable')], np.cumsum(counts)[:-1])
@@ -180,7 +182,7 @@ class Detected:
         cells, begin, cell_of = np.unique(cell[order], return_index=True, return_inverse=True)
         slot = {c: i for i, c in enumerate(cells.tolist())}
         in_order = self.value[order]
-        sums_of = np.bincount(cell_of, weights=in_order).tolist()
+        sums_of = np.bincount(cell_of, weights=known[order]).tolist()
         in_order = in_order.tolist()
         begin = begin.tolist() + [len(in_order)]
         starts = starts.tolist() + [len(self.value)]
@@ -210,6 +212,31 @@ def detected(particles, field, raw=False):
     """
     table = table_of(particles, raw)
     return Detected(len(table), table.labels, *table.values_in_order(field))
+
+
+def detected_amounts(particles, field, raw=False):
+    """One quantity of every isotope that was detected, which means that it has counts.
+
+    An isotope without a calibration has counts but no mass. It is still in the
+    particle, so its value is NaN here, while :func:`detected` leaves it out.
+
+    Args:
+        particles (ParticleTable): The particles.
+        field (str): Quantity, such as ``'element_mass_fg'``.
+        raw (bool): Read the real isotopes behind a Particle Classifier's groups.
+
+    Returns:
+        Detected: The values, for the same particles and isotopes whatever the quantity.
+    """
+    table = table_of(particles, raw)
+    found = Detected(len(table), table.labels, *table.values_in_order('elements'))
+    if field != 'elements':
+        _, _, counts, counted = table.signals('elements')
+        _, _, amounts, held = table.signals(field)
+        there = counted & (counts > 0)
+        amounts = np.asarray(amounts, dtype=float)
+        found.value = np.where(held & (amounts > 0), amounts, np.nan)[there]
+    return found
 
 
 def detected_for_role(particles, field, role, scope):

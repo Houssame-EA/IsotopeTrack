@@ -91,7 +91,7 @@ class Heatmaps:
                          for key, color in panel.marks.items() if color})
         if panel.title:
             table.write_title(panel.title)
-        if config.get("show_numbers", True) and values.size < 1000:
+        if config.get("show_numbers", True):
             table.write_numbers(texts, config.get("annotation_fontsize") or font_of(config).size)
         return table
 

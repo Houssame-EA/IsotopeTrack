@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from results.detected import detected
+from results.insights.columns import Columns
 from results.insights.isotope_names import symbol_of
 from results.insights.quantities import DATA_KEY_LABELS
 from results.insights.replicates import ReplicateGroup, resolve_groups
@@ -57,15 +58,12 @@ def _build_matrix(
     if not n:
         return {}, {}
     found = detected(particles, data_key)
-    matrix, det_mask = {}, {}
-    isotope, first = np.unique(found.isotope, return_index=True)
-    for i in isotope[np.argsort(first)].tolist():
-        mine = found.isotope == i
-        arr, msk = np.zeros(n), np.zeros(n, dtype=bool)
-        arr[found.particle[mine]] = found.value[mine]
-        msk[found.particle[mine]] = True
-        matrix[found.labels[i]], det_mask[found.labels[i]] = arr, msk
-    return matrix, det_mask
+    order = np.argsort(found.isotope, kind="stable")
+    ends = np.cumsum(np.bincount(found.isotope, minlength=len(found.labels)))[:-1]
+    entries = {label: (found.particle[mine], found.value[mine], mine)
+               for label, mine in zip(found.labels, np.split(order, ends))} if found.labels else {}
+    matrix = Columns(n, dict(sorted(entries.items(), key=lambda item: item[1][2][0])))
+    return matrix, matrix.detections()
 
 
 @dataclass
@@ -247,32 +245,23 @@ class AnalysisContext:
         Returns:
             A new context sharing this one's scope.
         """
-        idx = np.flatnonzero(mask)
-        matrix, det_mask, det_counts = {}, {}, {}
-        for el, column in self.matrix.items():
-            detected = self.det_mask[el][idx]
-            hits = int(detected.sum())
-            if hits:
-                matrix[el] = column[idx]
-                det_mask[el] = detected
-                det_counts[el] = hits
-        units = {
-            key: ({el: col[idx] for el, col in mat.items()},
-                  {el: m[idx] for el, m in msk.items()})
-            for key, (mat, msk) in self.unit_matrices.items()
-        }
-        return AnalysisContext(
-            scope=self.scope,
-            particles=take_particles(self.particles, idx),
-            matrix=matrix,
-            det_mask=det_mask,
-            det_counts=det_counts,
-            sample_idx=self.sample_idx[idx],
-            unit_matrices=units,
-            label=label,
-            focus=self.focus,
-            whole=self.whole or self,
-        )
+        return PartContext(self, np.flatnonzero(mask), label)
+
+    def forget(self, everything: bool = False) -> None:
+        """Let go of the full columns, once a search is over; they are quickly made again.
+
+        Args:
+            everything: Also let go of the measurements other than counts, when no other search follows.
+        """
+        for mapping in (self.matrix, self.det_mask, *(m for pair in self.unit_matrices.values() for m in pair)):
+            if isinstance(mapping, Columns):
+                mapping.forget()
+        for units in (value for key, value in self.cache.items() if key[0] == "within_units"):
+            for part, _group in units:
+                if part is not self:
+                    part.forget(everything)
+        if everything:
+            self.unit_matrices.clear()
 
     def group_mask(self, group: ReplicateGroup) -> np.ndarray:
         """Mark the particles belonging to the samples of *group*."""
@@ -299,6 +288,66 @@ class AnalysisContext:
             if m is not None:
                 out |= m
         return out
+
+
+class PartContext(AnalysisContext):
+    """Some particles of a context, which reads them there instead of keeping a copy.
+
+    Attributes:
+        rows: The positions of its particles in the whole context.
+    """
+
+    def __init__(self, source: AnalysisContext, kept: np.ndarray, label: str):
+        """Take some particles of a context.
+
+        Args:
+            source: The context.
+            kept: Positions of the particles in it.
+            label: Name for the part, such as a replicate group.
+        """
+        places = np.full(source.n, -1, dtype=np.int64)
+        places[kept] = np.arange(len(kept))
+        self.rows = source.rows[kept] if isinstance(source, PartContext) else kept
+        matrix = source.matrix.part(places) if len(source.matrix) else source.matrix
+        super().__init__(
+            scope=source.scope, particles=None, matrix=matrix,
+            det_mask=matrix.detections() if len(matrix) else source.det_mask,
+            det_counts={isotope: matrix.held(isotope) for isotope in matrix},
+            sample_idx=source.sample_idx[kept], label=label, focus=source.focus, whole=source.whole or source)
+
+    @property
+    def particles(self):
+        """The particles, taken from the whole context when they are asked for."""
+        return take_particles(self.whole.particles, self.rows)
+
+    @particles.setter
+    def particles(self, _none):
+        pass
+
+    @property
+    def n(self) -> int:
+        """Return the number of particles in the context."""
+        return len(self.rows)
+
+    def matrix_for(self, data_key: str):
+        """The columns of one measurement, from those of the whole context."""
+        if data_key == "elements":
+            return self.matrix, self.det_mask
+        found = self.unit_matrices.get(data_key)
+        if found is None:
+            whole, _ = self.whole.matrix_for(data_key)
+            if not len(whole):
+                return {}, {}
+            places = np.full(self.whole.n, -1, dtype=np.int64)
+            places[self.rows] = np.arange(len(self.rows))
+            matrix = whole.part(places, as_met=True)
+            found = self.unit_matrices[data_key] = matrix, matrix.detections()
+        return found
+
+    def available_data_keys(self, sample_size: int = 400) -> list[str]:
+        """List the measurements these particles carry, see the whole context."""
+        first = take_particles(self.whole.particles, self.rows[:sample_size])
+        return [k for k in DATA_KEY_LABELS if isotope_labels(first, k)]
 
 
 _CTX_CACHE: dict[str, AnalysisContext] = {}
@@ -372,7 +421,7 @@ def build_context_from(
         particles=particles,
         matrix=matrix,
         det_mask=det_mask,
-        det_counts={el: int(m.sum()) for el, m in det_mask.items()},
+        det_counts={el: matrix.held(el) for el in matrix},
         sample_idx=sample_idx,
     )
 
@@ -464,7 +513,7 @@ def context_for_stream(data: dict | None) -> AnalysisContext | None:
     matrix, det_mask = _build_matrix(flat)
     return AnalysisContext(
         scope=scope, particles=flat, matrix=matrix, det_mask=det_mask,
-        det_counts={el: int(m.sum()) for el, m in det_mask.items()},
+        det_counts={el: matrix.held(el) for el in matrix},
         sample_idx=np.repeat(np.arange(len(names), dtype=np.int32),
                              [len(by_sample[name]) for name in names]),
     )

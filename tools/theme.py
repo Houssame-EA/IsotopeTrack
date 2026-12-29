@@ -534,6 +534,12 @@ def main_window_qss(p: Palette) -> str:
             font-size: 11px;
             padding: 2px 6px;
         }}
+        QLabel#figureMissing {{
+            color: {p.text_primary};
+            background: {p.accent_soft};
+            border-radius: 6px;
+            padding: 5px 9px;
+        }}
         QLabel#note {{
             color: {p.text_secondary};
             font-size: 11px;

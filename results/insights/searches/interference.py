@@ -104,6 +104,10 @@ def _run_masses(ctx) -> dict[int, np.ndarray]:
     cached = ctx.cache.get("interference_run_masses")
     if cached is not None:
         return cached
+    if ctx.whole is not None:
+        whole = {m: column[ctx.rows] for m, column in _run_masses(ctx.whole).items()}
+        out = ctx.cache["interference_run_masses"] = {m: column for m, column in whole.items() if column.any()}
+        return out
     out: dict[int, np.ndarray] = {}
     for i, masses in enumerate(particle_values(ctx.particles, "run_masses")):
         for key, v in (masses or {}).items():

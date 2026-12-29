@@ -103,6 +103,7 @@ class SearchWorker(QThread):
             found.extend(some)
             self.partial.emit(some, key)
 
+        ctx.forget(everything=True)
         if self._stop():
             return
         self.results_ready.emit(best_findings(found) if self._dedupe else found)

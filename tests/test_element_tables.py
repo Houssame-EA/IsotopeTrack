@@ -60,7 +60,9 @@ def test_network_links(seed, key):
                 r = pearsonr(*np.array(pairs, dtype=float).T)[0]
                 if abs(r) >= 0.1:
                     expected.append((i, j, r))
-    assert net.links(particles, LABELS, key, 0.1, 5) == expected
+    links = net.links(particles, LABELS, key, 0.1, 5)
+    assert [link[:2] for link in links] == [link[:2] for link in expected]
+    assert [link[2] for link in links] == pytest.approx([link[2] for link in expected], abs=1e-12)
 
 
 @pytest.mark.parametrize("mode", ["Sum", "Mean"])

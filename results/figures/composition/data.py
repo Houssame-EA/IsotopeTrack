@@ -1,6 +1,6 @@
 """What the Composition figure shows, worked out from the particles."""
 
-from results.detected import detected
+from results.detected import detected_amounts
 from results.figures.base.defaults import EXPORT, FONT, PIE
 from results.figures.base.names import combination_name, get_display_name
 from results.figures.base.palette import color_at
@@ -44,7 +44,8 @@ def combination_shares(input_data, config):
     """How many particles hold each combination of isotopes, and how much of them.
 
     With counts as the kind of data, the size of a slice is the number of its
-    particles, else the amount that they hold.
+    particles, else the amount that they hold. The counts tell what a particle
+    holds, also for the other kinds.
 
     Args:
         input_data (dict | None): The particles of one or several samples.
@@ -60,7 +61,7 @@ def combination_shares(input_data, config):
         factor = per_ml_factor(input_data, name)
         mine = {", ".join(sorted(one.labels)): Share(one.count if by_number else one.total, one.count, one.total,
                                                      one.count * factor, dict(one.sums))
-                for one in detected(particles, field).combinations()}
+                for one in detected_amounts(particles, field).combinations() if by_number or one.total > 0}
         if mine:
             found[name] = mine
     return found or None

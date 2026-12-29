@@ -9,7 +9,7 @@ from results import classifier_view
 from results.figures.base.color_bars import add_color_bar
 from results.figures.base.fonts import font_of
 from results.figures.base.names import count_of, get_display_name, isotope_name
-from results.figures.base.tables import CellTable, TableWindow
+from results.figures.base.tables import MOST_SIDE_BY_SIDE, CellTable, TableWindow
 from results.figures.matrix import data
 from results.figures.matrix.settings import MatrixSettings
 from widget.color_picker import pick_color_hex
@@ -87,7 +87,7 @@ class CorrelationMatrixWindow(TableWindow):
                 return True
         self._show_info(count_of(len(found), "sample"), self._about_pairs(next(iter(found.values()))))
         self._draw_matrices(self._titled(found, config), config,
-                            columns=len(found) if mode == data.SIDE_BY_SIDE else None)
+                            columns=len(found) if mode == data.SIDE_BY_SIDE and len(found) <= MOST_SIDE_BY_SIDE else None)
         return True
 
     def _titled(self, found, config):
@@ -129,7 +129,7 @@ class CorrelationMatrixWindow(TableWindow):
         count = len(matrices)
         columns = columns or self._columns(count)
         rows = math.ceil(count / columns)
-        grid = self.figure.add_gridspec(rows, columns + 1, width_ratios=[1] * columns + [0.05])
+        grid = self.figure.add_gridspec(rows, columns + 1, width_ratios=[1] * columns + [max(0.05, 0.02 * columns)])
         for place, (title, matrix) in enumerate(matrices):
             axes = self.figure.add_subplot(grid[place // columns, place % columns])
             self._tables.append(self._draw_matrix(axes, matrix, config, title))

@@ -171,12 +171,17 @@ def analyse_comparison(ctx: AnalysisContext, progress=None) -> list[Suggestion]:
     return out
 
 
-def group_rates(ctx: AnalysisContext, mask: np.ndarray, indices: list[int]) -> tuple[float, float, int, int]:
-    """Summarise how often *mask* is true across one group's replicates.
+def sample_hits(ctx: AnalysisContext, mask: np.ndarray) -> np.ndarray:
+    """In how many particles of each sample *mask* is true."""
+    return np.bincount(ctx.sample_idx[mask], minlength=len(ctx.sample_names))
+
+
+def group_rates(ctx: AnalysisContext, all_hits: np.ndarray, indices: list[int]) -> tuple[float, float, int, int]:
+    """Summarise how often something is true across one group's replicates.
 
     Args:
         ctx: Context over the whole scope.
-        mask: Per-particle boolean, such as a detection mask.
+        all_hits: What :func:`sample_hits` gives, such as for a detection mask.
         indices: Sample indices of the group's replicates.
 
     Returns:
@@ -185,10 +190,11 @@ def group_rates(ctx: AnalysisContext, mask: np.ndarray, indices: list[int]) -> t
         hit and particle counts for an exact test.
     """
     rates, hits, size = [], 0, 0
+    sizes = ctx.cache.get("sample_sizes")
+    if sizes is None:
+        sizes = ctx.cache["sample_sizes"] = np.bincount(ctx.sample_idx, minlength=len(ctx.sample_names))
     for i in indices:
-        in_sample = ctx.sample_idx == i
-        n = int(in_sample.sum())
-        h = int((mask & in_sample).sum())
+        n, h = int(sizes[i]), int(all_hits[i])
         rates.append(h / n if n else 0.0)
         hits += h
         size += n

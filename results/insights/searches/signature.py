@@ -11,6 +11,7 @@ from results.insights.searches.comparison import (
     comparison_groups,
     group_rates,
     group_selection,
+    sample_hits,
 )
 from results.insights.searches.replicate_checks import REPLICATE_MARGIN
 from results.insights.statistics import benjamini_hochberg, fmt_q
@@ -62,9 +63,9 @@ def analyse_signature(ctx: AnalysisContext, progress=None) -> list[Suggestion]:
     for el, mask in ctx.det_mask.items():
         if not ctx.involves(el):
             continue
-        rates = []
+        rates, all_hits = [], sample_hits(ctx, mask)
         for group, indices in groups:
-            mean_rate, spread, hits, size = group_rates(ctx, mask, indices)
+            mean_rate, spread, hits, size = group_rates(ctx, all_hits, indices)
             rates.append((mean_rate, hits, size, group, spread))
         rates.sort(key=lambda r: -r[0])
         top, bottom = rates[0], rates[-1]
@@ -138,10 +139,9 @@ def _signature_combination(ctx: AnalysisContext, groups) -> Suggestion | None:
     for combo_id, combo in enumerate(combos):
         if len(combo) < 2 or counts[combo_id] < floor or not ctx.involves(*combo):
             continue
-        mask = combo_ids == combo_id
-        shares = []
+        shares, all_hits = [], sample_hits(ctx, combo_ids == combo_id)
         for group, indices in groups:
-            mean_rate, spread, _hits, _size = group_rates(ctx, mask, indices)
+            mean_rate, spread, _hits, _size = group_rates(ctx, all_hits, indices)
             shares.append((mean_rate, group, spread))
         shares.sort(key=lambda s: -s[0])
         top, bottom = shares[0], shares[-1]

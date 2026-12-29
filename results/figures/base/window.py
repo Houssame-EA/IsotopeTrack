@@ -2,6 +2,7 @@
 
 import logging
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from results.figures.base.export import copy_figure_to_clipboard
+from results.figures.base.missing import missing_amounts
 from results.figures.base.names import LABEL_MODES
 from results.figures.base.particles import is_multi, sample_names
 from widget.windows import release_window
@@ -86,6 +88,13 @@ class FigureWindow(QDialog):
         self.info = QLabel("")
         self.info.setObjectName("figureInfo")
         layout.addWidget(self.info)
+        self.missing = QLabel("")
+        self.missing.setObjectName("figureMissing")
+        self.missing.setTextFormat(Qt.TextFormat.PlainText)
+        self.missing.setWordWrap(True)
+        self.missing.hide()
+        self._missing_of = None
+        layout.addWidget(self.missing)
         layout.addWidget(self._build_canvas(), 1)
         layout.addLayout(self._button_row())
 
@@ -133,6 +142,18 @@ class FigureWindow(QDialog):
             *parts (str): What to write; they can be HTML, and empty ones are left out.
         """
         self.info.setText(" \u00b7 ".join(part for part in parts if part))
+
+    def _show_missing(self):
+        """Say which particles have no value of the kind of data that is shown."""
+        stream, kind = self.node.input_data, self._value("data_type_display")
+        if not isinstance(kind, str):
+            return
+        particles = (stream or {}).get("particle_data")
+        if self._missing_of is None or self._missing_of[0] is not particles or self._missing_of[1] != kind:
+            self._missing_of = (particles, kind)
+            text = missing_amounts(stream, kind)
+            self.missing.setText(text)
+            self.missing.setVisible(bool(text))
 
     # ── The settings ───────────────────────────────────────────────────
 

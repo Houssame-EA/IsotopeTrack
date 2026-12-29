@@ -54,6 +54,8 @@ def n_elements(ctx) -> np.ndarray:
 def arrival_times(ctx) -> np.ndarray:
     """Particle start times in seconds, ``nan`` where missing, cached on the context."""
     cached = ctx.cache.get("start_time")
+    if cached is None and ctx.whole is not None:
+        cached = ctx.cache["start_time"] = arrival_times(ctx.whole)[ctx.rows]
     if cached is None:
         cached = np.full(ctx.n, np.nan)
         for i, start in enumerate(particle_values(ctx.particles, "start_time")):

@@ -100,6 +100,7 @@ class PlotWindow(FigureWindow):
             self.pw.setBackground(self._background())
             self.info.setText("")
             self._draw(self.node.config)
+            self._show_missing()
             self._hide_plot_menus()
             self._set_mouse_mode(self._mouse_mode)
         except Exception:

@@ -96,6 +96,8 @@ class BatchSampleSelectorDialog(QDialog):
             cb.stateChanged.connect(lambda _st, c=cb: self._on_ticked(c))
             cb.stateChanged.connect(self._preview)
             sl.addWidget(cb)
+            if not self._has_transport_rate(w):
+                sl.addWidget(self._no_rate_note())
             self.window_checkboxes.append(cb)
 
         for lbl, part in self.kept_parts.items():
@@ -120,6 +122,8 @@ class BatchSampleSelectorDialog(QDialog):
                 f"background:transparent; border:none; color:{p.text_secondary}; font-size:11px;")
             col.addWidget(cb)
             col.addWidget(note)
+            if not self._part_has_rate(part):
+                col.addWidget(self._no_rate_note())
             rl.addLayout(col, 1)
             rm = QPushButton("Remove")
             rm.setToolTip("Remove this closed window's data from the batch")
@@ -144,6 +148,27 @@ class BatchSampleSelectorDialog(QDialog):
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         layout.addWidget(bb)
+
+    @staticmethod
+    def _has_transport_rate(window):
+        """Whether the transport rate of an open window is known."""
+        known = getattr(window, 'has_transport_rate', None)
+        return known is None or bool(known())
+
+    @staticmethod
+    def _part_has_rate(part):
+        """Whether the transport rate was known in a window whose data is kept."""
+        known = [entry for entry in (part.get('concentration_meta') or {}).values() if entry]
+        return not known or any(entry.get('te_available') for entry in known)
+
+    @staticmethod
+    def _no_rate_note():
+        """The line below a window without a transport rate."""
+        note = QLabel("No transport rate: its particles have no mass, size or number per mL")
+        note.setObjectName("batchNoRate")
+        note.setStyleSheet(f"background:transparent; border:none; color:{_app_theme.palette.accent};"
+                           " font-size:11px; margin-left:22px;")
+        return note
 
     def _all_checkboxes(self):
         return list(self.window_checkboxes) + list(self.kept_checkboxes.values())
