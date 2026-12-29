@@ -12,8 +12,9 @@ from results.insights.suggestion import Suggestion
 from results.particle_reader import isotope_labels
 
 SECTIONS: tuple[tuple[str, frozenset], ...] = (
-    ("Data quality", frozenset({"quality", "time"})),
+    ("Data quality", frozenset({"quality", "time", "enough"})),
     ("Clusters", frozenset({"clusters"})),
+    ("Whole samples", frozenset({"alike", "two_samples", "number_mass"})),
     ("Interferences", frozenset({"interference"})),
     ("Isotope ratios", frozenset({"isotope", "isotope_saturation", "third_element"})),
     ("Differences between groups", frozenset({"comparison", "signature"})),

@@ -20,7 +20,8 @@ KIND_ICONS = {
     'composition': 'chart-bar-stacked', 'radar': 'radar', 'combinations': 'set-center',
     'lollipop': 'ray-vertex', 'treemap': 'chart-tree', 'network': 'graph-outline', 'pca': 'axis-arrow',
     'timeline': 'chart-timeline', 'corr_matrix': 'matrix', 'heatmap': 'view-grid',
-    'cooccurrence': 'checkerboard', 'ordered_map': 'chart-gantt', 'cluster_tree': 'family-tree',
+    'cooccurrence': 'checkerboard', 'ordered_map': 'chart-gantt', 'cluster_tree': 'family-tree', 'sample_tree': 'file-tree-outline',
+    'enough': 'chart-bell-curve-cumulative', 'number_mass': 'scale-balance', 'change': 'compare-horizontal',
     'ternary': 'triangle-outline', 'text': 'format-text', 'code': 'code-tags', 'spectrum': 'barcode',
     'image': 'image-outline', 'drawn': 'chart-box-outline',
 }

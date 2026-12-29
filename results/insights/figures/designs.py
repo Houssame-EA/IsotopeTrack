@@ -32,6 +32,12 @@ from results.insights.figures.runs import (
     signal_figure,
 )
 from results.insights.figures.third_element import third_figure
+from results.insights.figures.whole_samples import (
+    alike_figure,
+    enough_figure,
+    number_mass_figure,
+    two_figure,
+)
 
 DESIGNS = {
     "clusters": groups_figure,
@@ -63,6 +69,11 @@ DESIGNS = {
     "rare": rare_figure,
     "composition": company_figure,
     "types_overview": types_figure,
+    "alike": alike_figure,
+    "enough": enough_figure,
+    "enough_not": enough_figure,
+    "number_mass": number_mass_figure,
+    "two_samples": two_figure,
 }
 """The figure of each kind of finding, by the key of its explanation.
 

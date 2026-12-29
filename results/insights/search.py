@@ -38,6 +38,12 @@ from results.insights.searches.sizes import (
 from results.insights.searches.stoichiometry import analyse_stoichiometry
 from results.insights.searches.third_element import analyse_third_element
 from results.insights.searches.time import analyse_time
+from results.insights.searches.whole_samples import (
+    analyse_alike,
+    analyse_enough,
+    analyse_number_mass,
+    analyse_two_samples,
+)
 from results.insights.suggestion import (
     CATEGORY_META,
     NODE_TYPE_META,
@@ -79,6 +85,8 @@ _SEARCHES = (
     ("isotope", analyse_isotope_ratios, "across", {"isotopic_ratio_plot"}),
     ("third_element", analyse_third_element, "across", {"isotopic_ratio_plot"}),
     ("isotope_saturation", analyse_isotope_saturation, "across", {"isotopic_ratio_plot"}),
+    ("alike", analyse_alike, "across", {"figure_builder"}),
+    ("two_samples", analyse_two_samples, "across", {"figure_builder"}),
     ("comparison", analyse_comparison, "across", {"concentration_comparison"}),
     ("signature", analyse_signature, "across", {"element_composition_plot", "pie_chart_plot"}),
     ("replicate", analyse_replicates, "across", {"concentration_comparison", "box_plot", "figure_builder"}),
@@ -90,6 +98,8 @@ _SEARCHES = (
     ("two_kinds", analyse_populations, "across", {"figure_builder"}),
     ("cooccurrence", analyse_cooccurrence, "within", {"heatmap_plot"}),
     ("rare", analyse_rare, "across", {"heatmap_plot"}),
+    ("enough", analyse_enough, "across", {"figure_builder"}),
+    ("number_mass", analyse_number_mass, "across", {"figure_builder"}),
     ("quality", analyse_detection_limit, "across", {"histogram_plot"}),
     ("composition", analyse_company, "across", {"heatmap_plot"}),
     ("outlier", analyse_large_particles, "across", {"histogram_plot"}),
@@ -146,7 +156,7 @@ FOCUSED_CARD_LIMIT = 12
 """The same when the panel shows a single node type."""
 
 CLUSTER_SKIPPED = frozenset({"quality", "time", "types", "comparison", "signature", "replicate", "run_order", "series",
-                             "isotope_saturation", "outlier", "rare", "interference"})
+                             "isotope_saturation", "outlier", "rare", "interference", "alike", "two_samples", "enough", "number_mass"})
 """Detectors that are not run on the clusters of a Clustering node.
 
 What belongs to the samples and their runs (detection limit, saturation,

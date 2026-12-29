@@ -29,6 +29,7 @@ GALLERY_GROUPS = {
                       'estimate'],
     'Composition': ['combinations', 'composition', 'pie', 'treemap', 'radar',
                     'ternary', 'lollipop', 'bar'],
+    'Whole samples': ['sample_tree', 'change', 'number_mass', 'enough'],
     'Matrices and more': ['corr_matrix', 'cooccurrence', 'heatmap', 'network', 'pca', 'parallel',
                           'timeline', 'ordered_map', 'cluster_tree'],
 }

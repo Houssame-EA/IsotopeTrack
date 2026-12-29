@@ -251,7 +251,7 @@ def _draw_panel(fig, index, panel, spec, table, report) -> None:
         float(settings['width']), float(settings['height']), settings.get('background') or '#ffffff', Rectangle)
 
 
-NO_FACET = {'text', 'code', 'image', 'drawn', 'pairs', 'spectrum', 'ordered_map', 'cluster_tree'}
+NO_FACET = {'text', 'code', 'image', 'drawn', 'pairs', 'spectrum', 'ordered_map', 'cluster_tree', 'sample_tree', 'change'}
 """Panel kinds that cannot be split into one small plot per group."""
 
 SHARED_LIMIT_KINDS = {'scatter', 'line', 'density', 'hexbin', 'contour', 'histogram', 'box', 'violin',

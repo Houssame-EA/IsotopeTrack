@@ -3265,7 +3265,7 @@ SECTION_RESULTS = dict(
                     body="""
                     <p>Choose which kinds of plot to search for. Findings are
                     listed under headings: Data quality, Clusters,
-                    Interferences, Isotope ratios, Differences between groups,
+                    Whole samples, Interferences, Isotope ratios, Differences between groups,
                     Series of samples, Runs, Fixed ratios and
                     co-occurrence, Correlations, Composition, Particle types,
                     and Amounts and rare particles.</p>

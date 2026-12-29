@@ -85,7 +85,7 @@ class PagePart:
         if kind == 'estimate' and panel.get('group_by', 'none') == 'none' and len(self.table) \
                 and len(set(self.table.column('sample'))) > 1:
             panel['group_by'] = 'sample'
-        if kind == 'timeline' and panel.get('group_by', 'none') == 'none' and len(self.table) \
+        if kind in ('timeline', 'sample_tree', 'enough', 'change') and panel.get('group_by', 'none') == 'none' and len(self.table) \
                 and len(set(self.table.column('sample'))) > 1:
             panel['group_by'] = 'sample'
         if kind == 'pairs' and not (panel.get('isotopes') or '').strip() and len(self.table.labels) > 4:

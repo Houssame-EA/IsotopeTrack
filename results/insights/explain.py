@@ -33,6 +33,76 @@ class Explanation:
 
 
 EXPLANATIONS: dict[str, Explanation] = {
+    "alike": Explanation(
+        found=(
+            "For each run, the share of particles with each element was worked out (one isotope for each element, those "
+            "in 1% of the particles of a sample or more). Runs with the same shares are joined first (Hellinger "
+            "distance, average linkage). A part is called apart when it is 1.25 times farther from the others than "
+            "they are from each other."
+        ),
+        meaning=(
+            "Samples on the same branch have the same elements in about as many particles. When all runs of a sample "
+            "are together, the difference between samples is larger than between repeats."
+        ),
+        check=(
+            "The share of particles also depends on the detection limits: compare samples measured with the same "
+            "method and dilution."
+        ),
+    ),
+    "two_samples": Explanation(
+        found=(
+            "The two samples that are farthest from each other were compared in every element that is in 1% of their "
+            "particles or more. The line is the 95% range from the runs, never smaller than that of counting. An "
+            "element is clearly different when the whole line is more than 1.2 times away from the same."
+        ),
+        meaning=(
+            "It shows all differences at once: how many times more, or fewer, particles have the element."
+        ),
+        check=(
+            "These are shares of particles, not amounts: when one element is in more particles, the shares of the "
+            "others become smaller. Without repeats the line is only that of counting, which is too short."
+        ),
+    ),
+    "enough": Explanation(
+        found=(
+            "A kind of particle is the elements that it has. From the kinds that were seen only once, the share of the "
+            "next particles that would be of a known kind was estimated (Good, 1953; Chao and Jost, 2012). From 90% "
+            "on, the sample has enough particles; this limit can be changed in the Figure Builder."
+        ),
+        meaning=(
+            "Measuring longer would mostly give more particles of the same kinds."
+        ),
+        check=(
+            "It is about the kinds of particles. Rare particles and small differences can need more."
+        ),
+    ),
+    "enough_not": Explanation(
+        found=(
+            "A kind of particle is the elements that it has. From the kinds that were seen only once, the share of the "
+            "next particles that would be of a known kind was estimated (Good, 1953; Chao and Jost, 2012). It is "
+            "below 90%."
+        ),
+        meaning=(
+            "Many kinds were seen only once, so a kind that is missing here may still be in the sample."
+        ),
+        check=(
+            "Measure longer or more runs, or choose fewer isotopes: noise in an isotope makes many rare kinds."
+        ),
+    ),
+    "number_mass": Explanation(
+        found=(
+            "For each element, the share of the particles that have it was compared with its share of the measured "
+            "mass, for the elements with a mass calibration. The difference is 15 points or more, and goes the same "
+            "way in most samples."
+        ),
+        meaning=(
+            "Many small particles count much in number and little in mass; a few large ones are the opposite."
+        ),
+        check=(
+            "The mass is that of the measured elements only, and the largest particles decide it: look at the "
+            "saturation and at the particles that hold most."
+        ),
+    ),
     "clusters": Explanation(
         found=(
             "Read from the Clustering node as it ran: its groups, and the map or the tree they were found on. "

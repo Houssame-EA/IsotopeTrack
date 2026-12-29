@@ -26,6 +26,10 @@ CATEGORY_META: dict[str, dict] = {
     "isotope_saturation": {"icon": "⚛", "label": "Isotope ratio saturation"},
     "types":        {"icon": "◈", "label": "Particle types"},
     "series":       {"icon": "▤", "label": "Series"},
+    "alike":        {"icon": "⌥", "label": "Samples that are alike"},
+    "two_samples":  {"icon": "⇆", "label": "Two samples compared"},
+    "enough":       {"icon": "∑", "label": "Enough particles"},
+    "number_mass":  {"icon": "⚖", "label": "Number and mass"},
     "clusters":     {"icon": "◎", "label": "How the clusters were made"},
 }
 
@@ -127,7 +131,7 @@ class Suggestion:
 WARNING_CATEGORIES = frozenset({"quality", "time"})
 """Findings about whether the data can be trusted."""
 
-WARNING_KEYS = frozenset({"replicate_flag", "isotope_saturation"})
+WARNING_KEYS = frozenset({"replicate_flag", "isotope_saturation", "enough_not"})
 """Explain keys of other findings that question the data."""
 
 

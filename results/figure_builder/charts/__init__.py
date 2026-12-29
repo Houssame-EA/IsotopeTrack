@@ -47,6 +47,12 @@ from results.figure_builder.charts.special import (
     draw_ternary,
     draw_text,
 )
+from results.figure_builder.charts.whole_samples import (
+    draw_change,
+    draw_enough,
+    draw_number_mass,
+    draw_sample_tree,
+)
 from results.figure_builder.charts.xy import draw_density, draw_line, draw_scatter
 
 DRAWERS = {
@@ -85,4 +91,8 @@ DRAWERS = {
     'drawn': draw_drawn,
     'ordered_map': draw_ordered_map,
     'cluster_tree': draw_cluster_tree,
+    'sample_tree': draw_sample_tree,
+    'enough': draw_enough,
+    'number_mass': draw_number_mass,
+    'change': draw_change,
 }

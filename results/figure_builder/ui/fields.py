@@ -28,6 +28,7 @@ from results.figure_builder.charts.special import (
          TERNARY_TEXT_POSITIONS,
          TERNARY_TEXT_STATS,
 )
+from results.figure_builder.charts.whole_samples import COVER_MODES, NM_ROWS
 from results.figure_builder.charts.xy import FIT_LINES
 from results.figure_builder.core import engine as E
 from results.figure_builder.core import massbias as MB
@@ -38,6 +39,7 @@ from results.figure_builder.core.expressions import DATA_TYPES
 from results.figure_builder.core.groups import GROUP_SORTS
 from results.figure_builder.core.marks import BANDS, HATCHES, SHAPE_TYPES
 
+WHOLE = {'sample_tree', 'enough', 'number_mass', 'change'}
 PLOTS = {'scatter', 'line', 'histogram', 'box', 'violin', 'bar', 'density', 'hexbin', 'contour', 'strip',
          'ecdf', 'timeline', 'lollipop', 'spectrum', 'estimate'}
 XY = {'scatter', 'density', 'hexbin', 'contour'}
@@ -57,18 +59,18 @@ COMBOS = {'combinations', 'treemap'}
 SHARES = {'treemap'}
 TESTABLE = {'histogram', 'box', 'violin', 'bar', 'strip', 'ridgeline'}
 GROUPING = {'scatter', 'line', 'histogram', 'box', 'violin', 'bar', 'pie', 'ternary', 'code',
-            'strip', 'ridgeline', 'contour', 'hexbin', 'ecdf', 'timeline', 'estimate'} | ITEMS
+            'strip', 'ridgeline', 'contour', 'hexbin', 'ecdf', 'timeline', 'estimate'} | ITEMS | WHOLE
 ALL = set(E.PANEL_KINDS)
 
 STORED = {'text', 'spectrum', 'cluster_tree', 'image', 'drawn'}
 """Kinds drawn from what the panel itself stores, not from the particles."""
 
 MARKED = {'scatter', 'ternary', 'line', 'pairs', 'strip', 'timeline', 'lollipop'}
-LEGENDED = ALL - {'ordered_map', 'text', 'code', 'box', 'violin', 'density', 'hexbin', 'strip', 'ridgeline'} - MATRIX
+LEGENDED = ALL - {'ordered_map', 'text', 'code', 'box', 'violin', 'density', 'hexbin', 'strip', 'ridgeline', 'sample_tree'} - MATRIX
 SHAPED = set(E.SHAPE_KINDS)
 IMAGED = PLOTS | {'image', 'drawn'}
-TICKED = IMAGED | {'ridgeline', 'parallel', 'combinations', 'composition'}
-RENAMEABLE = ITEMS | {'bar', 'pie', 'ordered_map'}
+TICKED = IMAGED | {'ridgeline', 'parallel', 'combinations', 'composition'} | WHOLE
+RENAMEABLE = ITEMS | {'bar', 'pie', 'ordered_map', 'number_mass', 'change'}
 AGG = {'mean': 'Mean', 'median': 'Median', 'sum': 'Sum', 'count': 'Particle count'}
 RULE_COLUMNS = [
     ('name', 'Name', 'text', None, 100),
@@ -136,7 +138,7 @@ MASS_BIAS = {'scatter', 'histogram', 'box', 'violin', 'strip', 'bar', 'line', 'e
 
 FIELDS = [
     ('Data', 'Chart', 'kind', 'Chart type', 'combo', ALL, E.PANEL_KINDS),
-    ('Data', 'Chart', 'data_type', 'Quantity (unit)', 'combo', ALL - STORED,
+    ('Data', 'Chart', 'data_type', 'Quantity (unit)', 'combo', ALL - STORED - WHOLE,
      {'': 'Figure default', **{k: k for k in DATA_TYPES}}),
     ('Data', 'Chart', 'title', 'Panel title', 'text', ALL, 'optional'),
     ('Data', 'Parts of the figure', 'parts', '', 'parts', {'drawn'}, None),
@@ -144,8 +146,12 @@ FIELDS = [
     ('Data', 'What to plot', 'y', 'Y', 'expr', XLINE, 'e.g. Fe/Cu'),
     ('Data', 'What to plot', 'y2', 'Right Y axis', 'expr', {'scatter', 'histogram'}, 'optional, e.g. mass:Fe'),
     ('Data', 'What to plot', 'y2_mode', 'Right axis shows', 'combo', {'histogram'}, SUMMARIES),
-    ('Data', 'What to plot', 'value', 'Value', 'expr', VALUED, 'e.g. mass:Ag'),
-    ('Data', 'What to plot', 'isotopes', 'Isotopes', 'expr', ITEMS | {'strip', 'ordered_map'}, 'blank = all, or e.g. Ag, Au, Fe/Cu'),
+    ('Data', 'What to plot', 'value', 'Value', 'expr', VALUED | {'number_mass'}, 'e.g. mass:Ag'),
+    ('Data', 'What to plot', 'isotopes', 'Isotopes', 'expr', ITEMS | WHOLE | {'strip', 'ordered_map'}, 'blank = all, or e.g. Ag, Au, Fe/Cu'),
+    ('Data', 'What to plot', 'cover_mode', 'Show', 'combo', {'enough'}, COVER_MODES),
+    ('Data', 'What to plot', 'cover_level', 'Enough from (% of a known kind)', 'float', {'enough'}, (1, 99.9, 1)),
+    ('Data', 'What to plot', 'nm_rows', 'Rows', 'combo', {'number_mass'}, NM_ROWS),
+    ('Data', 'What to plot', 'tree_runs', 'Each run on its own', 'check', {'sample_tree'}, None),
     ('Data', 'Series along the bottom', 'omap_order', 'Order', 'text', {'ordered_map'},
      'blank = by the numbers in the names, or e.g. Top, Middle, Bottom'),
     ('Data', 'Series along the bottom', 'omap_merge', 'Combine replicates by name', 'check',
@@ -205,7 +211,7 @@ FIELDS = [
     ('Data', 'What to plot', 'share_mode', 'Share out', 'combo', SHARES, SHARE_MODES),
     ('Data', 'What to plot', 'combo_filter', 'Combinations', 'combo', COMBOS,
      {'all': 'All', 'single': 'Single-element only', 'multi': 'Multi-element only'}),
-    ('Data', 'What to plot', 'top_n', 'Show the top', 'int', COMBOS | {'heatmap', 'pie', 'strip'}, (1, 500)),
+    ('Data', 'What to plot', 'top_n', 'Show the top', 'int', COMBOS | {'heatmap', 'pie', 'strip', 'number_mass', 'change'}, (1, 500)),
     ('Data', 'What to plot', 'as_percent', 'As % of particles', 'check', {'combinations'}, None),
     ('Data', 'What to plot', 'pairs_upper', 'Upper triangle', 'combo', {'pairs'},
      {'r': 'Correlation value', 'scatter': 'Scatter (mirror)', 'empty': 'Empty'}),
@@ -234,14 +240,14 @@ FIELDS = [
     ('Data', 'Text', 'text_size', 'Text size (0 = auto)', 'float', {'text'}, (0, 72, 1)),
     ('Data', 'Python', 'code', '', 'code', {'code'}, None),
     ('Groups', 'Grouping', 'group_by', 'Group / colour by', 'combo', GROUPING, E.GROUP_MODES),
-    ('Groups', 'Grouping', 'color', 'Colour', 'color', PLOTS | {'ternary', 'network'}, None),
+    ('Groups', 'Grouping', 'color', 'Colour', 'color', PLOTS | {'ternary', 'network', 'number_mass', 'enough'}, None),
     ('Groups', 'Grouping', 'sort_groups', 'Order groups', 'combo', SORTABLE, GROUP_SORTS),
-    ('Groups', 'One small plot per group', 'facet', 'Layout', 'combo', ALL - STORED - {'code', 'pairs'},
+    ('Groups', 'One small plot per group', 'facet', 'Layout', 'combo', ALL - STORED - {'code', 'pairs', 'sample_tree', 'change'},
      {'none': 'All groups together', 'groups': 'One small plot per group'}),
     ('Groups', 'One small plot per group', 'facet_cols', 'Columns (0 = auto)', 'int',
-     ALL - STORED - {'code', 'pairs'}, (0, 12)),
+     ALL - STORED - {'code', 'pairs', 'sample_tree', 'change'}, (0, 12)),
     ('Groups', 'One small plot per group', 'facet_share', 'Same axis ranges', 'check',
-     ALL - STORED - {'code', 'pairs'}, None),
+     ALL - STORED - {'code', 'pairs', 'sample_tree', 'change'}, None),
     ('Groups', 'Rules (first match wins)', 'rules', '', 'rules', set(), None),
     ('Groups', 'Rules (first match wins)', 'show_other', 'Show the rest', 'check', set(), None),
     ('Groups', 'Rules (first match wins)', 'other_label', 'Name for the rest', 'text', set(), None),
@@ -286,7 +292,7 @@ FIELDS = [
     ('Style', 'Colour scale', 'y2_color', 'Right axis colour', 'color', {'scatter', 'histogram'}, None),
     ('Style', 'Lines', 'line_width', 'Line width', 'float',
      {'scatter', 'line', 'histogram', 'radar', 'ecdf', 'lollipop', 'timeline', 'spectrum',
-      'estimate'}, (0.2, 8, 0.2)),
+      'estimate', 'sample_tree', 'enough'}, (0.2, 8, 0.2)),
     ('Style', 'Lines', 'line_style', 'Line style', 'combo', {'scatter', 'line', 'histogram'}, S.LINE_STYLES),
     ('Style', 'Chart options', 'annotate', 'Show values', 'check',
      MATRIX | {'composition', 'combinations', 'lollipop', 'estimate'}, None),
@@ -382,8 +388,8 @@ FIELDS = [
     ('Style', 'Chart options', 'stacked', 'Stack the values', 'check', {'bar'}, None),
     ('Style', 'Chart options', 'donut', 'Donut', 'check', {'pie'}, None),
     ('Style', 'Background', 'panel_bg', 'Panel background', 'color', ALL - {'pairs'}, None),
-    ('Axes', 'Labels', 'x_label', 'X label', 'text', XLINE | {'image', 'drawn', 'spectrum', 'ordered_map', 'histogram', 'heatmap', 'combinations', 'composition', 'ridgeline'}, 'automatic'),
-    ('Axes', 'Labels', 'y_label', 'Y label', 'text', IMAGED | {'heatmap', 'combinations', 'composition', 'parallel'}, 'automatic'),
+    ('Axes', 'Labels', 'x_label', 'X label', 'text', XLINE | WHOLE | {'image', 'drawn', 'spectrum', 'ordered_map', 'histogram', 'heatmap', 'combinations', 'composition', 'ridgeline'}, 'automatic'),
+    ('Axes', 'Labels', 'y_label', 'Y label', 'text', IMAGED | WHOLE | {'heatmap', 'combinations', 'composition', 'parallel'}, 'automatic'),
     ('Axes', 'Labels', 'y2_label', 'Right Y label', 'text', {'scatter', 'histogram'}, 'automatic'),
     ('Axes', 'Labels', 'a_label', 'Top corner', 'text', {'ternary'}, 'automatic'),
     ('Axes', 'Labels', 'b_label', 'Left corner', 'text', {'ternary'}, 'automatic'),
@@ -398,7 +404,7 @@ FIELDS = [
     ('Axes', 'Range', 'x_max', 'X to', 'text', XLINE | {'histogram', 'spectrum', 'image', 'drawn'}, 'auto'),
     ('Axes', 'Range', 'y_min', 'Y from', 'text', IMAGED, 'auto'),
     ('Axes', 'Range', 'y_max', 'Y to', 'text', IMAGED, 'auto'),
-    ('Axes', 'Ticks and frame', 'frame', 'Frame', 'combo', IMAGED,
+    ('Axes', 'Ticks and frame', 'frame', 'Frame', 'combo', IMAGED | WHOLE,
      {'open': 'Open (left + bottom)', 'box': 'Box (all sides)', 'none': 'None'}),
     ('Axes', 'Ticks and frame', 'tick_dir', 'Ticks', 'combo', IMAGED,
      {'out': 'Outside', 'in': 'Inside', 'inout': 'Crossing'}),
@@ -414,7 +420,7 @@ FIELDS = [
     ('Axes', 'Ticks and frame', 'invert_x', 'Reverse X', 'check', TICKED, None),
     ('Axes', 'Ticks and frame', 'invert_y', 'Reverse Y', 'check', TICKED, None),
     ('Axes', 'Ticks and frame', 'axis_color', 'Axis colour', 'color', TICKED, None),
-    ('Axes', 'Grid', 'grid', 'Grid', 'check', PLOTS | {'drawn', 'ternary', 'combinations'}, None),
+    ('Axes', 'Grid', 'grid', 'Grid', 'check', PLOTS | {'drawn', 'ternary', 'combinations', 'number_mass', 'change', 'enough'}, None),
     ('Axes', 'Grid', 'grid_axis', 'Grid lines on', 'combo', TICKED,
      {'both': 'X and Y', 'x': 'X only', 'y': 'Y only'}),
     ('Axes', 'Grid', 'grid_minor', 'Minor grid', 'check', TICKED, None),
@@ -520,6 +526,7 @@ LABELS = {
     ('value', 'bar'): 'Values (comma separated)',
     ('value', 'pie'): 'Values (comma separated)',
     ('value', 'timeline'): 'Value (optional)',
+    ('value', 'number_mass'): 'Element (when the rows are groups)',
     ('isotopes', 'lollipop'): 'Isotopes (rows)',
     ('missing_color', 'image'): 'Pixels without a value',
 }
