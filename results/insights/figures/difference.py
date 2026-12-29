@@ -178,7 +178,7 @@ def element_of(label) -> str:
         return str(label)
 
 
-def _raised(label) -> str:
+def raised(label) -> str:
     """An isotope as it is written on plots, such as ``⁵⁶Fe``."""
     try:
         return Isotope.named(str(label)).superscript
@@ -312,7 +312,7 @@ def difference_figure(s, ctx: FigureContext) -> dict | None:
     alone = nothing_else(table, isotope)
     items = {alone: None, **{label: label for label in found_with}}
     with_it = {"kind": "bar", "title": f"What else is in the {isotope} particles?", "value": ", ".join(items),
-               "item_labels": {label: _raised(name) if name else "nothing" for label, name in items.items()}, "agg": "detect_pct", "error": "none", "filter": f"{isotope} > 0",
+               "item_labels": {label: raised(name) if name else "nothing" for label, name in items.items()}, "agg": "detect_pct", "error": "none", "filter": f"{isotope} > 0",
                "bar_swap": True, "y_label": f"% of the {isotope} particles", "edge_width": 0,
                **(groups if found.apart else {"group_by": "none", "color": GREY, **PLAIN})}
     if about_amount:

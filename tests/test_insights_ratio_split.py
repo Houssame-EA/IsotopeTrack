@@ -8,7 +8,6 @@ import pytest
 from results.insights.context import build_context, invalidate_context_cache
 from results.insights.figures.build import figure_for
 from results.insights.figures.context import context_from
-from results.insights.figures.layout import story_layout
 from results.insights.search import analyse
 from results.insights.searches.common import figure_spec
 from results.insights.searches.ratio_split import analyse_ratio_split, ratio_split_panel
@@ -110,7 +109,7 @@ def test_figure_draws_and_says_both_ratios():
                        "particle_data": parts}, "Counts")
     s = Suggestion("28Si/24Mg splits by 27Al", "r", "ratio_split", 0.8, "figure_builder",
                    elements=("28Si", "24Mg", "27Al"), explain_key="ratio_split")
-    ctx = context_from(parts, s.elements, {}, table=table)
+    ctx = context_from(parts, {}, table)
     spec = figure_for(s, ctx)
     assert spec is not None and [panel["kind"] for panel in spec["panels"]] == ["histogram", "text"]
     assert spec["panels"][-1]["text"].startswith("**28Si / 24Mg is ") and "with 27Al and" in spec["panels"][-1]["text"]
@@ -137,13 +136,3 @@ def test_scatter_draws_both_populations_with_their_median_lines():
     labels = [t.get_text() for t in ax.texts if t.get_text().startswith("median ")]
     assert len(labels) == 2
     assert ax.get_legend() is not None and len(ax.get_legend().get_texts()) == 2
-
-
-def test_short_last_row_is_centred():
-    """Five panels: three on top, the last two centred beneath them."""
-    rects, _cap, _w, _h = story_layout(5, "legend")
-    assert [round(r[0], 3) for r in rects] == [0.0, 0.333, 0.667, 0.167, 0.5]
-    rects, _cap, _w, _h = story_layout(6, "legend")
-    assert [round(r[0], 3) for r in rects[3:]] == [0.0, 0.333, 0.667]
-    rects, _cap, _w, _h = story_layout(4, "legend")
-    assert [round(r[0], 3) for r in rects] == [0.0, 0.5, 0.0, 0.5]

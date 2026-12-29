@@ -221,7 +221,7 @@ def draw_evaluation_per_sample(fig, per_sample_eval, cfg,
         draw_line_legend(fig, cfg, pal, legend_handles)
 
 
-def draw_stability(fig, stab, cfg):
+def draw_stability(fig, stab, cfg, names=None):
     """Draw bootstrap stability results: cluster Jaccard bars + particle histogram.
 
     Left panel: one horizontal bar per reference cluster showing its mean
@@ -241,6 +241,7 @@ def draw_stability(fig, stab, cfg):
         stab (dict): Payload with ``cluster_jaccard`` (``{cid: mean_j}``),
             ``particle_stability`` (np.ndarray), ``algo`` and ``n_boot``.
         cfg (dict): Node configuration for fonts and theming.
+        names (dict | None): Cluster -> the name that is written at its bar.
     """
     fig.clear()
     theme = plot_theme(cfg)
@@ -259,7 +260,7 @@ def draw_stability(fig, stab, cfg):
     tick_fp, _ = font_scale(cfg, 'tick')
 
     ax1 = fig.add_subplot(121)
-    cids = sorted(cj)
+    cids = sorted(cj, key=lambda c: (-cj[c], c))
     vals = [cj[c] for c in cids]
 
     def _bar_color(j):
@@ -274,20 +275,20 @@ def draw_stability(fig, stab, cfg):
     ax1.barh(ypos, vals, color=[_bar_color(v) for v in vals],
              edgecolor=theme['border'], height=0.6)
     for y, v in zip(ypos, vals):
-        ax1.text(min(v + 0.02, 0.98), y, f'{v:.2f}', va='center',
+        ax1.text(max(v, 1.0) + 0.02, y, f'{v:.2f}', va='center',
                  fontproperties=tick_fp, color=lbl_col)
     ax1.axvline(0.85, color='#16A34A', linestyle='--', linewidth=1.2,
                 alpha=0.7, label='stable ≥ 0.85')
     ax1.axvline(0.5, color='#DC2626', linestyle='--', linewidth=1.2,
                 alpha=0.7, label='dissolved < 0.5')
     ax1.set_yticks(ypos)
-    ax1.set_yticklabels([cluster_label_short(c) for c in cids],
+    ax1.set_yticklabels([(names or {}).get(c) or cluster_label_short(c) for c in cids],
                         fontproperties=tick_fp, color=lbl_col)
-    ax1.set_xlim(0, 1.05)
+    ax1.set_xlim(0, 1.13)
     ax1.invert_yaxis()
-    style_ax(ax1, cfg, xlabel='Mean bootstrap Jaccard',
-              title=f'Cluster stability — {algo} (B={n_boot})')
-    leg = ax1.legend(prop=font_scale(cfg, 'legend')[0], loc='lower right',
+    style_ax(ax1, cfg, xlabel='Overlap with the group from before (mean Jaccard)',
+              title=f'Does each group come back? ({algo}, {n_boot} repeats)')
+    leg = ax1.legend(prop=font_scale(cfg, 'legend')[0], loc='upper center', bbox_to_anchor=(0.5, -0.1), ncols=2,
                      framealpha=0.9, edgecolor=theme['border'], facecolor=theme['face'], labelcolor=lbl_col)
     if leg:
         leg.get_frame().set_linewidth(0.5)
@@ -297,9 +298,9 @@ def draw_stability(fig, stab, cfg):
              edgecolor=theme['border'], alpha=0.85)
     ax2.axvline(float(np.mean(ps)), color='#DC2626', linestyle='--',
                 linewidth=1.5, label=f'mean = {np.mean(ps):.2f}')
-    style_ax(ax2, cfg, xlabel='Per-particle stability',
+    style_ax(ax2, cfg, xlabel='How often a particle comes back to its group',
               ylabel='Particles',
-              title='Assignment stability across resamples')
+              title='Does each particle come back?')
     leg2 = ax2.legend(prop=font_scale(cfg, 'legend')[0], loc='upper left',
                       framealpha=0.9, edgecolor=theme['border'], facecolor=theme['face'], labelcolor=lbl_col)
     if leg2:

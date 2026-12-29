@@ -64,6 +64,8 @@ def style_axes(ax, panel, table, style, x_default='', y_default='', swap=False):
         for t in ax.get_xticklabels():
             t.set_rotation(rot)
             t.set_ha('right' if 0 < rot < 90 else 'center')
+            if rot % 90 == 0:
+                t.set_rotation_mode('default')
     if panel.get('aspect_equal'):
         ax.set_aspect('equal', adjustable='datalim')
     apply_axis_controls(ax, panel)

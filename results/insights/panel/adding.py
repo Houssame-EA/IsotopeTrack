@@ -21,7 +21,7 @@ from results.insights.canvas_nodes import (
     node_number,
     selector_nodes,
 )
-from results.insights.figures.build import about_all_samples, figure_for
+from results.insights.figures.build import figure_for
 from results.insights.figures.context import context_from
 from results.insights.panel.describe import (
     OWN_SELECTOR_CATEGORIES,
@@ -32,7 +32,7 @@ from results.insights.panel.placing import find_source_node, place_branch
 from results.insights.replicates import user_group_map
 from results.insights.scope import raw_pool
 from results.insights.suggestion import Suggestion
-from results.particle_reader import join_particles, keep_isotopes, particle_values
+from results.particle_reader import join_particles, keep_isotopes
 
 _itk_log = logging.getLogger("IsotopeTrack.results.insights")
 
@@ -77,7 +77,7 @@ def isotope_entries(parent_window, scene, labels) -> list[dict]:
 class AddingPart:
     """What happens when a finding is added: its selector, its plot or its explained figure on the canvas."""
 
-    def _direct_node(self, s: Suggestion):
+    def _direct_node(self, s: Suggestion, page=False):
         """The selector node a card's plot connects straight to, or ``None``.
 
         When one numbered node is searched, its plots hang off that node and
@@ -85,10 +85,14 @@ class AddingPart:
         off the sample node that sends on what the finding needs, if there is
         one and only one (see :meth:`_sends_what_it_needs`). Findings about
         single replicates still get their own selector (see
-        :data:`~results.insights.panel.describe.OWN_SELECTOR_CATEGORIES`).
+        :data:`~results.insights.panel.describe.OWN_SELECTOR_CATEGORIES`), but not their pages, which know the runs.
+
+        Args:
+            s: The finding.
+            page: Whether its page of panels is added, and not one plot.
         """
         scope = self._scope
-        if scope is None or s.category in OWN_SELECTOR_CATEGORIES:
+        if scope is None or (s.category in OWN_SELECTOR_CATEGORIES and not page):
             return None
         if scope.origin == "node":
             return None if scope.blanks else find_selector(self._scene, scope.node_number)
@@ -127,7 +131,7 @@ class AddingPart:
         return [(label, tuple(members)) for label, members in units.items()]
 
     def _add_figure(self, s: Suggestion):
-        """Add the figure that walks through a finding, panels a to f with a legend.
+        """Add the figure that tells a finding: a few panels and the conclusion.
 
         The figure is a Figure Builder node behind a selector holding the
         finding's samples with every element kept, because several panels
@@ -136,8 +140,8 @@ class AddingPart:
         Args:
             s: The finding.
         """
-        direct = self._direct_node(s)
-        if direct is None and about_all_samples(s) and not self._scope.clusters:
+        direct = self._direct_node(s, page=True)
+        if direct is None and not self._scope.clusters:
             s = dataclasses.replace(s, samples=(), sample_groups={})
         units = self._units_of(direct) if direct is not None else selection_units(s, self._scope)
         samples = [m for _label, members in units for m in members]
@@ -146,27 +150,14 @@ class AddingPart:
         if direct is not None and sent:
             pool = {name: keep_isotopes(pool.get(name) or [], sent) for name in samples}
         particles = join_particles([pool.get(name) or [] for name in samples])
-        labels = list(s.elements)
-        for panel in (s.config or {}).get("panels") or []:
-            for label in (panel.get("types") or {}).get("elements") or ():
-                if label not in labels:
-                    labels.append(label)
         try:
             table = _evidence.table_from(units, pool)
         except Exception:
             _itk_log.exception("[Insights] could not build the figure's particle table")
             table = None
-        ctx = context_from(
-            particles, labels,
-            detection_limits(self._pw, samples, labels),
-            multi_sample=len(units) > 1, groups=len(units), table=table,
-            mass_bias=node_reference(self._scene))
+        ctx = context_from(particles, detection_limits(self._pw, samples, list(s.elements)), table, node_reference(self._scene))
         ctx.names = self._scope.short if self._scope is not None else {}
-        if self._scope is not None and self._scope.clusters:
-            ctx.clusters = True
-            ctx.by_sample = len(set(map(str, particle_values(particles, "cluster_sample", "")))) > 1
-            group_of = {m: g.name for g in self._scope.groups for m in g.members}
-            ctx.focus = list(dict.fromkeys(group_of.get(m, m) for m in s.samples))
+        ctx.clusters = bool(self._scope is not None and self._scope.clusters)
         spec = figure_for(s, ctx)
         if spec is None:
             self._flash_status("No figure is available for this finding")
@@ -223,7 +214,7 @@ class AddingPart:
         if config and isinstance(getattr(plot_node, "config", None), dict):
             plot_node.config.update(copy.deepcopy(config))
 
-        direct = self._direct_node(s)
+        direct = self._direct_node(s, page=not narrow_elements)
         if direct is not None:
             parked = QPointF(-1900, -1900)
             scene.add_node(plot_node, parked)

@@ -9,11 +9,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from results.insights import evidence as ev
-from results.insights.figures.build import figure_for
-from results.insights.figures.context import FigureContext, context_from
-from results.insights.figures.layout import arrange
-from results.insights.suggestion import Suggestion
-from tests.figure_checks import render_problems
+from results.insights.figures.context import context_from
 
 
 @pytest.fixture(scope="module")
@@ -60,41 +56,6 @@ def test_table_keeps_groups_and_replicates(pooled):
     assert sorted(set(table.column("replicate").tolist())) == ["A_1", "A_2", "A_3", "B_1", "B_2", "B_3"]
 
 
-def test_counting_noise_gives_excess_scatter_near_one(pooled):
-    """Poisson counts scatter as counting statistics predict."""
-    _pool, _units, table = pooled
-    st = ev.ratio_spread(table, "207Pb", "206Pb", "206Pb >= 50", group=table.column("sample") == "A")
-    assert 0.8 < st["excess"] < 1.3
-    assert 0.9 < st["inside"] <= 1.0
-    assert st["median"] == pytest.approx(0.84, rel=0.03)
-
-
-def test_replicate_medians_and_test(pooled):
-    """Three replicate medians per material, compared with a replicate-level test."""
-    _pool, _units, table = pooled
-    meds = ev.replicate_medians(table, "207Pb / 206Pb", "206Pb >= 50")
-    assert [len(v) for v in meds.values()] == [3, 3]
-    p, method = ev.replicate_test(meds, log=False)
-    assert p < 0.01 and "replicate medians" in method
-    assert ev.replicate_test({"A": [1.0], "B": [2.0, 2.1]})[0] is None
-
-
-def test_size_classes_split_in_thirds(pooled):
-    """Small, medium and large each hold about a third of the particles."""
-    _pool, _units, table = pooled
-    classes = ev.size_classes(table)
-    assert [n for n, _m in classes] == ["small", "medium", "large"]
-    sizes = [int(m.sum()) for _n, m in classes]
-    assert max(sizes) - min(sizes) <= 0.05 * sum(sizes)
-
-
-def test_coincidence_against_chance(pooled):
-    """Sparse, short events make chance co-detection far rarer than the pairing seen."""
-    _pool, _units, table = pooled
-    c = ev.coincidence(table, "206Pb", "56Fe")
-    assert c["observed"] > 100 and c["expected"] < 0.1 * c["observed"]
-
-
 def test_exponential_law_factor():
     """The exponential law reproduces a certified reference ratio."""
     from results.figure_builder.core.isotopes import exponential_factor, split_factor
@@ -121,86 +82,8 @@ def context(pooled, key, elements, bias=None):
     """A figure context over the pooled table."""
     pool, _units, table = pooled
     parts = [p for v in pool.values() for p in v]
-    return context_from(parts, list(elements), {}, multi_sample=True, groups=2, table=table,
+    return context_from(parts, {}, table,
                         mass_bias=bias)
-
-
-def test_isotope_figure_measures_and_checks(app, pooled):
-    """The legend quotes measured numbers and closes with passed or failed checks."""
-    s = Suggestion("207Pb/206Pb", "r", "isotope", 0.8, "x", elements=("207Pb", "206Pb"),
-                   explain_key="isotope_groups", facts={"ratio_cut": ("206Pb", 50.0)})
-    ctx = context(pooled, "isotope_groups", s.elements)
-    spec = figure_for(s, ctx)
-    legend = spec["panels"][-1]["text"]
-    assert "Checks:" in legend and "used; ratios not corrected for mass bias" in legend
-    assert "replicate medians" in legend and "excess scatter" in legend
-    assert any(p.get("iso_refs") == "all" for p in spec["panels"])
-    _pool, _units, table = pooled
-    assert render_problems(spec, table) == []
-
-
-def test_mass_bias_correction_reaches_the_ratio_panels(app, pooled):
-    """With an exponential-law reference, ratio panels plot the corrected ratio."""
-    bias = {"ref_num": "205Tl", "ref_den": "203Tl", "certified": 2.3871, "measured": 2.31}
-    s = Suggestion("207Pb/206Pb", "r", "isotope", 0.8, "x", elements=("207Pb", "206Pb"),
-                   explain_key="isotope", facts={"ratio_cut": ("206Pb", 50.0)})
-    spec = figure_for(s, context(pooled, "isotope", s.elements, bias))
-    ratio_panels = [p for p in spec["panels"] if "206Pb" in str(p.get("value") or p.get("y"))]
-    assert any(str(p.get("value") or p.get("y")).startswith("(207Pb / 206Pb) * ") for p in ratio_panels)
-    assert "ratios corrected for mass bias" in spec["panels"][-1]["text"]
-    _pool, _units, table = pooled
-    assert render_problems(spec, table) == []
-
-
-def test_without_a_table_the_legend_has_no_checks(app, pooled):
-    """No particle table, no measured numbers: the legend stays descriptive."""
-    s = Suggestion("Fe", "r", "comparison", 0.8, "x", elements=("56Fe",), explain_key="comparison")
-    ctx = FigureContext(quantities={"counts", "mass"}, multi_sample=True, groups=2)
-    legend = figure_for(s, ctx)["panels"][-1]["text"]
-    assert "Checks:" not in legend and "Measured" not in legend
-
-
-@pytest.mark.parametrize("key, elements", [
-    ("comparison", ("56Fe",)), ("correlation", ("56Fe", "206Pb")),
-    ("stoichiometry", ("207Pb", "206Pb")), ("cooccurrence_with", ("56Fe", "206Pb")),
-    ("signature", ("56Fe",)), ("composition", ("56Fe", "206Pb", "207Pb")),
-])
-def test_stories_draw_with_their_checks(app, pooled, key, elements):
-    """Each story draws from the pooled table, with legends placed under the plots."""
-    s = Suggestion("t", "r", key.split("_")[0], 0.8, "x", elements=elements, explain_key=key)
-    spec = figure_for(s, context(pooled, key, elements))
-    _pool, _units, table = pooled
-    assert render_problems(spec, table) == []
-    plots = [p for p in spec["panels"] if p["kind"] != "text"]
-    with_legend = [p for p in plots if p.get("legend", True)]
-    assert all(p.get("legend_loc") in ("below", "ternary") for p in with_legend)
-    assert all(p.get("marks_in_legend") for p in with_legend)
-
-
-def test_legends_never_cover_the_plot(app, pooled):
-    """Every legend of an explained figure sits outside its plot area."""
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure
-
-    from results.figure_builder.core.engine import render
-    _pool, _units, table = pooled
-    for key, elements in (("isotope_groups", ("207Pb", "206Pb")), ("comparison", ("56Fe",)),
-                          ("correlation", ("56Fe", "206Pb"))):
-        s = Suggestion("t", "r", "isotope", 0.8, "x", elements=elements, explain_key=key,
-                       facts={"ratio_cut": ("206Pb", 50.0)})
-        spec = figure_for(s, context(pooled, key, elements))
-        fig = Figure(figsize=(spec["figure"]["width"], spec["figure"]["height"]))
-        FigureCanvasAgg(fig)
-        report = render(fig, spec, table)
-        renderer = fig.canvas.get_renderer()
-        for pid, hd in report.artists.items():
-            ax = hd.get("ax")
-            leg = ax.get_legend() if ax is not None else None
-            if leg is None or getattr(ax, "name", "") == "ternary":
-                continue
-            lb = leg.get_window_extent(renderer)
-            ab = ax.get_window_extent(renderer)
-            assert lb.y1 <= ab.y0 + 1 or lb.x0 >= ab.x1 - 1, (key, pid)
 
 
 def test_replicate_medians_drawn_and_tested(app, pooled):
@@ -298,69 +181,3 @@ def test_mass_bias_reference_read_from_an_isotopic_ratio_node():
     assert node_reference(SimpleNamespace(workflow_nodes=[other, off, half])) is None
     ref = node_reference(SimpleNamespace(workflow_nodes=[off, half, full]))
     assert ref == {"ref_num": "205Tl", "ref_den": "203Tl", "certified": 2.3871, "measured": 2.31}
-
-
-
-def test_groups_are_compared_side_by_side_or_in_colour(app, pooled):
-    """With two groups, X–Y views get one panel per group on shared axes; distributions colour them."""
-    s = Suggestion("Fe and Pb", "r", "correlation", 0.8, "x", elements=("56Fe", "206Pb"),
-                   explain_key="correlation")
-    spec = figure_for(s, context(pooled, "correlation", s.elements))
-    plots = [p for p in spec["panels"] if p["kind"] != "text"]
-    pairs = [p for p in plots if 'sample == "' in (p.get("filter") or "")]
-    assert len(pairs) >= 4 and len(pairs) % 2 == 0
-    first = pairs[0]
-    second = next(p for p in pairs if p["title"].replace(" — B", "") == first["title"].replace(" — A", "")
-                  and p is not first)
-    assert first["filter"].endswith('sample == "A"') and second["filter"].endswith('sample == "B"')
-    assert all(p["filter"].endswith('sample == "A"') for p in pairs[:3])
-    assert (first["x_min"], first["x_max"], first["y_min"], first["y_max"]) == \
-           (second["x_min"], second["x_max"], second["y_min"], second["y_max"])
-    legend = spec["panels"][-1]["text"]
-    assert plots[0]["kind"] == "histogram" and plots[0]["group_by"] == "sample"
-    assert plots[0]["hist_percent"]
-    assert "One panel per group: (b) A, (e) B." in legend
-    assert "Each row is one group: A b–d; B e–g." in legend
-    assert "Between groups" in legend and "ρ" in legend
-    _pool, _units, table = pooled
-    assert render_problems(spec, table) == []
-
-
-def test_isotope_groups_differ_and_distributions_are_coloured(app, pooled):
-    """Groups A and B differ in 207Pb/206Pb; the histogram colours them and the check says so."""
-    s = Suggestion("207Pb/206Pb", "r", "isotope", 0.8, "x", elements=("207Pb", "206Pb"),
-                   explain_key="isotope", facts={"ratio_cut": ("206Pb", 50.0)})
-    spec = figure_for(s, context(pooled, "isotope", s.elements))
-    hist = next(p for p in spec["panels"] if p["kind"] == "histogram")
-    assert hist["group_by"] == "sample"
-    legend = spec["panels"][-1]["text"]
-    assert "✗ 207Pb/206Pb ratio differs between groups" in legend
-
-
-def test_one_group_keeps_the_usual_layout(app, pooled):
-    """A single group draws the figure as before, with no per-group panels."""
-    pool, _units, _table = pooled
-    table = ev.table_from([("A", ("A_1", "A_2", "A_3"))], pool)
-    parts = [p for k in ("A_1", "A_2", "A_3") for p in pool[k]]
-    ctx = context_from(parts, ["56Fe", "206Pb"], {}, table=table)
-    s = Suggestion("t", "r", "correlation", 0.8, "x", elements=("56Fe", "206Pb"),
-                   explain_key="correlation")
-    spec = figure_for(s, ctx)
-    assert not any('sample == "' in (p.get("filter") or "") for p in spec["panels"])
-
-
-
-def test_arrangement_follows_the_finding():
-    """A difference between groups keeps views in rows; a pattern with two views or more puts groups in rows."""
-    a = [{"kind": "scatter", "title": f"v{k} — A"} for k in range(2)]
-    b = [{"kind": "scatter", "title": f"v{k} — B"} for k in range(2)]
-    rows = [([{"kind": "histogram"}], "overlay", "wide"),
-            ([a[0], b[0]], "view 0", "split"), ([a[1], b[1]], "view 1", "split")]
-    same, mode = arrange(rows, ["A", "B"], between=True)
-    assert mode == "views" and same == rows
-    grouped, mode = arrange(rows, ["A", "B"], between=False)
-    assert mode == "groups"
-    assert [k for _p, _c, k in grouped] == ["wide", "group", "group"]
-    assert grouped[1][0] == a and grouped[2][0] == b
-    single, mode = arrange(rows[:2], ["A", "B"], between=False)
-    assert mode == "views"

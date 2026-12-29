@@ -3266,9 +3266,9 @@ SECTION_RESULTS = dict(
                     <p>Choose which kinds of plot to search for. Findings are
                     listed under headings: Data quality, Clusters,
                     Interferences, Isotope ratios, Differences between groups,
-                    Series of samples, Replicates, Fixed ratios and
+                    Series of samples, Runs, Fixed ratios and
                     co-occurrence, Correlations, Composition, Particle types,
-                    and Distributions and rare particles.</p>
+                    and Amounts and rare particles.</p>
                     """),
                 dict(
                     id="ins_focus",
@@ -3309,17 +3309,19 @@ SECTION_RESULTS = dict(
                     title="+ plot",
                     rect=(0.368, 0.550, 0.274, 0.041),
                     body="""
-                    <p>Builds the plot on the canvas with a sample node
-                    holding only the finding's samples and elements.</p>
+                    <p>Builds the plot on the canvas and connects it to your
+                    sample node.</p>
                     """),
                 dict(
                     id="ins_figure",
                     title="Explained figure",
                     rect=(0.639, 0.550, 0.297, 0.041),
                     body="""
-                    <p>Builds a complete multi-panel figure in the Figure
-                    Builder that shows the evidence for the finding, with a
-                    legend that explains it.</p>
+                    <p>Builds a short figure in the Figure Builder that shows
+                    the finding, with its conclusion written below. Behind a
+                    <b>Clustering</b> node, <b>Layouts → Story of the
+                    groups</b> in the Figure Builder makes such a page for all
+                    groups or for one.</p>
                     """),
             ],
         ),

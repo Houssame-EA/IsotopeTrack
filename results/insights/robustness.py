@@ -29,7 +29,6 @@ from results.insights.searches.company import (
     COOCCURRENCE_AVOID_RATIO,
     COOCCURRENCE_MIN_LIFT,
 )
-from results.insights.searches.isotope_values import natural_ratio, ratio_values
 from results.insights.searches.ratio_split import RATIO_SPLIT_MIN_FOLD
 from results.particle_reader import particle_values
 
@@ -41,9 +40,6 @@ MIN_REPLICATE_CORRELATION = 0.50
 
 RATIO_TOLERANCE = 1.25
 """Largest factor between a replicate's median ratio and the pooled one."""
-
-ISOTOPE_TOLERANCE = 0.03
-"""Largest relative gap between a replicate's isotope ratio and the pooled one."""
 
 COINCIDENCE_MIN_FOLD = 2.0
 """Co-detections must exceed chance coincidence by this factor to pass."""
@@ -345,55 +341,6 @@ def _signature(ctx, s, units, labels, mask) -> Evidence:
     return Evidence(effect=f"{hi:.0%} vs {lo:.0%}", replicates=checks)
 
 
-def _isotope(ctx, s, units, labels, mask) -> Evidence:
-    """Median isotope ratio in each replicate, against the pooled one."""
-    num, den = s.elements[0], s.elements[1]
-    use, _ratios = ratio_values(ctx, num, den)
-    rows = use & mask
-    if rows.sum() < MIN_REPLICATE_PARTICLES:
-        return Evidence()
-    pooled = float(np.median(ctx.matrix[num][rows] / ctx.matrix[den][rows]))
-    natural = natural_ratio(num, den)
-    tail = f" (natural {natural:.4g})" if natural else ""
-    ev = Evidence(effect=f"{pooled:.4g}{tail}")
-    medians = []
-    for _group, members in units:
-        for m, i in members:
-            sel = use & (ctx.sample_idx == i)
-            if sel.sum() < MIN_REPLICATE_PARTICLES:
-                continue
-            med = float(np.median(ctx.matrix[num][sel] / ctx.matrix[den][sel]))
-            medians.append(med)
-            ok = abs(med - pooled) / pooled <= ISOTOPE_TOLERANCE
-            ev.replicates.append(ReplicateCheck(labels[m], ok, f"{med:.4g}"))
-    if len(medians) >= 2:
-        ev.effect = f"{min(medians):.4g}–{max(medians):.4g}{tail}"
-    return ev
-
-
-def _isotope_groups(ctx, s, units, labels, mask) -> Evidence:
-    """Median isotope ratio in each replicate, checked for a clean gap between the groups."""
-    num, den = s.elements[0], s.elements[1]
-    use, _ratios = ratio_values(ctx, num, den)
-    groups, labels = _group_labels(ctx, s)
-    index = {name: i for i, name in enumerate(ctx.sample_names)}
-    values = {}
-    for ms in groups.values():
-        for m in ms:
-            sel = use & (ctx.sample_idx == index[m])
-            if sel.sum() >= MIN_REPLICATE_PARTICLES:
-                values[m] = float(np.median(ctx.matrix[num][sel] / ctx.matrix[den][sel]))
-    groups = {g: [m for m in ms if m in values] for g, ms in groups.items()}
-    if not all(len(ms) >= 2 for ms in groups.values() if ms):
-        return Evidence(effect=_detail(s, "Difference"))
-    checks, top, bottom = _separated(values, groups, labels, lambda v: f"{v:.4g}")
-    if not top:
-        return Evidence()
-    hi = np.median([values[m] for m in groups[top]])
-    lo = np.median([values[m] for m in groups[bottom]])
-    return Evidence(effect=f"{hi:.4g} vs {lo:.4g}", replicates=checks)
-
-
 def _ratio_split(ctx, s, units, labels, mask) -> Evidence:
     """The two populations' ratios in each replicate, checked for the same split."""
     a, b, c = s.elements[0], s.elements[1], s.elements[2]
@@ -432,18 +379,13 @@ ASSESSORS = {
     "cooccurrence_avoid": _cooccurrence,
     "comparison": _comparison,
     "signature": _signature,
-    "isotope": _isotope,
-    "isotope_abundance": _isotope,
-    "isotope_two": _isotope,
-    "isotope_groups": _isotope_groups,
     "ratio_split": _ratio_split,
 }
 """Explain key to the function measuring that kind of finding."""
 
 ELEMENTS_NEEDED = {
     "correlation": 2, "stoichiometry": 2, "cooccurrence_with": 2, "cooccurrence_avoid": 2,
-    "comparison": 1, "signature": 1, "isotope": 2, "isotope_abundance": 2, "isotope_two": 2,
-    "isotope_groups": 2, "ratio_split": 3,
+    "comparison": 1, "signature": 1, "ratio_split": 3,
 }
 """How many elements each kind of finding must name to be measured."""
 

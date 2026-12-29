@@ -355,6 +355,7 @@ class GroupsPart:
         self._show_summary()
         if self.table.choose(chosen.cluster if chosen else -1):
             self._show_group()
+        self._show_stability()
 
     def _runs(self):
         """The run of each clustered particle, or None when the node has no particles."""

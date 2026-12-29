@@ -295,7 +295,8 @@ class EvaluationPart:
 
     def _show_why(self):
         """Say in words which number each score picks, and how sure that is."""
-        first, rest = why_this_number(self.optimal_per_metric, self.selected_metric, self.eval_results)
+        first, rest = why_this_number(self.optimal_per_metric, self.selected_metric, self.eval_results,
+                                      (self.bootstrap_stability or {}).get(self.selected_metric))
         self.why_label.setText(f"<b>{first}</b> {rest}" if first else NOT_TESTED)
 
     def _update_optimal_label(self):
@@ -355,7 +356,7 @@ class EvaluationPart:
             return
 
         pal = self.node.config.get('_theme') or current_plot_palette()
-        compact = len(self.optimal_per_metric) > 3 or self.width() < 1400
+        compact = len(self.optimal_per_metric) > 3 or self.width() < (1600 if self.bootstrap_stability else 1400)
         for metric, k in self.optimal_per_metric.items():
             color = pal.get('accent', METRIC_COLORS.get(metric, '#2563EB'))
             selected = (metric == self.selected_metric)

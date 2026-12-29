@@ -5,7 +5,6 @@ the main window's particles, filters and classifiers stay in fg, fmol and nm.
 """
 
 
-import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -131,13 +130,11 @@ def test_insights_limit_lines_follow_units():
     from results.insights.figures.context import (
         FigureContext,
         limit_line,
-        limits_sentence,
         quantity_name,
     )
     unit_mod.units.set(ExportUnits(mass_unit="pg"))
     ctx = FigureContext(limits={("mass", "56Fe"): {"S": 850.0}})
     assert limit_line(ctx, "mass", "56Fe")["dl_value"] == "0.85"
-    assert "0.85 pg" in limits_sentence(ctx)
     assert quantity_name("mass") == "mass (pg)"
 
 
@@ -146,5 +143,4 @@ def test_insights_evidence_table_matches_the_canvas():
     from results.insights import evidence
     unit_mod.units.set(ExportUnits(mass_unit="pg"))
     table = evidence.table_from([("S", ("S",))], {"S": [particle(), particle(4000.0)]})
-    values = np.asarray(evidence.values(table, "mass:56Fe"), dtype=float)
-    assert sorted(values.tolist()) == pytest.approx([2.0, 4.0])
+    assert sorted(table.column("mass:56Fe").tolist()) == pytest.approx([2.0, 4.0])

@@ -82,16 +82,13 @@ def test_known_types_are_found_and_named():
 
 
 def test_cards_and_their_figure_spec():
-    """An overview card and one card per type, each with a PCA grouped by type."""
+    """One card about all types, that also names the sample in which one of them is more frequent."""
     cards = analyse_particle_types(context(replicated_pool()))
     assert cards[0].explain_key == "types_overview"
-    per_type = [c for c in cards if c.explain_key == "particle_type"]
-    assert len(per_type) == len(cards) - 1 >= 3
-    panel = per_type[0].config["panels"][0]
-    assert panel["kind"] == "pca" and panel["group_by"] == "types"
-    assert len(panel["types"]["types"]) == len(per_type)
-    shares = dict(per_type[0].details)
-    assert any(k.startswith("Share in") for k in shares)
+    panel = cards[0].config["panels"][0]
+    assert len(cards) == 1 and panel["kind"] == "pca" and panel["group_by"] == "types"
+    assert cards[0].title == "There are 3 kinds of particles" == f"There are {len(panel['types']['types'])} kinds of particles"
+    assert "Ce–La–Nd is" in cards[0].reasoning and "in ash, 0% or less elsewhere" in cards[0].reasoning
 
 
 def test_no_types_without_structure():
@@ -162,25 +159,6 @@ def _typed_table(pool):
                                      "particle_data": parts}, "Element Mass (fg)"), parts
 
 
-@pytest.mark.parametrize("which", [0, 1, 2, 3])
-def test_type_stories_draw(which):
-    """The overview and each type card build a lettered figure that draws without error."""
-    from results.insights.figures.build import figure_for
-    from results.insights.figures.context import context_from
-    from results.insights.figures.layout import MAX_PANELS
-    from tests.figure_checks import render_problems
-    pool = replicated_pool()
-    cards = analyse_particle_types(context(pool))
-    card = cards[which]
-    table, parts = _typed_table(pool)
-    labels = list(cards[0].config["panels"][0]["types"]["elements"])
-    ctx = context_from(parts, labels, {}, multi_sample=True, groups=2)
-    spec = figure_for(card, ctx)
-    assert spec is not None and spec["data_type"] == "Element Mass (fg)"
-    assert 4 <= len(spec["panels"]) - 1 <= MAX_PANELS
-    assert render_problems(spec, table) == []
-
-
 def test_type_only_keeps_one_type():
     """A panel limited to one type counts only that type's particles."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -216,10 +194,10 @@ def test_type_cards_offer_clustering():
     from results.insights.panel.card import FindingCard
     cards = analyse_particle_types(context(replicated_pool()))
     seen = []
-    card = FindingCard(cards[1], on_add=lambda *_: None, on_figure=lambda *_: None,
+    card = FindingCard(cards[0], on_add=lambda *_: None, on_figure=lambda *_: None,
                        on_cluster=seen.append)
     card._cluster_btn.click()
-    assert seen == [cards[1]]
+    assert seen == [cards[0]]
     other = Suggestion("t", "r", "comparison", 0.8, "box_plot", elements=("56Fe",))
     plain = FindingCard(other, on_add=lambda *_: None, on_figure=lambda *_: None, on_cluster=seen.append)
     assert not hasattr(plain, "_cluster_btn")
@@ -269,14 +247,14 @@ def test_focus_finds_everything_about_one_element():
     for s in found:
         assert any(symbol_of(e) == "Ce" for e in s.elements), s.title
     titles = {s.title for s in found}
-    assert "Ce against every element" in titles and "What Ce comes with" in titles
+    assert "140Ce is mostly found with 139La" in titles or "140Ce is mostly found with 146Nd" in titles, titles
     rising = {s.elements for s in found if s.explain_key == "correlation" and "rise together" in s.title}
     assert {("140Ce", "139La"), ("140Ce", "146Nd")} <= rising
     assert any(s.category == "stoichiometry" for s in found)
     plain = []
     for key in category_keys():
         plain += run_detector(ctx, DETECTORS[key])
-    assert not any(s.title == "Ce against every element" for s in plain)
+    assert not any(s.explain_key == "composition" for s in plain)
 
 
 def test_focus_searches_each_element_afresh():

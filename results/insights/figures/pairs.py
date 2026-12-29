@@ -306,7 +306,7 @@ def rising_figure(s, ctx: FigureContext) -> dict | None:
     (_view, names, unit), (a, b) = start, s.elements
     what = _unit_text(ctx, unit)
     x, y = expression_of(unit, a), expression_of(unit, b)
-    cloud = {"kind": "density", "title": f"{a} and {b} in the same particle{f', {listed(said.only)}' if said.only else ''}", "x": x, "y": y, "log_x": True, "log_y": True,
+    cloud = {"kind": "density", "title": f"{a} and {b} in the same particle", "x": x, "y": y, "log_x": True, "log_y": True,
              "filter": " or ".join(f"sample == {json.dumps(name)}" for name in said.only),
              "x_label": f"{a} ({what})", "y_label": f"{b} ({what})", "colormap": "Blues", "cbar_label": "Particles", **PLAIN}
     if len(names) < 2:

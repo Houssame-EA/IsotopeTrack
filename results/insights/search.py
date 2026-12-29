@@ -7,41 +7,33 @@ from dataclasses import dataclass
 
 from core.sample_names import shortened
 from results.insights import robustness as _robustness
-from results.insights import series as _series
 from results.insights.context import AnalysisContext
 from results.insights.isotope_names import symbol_of
 from results.insights.replicates import ReplicateGroup
 from results.insights.searches.clusters import analyse_clusters
 from results.insights.searches.company import (
     analyse_cooccurrence,
-    analyse_network,
     analyse_rare,
 )
 from results.insights.searches.comparison import analyse_comparison
-from results.insights.searches.composition import (
-    analyse_composition,
-    analyse_single_multi,
-    analyse_ternary,
-)
+from results.insights.searches.composition import analyse_company
 from results.insights.searches.correlation import analyse_correlation
 from results.insights.searches.differences import said_again
 from results.insights.searches.distribution import analyse_distribution
 from results.insights.searches.interference_cards import analyse_interference
-from results.insights.searches.isotope_ratios import (
-    analyse_isotope_groups,
-    analyse_isotope_ratios,
-)
+from results.insights.searches.isotope_ratios import analyse_isotope_ratios
 from results.insights.searches.isotope_saturation import analyse_isotope_saturation
 from results.insights.searches.merge import merge_group_findings
-from results.insights.searches.outliers import analyse_outliers
 from results.insights.searches.particle_types import analyse_particle_types
 from results.insights.searches.populations import analyse_populations
 from results.insights.searches.ratio_split import analyse_ratio_split
 from results.insights.searches.replicate_checks import analyse_replicates
+from results.insights.searches.run_order import analyse_run_order
+from results.insights.searches.series import analyse_series
 from results.insights.searches.signature import analyse_signature
 from results.insights.searches.sizes import (
     analyse_detection_limit,
-    analyse_size_composition,
+    analyse_large_particles,
 )
 from results.insights.searches.stoichiometry import analyse_stoichiometry
 from results.insights.searches.third_element import analyse_third_element
@@ -84,34 +76,25 @@ class InsightCategory:
 _SEARCHES = (
     ("clusters", analyse_clusters, "across", {"figure_builder"}),
     ("interference", analyse_interference, "within", {"interference", "correlation_plot"}),
-    ("isotope", analyse_isotope_ratios, "within", {"isotopic_ratio_plot"}),
-    ("isotope_groups", analyse_isotope_groups, "across", {"isotopic_ratio_plot"}),
+    ("isotope", analyse_isotope_ratios, "across", {"isotopic_ratio_plot"}),
     ("third_element", analyse_third_element, "across", {"isotopic_ratio_plot"}),
-    ("isotope_saturation", analyse_isotope_saturation, "across",
-     {"isotopic_ratio_plot", "figure_builder"}),
+    ("isotope_saturation", analyse_isotope_saturation, "across", {"isotopic_ratio_plot"}),
     ("comparison", analyse_comparison, "across", {"concentration_comparison"}),
-    ("signature", analyse_signature, "across",
-     {"element_composition_plot", "pie_chart_plot"}),
-    ("replicate", analyse_replicates, "across",
-     {"concentration_comparison", "box_plot", "figure_builder"}),
+    ("signature", analyse_signature, "across", {"element_composition_plot", "pie_chart_plot"}),
+    ("replicate", analyse_replicates, "across", {"concentration_comparison", "box_plot", "figure_builder"}),
+    ("run_order", analyse_run_order, "across", {"figure_builder"}),
     ("time", analyse_time, "across", {"figure_builder"}),
-    ("series", _series.analyse_series, "across", {"figure_builder"}),
-    ("stoichiometry", analyse_stoichiometry, "within",
-     {"molar_ratio_plot", "correlation_plot"}),
+    ("series", analyse_series, "across", {"figure_builder"}),
+    ("stoichiometry", analyse_stoichiometry, "within", {"molar_ratio_plot", "correlation_plot"}),
     ("ratio_split", analyse_ratio_split, "within", {"figure_builder"}),
     ("two_kinds", analyse_populations, "across", {"figure_builder"}),
     ("cooccurrence", analyse_cooccurrence, "within", {"heatmap_plot"}),
-    ("rare", analyse_rare, "within", {"heatmap_plot"}),
-    ("quality", analyse_detection_limit, "within", {"histogram_plot"}),
-    ("ternary", analyse_ternary, "within", {"triangle_plot"}),
-    ("single_multi", analyse_single_multi, "within", {"single_multiple_element_plot"}),
-    ("composition", analyse_composition, "within",
-     {"element_bar_chart_plot", "pie_chart_plot"}),
-    ("size", analyse_size_composition, "within", {"figure_builder"}),
-    ("outlier", analyse_outliers, "within", {"heatmap_plot", "correlation_plot"}),
-    ("correlation", analyse_correlation, "within", {"correlation_plot", "correlation_matrix"}),
-    ("network", analyse_network, "within", {"network_diagram"}),
-    ("distribution", analyse_distribution, "within", {"histogram_plot", "box_plot"}),
+    ("rare", analyse_rare, "across", {"heatmap_plot"}),
+    ("quality", analyse_detection_limit, "across", {"histogram_plot"}),
+    ("composition", analyse_company, "across", {"heatmap_plot"}),
+    ("outlier", analyse_large_particles, "across", {"histogram_plot"}),
+    ("correlation", analyse_correlation, "within", {"correlation_plot"}),
+    ("distribution", analyse_distribution, "within", {"histogram_plot"}),
     ("types", analyse_particle_types, "across", {"figure_builder"}),
 )
 """Detectors in run order, fastest and most specific first, so the panel fills
@@ -153,35 +136,22 @@ def analysers_for(node_types) -> list[str]:
     return [k for k, a in DETECTORS.items() if a.node_types & wanted]
 
 
-_NODE_TYPE_CARD_LIMITS: dict[str, int] = {
-    "correlation_plot": 4,
-    "histogram_plot": 3,
-    "heatmap_plot": 3,
-    "concentration_comparison": 4,
-    "figure_builder": 4,
-    "interference": 6,
-    "isotopic_ratio_plot": 3,
-    "molar_ratio_plot": 3,
-    "box_plot": 2,
-    "element_composition_plot": 2,
-    "pie_chart_plot": 2,
-}
-"""Node types allowed more than one card, because each says something new.
+MOST_OF_A_KIND = 2
+"""Cards about the same kind of finding, so that one search cannot crowd out the others."""
 
-A second correlation plot is a different element pair, and a second histogram
-is a different element or a different unit. Everything else repeats itself.
-"""
-
-_DEFAULT_CARD_LIMIT = 1
+KIND_LIMITS = {"cluster_group": 4, "comparison": 3, "signature": 3}
+"""The same for kinds that have their own limit, by the key of their explanation."""
 
 FOCUSED_CARD_LIMIT = 12
-"""Cards allowed per node type when the panel shows a single node type."""
+"""The same when the panel shows a single node type."""
 
-CLUSTER_SKIPPED = frozenset({"quality", "time", "types", "comparison", "signature"})
+CLUSTER_SKIPPED = frozenset({"quality", "time", "types", "comparison", "signature", "replicate", "run_order", "series",
+                             "isotope_saturation", "outlier", "rare", "interference"})
 """Detectors that are not run on the clusters of a Clustering node.
 
-The data quality checks (detection limit, arrival in bursts) belong to the
-samples and are searched there, from a sample node or All. Particle types
+What belongs to the samples and their runs (detection limit, saturation,
+interferences, bursts, repeats, rare particles) is searched there, from a
+sample node or All. Particle types
 would cluster the clusters a second time. Comparing how much of an element,
 or which elements, each cluster holds tests what the clustering was built
 from, so it always finds a difference.
@@ -201,16 +171,15 @@ def best_findings(suggestions: list[Suggestion], per_type_limit: int | None = No
     Two cards are treated as the same idea when they would build the same node
     over the same elements, samples and unit. A finding that says the same of
     another isotope of an element (47Ti after 48Ti) is dropped too, unless it
-    is about isotopes or warns of a problem. Beyond that, each node type is
-    capped so that one prolific analysis cannot crowd out the rest. Two things
-    are shown on top of the caps: every warning about the data (see
-    :func:`~results.insights.suggestion.is_warning`), and the best card of any kind of finding the caps
-    left out altogether.
+    is about isotopes or warns of a problem. Of every kind of finding, the best
+    :data:`MOST_OF_A_KIND` are shown; warnings about the data (see
+    :func:`~results.insights.suggestion.is_warning`) are all shown. Rare particles
+    that an interference explains are left out.
 
     Args:
         suggestions: Suggestions from one or more analysers.
-        per_type_limit: Cap applied to every node type instead of the defaults,
-            used when the panel focuses on a single node type.
+        per_type_limit: Most cards of a kind instead of the defaults, used when
+            the panel focuses on a single node type.
 
     Returns:
         The surviving suggestions, most confident first.
@@ -237,22 +206,15 @@ def best_findings(suggestions: list[Suggestion], per_type_limit: int | None = No
         seen.add(loose)
         unique.append(s)
 
-    kept: set[int] = set()
-    counts: dict[str, int] = {}
+    kept, counts = [], {}
     for s in unique:
-        limit = (per_type_limit if per_type_limit is not None
-                 else _NODE_TYPE_CARD_LIMITS.get(s.node_type, _DEFAULT_CARD_LIMIT))
-        if is_warning(s):
-            kept.add(id(s))
-        elif counts.get(s.node_type, 0) < limit:
-            kept.add(id(s))
-            counts[s.node_type] = counts.get(s.node_type, 0) + 1
-    shown = {s.category for s in unique if id(s) in kept}
-    for s in unique:
-        if s.category not in shown:
-            shown.add(s.category)
-            kept.add(id(s))
-    return [s for s in unique if id(s) in kept]
+        kind = s.explain_key or s.category
+        limit = per_type_limit if per_type_limit is not None else KIND_LIMITS.get(kind, MOST_OF_A_KIND)
+        if is_warning(s) or counts.get(kind, 0) < limit:
+            counts[kind] = counts.get(kind, 0) + 1
+            kept.append(s)
+    explained = {symbol_of(s.elements[1]) for s in kept if s.explain_key == "interference" and len(s.elements) > 1}
+    return [s for s in kept if s.explain_key != "rare" or symbol_of(s.elements[0]) not in explained]
 
 
 MIN_WITHIN_GROUP_PARTICLES = 20
@@ -320,7 +282,7 @@ def run_detector(ctx: AnalysisContext, analyser: InsightCategory, progress=None,
     if ctx.scope.clusters and analyser.key in CLUSTER_SKIPPED:
         return []
     found = _run_detector(ctx, analyser, progress, should_stop)
-    return _readable(ctx, found if ctx.scope.clusters else said_again(ctx, found))
+    return _readable(ctx, said_again(ctx, found))
 
 
 def _readable(ctx, found):

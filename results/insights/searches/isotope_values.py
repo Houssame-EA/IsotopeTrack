@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from results.insights.isotope_names import mass_symbol
@@ -61,166 +63,150 @@ def isotope_pairs(ctx, max_per_element: int = 3) -> list[tuple[str, str, str]]:
     return pairs
 
 
-RATIO_TOP_BINS = 8
-"""Signal classes, of equal size, the saturation check splits the well-counted particles into."""
+SHOWN = 0.95
+"""Share of the particles of a signal class that must show the rarer isotope. Below, it is only seen when it reads high,
+and the ratio of the particles that have both comes out too high."""
 
-RATIO_TOP_MIN_PARTICLES = 40
-"""Particles each signal class needs before the saturation check runs."""
+CLASS_STEP = 1.2
+"""How many times the signal grows from one class to the next."""
 
-RATIO_TOP_MAX_BINS = 3
-"""Most signal classes, from the top, the saturation check may leave out."""
+CLASS_PARTICLES = 40
+"""Particles a signal class needs; classes with fewer are joined with the next one."""
 
-RATIO_TOP_MIN_SHIFT = 0.005
-"""Smallest relative change in the ratio of the biggest particles that counts as saturation."""
+FLAT_SHARE = 0.2
+"""Share of the particles, from the weakest signal up, in which the ratio is taken as right."""
 
-RATIO_TOP_Z = 3.0
+CHANGE = 0.03
+"""Smallest relative change of the ratio at high signals that counts as saturation."""
+
+CHANGE_ERRORS = 3.0
 """How many standard errors that change must reach."""
 
 
-def signal_bottom(ctx, num: str, den: str) -> tuple[str, float] | None:
-    """The more abundant isotope and the median of its counts where both are detected."""
-    joint = ctx.det_mask[num] & ctx.det_mask[den]
-    if int(joint.sum()) < 2:
-        return None
-    major = num if ctx.det_counts[num] >= ctx.det_counts[den] else den
-    return major, float(np.median(ctx.matrix[major][joint]))
+@dataclass(frozen=True)
+class SignalRange:
+    """Where an isotope ratio can be trusted.
+
+    Attributes:
+        major (str): The isotope with more particles, whose counts are looked at.
+        low (float): Its lowest counts: above, nearly every particle shows the other isotope too.
+        high (float): Its highest counts: above, the detector under-counts it. None without such a limit.
+        change (float): By how much the ratio changes above the limit.
+    """
+
+    major: str
+    low: float
+    high: float | None = None
+    change: float = 0.0
 
 
-def ratio_top(ctx, num: str, den: str) -> tuple[float, float] | None:
-    """The signal above which the biggest particles' isotope ratio falls away.
+def signal_range(ctx, num: str, den: str) -> SignalRange | None:
+    """Where the ratio of two isotopes neither misses the rarer one nor under-counts the other.
 
-    Above its linear range a detector under-counts the more abundant isotope
-    (on a ToF whose analog-to-digital converter integrates each ion's pulse,
-    the summed pulses of one mass clip at the converter's ceiling), so the
-    biggest particles read a ratio that is off in one direction. This is a property of the instrument, so it is
-    measured on every particle of the scope at once (``ctx.whole``), not on
-    one group's few. The particles above the lower signal cut (see
-    :func:`ratio_cut`) are split into :data:`RATIO_TOP_BINS` classes of the
-    more abundant isotope's counts. Going down from the top, a class is
-    left out while its ratio of summed counts differs from that of the
-    lower half by at least :data:`RATIO_TOP_MIN_SHIFT` and
-    :data:`RATIO_TOP_Z` standard errors, always in the same direction, and
-    at most :data:`RATIO_TOP_MAX_BINS` classes are left out.
+    Above its range a detector under-counts the more abundant isotope (on a ToF whose analog-to-digital converter
+    integrates each ion's pulse, the pulses clip at the converter's ceiling), so that the ratio moves away in one
+    direction and keeps going. This belongs to the instrument, and is therefore measured over all samples at once.
 
     Args:
         ctx: Analysis context, of a group or of the whole scope.
-        num: Numerator isotope.
-        den: Denominator isotope.
+        num: Isotope on top of the ratio.
+        den: Isotope below.
 
     Returns:
-        ``(upper, shift)``: the counts of the more abundant isotope from
-        which particles are left out, and the relative change of the ratio
-        above it; ``None`` when the biggest particles agree, or there are too
-        few particles to tell.
+        The range, or None when fewer than two particles have both.
     """
     whole = getattr(ctx, "whole", None) or ctx
-    key = ("ratio_top", num, den)
-    if key in whole.cache:
-        return whole.cache[key]
-    whole.cache[key] = found = _ratio_top(whole, num, den)
-    return found
+    key = ("signal_range", num, den)
+    if key not in whole.cache:
+        whole.cache[key] = _signal_range(whole, num, den)
+    return whole.cache[key]
 
 
-def _ratio_top(ctx, num: str, den: str) -> tuple[float, float] | None:
-    """Work out :func:`ratio_top` on one context."""
+def _signal_range(ctx, num: str, den: str) -> SignalRange | None:
+    """Work out :func:`signal_range` on one context."""
     if num not in ctx.det_mask or den not in ctx.det_mask:
         return None
-    bottom = signal_bottom(ctx, num, den)
-    if bottom is None:
-        return None
-    major, lo = bottom
     joint = ctx.det_mask[num] & ctx.det_mask[den]
-    use = joint & (ctx.matrix[major] >= lo)
-    if int(use.sum()) < RATIO_TOP_BINS * RATIO_TOP_MIN_PARTICLES:
+    if int(joint.sum()) < 2:
         return None
+    major, minor = (num, den) if ctx.det_counts[num] >= ctx.det_counts[den] else (den, num)
+    held = ctx.det_mask[major]
+    signal, other = ctx.matrix[major][held], ctx.matrix[minor][held]
+    middle = float(np.median(ctx.matrix[major][joint]))
+    edges = _class_edges(signal)
+    if edges is None:
+        return SignalRange(major, middle)
+    place = np.searchsorted(edges[1:-1], signal, side="right")
+    count = len(edges) - 1
+    first = next((k for k in range(count) if (other[place == k] > 0).mean() >= SHOWN
+                  and (other[place >= k] > 0).mean() >= SHOWN), None)
+    if first is None:
+        return SignalRange(major, middle)
+    found = _leaves(signal, other, place, first, count)
+    low = float(edges[first])
+    return SignalRange(major, low) if found is None else SignalRange(major, low, float(edges[found[0]]), (
+        found[1] if minor == num else 1 / (1 + found[1]) - 1))
+
+
+def _class_edges(signal):
+    """Edges of classes on a log scale, each with enough particles, or None when there are too few for two classes."""
+    order = np.sort(signal)
+    if len(order) < 2 * CLASS_PARTICLES:
+        return None
+    edges = [float(order[0])]
+    while True:
+        start = int(np.searchsorted(order, edges[-1], side="left"))
+        if start + CLASS_PARTICLES >= len(order):
+            break
+        at = max(edges[-1] * CLASS_STEP, float(order[start + CLASS_PARTICLES]))
+        if len(order) - np.searchsorted(order, at, side="left") < CLASS_PARTICLES or at <= edges[-1]:
+            break
+        edges.append(at)
+    return np.array([*edges, np.inf]) if len(edges) > 1 else None
+
+
+def _leaves(signal, other, place, first, count):
+    """The first class from which the ratio stays higher than in the weakest ones, and by how much in all of them.
+
+    Returns:
+        tuple: The class and the relative change, or None when the largest particles agree with the others.
+    """
     from results.figure_builder.core.estimates import estimate
-    signal = ctx.matrix[major][use]
-    a, b = ctx.matrix[num][use], ctx.matrix[den][use]
-    edges = np.quantile(signal, np.linspace(0, 1, RATIO_TOP_BINS + 1))
-    bins = np.clip(np.searchsorted(edges[1:-1], signal, side="right"), 0, RATIO_TOP_BINS - 1)
-    lower = bins < RATIO_TOP_BINS // 2
-    ref = estimate(a[lower] / b[lower], b[lower])
-    if ref is None or not ref.value > 0:
+    both = other > 0
+    used = both & (place >= first)
+
+    def ratio(mine):
+        return estimate(other[mine] / signal[mine], signal[mine])
+    least, flat = max(FLAT_SHARE * used.sum(), 2 * CLASS_PARTICLES), first
+    while flat < count and (used & (place <= flat)).sum() < least:
+        flat += 1
+    reference = ratio(used & (place <= flat)) if flat < count - 1 else None
+    if reference is None or not reference.value > 0:
         return None
-    upper, shift, sign = None, 0.0, 0.0
-    for k in range(RATIO_TOP_BINS - 1, RATIO_TOP_BINS - 1 - RATIO_TOP_MAX_BINS, -1):
-        sel = bins == k
-        est = estimate(a[sel] / b[sel], b[sel])
-        if est is None:
+    start = None
+    for k in range(count - 1, flat, -1):
+        mine = ratio(used & (place == k))
+        if mine is None or mine.value < (1 + CHANGE) * reference.value:
             break
-        rel = est.value / ref.value - 1
-        se = float(np.hypot(est.se, ref.se))
-        z = (est.value - ref.value) / se if se > 0 else 0.0
-        if abs(rel) < RATIO_TOP_MIN_SHIFT or abs(z) < RATIO_TOP_Z or (sign and np.sign(rel) != sign):
-            break
-        sign = np.sign(rel)
-        upper = float(edges[k])
-        top = signal >= upper
-        whole_top = estimate(a[top] / b[top], b[top])
-        shift = whole_top.value / ref.value - 1 if whole_top is not None else rel
-    return (upper, float(shift)) if upper is not None else None
+        start = k
+    if start is None:
+        return None
+    above = ratio(used & (place >= start))
+    change = above.value / reference.value - 1
+    if above.value - reference.value < CHANGE_ERRORS * np.hypot(above.se, reference.se):
+        return None
+    return start, float(change)
 
 
 def ratio_cut(ctx, num: str, den: str) -> tuple[str, float, float | None] | None:
-    """The signal window an isotope ratio is measured in.
-
-    Args:
-        ctx: Analysis context.
-        num: Numerator isotope.
-        den: Denominator isotope.
-
-    Returns:
-        ``(major, cut, upper)``: the more abundant isotope, the median of its
-        counts in particles carrying both isotopes, and the counts from which
-        the biggest particles are left out because their ratio saturates
-        (see :func:`ratio_top`), or ``None`` for no upper limit. ``None``
-        when fewer than two particles carry both.
-    """
-    bottom = signal_bottom(ctx, num, den)
-    if bottom is None:
-        return None
-    major, cut = bottom
-    top = ratio_top(ctx, num, den)
-    upper = top[0] if top is not None and top[0] > cut else None
-    return major, cut, upper
+    """The signals between which a ratio is measured: ``(isotope, lowest, highest)`` counts, see :func:`signal_range`."""
+    found = signal_range(ctx, num, den)
+    return found and (found.major, found.low, found.high)
 
 
 def ratio_facts(ctx, num: str, den: str) -> dict:
     """The facts an isotope finding records about its signal window."""
-    facts = {"ratio_cut": ratio_cut(ctx, num, den)}
-    top = ratio_top(ctx, num, den)
-    if top is not None and facts["ratio_cut"] and facts["ratio_cut"][2] is not None:
-        facts["ratio_top_shift"] = top[1]
-    return facts
-
-
-def ratio_values(ctx, num: str, den: str) -> tuple[np.ndarray, np.ndarray]:
-    """Return the particles usable for a ratio, and the ratio in each.
-
-    Only particles carrying both isotopes count, and of those only the ones in
-    the upper half of the more abundant isotope's signal. Near the detection
-    limit the minor isotope is only seen when it happens to read high, which
-    would bias the ratio upward. When the biggest particles' ratio saturates
-    (see :func:`ratio_top`), they are left out as well.
-
-    Args:
-        ctx: Analysis context.
-        num: Numerator isotope.
-        den: Denominator isotope.
-
-    Returns:
-        ``(mask, ratios)``: a boolean mask over the context's particles, and
-        the ratio for the particles it selects.
-    """
-    joint = ctx.det_mask[num] & ctx.det_mask[den]
-    found = ratio_cut(ctx, num, den)
-    if found is None:
-        return joint, np.zeros(0)
-    major, cut, upper = found
-    use = joint & (ctx.matrix[major] >= cut)
-    if upper is not None:
-        use &= ctx.matrix[major] < upper
-    return use, ctx.matrix[num][use] / ctx.matrix[den][use]
+    return {"ratio_cut": ratio_cut(ctx, num, den)}
 
 
 def natural_ratio(num: str, den: str) -> float | None:

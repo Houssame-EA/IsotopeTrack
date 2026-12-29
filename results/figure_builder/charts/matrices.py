@@ -55,7 +55,7 @@ def _matrix_ticks(ax, panel, rows, cols):
     rot = xtick_rotation(panel)
     ax.set_xticks(range(len(cols)))
     ax.set_xticklabels(cols, rotation=rot, ha='right' if 0 < rot < 90 else 'center',
-                       rotation_mode='anchor')
+                       rotation_mode='anchor' if rot % 90 else 'default')
     ax.set_yticks(range(len(rows)))
     ax.set_yticklabels(rows)
     ax.tick_params(length=0)
@@ -648,7 +648,7 @@ def draw_heatmap(fig, ax, panel, table, report, style):
         else:
             ax.set_xticks(range(len(cols)))
             ax.set_xticklabels(cols, rotation=rot, ha='right' if 0 < rot < 90 else 'center',
-                               rotation_mode='anchor')
+                               rotation_mode='anchor' if rot % 90 else 'default')
             ax.set_yticks([])
             ax.set_ylabel(panel.get('y_label') or row_title)
         for side in ('top', 'right', 'left', 'bottom'):

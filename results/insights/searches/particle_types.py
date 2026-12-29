@@ -6,6 +6,7 @@ import json
 
 import numpy as np
 
+from results.insights.figures.kinds import types_said
 from results.insights.isotope_names import mass_symbol
 from results.insights.searches.common import say
 from results.insights.suggestion import Suggestion
@@ -242,7 +243,7 @@ def find_particle_types(ctx, progress=None):
             "elements": elements, "groups": groups}
 
 
-def _types_spec(found, title, highlight=None) -> dict:
+def _types_spec(found, title) -> dict:
     """Figure Builder design: PCA of the compositions, particles coloured by type."""
     from results.figure_builder.core.spec import (
         default_spec,
@@ -250,10 +251,6 @@ def _types_spec(found, title, highlight=None) -> dict:
         normalise_spec,
     )
     definition = json.loads(json.dumps(found["definition"]))
-    if highlight is not None:
-        for t in definition["types"]:
-            if t["name"] != highlight:
-                t["color"] = "#cbd5e1"
     spec = default_spec()
     spec["data_type"] = "Element Mass (fg)" if found["use_mass"] else "Counts"
     spec["panels"] = [make_panel(rect=[0.0, 0.0, 1.0, 1.0], kind="pca", title=title,
@@ -263,79 +260,43 @@ def _types_spec(found, title, highlight=None) -> dict:
     return normalise_spec(spec)
 
 
-def _share_text(stat, groups) -> list[tuple[str, str]]:
-    """Share of the type in each sample group, as detail rows."""
-    rows = []
+MORE_IN_ONE = 1.5
+"""How many times more frequent than in the other samples a type must be to be named for a sample."""
+
+
+def _mostly_in(stat, groups):
+    """The sample in which a type is clearly more frequent: ``(sample, percentage, highest of the others)``, or None."""
+    shares = {}
     for g in groups:
-        n_t = sum(stat["per_sample"].get(m, (0, 0))[0] for m in g.members)
-        n_all = sum(stat["per_sample"].get(m, (0, 0))[1] for m in g.members)
-        if n_all:
-            rows.append((f"Share in {g.name}", f"{100 * n_t / n_all:.1f}% ({n_t:,} of {n_all:,})"))
-    return rows
+        mine = sum(stat["per_sample"].get(m, (0, 0))[0] for m in g.members)
+        whole = sum(stat["per_sample"].get(m, (0, 0))[1] for m in g.members)
+        if whole >= 50:
+            shares[g.name] = 100.0 * mine / whole
+    if len(shares) < 2:
+        return None
+    most, second = sorted(shares, key=shares.get, reverse=True)[:2]
+    if shares[most] < 5 or shares[most] < MORE_IN_ONE * shares[second]:
+        return None
+    return most, shares[most], shares[second]
 
 
-def analyse_particle_types(ctx, progress=None) -> list:
-    """Report stable particle types, if the multi-element particles fall into any.
+def analyse_particle_types(ctx, progress=None) -> list[Suggestion]:
+    """One card about the types of particles with several elements, see :func:`find_particle_types`.
 
-    One overview card shows every type on a PCA of the compositions; one card
-    per type (the five largest) describes its make-up, where it is found and
-    how stable it is. Nothing is reported when the data shows no structure
-    that survives the checks in :func:`find_particle_types`.
+    Args:
+        ctx: Context over the whole scope.
+        progress: Optional callable receiving status strings.
     """
     found = find_particle_types(ctx, progress)
     if found is None:
         return []
-    types = found["types"]
-    groups = found["groups"]
-    basis = "mass" if found["use_mass"] else "counts"
-    summary = ", ".join(f"{t['name']} ({100 * t['n'] / found['n_multi']:.0f}%)" for t in types)
-    out = [Suggestion(
-        title=f"{len(types)} stable particle type{'s' if len(types) != 1 else ''} among the "
-              f"multi-element particles",
-        reasoning=(
-            f"The {found['n_multi']:,} particles carrying two or more elements fall into "
-            f"{len(types)} type{'s' if len(types) != 1 else ''} by composition ({basis}): {summary}. "
-            f"The first two principal components carry {100 * found['pc_two']:.0f}% of the "
-            f"variation, and each type survived resampling."
-        ),
-        category="types",
-        confidence=min(0.55 + 0.4 * (found["silhouette"] - TYPES_MIN_SILHOUETTE) / 0.5, 0.9),
-        explain_key="types_overview",
-        details=[("Types", summary),
-                 ("Composition basis", f"{basis}, centred log-ratio"),
-                 ("PC1 + PC2", f"{100 * found['pc'][0]:.0f}% + {100 * found['pc'][1]:.0f}%"),
-                 ("Silhouette", f"{found['silhouette']:.2f}"),
-                 ("Elements used", ", ".join(found["elements"]))],
-        node_type="figure_builder",
-        config=_types_spec(found, "Particle types"),
-        elements=tuple(found["elements"][:6]),
-    )]
-    for t in types[:5]:
-        order = np.argsort(-t["shares"])
-        make_up = ", ".join(f"{found['elements'][j]} {100 * t['shares'][j]:.0f}%"
-                            for j in order if t["shares"][j] >= 0.01)
-        minor = [found["elements"][j] for j in order
-                 if 0.1 <= t["present"][j] < 0.5]
-        where = (f" It is found in more than one replicate of {', '.join(t['confirmed_in'])}."
-                 if t["confirmed_in"] else "")
-        main = [found["elements"][j] for j in order if t["present"][j] >= 0.5][:4]
-        out.append(Suggestion(
-            title=f"Particle type {t['name']}: {100 * t['n'] / found['n_multi']:.0f}% of the "
-                  f"multi-element particles",
-            reasoning=(
-                f"{t['n']:,} particles share this composition, on average {make_up} by {basis}."
-                + (f" Some also carry {', '.join(minor)}." if minor else "")
-                + where
-            ),
-            category="types",
-            confidence=min(0.45 + 0.5 * (t["jaccard"] - TYPES_MIN_JACCARD) / 0.25, 0.9),
-            explain_key="particle_type",
-            details=[("Type", t["name"]), ("Particles", f"{t['n']:,}"),
-                     ("Average make-up", make_up),
-                     ("Stability (bootstrap Jaccard)", f"{t['jaccard']:.2f}")]
-                    + _share_text(t, groups),
-            node_type="figure_builder",
-            config=_types_spec(found, f"Particle type {t['name']}", highlight=t["name"]),
-            elements=tuple(main or found["elements"][:2]),
-        ))
-    return out
+    types = {t["name"]: 100.0 * t["n"] / found["n_multi"] for t in found["types"]}
+    apart = [(t["name"], *place) for t in found["types"] if (place := _mostly_in(t, found["groups"]))]
+    said = types_said(types, apart)
+    details = [(t["name"], ", ".join(f"{found['elements'][j]} {100 * t['shares'][j]:.0f}%" for j in np.argsort(-t["shares"])
+                                     if t["shares"][j] >= 0.01)) for t in found["types"]]
+    return [Suggestion(
+        title=said.headline, reasoning=said.measured, category="types", explain_key="types_overview",
+        confidence=min(0.55 + 0.4 * (found["silhouette"] - TYPES_MIN_SILHOUETTE) / 0.5, 0.9), details=details,
+        node_type="figure_builder", config=_types_spec(found, "Particle types"), elements=tuple(found["elements"][:6]),
+        facts={"types": types, "apart": apart})]

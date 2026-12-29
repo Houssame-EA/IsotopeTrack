@@ -17,35 +17,19 @@ from core.model import Calibration
 from results.figure_builder.core.limits import detection_limits
 from results.insights.context import invalidate_context_cache
 from results.insights.explain import EXPLANATIONS, explanation_for
-from results.insights.figures.build import figure_for
 from results.insights.figures.context import (
     FigureContext,
-    context_from,
     limit_line,
-    limits_sentence,
 )
-from results.insights.figures.correlation import interference_story
 from results.insights.figures.designs import DESIGNS
-from results.insights.figures.layout import MAX_PANELS, story_layout
-from results.insights.figures.panels import significance_sentence, significance_settings
-from results.insights.figures.particles import (
-    composition_story,
-    distribution_story,
-    outlier_story,
-    rare_story,
-)
-from results.insights.figures.samples import (
-    comparison_story,
-    replicates_story,
-    signature_story,
-)
 from results.insights.panel.card import FindingCard
 from results.insights.panel.describe import card_key
 from results.insights.panel.main import InsightsPanel
 from results.insights.panel.toggle import insights_button
 from results.insights.panel.widgets import RefreshButton
+from results.insights.searches.isotope_ratios import QUESTIONS
 from results.insights.suggestion import Suggestion, shows_in
-from tests.figure_checks import render_problems, table_for
+from tests.figure_checks import table_for
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -71,12 +55,9 @@ def emitted_explain_keys() -> set[str]:
 
 
 def test_every_finding_has_an_explanation_and_a_figure():
-    """No detector can emit a finding without both."""
-    keys = emitted_explain_keys()
-    assert {"interference", "isotope_groups", "replicate_flag", "time_rate"} <= keys
-    for key in keys:
-        assert key in EXPLANATIONS, key
-        assert key in DESIGNS, key
+    """A kind of finding needs its text and its figure, and there are no texts or figures without one."""
+    keys = emitted_explain_keys() | {"isotope", *(key for key, _question, _weight in QUESTIONS)}
+    assert keys <= set(DESIGNS) and set(DESIGNS) == set(EXPLANATIONS)
 
 
 def test_explanations_have_three_filled_paragraphs():
@@ -126,89 +107,13 @@ def stream():
     return parts, table_for(data, "Counts")
 
 
-ELEMENTS = {
-    "interference": ("140Ce", "156Gd"), "isotope": ("206Pb", "207Pb"),
-    "isotope_abundance": ("206Pb", "207Pb"), "isotope_two": ("206Pb", "207Pb"),
-    "isotope_track": ("206Pb", "207Pb", "56Fe"), "isotope_groups": ("206Pb", "207Pb"),
-    "isotope_combo": ("206Pb", "207Pb", "56Fe"),
-    "isotope_saturation": ("206Pb", "207Pb"),
-    "comparison": ("56Fe",), "replicate_flag": ("56Fe", "48Ti"), "replicate_agree": ("56Fe",),
-    "signature": ("140Ce",), "stoichiometry": ("56Fe", "48Ti"),
-    "ratio_split": ("56Fe", "48Ti", "140Ce"), "two_kinds": ("56Fe", "48Ti"),
-    "correlation": ("56Fe", "140Ce"), "cooccurrence_with": ("156Gd", "140Ce"),
-    "cooccurrence_avoid": ("56Fe", "140Ce"), "rare": ("156Gd", "140Ce"), "quality": ("56Fe",),
-    "distribution_two": ("56Fe",), "distribution_spread": ("56Fe",), "size": (),
-    "series": (), "time_rate": (), "time_signal": (), "composition": ("56Fe", "48Ti", "140Ce"),
-    "network": ("56Fe", "48Ti", "140Ce", "139La"), "outlier": ("56Fe", "140Ce"),
-    "clusters": (),
-}
-
-
-TYPE_KEYS = ("types_overview", "particle_type")
-"""Stories drawn from a type card's own definition, tested in test_insights_types."""
-
-@pytest.mark.parametrize("key", sorted(k for k in DESIGNS
-                                       if k not in TYPE_KEYS))
-def test_every_design_draws(app, stream, key):
-    """Each story draws without a panel error and ends with its legend."""
-    from results.insights.searches.common import figure_spec
-    parts, table = stream
-    config = {}
-    if key == "size":
-        config = figure_spec("Element Mass (fg)", kind="scatter", x="total",
-                             y="mass:56Fe / total")
-    elif key.startswith("time"):
-        config = figure_spec("Counts", kind="timeline", time_mode="signal", value="56Fe")
-    facts = {}
-    if key == "isotope_combo":
-        facts = {"combinations": [{"name": "Pb + Fe", "when": "206Pb > 0 and 207Pb > 0 and 56Fe > 0"},
-                                  {"name": "Pb only", "when": "206Pb > 0 and 207Pb > 0 and 56Fe == 0"}],
-                 "combo_low": "Pb only", "combo_high": "Pb + Fe", "combo_gap": 0.02}
-    if key == "isotope_saturation":
-        facts = {"ratio_cut": ("206Pb", 1.0, 20.0), "ratio_top_shift": -0.04,
-                 "saturation_classes": [{"name": "low", "when": "206Pb > 0 and 206Pb < 20"},
-                                        {"name": "high", "when": "206Pb >= 20"}]}
-    s = Suggestion("t", "r", key.split("_")[0], 0.5, "x", config=config,
-                   elements=ELEMENTS[key], explain_key=key, facts=facts)
-    ctx = context_from(parts, s.elements,
-                       {"56Fe": {"counts": {"S1": 2.0, "S2": 2.1},
-                                 "mass": {"S1": 0.02, "S2": 0.021},
-                                 "d": {"S1": 17.0, "S2": 17.2}}},
-                       multi_sample=True)
-    spec = figure_for(s, ctx)
-    assert spec is not None
-    plots, caption = spec["panels"][:-1], spec["panels"][-1]
-    assert (1 if key == "series" else 2) <= len(plots) <= MAX_PANELS
-    assert caption["kind"] == "text" and caption["caption"]
-    assert caption["text"].count("(") >= len(plots)
-    assert caption["text"].startswith("**t.** r\n")
-    assert "\n**(a" in caption["text"]
-    assert spec["figure"]["panel_letters"]
-    assert render_problems(spec, table) == []
-
-
-def test_context_records_quantities_and_smallest_values():
-    """The figure context sees counts, mass and size and the smallest detected values."""
-    parts = particles(3, 1.18, "S")
-    ctx = context_from(parts, ["56Fe"], {"56Fe": {"counts": {"S": 2.5}}})
-    assert {"counts", "mass", "d"} <= ctx.quantities
-    smallest = min(p["element_mass_fg"]["56Fe"] for p in parts if "56Fe" in p["element_mass_fg"])
-    assert ctx.smallest[("mass", "56Fe")] == pytest.approx(smallest)
-    assert limit_line(ctx, "counts", "56Fe") == {"dl_value": "2.5", "dl_label": "LOD"}
-    assert limit_line(ctx, "mass", "56Fe")["dl_label"] == "Smallest detected"
-    note = limits_sentence(ctx)
-    assert "56Fe: LOD 2.5 net counts" in note and "smallest particle detected" in note
-
-
 def test_limit_line_uses_the_highest_when_samples_differ():
     """Samples sharing a limit get its mean; differing samples get the highest and a range."""
     ctx = FigureContext(limits={("mass", "56Fe"): {"A": 0.020, "B": 0.021},
                                 ("d", "56Fe"): {"A": 15.0, "B": 25.0}})
     assert limit_line(ctx, "mass", "56Fe") == {"dl_value": "0.0205", "dl_label": "MDL"}
     assert limit_line(ctx, "d", "56Fe") == {"dl_value": "25", "dl_label": "SDL (highest sample)"}
-    note = limits_sentence(ctx)
-    assert "MDL 0.0205 fg" in note and "SDL 15–25 nm across samples" in note
-    assert "Smallest" not in note
+    assert limit_line(ctx, "counts", "56Fe") == {}
 
 
 class _Window:
@@ -267,60 +172,6 @@ def test_card_shows_details_and_figure_action(app):
     assert added == [s]
 
 
-def test_story_captions_explain_without_headings():
-    """Captions are plain explanations carrying the finding's numbers, with no headings."""
-    s = Suggestion("156Gd looks like CeO⁺ from 140Ce", "r", "interference", 0.9,
-                   "correlation_plot", elements=("140Ce", "156Gd"), explain_key="interference",
-                   details=[("Median suspect/parent", "2.0 %"), ("Likely species", "CeO⁺")])
-    story = interference_story(s, FigureContext())
-    for _panel, caption in story:
-        assert not caption.startswith(("What Insights", "How it was", "How to read", "Check"))
-        assert caption[0].isupper() or caption[0].isdigit()
-    assert "2.0 %" in story[1][1]
-
-
-@pytest.mark.parametrize("groups, test, extra", [
-    (2, "welch", {"p_format": "p"}),
-    (3, "welch", {"correction": "holm", "p_format": "stars"}),
-    (6, "anova", {}),
-])
-def test_comparison_panels_carry_a_significance_test(groups, test, extra):
-    """Boxes comparing samples get Welch's t-test, Holm-corrected pairs, or ANOVA."""
-    s = Suggestion("t", "r", "comparison", 0.8, "box_plot", elements=("56Fe",),
-                   explain_key="comparison", details=[("Fold difference in median", "3×")])
-    ctx = FigureContext(quantities={"counts", "mass"}, multi_sample=True, groups=groups)
-    story = comparison_story(s, ctx)
-    boxes = [p for p, _c in story if p["kind"] == "box"]
-    assert len(boxes) == 1
-    for box in boxes:
-        assert box["test"] == test and box["test_log"]
-        for key, value in extra.items():
-            assert box[key] == value
-    assert "log10 mass (fg)" in story[0][1]
-
-
-def test_amount_panels_use_mass_only():
-    """With mass calibrated, no panel reads counts or size; without it, counts stand in."""
-    s = Suggestion("t", "r", "comparison", 0.8, "box_plot", elements=("56Fe",),
-                   explain_key="comparison")
-    full = FigureContext(quantities={"counts", "mass", "d"}, multi_sample=True, groups=2)
-    for design in (comparison_story, distribution_story, outlier_story, rare_story, replicates_story):
-        for panel, _c in design(s, full):
-            value = str(panel.get("value") or "")
-            if value and panel["kind"] not in ("bar", "combinations"):
-                assert value.startswith("mass:"), (design.__name__, panel)
-            assert "d:" not in value and "size (nm)" not in panel.get("title", "")
-    bare = FigureContext(quantities={"counts"}, multi_sample=True, groups=2)
-    box = next(p for p, _c in comparison_story(s, bare) if p["kind"] == "box")
-    assert box["value"] == "56Fe" and "counts" in box["title"]
-
-
-def test_single_group_has_no_test():
-    """One sample has nothing to compare, so no test is attached."""
-    assert significance_settings(1) == {}
-    assert significance_sentence(1, "counts") == ""
-
-
 def test_run_tests_on_log_values():
     """With test_log the test sees log10 of the positive values and says so."""
     import numpy as np
@@ -333,31 +184,6 @@ def test_run_tests_on_log_values():
                              {"test": "welch", "test_log": True})
     assert pairs and pairs[0][2] < 1e-10
     assert "on log10 values" in lines[0] and "(n=300)" in lines[0]
-
-
-def test_story_layout_fits_six_panels_and_the_legend():
-    """Six panels sit in three columns above a legend sized to its text."""
-    rects, caption, width, height = story_layout(6, "x" * 400)
-    assert len(rects) == 6 and width > 15
-    assert caption[1] == pytest.approx(rects[-1][1] + rects[-1][3])
-    assert caption[1] + caption[3] == pytest.approx(1.0)
-
-
-def test_caption_panel_has_no_letter(app, stream):
-    """The legend is not lettered, so the plots keep a to f."""
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure
-
-    from results.figure_builder.core.engine import render
-    parts, table = stream
-    s = Suggestion("t", "r", "quality", 0.5, "x", elements=("56Fe",), explain_key="quality")
-    spec = figure_for(s, context_from(parts, s.elements))
-    fig = Figure()
-    FigureCanvasAgg(fig)
-    render(fig, spec, table)
-    letters = sorted(t.get_text() for t in fig.texts
-                     if getattr(t, "_fb_element", ("", ""))[1] == "letters")
-    assert letters == [chr(ord("a") + i) for i in range(len(spec["panels"]) - 1)]
 
 
 class _Scene:
@@ -495,33 +321,6 @@ def test_refresh_button_draws_without_a_font_glyph(app):
     assert painted > 20
 
 
-def test_new_panels_join_the_stories_when_the_data_allows(app, stream):
-    """Detectability, bubble strips, sunbursts and mineral ternaries appear only with the data they need."""
-    parts, table = stream
-    sig = Suggestion("t", "r", "signature", 0.8, "x", elements=("140Ce",), explain_key="signature")
-    plain = context_from(parts, ["140Ce"], {}, multi_sample=True)
-    kinds = [p["kind"] for p, _c in signature_story(sig, plain)]
-    assert not any(p.get("ptl_minor") for p, _c in signature_story(sig, plain))
-    limits = {"140Ce": {"mass": {"S1": 0.02, "S2": 0.02}}}
-    ctx = context_from(parts, ["140Ce"], limits, multi_sample=True)
-    assert ctx.main in ("206Pb", "207Pb", "56Fe")
-    story = signature_story(sig, ctx)
-    checks = [p for p, _c in story if p.get("ptl_minor")]
-    assert checks and checks[0]["ptl_minor"] == "140Ce" and len(story) == len(kinds) + 1
-    comp = Suggestion("t", "r", "comparison", 0.8, "x", elements=("56Fe",), explain_key="comparison")
-    assert any(p["kind"] == "strip" for p, _c in comparison_story(comp, ctx))
-    mix = Suggestion("t", "r", "composition", 0.8, "x", elements=("56Fe", "48Ti", "140Ce"),
-                     explain_key="composition")
-    pies = [p for p, _c in composition_story(mix, ctx) if p["kind"] == "pie"]
-    assert pies[0]["pie_mode"] == "sunburst"
-    tern = [p for p, _c in composition_story(mix, ctx) if p["kind"] == "ternary"]
-    assert tern[0]["a"] == "moles:56Fe" and "ilmenite" in tern[0]["tern_refs"]
-    spec = figure_for(sig, ctx)
-    table.detection_limits = {"140Ce": {"mass": {"S1": 0.02, "S2": 0.02}}}
-    table.sample_members = {"S1": ["S1"], "S2": ["S2"]}
-    assert render_problems(spec, table) == []
-
-
 def test_counting_band_needs_an_isotope_ratio_of_counts_on_y():
     """The ±2σ band needs Y = isotope ratio in counts; X can be anything."""
     from results.figure_builder.charts.overlays import counting_band_fits
@@ -531,32 +330,6 @@ def test_counting_band_needs_an_isotope_ratio_of_counts_on_y():
     assert counting_band_fits({"x": "mass:206Pb", "y": "207Pb / 206Pb"})
     assert not counting_band_fits({"x": "206Pb", "y": "207Pb"})
     assert not counting_band_fits({"x": "206Pb", "y": "mass:207Pb / mass:206Pb"})
-
-
-@pytest.mark.parametrize("key, elements", [
-    ("isotope", ("207Pb", "206Pb")),
-    ("isotope_two", ("207Pb", "206Pb")),
-    ("isotope_track", ("207Pb", "206Pb", "56Fe")),
-    ("isotope_groups", ("207Pb", "206Pb")),
-])
-def test_isotope_stories_put_the_band_where_it_means_something(app, stream, key, elements):
-    """No isotope-against-isotope scatter; every band sits on ratio against denominator counts."""
-    from results.figure_builder.charts.overlays import counting_band_fits
-    parts, table = stream
-    s = Suggestion("t", "r", "isotope", 0.8, "isotopic_ratio_plot", elements=elements,
-                   explain_key=key, facts={"ratio_cut": ("206Pb", 40.0)})
-    ctx = context_from(parts, list(elements), {}, multi_sample=True, groups=2)
-    story = DESIGNS[key](s, ctx, 0.9146)
-    scatters = [p for p, _c in story if p["kind"] == "scatter"]
-    assert scatters
-    for panel in scatters:
-        assert "/" in panel["y"], panel
-        if panel.get("poisson_band"):
-            assert counting_band_fits(panel, table), panel
-    assert any(p.get("poisson_band") for p in scatters)
-    ratio_panels = [p for p, _c in story if p.get("value") == "207Pb / 206Pb"]
-    assert ratio_panels and all("206Pb >= 40" in p["filter"] for p in ratio_panels)
-    assert render_problems(figure_for(s, ctx), table) == []
 
 
 def test_band_on_wrong_axes_is_left_out_with_a_note(app, stream):
@@ -580,75 +353,3 @@ def test_band_on_wrong_axes_is_left_out_with_a_note(app, stream):
     report = render(fig, spec, table)
     assert not report.errors
     assert any("band left out" in line for line in report.stats)
-
-
-def _legend_story(stream, key="correlation", title="56Fe mass: S1 vs S2",
-                  reasoning="The median 56Fe mass is 1.09x apart."):
-    """A story figure over the two-sample stream, with its measured checks."""
-    parts, table = stream
-    s = Suggestion(title, reasoning, key.split("_")[0], 0.5, "x", elements=ELEMENTS[key],
-                   explain_key=key)
-    ctx = context_from(parts, s.elements, {"56Fe": {"mass": {"S1": 0.02, "S2": 0.021}}},
-                       multi_sample=True, table=table)
-    return figure_for(s, ctx), table
-
-
-def test_legend_opens_with_the_conclusion_then_checks_then_panels(app, stream):
-    """The reader meets what was found first, the verdict next, the panel notes last."""
-    spec, _table = _legend_story(stream)
-    paragraphs = spec["panels"][-1]["text"].split("\n")
-    assert paragraphs[0] == "**56Fe mass: S1 vs S2.** The median 56Fe mass is 1.09x apart."
-    assert paragraphs[1].startswith("**Checks: ") and " passed" in paragraphs[1]
-    marks = [p[0] for p in paragraphs[2:] if p[:1] in "✓✗–"]
-    first_panel = next(i for i, p in enumerate(paragraphs) if p.startswith("**(a"))
-    assert marks and first_panel == 2 + len(marks)
-    assert marks == sorted(marks, key="✗–✓".index)
-    assert paragraphs[-1].startswith("**Notes.** ")
-
-
-def test_legend_without_checks_goes_straight_to_the_panels(app, stream):
-    """A figure that ran no check has no verdict heading."""
-    parts, _table = stream
-    s = Suggestion("t", "r", "quality", 0.5, "x", elements=("56Fe",), explain_key="quality")
-    text = figure_for(s, context_from(parts, s.elements))["panels"][-1]["text"]
-    assert "Checks" not in text and text.split("\n")[1].startswith("**(a)** ")
-
-
-@pytest.mark.parametrize("key", ["cooccurrence_with", "correlation", "isotope", "stoichiometry"])
-def test_legend_stays_inside_its_panel(app, stream, key):
-    """Every legend line ends before the figure's edge and above its bottom."""
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure
-
-    from results.figure_builder.core.engine import render
-    spec, table = _legend_story(stream, key, reasoning="What was found, in a sentence. " * 6)
-    fig = Figure()
-    canvas = FigureCanvasAgg(fig)
-    render(fig, spec, table)
-    canvas.draw()
-    ax = fig.axes[-1]
-    box = ax.get_window_extent()
-    assert ax.texts
-    for t in ax.texts:
-        extent = t.get_window_extent()
-        assert extent.x1 <= box.x1 + 1 and extent.y0 >= box.y0 - 1, t.get_text()
-
-
-def test_check_summary_counts_each_outcome():
-    """The verdict heading says how many checks passed, failed and stayed open."""
-    from results.insights.evidence import Checks
-    c = Checks()
-    assert c.summary() == "" and c.block() == ""
-    c.add(True, "holds in every replicate")
-    assert c.summary() == "passed"
-    c.add(True, "above the limit")
-    assert c.summary() == "all 2 passed"
-    c.add(None, "samples not replicated")
-    c.add(False, "the interval reaches 1")
-    assert c.summary() == "2 of 4 passed, 1 to read with care, 1 undecided"
-    assert c.block().split("\n") == [
-        "**Checks: 2 of 4 passed, 1 to read with care, 1 undecided.**",
-        "✗ The interval reaches 1", "– Samples not replicated",
-        "✓ Holds in every replicate", "✓ Above the limit"]
-    assert c.line().startswith("Checks: ✓ holds in every replicate; ")
-

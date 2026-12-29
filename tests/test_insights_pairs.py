@@ -57,8 +57,7 @@ def views(pool, units):
     table = table_from(units, pool)
     rows = [{**row, "source_sample": name} for name, members in pool.items() for row in members]
     ctx = context_for_stream({"type": "multiple_sample_data", "sample_names": list(pool), "particle_data": rows})
-    figure = context_from(join_particles([pool[m] for _l, members in units for m in members]), [FE, TI], {},
-                          multi_sample=len(units) > 1, groups=len(units), table=table)
+    figure = context_from(join_particles([pool[m] for _l, members in units for m in members]), {}, table)
     return view_of_table(figure), view_of_search(ctx), figure, ctx
 
 

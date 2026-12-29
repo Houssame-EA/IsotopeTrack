@@ -159,6 +159,10 @@ class FigureBuilderDialog(PagePart, PastePart, MousePart, DesignsPart, DataPart,
         layout_menu = QMenu(self)
         for name in S.TEMPLATES:
             layout_menu.addAction(name, lambda n=name: self._apply_template(n))
+        self._stories_menu = layout_menu.addMenu('Story of the groups')
+        self._stories_menu.aboutToShow.connect(self._fill_stories_menu)
+        layout_menu.aboutToShow.connect(
+            lambda: self._stories_menu.menuAction().setVisible(bool(self.table.clusters())))
         layout_menu.addSeparator()
         layout_menu.addAction('Clear page', self._clear)
         bar.addWidget(self._tool('Layouts', 'fa6s.table-cells-large', 'Ready-made layouts',

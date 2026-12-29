@@ -35,18 +35,29 @@ class Explanation:
 EXPLANATIONS: dict[str, Explanation] = {
     "clusters": Explanation(
         found=(
-            "Read from the Clustering node as it ran: the algorithm whose clusters it sends "
-            "on, the scaling, and the reduction the clustering ran in. Nothing is clustered or "
-            "projected again."
+            "Read from the Clustering node as it ran: its groups, and the map or the tree they were found on. "
+            "Nothing is clustered again."
         ),
         meaning=(
-            "The map is the space the clusters were found in. Clusters that overlap on it can "
-            "still be apart in the components it does not show."
+            "Each row of the heatmap is a group: dark isotopes are found in nearly all of its particles."
         ),
         check=(
-            "A PCA keeping every component gives the same clusters as no PCA; keep fewer "
-            "components for the reduction to matter. Run the quality scores or the bootstrap "
-            "in the Clustering node before trusting the number of clusters."
+            "Look at 'How many groups?' and 'Are the groups stable?' in the clustering window before trusting "
+            "the number of groups."
+        ),
+    ),
+    "cluster_group": Explanation(
+        found=(
+            "The particles of one group were compared with all others: in how many particles of each run they "
+            "are, which isotopes at least half of them have, and how much. A sample is called different when "
+            "all of its runs are apart from all runs of the others."
+        ),
+        meaning=(
+            "A group that is more frequent in one sample shows what makes this sample unlike the others."
+        ),
+        check=(
+            "Look at 'Are the groups stable?' in the clustering window: a group that does not come back when "
+            "the particles are drawn again may be chance."
         ),
     ),
     "interference": Explanation(
@@ -87,42 +98,32 @@ EXPLANATIONS: dict[str, Explanation] = {
     ),
     "isotope": Explanation(
         found=(
-            "The ratio of the two isotopes' counts was computed in every particle carrying both. "
-            "Only particles in the upper half of the more abundant isotope's signal were used: "
-            "near the detection limit the minor isotope is only detected when it happens to read "
-            "high, which would bias the ratio upward. When the biggest particles of all the "
-            "samples analysed read a ratio at least 0.5 % and three standard errors off the rest, "
-            "in up to the top three eighths of the signal, they were left out too, since the "
-            "detector under-counts the more abundant isotope above its linear range."
+            "The ratio is that of the summed counts of the particles whose signal is high enough to show both "
+            "isotopes (at least 95 % of them do) and not so high that the detector under-counts. No sample "
+            "was clearly apart from the others."
         ),
         meaning=(
-            "Both masses belong to the same element, so their ratio describes the element's "
-            "isotope signature, independently of how much of it a particle holds. These are raw "
-            "count ratios, not corrected for mass bias."
+            "The samples have the same ratio within the intervals that are shown."
         ),
         check=(
-            "Counting statistics dominate single-particle ratios: with N counts on the minor "
-            "isotope the relative uncertainty is about 1/√N, so individual particles scatter "
-            "widely and medians over many particles are what can be compared. Correct for mass "
-            "bias with a standard before comparing with literature values."
+            "The narrower the intervals, the smaller the difference that would have been seen. More particles "
+            "make them narrower."
         ),
     ),
     "isotope_abundance": Explanation(
         found=(
-            "The median ratio, from particles in the upper half of the major isotope's signal, "
-            "was compared with the natural abundance ratio held in the app's periodic table. "
-            "A card appears when the two differ by 25 % or more."
+            "The ratio is that of the summed counts of the particles whose signal is high enough to show both "
+            "isotopes (at least 95 % of them do) and not so high that the detector under-counts. It was "
+            "compared with the natural one, and is reported when it is 20 % or more away."
         ),
         meaning=(
-            "Mass bias shifts measured ratios by a few percent, so a gap this large needs "
-            "another cause: an isobaric or polyatomic interference adding signal to one "
-            "isotope, a detection threshold that cuts the minor isotope, or a real isotopic "
-            "difference such as an enriched tracer."
+            "Mass bias changes a ratio by a few percent only. A larger distance needs another reason: an "
+            "overlap on one of the two masses, or an enriched isotope. When small and large particles agree, "
+            "it is not a matter of the detection limit."
         ),
         check=(
-            "Look for an interference card on either mass, and at the known interferences for "
-            "both masses. Measure a standard of natural composition under the same conditions: "
-            "if it shows the same gap, the cause is instrumental."
+            "Look for an interference on either mass, and measure a standard with natural isotopes: when it "
+            "shows the same distance, the reason is the measurement."
         ),
     ),
     "isotope_two": Explanation(
@@ -138,7 +139,7 @@ EXPLANATIONS: dict[str, Explanation] = {
         check=(
             "Counting noise widens the ratio of small particles. If one population is made of "
             "small particles and the other of large ones, the split can come from counting "
-            "statistics rather than from two sources: the ratio-against-signal panel shows this."
+            "statistics rather than from two kinds of particles: the ratio against the signal shows this."
         ),
     ),
     "isotope_track": Explanation(
@@ -158,70 +159,35 @@ EXPLANATIONS: dict[str, Explanation] = {
             "before comparing with published values; the difference between the two groups does not need it."
         ),
     ),
-    "isotope_combo": Explanation(
-        found=(
-            "Particles used for the ratio were labelled by which of the most often detected "
-            "other elements they carry (up to 8; isotopes of the same element never count), "
-            "and the 6 most common combinations with at least 30 particles were compared. "
-            "Each log ratio was first taken relative to the median of the particles in the "
-            "same fifth of the major isotope's signal, so combinations of different particle "
-            "size are compared at the same signal. Kruskal-Wallis on those adjusted ratios, "
-            "corrected for false discovery; the highest and lowest combination had to differ "
-            "by at least 1 %."
-        ),
-        meaning=(
-            "Both masses are isotopes of one element, so particles of different make-up "
-            "carrying different ratios points to that element coming from more than one "
-            "source, each with its own isotope signature and its own companion elements."
-        ),
-        check=(
-            "Look at the ratio against signal: the medians of the combinations should stay "
-            "apart at the same counts, not only among small, noisy particles. An element in "
-            "the combination can also interfere with one of the two masses, and a particle "
-            "carrying a rarer element not used for the labels is counted in the combination "
-            "it otherwise matches."
-        ),
-    ),
     "isotope_saturation": Explanation(
         found=(
-            "Over all the samples analysed, the particles carrying both isotopes in the upper "
-            "half of the more abundant isotope's signal were split into eight classes of equal "
-            "size. Going down from the top, a class was flagged while its ratio of summed counts "
-            "differed from that of the lower half by at least 0.5 % and three standard errors, "
-            "always in the same direction; at most the top three classes."
+            "The ratio to a rarer isotope of the same element was followed from weak to strong signals, in "
+            "all samples together. The limit is the signal from which the ratio leaves its value and does not "
+            "come back (at least 5 %, and three times its error)."
         ),
         meaning=(
-            "Above its linear range the detector under-counts the more abundant isotope: on a ToF "
-            "whose analog-to-digital converter (ADC) integrates each ion's pulse, the pulses of "
-            "many ions of one mass arriving together add up and clip at the converter's ceiling. "
-            "The biggest particles then read a ratio that is off. Isotope cards leave "
-            "them out; other results still include them."
+            "Above the limit the detector counts too little of the frequent isotope, so the ratio to the rare "
+            "one rises. The amount of the isotope in these particles is too low."
         ),
         check=(
-            "A real population of large particles with another isotope signature looks similar, "
-            "but it moves two ratios of the element along a mixing line, while clipping lowers "
-            "every ratio with the more abundant isotope on top. The clipped part of a pulse is "
-            "lost, so it cannot be corrected afterwards; a standard run at rising concentration "
-            "shows where the linear range ends."
+            "Measure these isotopes diluted or with a lower sensitivity, or use the rarer isotope for the "
+            "large particles. The saturation filter of the main window can correct them."
         ),
     ),
     "isotope_groups": Explanation(
         found=(
-            "Each replicate's ratio of summed counts, over the particles in the ratio's signal "
-            "window, was taken as one observation (at least 10 particles). With every group "
-            "replicated the groups were compared by one-way ANOVA on those values; otherwise by "
-            "Kruskal-Wallis on particle ratios. The difference had to be at least 2 % and more "
-            "than twice the standard deviation of one replicate, pooled over the groups, after "
-            "false discovery correction."
+            "The ratio is that of the summed counts of the particles whose signal is high enough to show both "
+            "isotopes (at least 95 % of them do) and not so high that the detector under-counts. A sample is "
+            "reported when the ratios of all of its runs are apart from those of the other samples, by at "
+            "least 2 % and three times the counting error."
         ),
         meaning=(
-            "Both masses are isotopes of one element, so the groups differ in isotope "
-            "signature rather than in amount, which points to different sources."
+            "For lead, the lead itself is different. The isotopes of most other elements are nearly the same "
+            "everywhere, so there the reason is often the measurement."
         ),
         check=(
-            "Mass bias can drift between sessions. If the groups were measured on different "
-            "days, bracket them with the same standard before trusting a difference of a few "
-            "percent."
+            "Measure a standard with a known ratio before and after. For elements other than lead, look for "
+            "an overlap on one of the masses first."
         ),
     ),
     "comparison": Explanation(
@@ -260,31 +226,45 @@ EXPLANATIONS: dict[str, Explanation] = {
     ),
     "replicate_flag": Explanation(
         found=(
-            "Each replicate was summarised by its particle arrival rate and by the median signal "
-            "and detection rate of the group's main elements. With three or more replicates, one "
-            "is flagged when it sits more than ×1.5 (or 15 points) away from the others while "
-            "they agree among themselves. With two, only the disagreement can be reported."
+            "The particle rate, the median signal and the share of particles of the main isotopes were "
+            "compared between the runs of a sample. A run is reported when it is 1.5 times or 15 points away "
+            "from the others, and more than three times as far as they are from each other."
         ),
         meaning=(
-            "One replicate does not look like the others; pooling it would hide the difference."
+            "Repeats of one sample should agree. When one does not, something changed between the "
+            "measurements."
         ),
         check=(
-            "Typical causes are contamination, a partly blocked nebuliser or cones, a dilution "
-            "error, or drift during the run. Its timeline usually shows which."
+            "Look at the uptake, the nebuliser and what was measured before. Leave the run out when there is "
+            "a reason for it, not only because it is different."
+        ),
+    ),
+    "run_order": Explanation(
+        found=(
+            "The share of particles with the isotope was followed from the first run of each sample to the "
+            "last, for samples with five runs or more. All samples together must go the same way, four "
+            "standard errors away from no order, and by 1.2 times or more."
+        ),
+        meaning=(
+            "The runs are repeats of one sample, so the sample is not the reason. Something from before is "
+            "washed out, or particles settle or dissolve while they wait."
+        ),
+        check=(
+            "Measure a blank before the first run, shake the sample, or compare the last runs only."
         ),
     ),
     "replicate_agree": Explanation(
         found=(
-            "No replicate differed from the others by more than ×1.5 in median signal or 15 "
-            "points in detection rate on the group's main elements, nor in particle arrival "
-            "rate."
+            "No run was more than 1.5 times or 15 points away from the other runs of its sample, in the "
+            "particle rate and in the main isotopes."
         ),
         meaning=(
-            "The replicates are consistent, so differences between this group and others larger "
-            "than the spread shown can be attributed to the samples rather than to the "
-            "measurement."
+            "The runs show how far two measurements of the same sample can be apart. A larger difference "
+            "between samples can be trusted."
         ),
-        check="Agreement is judged on the main elements only; minor elements are not covered.",
+        check=(
+            "Only the main isotopes were compared."
+        ),
     ),
     "stoichiometry": Explanation(
         found=(
@@ -361,22 +341,13 @@ EXPLANATIONS: dict[str, Explanation] = {
             "particles carrying one of them."
         ),
     ),
-    "network": Explanation(
-        found=(
-            "Every pair of frequently detected elements was correlated as for a correlation "
-            "card, and significant pairs with |ρ| ≥ 0.5 were linked into a graph. The largest "
-            "connected group of four or more elements is reported."
-        ),
-        meaning="Elements linked this way often come from one source or one particle type.",
-        check="Links are pairwise; two elements in the group need not correlate directly.",
-    ),
     "cooccurrence_with": Explanation(
         found=(
             "Presence only, not amount. The rarer element must come with the other in at least "
             "80 % of its particles, at least 1.5 times more often than chance, confirmed by "
             "Fisher's exact test with false discovery correction."
         ),
-        meaning="The two elements belong to the same particles: likely one phase or one source.",
+        meaning="The two elements belong to the same particles: likely one kind of particle.",
         check=(
             "If the other element is detected in most particles anyway, co-occurrence is less "
             "informative; the lift value says how far above chance it is."
@@ -396,45 +367,44 @@ EXPLANATIONS: dict[str, Explanation] = {
     ),
     "rare": Explanation(
         found=(
-            "Elements detected in only a handful of particles, listed with the elements found in "
-            "at least half of those particles and at least twice as often as in the whole sample."
+            "Isotopes found in few particles (at most 0.5 % of them) were looked at when at least half of "
+            "these particles have the same other isotope, twice as often as all particles."
         ),
-        meaning="A few distinct particles can be a real minor phase or a contamination event.",
+        meaning=(
+            "The same elements each time show that these few particles are one kind, and not chance."
+        ),
         check=(
-            "With so few particles, check each one: whether they arrive together in time "
-            "(a burst) and whether the counts are well above the detection threshold."
+            "Look whether they arrive together in time, and whether their counts are well above the detection "
+            "limit."
         ),
     ),
     "quality": Explanation(
         found=(
-            "The distribution of the element's values (size, then mass, then counts) peaks in "
-            "its lowest bins, with at least 15 % of particles in the bottom 5 % of the log range."
+            "An isotope is reported when its amounts start at their most frequent value in most samples, and "
+            "at least 60 % of them are less than twice the smallest one."
         ),
         meaning=(
-            "The population continues below what can be detected, so only its upper part is "
-            "measured: means and medians are biased upward and particle numbers underestimated."
+            "There are more particles below what can be detected: only the upper part of them is measured, so "
+            "medians are too high and numbers too low."
         ),
         check=(
-            "Compare the lowest values with the detection limits shown in the figure: the LOD "
-            "in net counts and, from the calibration, the MDL in mass and SDL in size."
+            "A longer dwell time or a higher sensitivity shows smaller particles. Compare samples only above "
+            "the highest detection limit."
         ),
     ),
     "series": Explanation(
         found=(
-            "The sample or replicate group names differ in one number, which is read as their "
-            "order. The share of particles containing each isotope was followed along it; a "
-            "change of at least 10 points, for an isotope reaching 5 % somewhere, is reported. "
-            "With replicates the difference is also tested (Kruskal-Wallis, "
-            "Benjamini-Hochberg corrected)."
+            "The names of the samples differ in one number, which is read as their order. An isotope is "
+            "reported when its share of particles rises or falls steadily along it, or has one peak inside a "
+            "series of six samples or more, and changes by at least 10 points. With repeats the difference is "
+            "also tested."
         ),
         meaning=(
-            "The particles are not the same all along the series: some isotopes sit mainly at "
-            "one end or in one part of it."
+            "The particles are not the same all along the series."
         ),
         check=(
-            "Make sure the numbers really are an order: names such as Site 1, Site 2 may only "
-            "be labels, and another order can be typed in the Figure Builder panel. A share "
-            "also depends on the detection limits and dilution of each sample."
+            "Make sure that the numbers are an order: in Site 1, Site 2 they may only be names. The order can "
+            "be changed in the Figure Builder."
         ),
     ),
     "time_rate": Explanation(
@@ -454,29 +424,16 @@ EXPLANATIONS: dict[str, Explanation] = {
     ),
     "time_signal": Explanation(
         found=(
-            "The median signal of the main elements was followed over ten time bins; a steady "
-            "trend (Spearman |ρ| ≥ 0.8, p < 0.01) of at least ×1.25 from start to end is "
-            "reported."
+            "The median signal of the six most frequent isotopes was followed over ten parts of each run. A "
+            "steady change of 1.25 times or more is reported when it is not chance, for all runs and isotopes "
+            "together."
         ),
         meaning=(
-            "Several elements drifting together point to a change in instrument sensitivity; "
-            "one element alone points to the particles themselves changing, for example "
-            "dissolving or settling."
-        ),
-        check="Sensitivity drift can be checked with an internal standard or a repeated standard.",
-    ),
-    "size": Explanation(
-        found=(
-            "In multi-element particles, the element's mass fraction was ranked against total "
-            "particle mass (Spearman), corrected for false discovery; |ρ| had to reach 0.3."
-        ),
-        meaning=(
-            "A share that falls with size fits a coating, shell or surface-bound element, which "
-            "thins out as particles grow; a share that rises fits a core."
+            "When several elements change together, the sensitivity of the instrument drifts. When only one "
+            "does, the particles themselves change."
         ),
         check=(
-            "Small particles near the detection limit lose their minor elements first, which "
-            "can create the same trend; check that it holds well above the detection limit."
+            "Compare with a standard measured before and after the run."
         ),
     ),
     "distribution_two": Explanation(
@@ -491,32 +448,30 @@ EXPLANATIONS: dict[str, Explanation] = {
             "dissolved signal rather than particles."
         ),
     ),
-    "distribution_spread": Explanation(
-        found="Elements ranked by the coefficient of variation of their detected values.",
-        meaning="Values differ widely from particle to particle; a mean alone hides this.",
-        check="A long tail is normal for particle sizes; look at the shape, not only the spread.",
-    ),
     "outlier": Explanation(
         found=(
-            "On log values, particles more than 3 interquartile ranges above the upper quartile "
-            "(single element), or more than 3.5 robust z-scores above the median in two elements "
-            "at once (joint outliers)."
+            "The particles with an isotope were sorted by how much they have. It is reported when the largest "
+            "1 % hold half of the total or more, with at least 300 particles."
         ),
         meaning=(
-            "Particles far larger than the rest; being extreme in two elements at once is much "
-            "less likely to be chance than a single long tail."
+            "The total, and the mean, depend on a few particles. Two measurements of the same sample can then "
+            "be far apart."
         ),
-        check="Check for coincident events (two particles arriving together) and for saturation.",
+        check=(
+            "Use medians and numbers of particles, or measure longer. Check that these particles are not two "
+            "at the same time, and not above the range of the detector."
+        ),
     ),
     "composition": Explanation(
         found=(
-            "Counts of particles by the set of elements detected in them, and the share of "
-            "multi-element particles per element."
+            "All particles with the chosen element were counted, and those of them that also have another "
+            "one."
         ),
-        meaning="Which particle types dominate, and which elements occur alone or in mixtures.",
+        meaning=(
+            "It shows whether the element is alone in its particles or mostly with others."
+        ),
         check=(
-            "Which elements are detected in a particle depends on each element's detection "
-            "limit; small particles may lose their minor elements."
+            "A small particle can miss an element only because it is below the detection limit."
         ),
     ),
     "types_overview": Explanation(
@@ -532,37 +487,13 @@ EXPLANATIONS: dict[str, Explanation] = {
         ),
         meaning=(
             "The multi-element particles are not a continuum but a few distinct kinds, each "
-            "with its own make-up. Types usually match a mineral, an alloy or a single source; "
-            "how much of each type a sample holds is often more telling than its bulk "
-            "composition."
+            "with its own make-up."
         ),
         check=(
             "A type is defined by the elements that were detected, so small particles that lost "
-            "their minor elements can fall into a simpler type; the detectability panel on each "
-            "type card shows how many. Names list the elements most particles of the type "
-            "carry, by share, and are not mineral identifications. Single-element particles are "
+            "their minor elements can fall into a simpler type. Names list the elements that most "
+            "particles of the type have. Particles with one element are "
             "not part of any type."
-        ),
-    ),
-    "particle_type": Explanation(
-        found=(
-            "Particles were given to the nearest type in centred log-ratio space, if they lay "
-            "within the distance that holds 95 % of the type's own particles. The share in each "
-            "sample group counts that group's multi-element particles. Stability is the mean "
-            "Jaccard similarity of the type with its best match when the data are resampled and "
-            "clustered again (Hennig 2007): 1 means it came back identical every time."
-        ),
-        meaning=(
-            "The particles of this type share a composition, so they likely share an origin or "
-            "a phase. A type found in one sample group and not in others points to a source "
-            "specific to it; correlations inside the type show which elements are bound "
-            "together."
-        ),
-        check=(
-            "Compare the make-up with a known phase before naming it, for example with the "
-            "ternary and reference minerals. Check how many of its particles are too small to "
-            "show the type's minor elements, and whether the type's share differs between "
-            "replicates as much as between groups."
         ),
     ),
 }

@@ -6,11 +6,15 @@ sure it is, never what the particles are or where they come from.
 
 from __future__ import annotations
 
+import re
+
 from core.sample_names import shortened
-from results.insights.figures.layout import CAPTION_MARGIN
 
 BLUE, GREY = "#2a78d6", "#c3cad2"
 """The colour of what is different, and of the rest."""
+
+CAPTION_MARGIN = 0.3
+"""Width that the text keeps clear on its two sides together, in inches."""
 
 TEXT_SIZE = 11.5
 """Font size of the conclusion, in points."""
@@ -79,13 +83,63 @@ def between(values, text) -> str:
 
 
 def short_page(panels, conclusion: str, ctx, widths=None) -> dict:
-    """The Figure Builder page of a short figure.
+    """The Figure Builder page of a short figure: one row of panels and the conclusion.
+
+    When the groups are those of a Clustering node, the page is about groups instead of samples.
 
     Args:
         panels: The settings of each panel, from left to right.
         conclusion: The text below them, in the markup of :mod:`results.figure_builder.core.richtext`.
         ctx: The :class:`~results.insights.figures.context.FigureContext`, for the short names of the samples.
         widths: How wide each panel is compared with the others.
+
+    Returns:
+        A full Figure Builder spec.
+    """
+    if ctx.clusters:
+        panels, conclusion = [_about_groups(panel, ctx) for panel in panels], of_groups(conclusion)
+    return story_page([(panels, widths)], conclusion, ctx)
+
+
+def of_groups(text: str) -> str:
+    """The words for samples and runs changed to those for groups of particles and their samples."""
+    for one, other in ((r"\bsamples\b", "groups"), (r"\bsample\b", "group"), (r"\bone run\b", "one sample")):
+        text = re.sub(one, other, text)
+    return text
+
+
+def _about_groups(panel, ctx) -> dict:
+    """A panel by sample changed to one by group of a Clustering node, without the particles that are in no group."""
+    out = {key: of_groups(value) if key in ("title", "x_label", "y_label", "y2_label", "other_label") else value
+           for key, value in panel.items()}
+    if ctx.table is not None and ctx.table.clusters():
+        def by_cluster(rule):
+            return re.sub(r"\bsample ==", "cluster ==", rule or "")
+        if out.get("group_by") == "sample":
+            out["group_by"] = "cluster"
+        for key in ("filter", "value", "x", "y", "y2"):
+            if key in out:
+                out[key] = by_cluster(out[key])
+        if out.get("rules"):
+            out["rules"] = [{**rule, "when": by_cluster(rule.get("when"))} for rule in out["rules"]]
+    if out.get("group_by") in ("sample", "cluster"):
+        out["hidden_groups"] = left_out(ctx.table)
+    return out
+
+
+def left_out(table) -> list:
+    """The names under which a Clustering node sends particles that are in none of its groups."""
+    from results.cluster.output import unclassified
+    return [] if table is None else unclassified([*table.samples(), *table.clusters()])
+
+
+def story_page(rows, conclusion: str, ctx) -> dict:
+    """A Figure Builder page of several rows of panels, with the conclusion below them.
+
+    Args:
+        rows: ``(panels, widths)`` for each row, from the top; the widths may be None.
+        conclusion: The text at the bottom.
+        ctx: For the short names of the samples.
 
     Returns:
         A full Figure Builder spec.
@@ -99,23 +153,26 @@ def short_page(panels, conclusion: str, ctx, widths=None) -> dict:
     )
     from results.figure_builder.core.styles import font_stack
 
-    widths = list(widths or [1.0] * len(panels))
-    width = PANEL_WIDTH * max(len(panels), 2)
+    width = PANEL_WIDTH * max(2, *(len(panels) for panels, _widths in rows))
     text = shortened(conclusion, ctx.names)
     fonts, _math = font_stack(FIGURE_DEFAULTS.get("font_family"))
     below = 0.45 + richtext.height_in(text, width - CAPTION_MARGIN, TEXT_SIZE, fonts, isotopes=True)
-    height = ROW_HEIGHT + below
+    height = ROW_HEIGHT * len(rows) + below
     spec = default_spec()
     spec["data_type"] = "Counts"
-    spec["figure"].update({"width": width, "height": height, "panel_letters": len(panels) > 1})
+    spec["figure"].update({"width": width, "height": height, "panel_letters": sum(len(panels) for panels, _widths in rows) > 1})
     spec["figure"]["sample_names"] = {name: short for name, short in ctx.names.items() if name != short}
     spec["panels"] = []
-    left, row = 0.0, ROW_HEIGHT / height
-    for panel, share in zip(panels, widths):
-        share /= sum(widths)
-        spec["panels"].append(make_panel(rect=[left, 0.0, share, row], **{
-            **panel, "title": shortened(panel.get("title") or "", ctx.names)}))
-        left += share
-    spec["panels"].append(make_panel(rect=[0.0, row, 1.0, 1.0 - row], kind="text", caption=True, text=text,
+    row = ROW_HEIGHT / height
+    for place, (panels, widths) in enumerate(rows):
+        widths, left = list(widths or [1.0] * len(panels)), 0.0
+        for panel, share in zip(panels, widths):
+            share /= sum(widths)
+            names = {"title": shortened(panel.get("title") or "", ctx.names), "rules": [
+                {**rule, "name": shortened(rule.get("name") or "", ctx.names)} for rule in panel.get("rules") or []]}
+            spec["panels"].append(make_panel(rect=[left, place * row, share, row], **{**panel, **names}))
+            left += share
+    top = len(rows) * row
+    spec["panels"].append(make_panel(rect=[0.0, top, 1.0, 1.0 - top], kind="text", caption=True, text=text,
                                      text_size=TEXT_SIZE, panel_bg="#ffffff"))
     return normalise_spec(spec)

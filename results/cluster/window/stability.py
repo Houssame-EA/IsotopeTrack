@@ -1,4 +1,4 @@
-"""How sure the number of clusters is, and how stable each cluster is."""
+"""How sure the number of clusters is, and how stable each cluster is, both shown in the tabs of the window."""
 
 from __future__ import annotations
 
@@ -6,19 +6,23 @@ import numpy as np
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog,
     QHBoxLayout,
+    QLabel,
     QMessageBox,
-    QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from results.cluster import eta
+from results.cluster.groups import stability_said
 from results.cluster.metrics import DEFAULT_METRICS, METRIC_REGISTRY
 from results.cluster.sample_figures import draw_stability
 from results.cluster.window.figure_tools import SafeFigureCanvas
 from results.cluster.window.workers import BootstrapWorker, StabilityWorker
 from results.figures.base.export import export_figure
+
+STABILITY_NOT_TESTED = ("Click “↻ Stability” after “② Cluster”. The particles are drawn again many times and put into groups again. "
+                        "Groups that come back each time are real, the others may be chance.")
 
 
 class StabilityPart:
@@ -107,6 +111,7 @@ class StabilityPart:
         """
         self.bootstrap_results = payload.get('results', {})
         self.bootstrap_stability = payload.get('stability', {})
+        self._show_why()
         self._update_metric_picks_ui()
         self._refresh_eval_plot()
 
@@ -159,7 +164,7 @@ class StabilityPart:
 
         Requires a completed ② Cluster run. The selected algorithm is refit
         at the same K on ``bootstrap_n`` resamples; per-cluster Jaccard and
-        per-particle stability scores are shown in a result window when done.
+        per-particle stability scores are shown in the tab "Are the groups stable?" when done.
         """
         if getattr(self, '_stability_worker', None) is not None \
                 and self._stability_worker.isRunning():
@@ -215,7 +220,7 @@ class StabilityPart:
             self.status.setText("Stopping stability bootstrap…")
 
     def _on_stability_done(self, payload):
-        """Store stability results, persist them, and show the result window.
+        """Store stability results, persist them, and show the tab.
 
         Args:
             payload (dict): Bundle from :class:`StabilityWorker` with
@@ -234,7 +239,8 @@ class StabilityPart:
                 f"{prefix} (B={payload.get('n_boot', 0)}) — "
                 f"{n_stable}/{len(cj)} clusters ≥ 0.85 Jaccard · "
                 f"mean particle stability {ps.mean():.0%}")
-            self._show_stability_dialog()
+            self._show_stability()
+            self.tabs.setCurrentIndex(self.stable_tab_idx)
         else:
             self.status.setText("Stability done — no results to display.")
 
@@ -257,29 +263,39 @@ class StabilityPart:
         self.cluster_btn.setEnabled(True)
         self._stability_worker = None
 
-    def _show_stability_dialog(self):
-        """Open a window with the stability figure (Jaccard bars + histogram)."""
-        if not self.cluster_stability:
+    def _build_stability_tab(self):
+        """The tab that shows whether the groups come back when the data are drawn again."""
+        tab = QWidget()
+        column = QVBoxLayout(tab)
+        column.setContentsMargins(8, 6, 8, 8)
+        row = QHBoxLayout()
+        self.stable_label = QLabel()
+        self.stable_label.setObjectName("summary")
+        self.stable_label.setWordWrap(True)
+        self.stable_label.setTextFormat(Qt.RichText)
+        row.addWidget(self.stable_label, 1)
+        self.stable_save = self._small_button("Save picture…", "Save the figure as PNG, PDF or SVG",
+                                              lambda: export_figure(self.stable_fig, self, "stability"))
+        row.addWidget(self.stable_save, 0, Qt.AlignTop)
+        column.addLayout(row)
+        self.stable_fig = Figure(figsize=(12, 7), dpi=110, tight_layout=True)
+        self.stable_canvas = SafeFigureCanvas(self.stable_fig)
+        column.addWidget(self.stable_canvas, 1)
+        self.stable_empty = QWidget()
+        column.addWidget(self.stable_empty, 1)
+        self.stable_tab_idx = self.tabs.addTab(tab, "④ Are the groups stable?")
+        self._show_stability()
+
+    def _show_stability(self):
+        """Write and draw the result of the last test, or how to start one."""
+        known = bool((self.cluster_stability or {}).get("cluster_jaccard"))
+        for part, shown in ((self.stable_canvas, known), (self.stable_save, known), (self.stable_empty, not known)):
+            part.setVisible(shown)
+        if not known:
+            self.stable_label.setText(STABILITY_NOT_TESTED)
             return
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Clustering — Assignment Stability")
-        dlg.setMinimumSize(900, 560)
-        dlg.setAttribute(Qt.WA_DeleteOnClose)
-        vl = QVBoxLayout(dlg)
-        vl.setContentsMargins(6, 6, 6, 6)
-        fig = Figure(figsize=(12, 7), dpi=110, tight_layout=True)
-        canvas = SafeFigureCanvas(fig)
-        vl.addWidget(canvas, stretch=1)
-        btn_hl = QHBoxLayout()
-        dl_btn = QPushButton("💾  Save Figure…")
-        dl_btn.setStyleSheet(
-            "QPushButton { background:#2563EB; color:white; padding:5px 12px; "
-            "border-radius:4px; font-size:11px; }")
-        dl_btn.clicked.connect(
-            lambda: export_figure(fig, dlg, 'stability'))
-        btn_hl.addStretch()
-        btn_hl.addWidget(dl_btn)
-        vl.addLayout(btn_hl)
-        draw_stability(fig, self.cluster_stability, self.node.config)
-        canvas.draw()
-        dlg.show()
+        names = {group.cluster: group.name for group in self.groups}
+        first, rest = stability_said(self.cluster_stability, names)
+        self.stable_label.setText(f"<b>{first}</b> {rest}")
+        draw_stability(self.stable_fig, self.cluster_stability, self.node.config, names)
+        self.stable_canvas.draw_idle()

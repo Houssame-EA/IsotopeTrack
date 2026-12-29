@@ -1,4 +1,4 @@
-"""Elements with two groups of particle sizes, and the quantities worth a histogram."""
+"""Elements with two groups of particle sizes."""
 
 from __future__ import annotations
 
@@ -99,66 +99,10 @@ def _scan_bimodality(ctx: AnalysisContext, progress=None) -> list[Suggestion]:
 
 
 def analyse_distribution(ctx: AnalysisContext, progress=None) -> list[Suggestion]:
-    """Describe the shape and spread of individual element distributions.
-
-    Two things are looked for: elements that split into two populations, which
-    is the more interesting finding and is searched across size, mass and count
-    units, and elements whose values simply vary very widely, which is worth
-    seeing as a distribution rather than read as an average.
+    """Find isotopes whose amounts fall into a small and a large population, see :func:`_scan_bimodality`.
 
     Args:
         ctx: The shared analysis context.
         progress: Optional callable receiving status strings.
-
-    Returns:
-        Any split-distribution suggestions, plus a box plot across the most
-        variable elements and a histogram for the single most variable one.
     """
-    out: list[Suggestion] = _scan_bimodality(ctx, progress)
-    els = [el for el in ctx.frequent_elements() if ctx.involves(el)]
-    if not els:
-        return out
-
-    say(progress, "Ranking element variability…")
-    spreads: list[tuple[float, str]] = []
-    for el in els:
-        values = ctx.matrix[el][ctx.det_mask[el]]
-        if len(values) >= 5:
-            spreads.append((float(values.std() / (values.mean() + 1e-30)), el))
-    if not spreads:
-        return out
-
-    spreads.sort(key=lambda x: -x[0])
-    top = [el for _, el in spreads[:4]]
-    cv = spreads[0][0]
-    confidence = min(cv / 3.0, 0.85)
-
-    out.append(Suggestion(
-        title=f"Wide spread: {', '.join(top[:3])}",
-        reasoning=(
-            f"Coefficient of variation up to {cv:.1f}×, so concentrations "
-            "differ enormously from particle to particle."
-        ),
-        category="distribution",
-        confidence=confidence,
-        explain_key="distribution_spread",
-        details=[(el, f"CV {v:.1f}×") for v, el in spreads[:4]],
-        node_type="box_plot",
-        config={"elements": top},
-        elements=tuple(top),
-    ))
-    out.append(Suggestion(
-        title=f"Histogram: {top[0]}",
-        reasoning=(
-            f"{top[0]} varies most (CV = {cv:.1f}×). A histogram shows whether "
-            "that is one broad population or several."
-        ),
-        category="distribution",
-        confidence=confidence * 0.85,
-        explain_key="distribution_spread",
-        details=[("Element", top[0]), ("Coefficient of variation", f"{cv:.1f}×")],
-        node_type="histogram_plot",
-        config={"element": top[0]},
-        elements=(top[0],),
-    ))
-    return out
+    return _scan_bimodality(ctx, progress)

@@ -121,6 +121,7 @@ class ClusteringDisplayDialog(FigurePart, GroupsPart, OverviewPart, EvaluationPa
                 self._refresh_eval_plot()
             if self.final_results:
                 self._draw_overview()
+            self._show_stability()
         except Exception:
             _itk_log.exception("Handled exception in _on_app_theme_changed")
         try:
@@ -321,6 +322,7 @@ class ClusteringDisplayDialog(FigurePart, GroupsPart, OverviewPart, EvaluationPa
         self._build_eval_tab()
         self._build_groups_tab()
         self._build_live_tab()
+        self._build_stability_tab()
 
         layout.addWidget(self.tabs)
         self.tabs.currentChanged.connect(self._on_live_tab_shown)

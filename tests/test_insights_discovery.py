@@ -47,7 +47,6 @@ from results.insights.searches.comparison import analyse_comparison
 from results.insights.searches.correlation import analyse_correlation
 from results.insights.searches.interference_cards import analyse_interference
 from results.insights.searches.isotope_ratios import (
-    analyse_isotope_groups,
     analyse_isotope_ratios,
 )
 from results.insights.searches.isotope_values import isotope_pairs
@@ -56,7 +55,6 @@ from results.insights.searches.replicate_checks import analyse_replicates
 from results.insights.searches.signature import analyse_signature
 from results.insights.searches.sizes import (
     analyse_detection_limit,
-    analyse_size_composition,
 )
 from results.insights.searches.stoichiometry import analyse_stoichiometry
 from results.insights.searches.time import analyse_time
@@ -242,17 +240,16 @@ def test_difference_smaller_than_replicate_spread_is_rejected():
 
 
 def test_replicates_that_agree_get_an_agreement_card():
-    """Agreeing replicates are reported as such, with every replicate kept separate."""
+    """All samples whose runs agree share one card."""
     cards = analyse_replicates(context(replicated_pool()))
-    agree = [c for c in cards if "agree" in c.title]
-    assert len(agree) == 2
-    assert all(v == "" for c in agree for v in c.sample_groups.values())
+    assert [c.explain_key for c in cards] == ["replicate_agree"]
+    assert cards[0].title.endswith("agree") and len(cards[0].facts["samples"]) == 2
 
 
 def test_the_odd_replicate_is_named():
     """With three replicates, the one off from its agreeing siblings is named."""
     cards = analyse_replicates(context(replicated_pool(liver3_mu=2.9)))
-    flagged = [c for c in cards if "disagrees" in c.title]
+    flagged = [c for c in cards if "is not like the other runs" in c.title]
     assert len(flagged) == 1
     assert "liver_3" in flagged[0].title
     assert flagged[0].elements[0] == "56Fe"
@@ -262,8 +259,8 @@ def test_two_disagreeing_replicates_are_not_blamed():
     """With two replicates the disagreement is reported without picking one."""
     pool = {"liver_1": tissue(400, 2.0, 1), "liver_2": tissue(400, 2.8, 2)}
     cards = analyse_replicates(context(pool))
-    assert cards and "disagree" in cards[0].title
-    assert "not possible to tell" in cards[0].reasoning
+    assert cards and "do not agree" in cards[0].title and cards[0].facts["odd"] is None
+    assert "third run would show" in cards[0].reasoning
 
 
 def cerium(n, oxide, seed=1):
@@ -327,8 +324,8 @@ def test_interference_flags_an_oxide_near_the_threshold():
     assert len(cards) == 1
     card = cards[0]
     assert card.title == "63Cu particles may be TiO⁺ from 47Ti"
-    assert "may be interferences" in card.reasoning
-    assert "none of them on their own" in card.reasoning
+    assert "with about the same ratio each time" in card.reasoning
+    assert card.reasoning.startswith("100% of the")
     trigger = dict(card.details)["47Ti counts that give a false 63Cu"]
     assert 300 <= float(trigger.strip("≈ ").replace(",", "")) <= 700
 
@@ -354,7 +351,7 @@ def test_masses_of_one_false_element_share_a_card():
         pool.append({"elements": elements})
     cards = analyse_interference(context({"S": pool}))
     assert len(cards) == 1
-    assert cards[0].title == "156Gd and 158Gd particles may be Ce interferences"
+    assert cards[0].title == "156Gd and 158Gd particles may be made by Ce"
     assert cards[0].elements == ("140Ce", "156Gd", "142Ce", "158Gd")
     assert cards[0].config["x_element"] == "140Ce" and cards[0].config["y_element"] == "156Gd"
 
@@ -450,11 +447,11 @@ def test_cooccurrence_quiet_for_independent_elements():
     assert analyse_cooccurrence(context({"S": particles})) == []
 
 
-def test_rare_find_lists_true_companions_once():
-    """Six U particles with Th are one rare find, without chance companions."""
+def test_rare_find_lists_true_companions():
+    """Six U particles with Th are rare particles of one kind, whichever of the two is looked at."""
     cards = analyse_rare(context({"S": neodymium(2000)}))
-    assert len(cards) == 1
-    assert cards[0].elements == ("238U", "232Th")
+    assert {c.elements for c in cards} == {("238U",), ("232Th",)}
+    assert all("They also have" in c.reasoning for c in cards)
 
 
 def test_detection_limit_cut_is_flagged_and_clean_data_is_not():
@@ -462,7 +459,7 @@ def test_detection_limit_cut_is_flagged_and_clean_data_is_not():
     rng = random.Random(5)
     cut = [v for v in (math.exp(rng.gauss(3, 1.0)) for _ in range(3000)) if v > 30]
     flagged = analyse_detection_limit(context({"S": [{"elements": {"56Fe": v}} for v in cut]}))
-    assert flagged and flagged[0].config["show_det_limit"]
+    assert flagged and "56Fe are missed" in flagged[0].title
     full = [{"elements": {"56Fe": math.exp(rng.gauss(3, 0.5))}} for _ in range(2000)]
     assert analyse_detection_limit(context({"S": full})) == []
 
@@ -472,24 +469,9 @@ def test_time_drift_is_found_and_steady_runs_are_quiet():
     cards = analyse_time(context({"run": tissue(3000, 3.0, 9, drift=1.0)}))
     assert cards and cards[0].category == "time"
     assert cards[0].node_type == "figure_builder"
-    assert cards[0].samples == ("run",)
+    assert "during run" in cards[0].title
     assert cards[0].config["panels"][0]["kind"] == "timeline"
     assert analyse_time(context({"run": tissue(3000, 3.0, 9)})) == []
-
-
-def test_size_composition_trend():
-    """A coating element whose share falls with size is reported."""
-    rng = random.Random(6)
-    particles = []
-    for _ in range(600):
-        core = math.exp(rng.gauss(1.0, 0.8))
-        shell = 0.3 * core ** 0.5
-        particles.append({"elements": {"79Au": core * 50, "107Ag": shell * 50},
-                          "element_mass_fg": {"79Au": core, "107Ag": shell}})
-    cards = analyse_size_composition(context({"S": particles}))
-    titles = [c.title for c in cards]
-    assert "107Ag share falls with particle size" in titles
-    assert all(c.node_type == "figure_builder" and c.elements == () for c in cards)
 
 
 def test_within_detectors_run_per_group_and_name_where_they_held():
@@ -500,8 +482,7 @@ def test_within_detectors_run_per_group_and_name_where_they_held():
     }
     cards = analyse(context(pool), categories=["interference"])
     assert len(cards) == 1
-    assert set(cards[0].samples) == {"ree_1", "ree_2"}
-    assert "Only in ree" in cards[0].reasoning
+    assert "Seen in ree." in cards[0].reasoning
 
 
 def test_findings_in_every_group_are_merged_into_one_card():
@@ -510,8 +491,7 @@ def test_findings_in_every_group_are_merged_into_one_card():
             "beta_1": cerium(800, True, 3), "beta_2": cerium(800, True, 4)}
     cards = analyse(context(pool), categories=["interference"])
     assert len(cards) == 1
-    assert len(cards[0].samples) == 4
-    assert "Seen in every group" in cards[0].reasoning
+    assert cards[0].samples == () and "Seen in" not in cards[0].reasoning
 
 
 def test_node_type_filter_runs_only_what_is_needed():
@@ -519,7 +499,7 @@ def test_node_type_filter_runs_only_what_is_needed():
     cards = analyse(context(replicated_pool()), node_types={"concentration_comparison"})
     assert cards
     assert {c.node_type for c in cards} == {"concentration_comparison"}
-    assert analysers_for({"triangle_plot"}) == ["ternary"]
+    assert analysers_for({"box_plot"}) == ["replicate"]
 
 
 def test_every_detector_feeds_a_known_node_type():
@@ -639,17 +619,16 @@ def test_isotope_ratio_differs_between_sites():
     """A 2.6 % difference in 206Pb/207Pb between replicated sites is reported."""
     pool = {"siteA_1": lead(500, 1.18, 1), "siteA_2": lead(500, 1.18, 2),
             "siteB_1": lead(500, 1.15, 3), "siteB_2": lead(500, 1.15, 4)}
-    cards = analyse_isotope_groups(context(pool))
+    cards = [c for c in analyse_isotope_ratios(context(pool)) if c.explain_key == "isotope_groups"]
     assert len(cards) == 1
     assert cards[0].elements == ("206Pb", "207Pb")
-    assert "ANOVA on replicate values" in cards[0].reasoning
     assert "The Pb itself is different" in cards[0].reasoning
 
 
 def test_isotope_ratio_is_not_compared_within_one_material():
     """Replicates of one site give no between-group isotope card."""
     pool = {"siteA_1": lead(500, 1.18, 1), "siteA_2": lead(500, 1.18, 2)}
-    assert analyse_isotope_groups(context(pool)) == []
+    assert not [c for c in analyse_isotope_ratios(context(pool)) if c.explain_key == "isotope_groups"]
 
 
 def test_isotope_ratio_tracks_a_different_element_only():
@@ -673,9 +652,9 @@ def test_two_isotope_ratio_populations():
         particles.append({"elements": {"206Pb": pb207 * ratio * math.exp(rng.gauss(0, 0.01)),
                                        "207Pb": pb207}})
     titles = [c.title for c in analyse_isotope_ratios(context({"S": particles}))]
-    assert "Two 206Pb/207Pb ratio populations" in titles
+    assert "206Pb / 207Pb has two values" in titles
     one = [c.title for c in analyse_isotope_ratios(context({"S": lead(1200, 1.18, 9)}))]
-    assert not any(t.startswith("Two") for t in one)
+    assert not any("two values" in t for t in one)
 
 
 def test_isotopes_of_one_element_are_never_a_correlation():
@@ -696,7 +675,7 @@ def test_section_order_and_strength_words():
     """Data quality comes first; strength is described in words."""
     titles = [t for t, _c in SECTIONS]
     assert titles[0] == "Data quality"
-    assert section_of("isotope_groups") == "Isotope ratios"
+    assert section_of("third_element") == "Isotope ratios"
     assert section_of("unknown") == titles[-1]
     assert strength_label(0.9) == ("Strong", 3)
     assert strength_label(0.5) == ("Moderate", 2)

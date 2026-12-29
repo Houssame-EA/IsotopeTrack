@@ -232,3 +232,39 @@ def size_bins(totals, most=28):
         low, high = low - 0.05, high + 0.05
     counts, edges = np.histogram(np.log10(totals), bins=min(most, max(6, int(np.sqrt(totals.size)))), range=(low, high))
     return counts, 10.0 ** edges
+
+
+STABLE, UNSTABLE = 0.85, 0.6
+"""Mean overlap (Jaccard) from which a group is stable, and below which it is not (Hennig 2007)."""
+
+
+def stability_said(found, names) -> tuple[str, str]:
+    """Whether the groups come back when the particles are drawn again, in words.
+
+    Args:
+        found (dict): ``cluster_jaccard`` (``{cluster: overlap}``), ``particle_stability`` and ``n_boot``.
+        names (dict): Cluster -> its name.
+
+    Returns:
+        tuple[str, str]: The sentence in bold and those after it.
+    """
+    overlap = found.get("cluster_jaccard") or {}
+    if not overlap:
+        return "", ""
+
+    def listed(clusters):
+        return ", ".join(names.get(one, f"cluster {int(one) + 1}") for one in sorted(clusters, key=overlap.get))
+    stable = [one for one, value in overlap.items() if value >= STABLE]
+    weak = [one for one, value in overlap.items() if value < UNSTABLE]
+    middle = [one for one in overlap if one not in stable and one not in weak]
+    first = (f"All {len(overlap)} groups are stable." if len(stable) == len(overlap) else
+             f"{len(stable)} of {len(overlap)} groups are stable.")
+    rest = [f"The particles were drawn again {found.get('n_boot', 0)} times."]
+    if middle:
+        rest.append(f"Nearly stable: {listed(middle)}.")
+    if weak:
+        rest.append(f"Not stable: {listed(weak)}. {'This one' if len(weak) == 1 else 'These'} may be chance: try another number of groups.")
+    particles = np.asarray(found.get("particle_stability") if found.get("particle_stability") is not None else [], dtype=float)
+    if particles.size:
+        rest.append(f"A particle comes back to its group in {100 * particles.mean():.0f}% of the cases.")
+    return first, " ".join(rest)

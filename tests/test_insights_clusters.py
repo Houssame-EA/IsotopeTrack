@@ -20,7 +20,6 @@ from results.insights.search import (
     run_detector,
 )
 from results.insights.searches.clusters import analyse_clusters
-from results.insights.suggestion import Suggestion
 
 
 class Scene:
@@ -173,70 +172,6 @@ def cluster_table():
                                      "particle_data": particles}, "Counts")
 
 
-def explained(held_in):
-    from results.insights.figures.build import figure_for
-    from results.insights.figures.context import context_from
-    table = cluster_table()
-    ctx = context_from([], ["56Fe", "60Ni"], {}, multi_sample=True, groups=4, table=table)
-    ctx.clusters = True
-    ctx.focus = held_in
-    s = Suggestion(title="56Fe/60Ni", reasoning="", category="stoichiometry", confidence=0.9,
-                   node_type="figure_builder", config={}, elements=("56Fe", "60Ni"),
-                   explain_key="stoichiometry")
-    spec = figure_for(s, ctx)
-    return [p for p in spec["panels"] if p["kind"] != "text"]
-
-
-def test_a_finding_ends_with_one_box_per_cluster_of_its_measure():
-    *_story, compare = explained(["Cluster 3"])
-    assert compare["kind"] == "box" and compare["group_by"] == "sample"
-    assert compare["value"] == "56Fe / 60Ni" and "Unclassified" in compare["hidden_groups"]
-    assert "sample ==" not in (compare.get("filter") or "")
-
-
-def test_a_finding_in_every_cluster_compares_them_all_and_ends_with_the_boxes():
-    panels = explained([])
-    assert any(p["kind"] == "box" and p.get("value") == "56Fe / 60Ni"
-               and p.get("group_by") == "sample" for p in panels)
-    assert not any('"Unclassified"' in (p.get("filter") or "") for p in panels)
-
-
-def test_the_legend_of_a_one_cluster_finding_quotes_that_cluster_only():
-    from results.insights.figures.build import figure_for
-    from results.insights.figures.context import context_from
-    table = cluster_table()
-    ctx = context_from([], ["56Fe", "60Ni"], {}, multi_sample=True, groups=4, table=table)
-    ctx.clusters, ctx.focus = True, ["Cluster 3"]
-    s = Suggestion(title="56Fe/60Ni", reasoning="", category="stoichiometry", confidence=0.9,
-                   node_type="figure_builder", config={}, elements=("56Fe", "60Ni"),
-                   explain_key="stoichiometry")
-    text = next(p["text"] for p in figure_for(s, ctx)["panels"] if p["kind"] == "text")
-    assert "over 90 particles" in text and "over 270" not in text
-    assert ctx.table is table
-
-
-def test_differences_between_clusters_are_described_not_checked():
-    from results.insights.figures.build import figure_for
-    from results.insights.figures.context import context_from
-    table = cluster_table()
-    ctx = context_from([], ["56Fe", "60Ni"], {}, multi_sample=True, groups=4, table=table)
-    ctx.clusters, ctx.focus = True, ["Cluster 3"]
-    s = Suggestion(title="56Fe/60Ni", reasoning="", category="stoichiometry", confidence=0.9,
-                   node_type="figure_builder", config={}, elements=("56Fe", "60Ni"),
-                   explain_key="stoichiometry")
-    text = next(p["text"] for p in figure_for(s, ctx)["panels"] if p["kind"] == "text")
-    assert "Between groups, median" in text
-    assert "differs between groups" not in text
-
-
-def test_every_cluster_is_drawn_in_the_same_panels():
-    panels = explained(["Cluster 3"])
-    coloured = [p for p in panels if p.get("group_by") == "sample"]
-    assert len(coloured) >= len(panels) - 1
-    assert all("Unclassified" in p.get("hidden_groups", []) for p in coloured)
-    assert not any('sample == "Cluster' in (p.get("filter") or "") for p in coloured)
-
-
 def clustered_with(reduction, algorithm="K-Means", tree=False):
     node = clustered_node()
     st = node.saved_cluster_state
@@ -260,11 +195,9 @@ def test_the_clusters_card_says_how_they_were_made():
     pca = {"method": "PCA", "variance": [0.48, 0.19], "loadings": None, "features": None,
            "components": 2, "inputs": 3}
     s = card_for(clustered_with(pca))
-    assert s.title == "How the clusters were made: K-Means on PCA"
-    assert "2 clusters from 120 particles" in s.reasoning
-    assert "keeping 2 of 3 components (PC1 48%, PC2 19%)" in s.reasoning
-    assert "same as without PCA" not in s.reasoning
-    assert s.config["panels"][0]["kind"] == "pca"
+    assert s.title == "There are 2 groups of particles"
+    assert "Made by K-Means on PCA" in s.reasoning and "same as without PCA" not in s.reasoning
+    assert s.facts["map"] and not s.facts["tree"]
 
 
 def test_a_pca_keeping_every_component_is_flagged():
@@ -275,8 +208,7 @@ def test_a_pca_keeping_every_component_is_flagged():
 
 def test_without_a_reduction_there_is_no_map_and_nothing_is_projected():
     s = card_for(clustered_with(None))
-    assert "no map of its own" in s.reasoning
-    assert s.config["panels"][0]["kind"] == "bar"
+    assert "K-Means on the CLR values" in s.reasoning and not s.facts["map"]
 
 
 def test_the_clusters_card_figure_draws_the_node_map_and_tree():
@@ -285,10 +217,10 @@ def test_the_clusters_card_figure_draws_the_node_map_and_tree():
     pca = {"method": "PCA", "variance": [0.5, 0.3], "loadings": None, "features": None,
            "components": 2, "inputs": 3}
     s = card_for(clustered_with(pca, algorithm="Hierarchical", tree=True))
-    ctx = context_from([], [], {}, multi_sample=True, groups=3, table=cluster_table())
+    ctx = context_from([], {}, cluster_table())
     ctx.clusters = True
     kinds = [p["kind"] for p in figure_for(s, ctx)["panels"]]
-    assert kinds[:4] == ["pca", "cluster_tree", "composition", "bar"]
+    assert kinds == ["cluster_tree", "heatmap", "bar", "text"]
 
 
 def test_no_clusters_card_outside_a_clustering_node():

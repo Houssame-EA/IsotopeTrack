@@ -15,16 +15,16 @@ SECTIONS: tuple[tuple[str, frozenset], ...] = (
     ("Data quality", frozenset({"quality", "time"})),
     ("Clusters", frozenset({"clusters"})),
     ("Interferences", frozenset({"interference"})),
-    ("Isotope ratios", frozenset({"isotope", "isotope_groups", "isotope_saturation", "third_element"})),
+    ("Isotope ratios", frozenset({"isotope", "isotope_saturation", "third_element"})),
     ("Differences between groups", frozenset({"comparison", "signature"})),
     ("Series of samples", frozenset({"series"})),
-    ("Replicates", frozenset({"replicate"})),
+    ("Runs", frozenset({"replicate"})),
     ("Fixed ratios and co-occurrence", frozenset({"stoichiometry", "ratio_split",
                                                   "cooccurrence", "two_kinds"})),
-    ("Correlations", frozenset({"correlation", "network"})),
-    ("Composition", frozenset({"composition", "ternary", "single_multi", "size"})),
+    ("Correlations", frozenset({"correlation"})),
+    ("Composition", frozenset({"composition"})),
     ("Particle types", frozenset({"types"})),
-    ("Distributions and rare particles", frozenset({"distribution", "outlier", "rare"})),
+    ("Amounts and rare particles", frozenset({"distribution", "outlier", "rare"})),
 )
 """Card sections in the order the panel lists them.
 

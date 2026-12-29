@@ -6,6 +6,7 @@ import math
 
 import numpy as np
 
+from results.insights.figures.runs import agree_said, odd_said
 from results.insights.searches.common import (
     MIN_GROUP_PARTICLES,
     arrival_times,
@@ -99,135 +100,79 @@ def _disagreement(kind: str, values: list[float]) -> tuple[int | None, float, fl
 
 
 def analyse_replicates(ctx, progress=None) -> list:
-    """Check that replicates of one material agree, and say which one does not.
+    """Find runs that are not like the other runs of their sample.
 
-    Each replicate is summarised by its particle arrival rate, and by the
-    median signal and detection rate of the group's main elements. A
-    replicate that sits well away from siblings that agree with each other is
-    flagged; with only two replicates the disagreement is reported without
-    guessing which one is off. Groups whose replicates agree on everything get
-    a short card saying so, since that agreement is what makes the group's
-    comparisons trustworthy.
+    Each run is described by its particle rate, and by the median signal and the share of particles of the main
+    isotopes. A run is only reported when it is clearly away from others that agree with each other; with two runs,
+    nobody can say which one is wrong. All samples whose runs agree share one card, as it says how far their
+    differences can be trusted.
 
     Args:
         ctx: Analysis context over every sample in scope.
         progress: Optional callable receiving status strings.
 
     Returns:
-        One suggestion per replicate group with at least two usable replicates.
+        One card for each sample with a run that does not agree, and one for all others.
     """
     groups = [g for g in ctx.scope.groups if g.is_replicated]
     if not groups:
         return []
-    say(progress, "Checking replicate agreement…")
-    names = list(ctx.sample_names)
-    out = []
+    say(progress, "Checking whether runs agree…")
+    names, out, agree = list(ctx.sample_names), [], []
     for group in groups:
         indices = [names.index(m) for m in group.members if m in names]
         indices = [i for i in indices if int((ctx.sample_idx == i).sum()) >= MIN_GROUP_PARTICLES]
         if len(indices) < 2:
             continue
         in_group = np.isin(ctx.sample_idx, indices)
-        n_group = int(in_group.sum())
         elements = [e for e in ctx.elements_by_abundance()
-                    if int((ctx.det_mask[e] & in_group).sum()) >= max(10, 0.05 * n_group)][:8]
+                    if int((ctx.det_mask[e] & in_group).sum()) >= max(10, 0.05 * int(in_group.sum()))][:8]
         metrics = _replicate_metrics(ctx, indices, elements)
-        members = tuple(names[i] for i in indices)
-        flags = []
-        for metric, (kind, values) in metrics.items():
-            result = _disagreement(kind, values)
-            if result is not None:
-                flags.append((result[1] / result[2], metric, kind, result, values))
-        flags.sort(key=lambda f: -f[0])
-        sample_cfg = {"samples": members, "sample_groups": {m: "" for m in members}}
-        flagged_elements = [f[1].rsplit(" ", 2)[0] for f in flags
-                            if f[1] != "particle rate"]
-        flagged_elements = list(dict.fromkeys(e for e in flagged_elements if e in ctx.det_mask))
-
-        if flags:
-            out.append(_replicate_flag_card(group, members, flags, flagged_elements,
-                                            sample_cfg))
+        found = [(result[1] / result[2], metric, kind, result) for metric, (kind, values) in metrics.items()
+                 if (result := _disagreement(kind, values)) is not None]
+        if found:
+            out.append(_odd_card(group.name, [names[i] for i in indices], sorted(found, key=lambda one: -one[0])))
         else:
-            out.append(_replicate_agree_card(group, members, metrics, elements, sample_cfg))
-    return out
+            agree.append((group.name, metrics, elements))
+    return out + ([_agree_card(agree)] if agree else [])
 
 
-def _describe_gap(kind: str, gap: float) -> str:
-    """Word a replicate gap as a fold or a percentage-point difference."""
-    if kind == "log":
-        return f"{10 ** gap:.2f}×"
-    return f"{gap * 100:.0f} points"
-
-
-def _replicate_flag_card(group, members, flags, flagged_elements, sample_cfg):
-    """Build the card for a replicate group with a disagreement."""
-    _score, metric, kind, (odd, gap, _thr), _values = flags[0]
-    listed = "; ".join(f"{f[1]} ({_describe_gap(f[2], f[3][1])})" for f in flags[:3])
-    if odd is not None:
-        odd_name = members[odd] if odd < len(members) else "one replicate"
-        others = ", ".join(m for k, m in enumerate(members) if k != odd)
-        title = f"Replicate {odd_name} disagrees with {others}"
-        reasoning = (
-            f"In group {group.name}, {odd_name} is off from its siblings, which agree with each "
-            f"other: {listed}. Check it for contamination, a blocked nebuliser or a "
-            "preparation error before pooling it with the rest."
-        )
-    else:
-        title = f"Replicates of {group.name} disagree"
-        reasoning = (
-            f"{members[0]} and {members[1]} differ on {listed}. With two replicates it is not "
-            "possible to tell which one is off; a third would settle it."
-        )
-    if flagged_elements:
-        node_type = "concentration_comparison"
-        config = {"element": flagged_elements[0]}
-        elements = tuple(flagged_elements[:4])
-    else:
-        node_type = "figure_builder"
-        config = figure_spec("Counts", kind="timeline", time_mode="cumulative",
-                             group_by="sample", title=f"Particle arrivals, {group.name}")
-        elements = ()
+def _odd_card(sample, runs, found):
+    """The card about a run that does not agree with the others of its sample."""
+    odd = runs[found[0][3][0]] if found[0][3][0] is not None else None
+    mine = [one for one in found if one[3][0] == found[0][3][0]]
+    gaps = [(metric.replace("detection rate", "share"), f"by {_size(kind, result[1])}") for _score, metric, kind, result in mine]
+    said = odd_said(sample, runs, odd, gaps)
+    isotopes = list(dict.fromkeys(metric.split(" ")[0] for _score, metric, _kind, _result in mine if metric != "particle rate"))
     return Suggestion(
-        title=title,
-        reasoning=reasoning,
-        category="replicate",
-        confidence=min(0.6 + 0.08 * len(flags), 0.92),
-        explain_key="replicate_flag",
-        details=[(f[1], _describe_gap(f[2], f[3][1])) for f in flags[:6]],
-        node_type=node_type,
-        config=config,
-        elements=elements,
-        **sample_cfg,
-    )
+        title=said.headline, reasoning=said.measured, category="replicate", explain_key="replicate_flag",
+        confidence=min(0.6 + 0.08 * len(mine), 0.92), details=gaps[:6],
+        node_type="concentration_comparison" if isotopes else "figure_builder",
+        config={"element": isotopes[0]} if isotopes else figure_spec("Counts", kind="timeline", time_mode="cumulative", group_by="sample"),
+        elements=tuple(isotopes[:4]), samples=tuple(runs), sample_groups={run: "" for run in runs},
+        facts={"sample": sample, "runs": tuple(runs), "odd": odd, "gaps": gaps})
 
 
-def _replicate_agree_card(group, members, metrics, elements, sample_cfg):
-    """Build the card for a replicate group whose replicates agree."""
-    fold_gaps, share_gaps = [], []
-    for kind, values in metrics.values():
-        vals = np.asarray(values, dtype=float)
-        vals = vals[np.isfinite(vals)]
-        if len(vals) < 2:
-            continue
-        (fold_gaps if kind == "log" else share_gaps).append(float(vals.max() - vals.min()))
-    worst_fold = 10 ** max(fold_gaps) if fold_gaps else 1.0
-    worst_share = max(share_gaps) if share_gaps else 0.0
+def _size(kind: str, gap: float) -> str:
+    """The distance of a run from the others, in words."""
+    return f"{10 ** gap:.1f} times" if kind == "log" else f"{gap * 100:.0f} points"
+
+
+def _agree_card(agree):
+    """The card about all samples whose runs agree."""
+    fold, points = 0.0, 0.0
+    for _name, metrics, _elements in agree:
+        for kind, values in metrics.values():
+            values = np.asarray(values, dtype=float)
+            values = values[np.isfinite(values)]
+            if len(values) >= 2 and kind == "log":
+                fold = max(fold, float(np.ptp(values)))
+            elif len(values) >= 2:
+                points = max(points, 100.0 * float(np.ptp(values)))
+    samples, elements = tuple(name for name, _metrics, _elements in agree), agree[0][2]
+    facts = {"samples": samples, "fold": 10 ** fold, "points": points}
+    said = agree_said(**facts)
     return Suggestion(
-        title=f"Replicates of {group.name} agree",
-        reasoning=(
-            f"{len(members)} replicates ({', '.join(members)}) match on {len(elements)} "
-            f"element{'s' if len(elements) != 1 else ''}: median signals within "
-            f"{worst_fold:.2f}× and detection rates within {worst_share * 100:.0f} points. "
-            "Differences between this group and others can be trusted at that level."
-        ),
-        category="replicate",
-        confidence=0.5,
-        explain_key="replicate_agree",
-        details=[("Replicates", ", ".join(members)),
-                 ("Largest gap in median signal", f"{worst_fold:.2f}×"),
-                 ("Largest gap in detection rate", f"{worst_share * 100:.0f} points")],
-        node_type="box_plot",
-        config={"elements": list(elements[:4])},
-        elements=tuple(elements[:4]),
-        **sample_cfg,
-    )
+        title=said.headline, reasoning=said.measured, category="replicate", explain_key="replicate_agree", confidence=0.4,
+        node_type="box_plot", config={"elements": list(elements[:4])}, elements=tuple(elements[:4]), facts=facts,
+        details=[("Largest distance of a median", f"{facts['fold']:.2f} times"), ("Largest distance of a share", f"{points:.0f} points")])

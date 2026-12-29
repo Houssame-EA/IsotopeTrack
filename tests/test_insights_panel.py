@@ -54,7 +54,7 @@ def show(panel, findings):
 
 def test_details_are_not_cut_after_the_list_was_laid_out_again(panel):
     """A card that was put back in the list kept its first height for good."""
-    findings = [finding(n) for n in range(4)]
+    findings = [finding(n, "correlation" if n < 2 else "stoichiometry") for n in range(4)]
     show(panel, findings[:2])
     cards = show(panel, findings)
     for card in cards:

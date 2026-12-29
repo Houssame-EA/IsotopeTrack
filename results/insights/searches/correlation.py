@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from results.insights.context import AnalysisContext
-from results.insights.isotope_names import same_element, symbol_of
+from results.insights.isotope_names import same_element
 from results.insights.searches.common import say
 from results.insights.searches.interference import interference_pair
 from results.insights.statistics import (
@@ -48,35 +48,6 @@ def correlated_pairs(ctx, elements) -> list[tuple[str, str, dict]]:
     return out
 
 
-def _focus_correlation_card(ctx, pairs, significant, adjusted) -> Suggestion:
-    """One card listing the focused element's correlation with every element tested."""
-    rows = []
-    for k, (a, b, res) in enumerate(pairs):
-        other = b if symbol_of(a) == ctx.focus else a
-        rows.append((abs(res["spearman"]), other, res["spearman"], res["overlap"],
-                     bool(significant[k]), float(adjusted[k])))
-    rows.sort(key=lambda r: -r[0])
-    strong = [r for r in rows if r[4] and r[0] >= MIN_ABS_CORRELATION]
-    focus_label = next((a if symbol_of(a) == ctx.focus else b for a, b, _r in pairs), ctx.focus)
-    listed = ", ".join(f"{r[1]} (ρ = {r[2]:+.2f})" for r in strong[:6]) or "none"
-    return Suggestion(
-        title=f"{ctx.focus} against every element",
-        reasoning=(
-            f"{ctx.focus} was correlated with {len(rows)} element"
-            f"{'s' if len(rows) != 1 else ''} in the particles carrying both. "
-            f"Clear links after correcting {len(rows)} tests: {listed}."
-        ),
-        category="correlation",
-        confidence=0.7 if strong else 0.35,
-        explain_key="correlation",
-        details=[(r[1], f"ρ = {r[2]:+.2f}, {r[3]:,} particles, "
-                        + (fmt_q(r[5]) if r[4] else "not significant")) for r in rows[:16]],
-        node_type="correlation_matrix",
-        config={"elements": [focus_label] + sorted(r[1] for r in rows[:11])},
-        elements=(focus_label,) + tuple(sorted(r[1] for r in strong[:5])),
-    )
-
-
 def analyse_correlation(ctx: AnalysisContext, progress=None) -> list[Suggestion]:
     """Find element pairs that vary together.
 
@@ -92,9 +63,7 @@ def analyse_correlation(ctx: AnalysisContext, progress=None) -> list[Suggestion]
         progress: Optional callable receiving status strings.
 
     Returns:
-        Up to :data:`MAX_CORRELATION_CARDS` pair suggestions, plus a full
-        correlation matrix suggestion when there are enough elements to make
-        one worth looking at.
+        Up to :data:`MAX_CORRELATION_CARDS` pair suggestions.
     """
     out: list[Suggestion] = []
     els = ctx.frequent_elements()
@@ -117,8 +86,6 @@ def analyse_correlation(ctx: AnalysisContext, progress=None) -> list[Suggestion]
         ]
         kept.sort(key=lambda t: -abs(t[2]["spearman"]))
 
-        if ctx.focus:
-            out.append(_focus_correlation_card(ctx, pairs, significant, adjusted))
         for ea, eb, res, q_value in kept[:ctx.cap(MAX_CORRELATION_CARDS)]:
             rho = res["spearman"]
             direction = "positive" if rho > 0 else "negative"
@@ -154,18 +121,4 @@ def analyse_correlation(ctx: AnalysisContext, progress=None) -> list[Suggestion]
                 elements=(ea, eb),
             ))
 
-    if len(els) >= 4 and not ctx.focus:
-        out.append(Suggestion(
-            title=f"Full matrix: {len(els)} elements",
-            reasoning=(
-                "Every pairwise correlation in one heatmap. Blocks of "
-                "correlated elements point to a shared source."
-            ),
-            category="correlation",
-            confidence=0.68,
-            explain_key="correlation",
-            details=[("Elements", ", ".join(els))],
-            node_type="correlation_matrix",
-            config={},
-        ))
     return out

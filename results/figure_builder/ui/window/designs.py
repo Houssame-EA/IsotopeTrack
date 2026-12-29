@@ -43,6 +43,26 @@ class DesignsPart:
         self.sketch.select(self.spec['panels'][0]['id'])
         self._on_layout()
 
+    def _fill_stories_menu(self):
+        """List the groups of the Clustering node before this one, and a page about all of them."""
+        from results.insights.stories import groups_in
+        self._stories_menu.clear()
+        self._stories_menu.addAction('All groups', self.tell_story)
+        self._stories_menu.addSeparator()
+        for name in groups_in(self.table):
+            self._stories_menu.addAction(name, lambda group=name: self.tell_story(group))
+
+    def tell_story(self, group=None):
+        """Put the panels and the conclusion about all groups, or about one, on the page; undo brings the old page back.
+
+        Args:
+            group (str | None): The name of a group.
+        """
+        from results.insights.stories import page_about
+        spec = page_about(self.table, group)
+        if spec is not None:
+            self._load_spec(spec, keep_selection=False)
+
     def _apply_style(self, name):
         self._load_spec(S.apply_style_preset(self.spec, name))
 

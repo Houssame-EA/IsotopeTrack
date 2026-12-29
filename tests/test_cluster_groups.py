@@ -8,7 +8,7 @@ import pytest
 
 from results.cluster.best_k import why_this_number
 from results.cluster.fitter import describe_clusters
-from results.cluster.groups import groups_of, joined, shares_in_runs, size_bins, summary
+from results.cluster.groups import groups_of, joined, shares_in_runs, size_bins, stability_said, summary
 from results.particle_reader import isotope_values
 
 FE, SI, SN, BI = "56Fe", "28Si", "120Sn", "209Bi"
@@ -104,6 +104,24 @@ def test_why_this_number():
     assert why_this_number({}, None, {}) == ("", "")
 
 
+@pytest.mark.parametrize("number, times, ending", [(6, {6: 45, 7: 5}, "best in 90%. This number is sure."),
+                                                   (6, {6: 10, 9: 40}, "This number is not sure, 9 was picked more often."),
+                                                   (20, {20: 50}, "Only because more groups always score better here.")])
+def test_what_the_bootstrap_says_about_the_number(number, times, ending):
+    tested = {"K-Means": {"k_values": list(range(2, 21))}}
+    rest = why_this_number({"Silhouette": number}, "Silhouette", tested, {"n": 50, "distribution": times})[1]
+    assert rest.endswith(ending)
+
+
+def test_words_about_stable_groups():
+    names = {0: "Fe", 1: "Sn + Bi", 2: "Si"}
+    first, rest = stability_said({"cluster_jaccard": {0: 0.99, 1: 0.4, 2: 0.7}, "particle_stability": [1.0, 0.9], "n_boot": 50}, names)
+    assert first == "1 of 3 groups are stable."
+    assert "Nearly stable: Si." in rest and "Not stable: Sn + Bi." in rest and "95% of the cases" in rest
+    assert stability_said({"cluster_jaccard": {0: 0.9, 1: 0.9}, "n_boot": 5}, {})[0] == "All 2 groups are stable."
+    assert stability_said({}, {}) == ("", "")
+
+
 @pytest.fixture
 def window():
     import shiboken6
@@ -155,7 +173,8 @@ def test_the_buttons_are_where_they_were(window):
     assert [text for text in texts if not text.startswith("K:")] == [
         "① Evaluate K", "↻ Bootstrap K", "↻ Stability", "Color by", "② Cluster", "Everything at once", "Export", "Methods"]
     assert [d.tabs.tabText(place) for place in range(d.tabs.count())] == [
-        "① How many groups?", "② What is in the groups?", "③ Where is each particle?"]
+        "① How many groups?", "② What is in the groups?", "③ Where is each particle?",
+        "④ Are the groups stable?"]
 
 
 def test_groups_in_the_table(window):
@@ -234,3 +253,18 @@ def test_strips_and_heatmap_are_still_there(window):
         d._overview_window.view.setCurrentText(view)
         assert d._overview_window.figure.axes
     d._overview_window.close()
+
+
+def test_stability_is_shown_in_the_window(window):
+    """No second window: the result is in its own tab, and is gone when the groups are found again."""
+    app, d = window
+    cluster(app, d)
+    clusters = [group.cluster for group in d.groups]
+    assert "Click" in d.stable_label.text() and d.stable_canvas.isHidden()
+    d._on_stability_done({"cluster_jaccard": dict.fromkeys(clusters, 0.95), "particle_stability": np.ones(20), "n_boot": 10, "algo": "K-Means"})
+    assert d.tabs.tabText(d.tabs.currentIndex()) == "④ Are the groups stable?"
+    assert "groups are stable" in d.stable_label.text() and not d.stable_canvas.isHidden()
+    assert [tick.get_text() for tick in d.stable_fig.axes[0].get_yticklabels()] == [
+        group.name for group in sorted(d.groups, key=lambda group: group.cluster)]
+    cluster(app, d, 2)
+    assert d.stable_canvas.isHidden()

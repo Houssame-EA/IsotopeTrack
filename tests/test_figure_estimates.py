@@ -10,11 +10,6 @@ from matplotlib.figure import Figure
 from results.figure_builder.core import estimates as est
 from results.figure_builder.core.engine import make_panel, normalise_spec, render
 from results.figure_builder.core.expressions import ParticleTable
-from results.insights import evidence as ev
-from results.insights.figures.build import figure_for
-from results.insights.figures.context import FigureContext
-from results.insights.figures.isotope_panels import _zoom
-from results.insights.suggestion import Suggestion
 
 TRUE = {'Smelter': (1.160, 2.10), 'Background': (1.105, 2.04)}
 """True 206Pb/207Pb and 208Pb/206Pb of each simulated sample."""
@@ -189,62 +184,3 @@ def test_shared_denominator_tilts_the_ellipse():
     assert cov[0, 1] > 0 and cov[0, 1] == cov[1, 0]
     x, y = est.ellipse(a, b)
     assert x.min() < a.value < x.max() and y.min() < b.value < y.max()
-
-
-def story(key, table, title='206Pb/207Pb: Smelter vs Background'):
-    """An isotope story over the two lead samples."""
-    s = Suggestion(title, 'r', 'isotope', 0.8, 'x', elements=('206Pb', '207Pb'),
-                   explain_key=key)
-    ctx = FigureContext({'counts'}, {}, {}, True, 2, present={'206Pb', '207Pb', '208Pb'},
-                        table=table)
-    return figure_for(s, ctx)
-
-
-def test_group_difference_story_leads_with_the_estimate_and_passes_its_checks():
-    """The difference between samples is the finding, so finding it is a pass."""
-    t = lead()
-    spec = story('isotope_groups', t)
-    assert spec['panels'][0]['kind'] == 'estimate' and spec['panels'][0]['group_by'] == 'sample'
-    legend = spec['panels'][-1]['text']
-    assert "✓ The samples' pooled ratios differ: Smelter 1.1" in legend
-    assert '✓ 206Pb/207Pb ratio differs between groups, as the finding says' in legend
-    assert '✗' not in legend
-    assert '**(a)** 206Pb/207Pb by sample.' in legend
-    fig = Figure()
-    FigureCanvasAgg(fig)
-    assert render(fig, spec, t).errors == {}
-
-
-def test_single_population_story_still_flags_groups_that_differ():
-    """When one shared ratio is the finding, groups that differ stay a caution."""
-    legend = story('isotope', lead(), '206Pb/207Pb in Pb particles')['panels'][-1]['text']
-    assert '✗ 206Pb/207Pb ratio differs between groups (' in legend
-    assert 'ratios not corrected for mass bias' in legend
-
-
-def test_three_isotope_panel_shows_values_zoomed_to_the_sources():
-    """One panel for all samples, with value ellipses, faint particles and framed sources."""
-    spec = story('isotope_groups', lead())
-    three = next(p for p in spec['panels'] if p.get('title') == 'Three-isotope plot')
-    assert three['ellipse'] == 'mean95' and three['group_by'] == 'sample' and three['iso_ref_line']
-    assert three['alpha'] <= 0.2
-    assert float(three['x_min']) < 0.8357 < 0.9617 < float(three['x_max']) < 1.1
-    assert float(three['y_min']) < 2.04 < 2.228 < float(three['y_max']) < 2.4
-    assert 'Three-isotope plot.' in spec['panels'][-1]['text']
-
-
-def test_zoom_frames_values_and_sources():
-    """The window covers every interval and source with a margin; nothing to frame gives none."""
-    window = _zoom([(1.0, 0.1, 2.0, 0.1)], [(1.5, 2.5)])
-    assert float(window['x_min']) < 0.84 and float(window['x_max']) > 1.5
-    assert float(window['y_min']) < 1.84 and float(window['y_max']) > 2.5
-    assert _zoom([], []) == {}
-
-
-def test_pooled_matches_the_chart():
-    """The legend's numbers are the chart's numbers."""
-    t = lead()
-    rows = dict(ev.pooled(t, '206Pb / 207Pb'))
-    _ax, hd, _report = one(t, kind='estimate', value='206Pb / 207Pb', group_by='sample')
-    for label, value, se, n in hd['estimates']:
-        assert rows[label].value == pytest.approx(value) and rows[label].n == n

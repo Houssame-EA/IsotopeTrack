@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import math
-
 from scipy import stats as _stats
 
+from results.insights.figures.kinds import rare_kind
+from results.insights.figures.view import view_of_search
 from results.insights.isotope_names import mass_related, mass_symbol, same_element
 from results.insights.searches.common import say
-from results.insights.searches.correlation import MIN_ABS_CORRELATION, correlated_pairs
 from results.insights.statistics import benjamini_hochberg, fmt_q
 from results.insights.suggestion import Suggestion
 
@@ -130,141 +129,32 @@ def analyse_cooccurrence(ctx, progress=None) -> list:
 
 
 def analyse_rare(ctx, progress=None) -> list:
-    """Point out elements found in only a handful of particles.
+    """Point out kinds of particles of which there are only a few.
 
-    These never reach the other detectors, which ignore rarely detected
-    elements to keep their statistics sound. A few particles carrying an
-    element nothing else carries are often a real minor phase or a
-    contamination event, so they are listed with the elements they come with.
-
-    Isotopes of an element that is itself common are skipped, since a minor
-    isotope of a major element is rare only because it is minor.
+    The other searches leave rarely found elements out. A few particles are one kind, and not chance, when they have
+    the same other elements, see :func:`~results.insights.figures.kinds.rare_kind`. Isotopes of a common element are
+    left out: they are rare because they are minor.
 
     Args:
-        ctx: Analysis context for one replicate group.
+        ctx: Analysis context over the whole scope.
         progress: Optional callable receiving status strings.
 
     Returns:
-        Up to three heatmap suggestions.
+        At most three cards, one for each element.
     """
     say(progress, "Looking for rare particles…")
-    frequent = set(ctx.frequent_elements())
-    frequent_symbols = {mass_symbol(e)[1] for e in frequent}
-    ceiling = max(RARE_MAX_COUNT, int(0.005 * ctx.n))
-
-    found = []
-    for el, count in ctx.det_counts.items():
-        if el in frequent or not (RARE_MIN_COUNT <= count <= ceiling):
+    common = {mass_symbol(e)[1] for e in ctx.frequent_elements()}
+    ceiling, view, out, covered = max(RARE_MAX_COUNT, int(0.005 * ctx.n)), view_of_search(ctx), [], set()
+    for isotope in ctx.elements_by_abundance():
+        symbol = mass_symbol(isotope)[1]
+        if symbol in common | covered or not RARE_MIN_COUNT <= ctx.det_counts[isotope] <= ceiling or not ctx.involves(isotope):
             continue
-        if mass_symbol(el)[1] in frequent_symbols:
+        said = rare_kind(view, isotope)
+        if said is None:
             continue
-        mask = ctx.det_mask[el]
-        companions = []
-        for other, other_mask in ctx.det_mask.items():
-            if other == el:
-                continue
-            shared = int((mask & other_mask).sum())
-            background = ctx.det_counts[other] / ctx.n
-            if shared >= max(2, math.ceil(0.5 * count)) and shared / count >= 2.0 * background:
-                companions.append((shared, other))
-        companions.sort(reverse=True)
-        consistency = companions[0][0] / count if companions else 0.0
-        found.append((consistency, count, el, companions[:3]))
-
-    found.sort(key=lambda f: (-f[0], -f[1]))
-    out = []
-    covered: set[str] = set()
-    for consistency, count, el, companions in found:
-        if len(out) >= ctx.cap(3):
-            break
-        if el in covered:
-            continue
-        covered.update([el] + [c for _, c in companions])
-        if companions:
-            names = " + ".join(c for _, c in companions)
-            detail = f", {companions[0][0]} of them with {names}"
-        else:
-            detail = ", each with a different set of elements"
+        covered.add(symbol)
         out.append(Suggestion(
-            title=f"Rare: {count} particle{'s' if count != 1 else ''} with {el}",
-            reasoning=(
-                f"{el} appears in only {count} of {ctx.n:,} particles{detail}. Too few for "
-                "statistics, but a handful of distinct particles is often a real minor phase "
-                "or a contamination event."
-            ),
-            category="rare",
-            confidence=min(0.45 + 0.25 * consistency, 0.72),
-            explain_key="rare",
-            details=[("Particles", f"{count} of {ctx.n:,}")]
-            + [(f"With {c}", f"{k} of {count}") for k, c in companions],
-            node_type="heatmap_plot",
-            config={"search_element": el, "highlight_matches": True},
-            elements=tuple([el] + [c for _, c in companions]),
-        ))
-    return out
-
-
-def analyse_network(ctx, progress=None) -> list:
-    """Find a connected group of four or more mutually correlated elements.
-
-    Pairwise correlations are tested and corrected for false discovery as in
-    the correlation detector, then linked into a graph. A connected group this
-    size usually traces one source or one particle type, which a single pair
-    cannot show.
-
-    Args:
-        ctx: Analysis context for one replicate group.
-        progress: Optional callable receiving status strings.
-
-    Returns:
-        At most one network diagram suggestion.
-    """
-    els = ctx.frequent_elements()[:20]
-    if len(els) < 4:
-        return []
-    say(progress, "Linking correlated elements…")
-    pairs = [(a, b, res) for a, b, res in correlated_pairs(ctx, els)
-             if not same_element(a, b)]
-    if not pairs:
-        return []
-    significant, _adj = benjamini_hochberg([p[2]["pearson_p"] for p in pairs])
-    edges = [(a, b) for k, (a, b, res) in enumerate(pairs)
-             if significant[k] and abs(res["spearman"]) >= MIN_ABS_CORRELATION]
-    if len(edges) < 3:
-        return []
-
-    parent = {e: e for e in els}
-
-    def find(x):
-        """Return the representative of *x*'s component."""
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for a, b in edges:
-        parent[find(a)] = find(b)
-    components: dict[str, list[str]] = {}
-    for e in els:
-        components.setdefault(find(e), []).append(e)
-    best = max(components.values(), key=len)
-    if len(best) < 4:
-        return []
-    members = [e for e in els if e in best]
-    n_edges = sum(1 for a, b in edges if a in best and b in best)
-    shown = ", ".join(members[:5]) + (f" +{len(members) - 5}" if len(members) > 5 else "")
-    return [Suggestion(
-        title=f"{len(members)} elements move together: {shown}",
-        reasoning=(
-            f"{n_edges} significant correlations (|ρ| ≥ {MIN_ABS_CORRELATION:.1f}) link "
-            f"{', '.join(members)}. A connected group like this usually traces one source "
-            "or one particle type."
-        ),
-        category="correlation",
-        confidence=min(0.6 + 0.05 * len(members), 0.88),
-        explain_key="network",
-        details=[("Elements", ", ".join(members)), ("Significant links", str(n_edges))],
-        node_type="network_diagram",
-        config={"r_threshold": MIN_ABS_CORRELATION},
-        elements=tuple(members[:10]),
-    )]
+            title=said.headline, reasoning=said.measured, category="rare", explain_key="rare", confidence=0.6,
+            details=[("Particles", f"{ctx.det_counts[isotope]:,} of {ctx.n:,}")], node_type="heatmap_plot",
+            config={"search_element": isotope, "highlight_matches": True}, elements=(isotope,)))
+    return out[:ctx.cap(3)]

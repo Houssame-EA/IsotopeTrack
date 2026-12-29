@@ -132,6 +132,7 @@ class ClusteringPart:
                 self.ov_algo.setCurrentText(self.optimal_algo)
             self.ov_algo.blockSignals(False)
             self.given_names = {}
+            self.cluster_stability = {}
             if self.node.config.get('output_names') == TWO_MOST_COMMON:
                 self.node.config['output_names'] = USUAL
                 self._fill_name_modes()

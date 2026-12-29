@@ -19,7 +19,6 @@ from results.insights.context import (
     gather_scope_data,
     invalidate_context_cache,
 )
-from results.insights.figures.between import only_group
 from results.insights.figures.context import context_from
 from results.insights.panel.describe import element_symbols
 from results.insights.scope import _split_batch, resolve_scope
@@ -85,13 +84,12 @@ def test_figure_numbers(pools):
     table = evidence.table_from([("A", ("A_1", "A_2")), ("B_1", ("B_1",))], tables)
     assert table.column("sample").tolist() == ["A"] * 500 + ["B_1"] * 250
     held = [p for name in ("A_1", "A_2") for p in lists[name]]
-    only = only_group(table, "A")
-    assert only.column("total").tolist() == pytest.approx(
+    assert table.column("total")[:500].tolist() == pytest.approx(
         [sum(p["elements"].values()) for p in held])
     assert table.column("replicate").tolist()[:500] == [p["source_sample"] for p in held]
     particles = reader.join_particles(tables.values())
     assert set(element_symbols(particles)) == {"Fe", "Ti", "Ce"}
-    assert context_from(particles, ["56Fe", "48Ti"], table=table).present
+    assert context_from(particles, table=table).quantities == {"counts", "mass"}
 
 
 def test_figure_builder_columns(pools):

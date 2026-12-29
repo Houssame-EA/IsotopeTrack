@@ -44,14 +44,10 @@ from results.insights.search import (
     category_keys,
 )
 from results.insights.searches.comparison import analyse_comparison
-from results.insights.searches.composition import analyse_composition
 from results.insights.searches.correlation import analyse_correlation
 from results.insights.searches.distribution import (
     _scan_bimodality,
-    analyse_distribution,
 )
-from results.insights.searches.isotope_ratios import analyse_isotope_ratios
-from results.insights.searches.outliers import _analyse_joint_outlier, _analyse_outlier
 from results.insights.searches.signature import analyse_signature
 from results.insights.statistics import (
     _bimodality_coefficient,
@@ -702,23 +698,6 @@ def test_correlation_suppresses_pure_noise():
     assert cards == []
 
 
-def test_correlation_matrix_offered_only_with_enough_elements():
-    """The full matrix card needs four elements to be worth drawing."""
-    rich = analyse_correlation(_ctx_for(correlated_particles()))
-    assert any(s.node_type == "correlation_matrix" for s in rich)
-
-    thin = analyse_correlation(
-        _ctx_for(lognormal_particles(300, "56Fe", 1.0, seed=4)))
-    assert not any(s.node_type == "correlation_matrix" for s in thin)
-
-
-def test_correlation_matrix_card_is_unscoped():
-    """The matrix needs every element, so it must not narrow the new node."""
-    card = next(s for s in analyse_correlation(_ctx_for(correlated_particles()))
-                if s.node_type == "correlation_matrix")
-    assert card.elements == ()
-
-
 def test_correlate_pair_needs_enough_overlap():
     """Too few co-detected particles yields nothing rather than a wild estimate."""
     a = np.array([1.0, 2.0, 3.0, 4.0])
@@ -792,41 +771,6 @@ def test_bh_handles_an_empty_family():
 # Remaining analysers
 # ──────────────────────────────────────────────────────────────────────────────
 
-def test_isotope_analyser_pairs_masses_of_one_element():
-    """Two masses of the same element become a ratio suggestion."""
-    rng = random.Random(5)
-    particles = []
-    for _ in range(400):
-        base = math.exp(rng.gauss(1.0, 0.6))
-        particles.append({"elements": {"206Pb": base, "208Pb": base * 2.4,
-                                       "56Fe": math.exp(rng.gauss(1.0, 0.5))}})
-    cards = analyse_isotope_ratios(_ctx_for(particles))
-    assert cards
-    assert cards[0].node_type == "isotopic_ratio_plot"
-    assert {"206Pb", "208Pb"} <= set(cards[0].elements)
-
-
-def test_isotope_analyser_silent_without_isotope_pairs():
-    """One mass per element offers no ratio to compute."""
-    assert analyse_isotope_ratios(_ctx_for(correlated_particles())) == []
-
-
-def test_distribution_analyser_scopes_to_its_elements():
-    """Box plot and histogram both name the elements they describe."""
-    cards = analyse_distribution(_ctx_for(correlated_particles()))
-    assert {s.node_type for s in cards} == {"box_plot", "histogram_plot"}
-    assert all(s.elements for s in cards)
-    histogram = next(s for s in cards if s.node_type == "histogram_plot")
-    assert len(histogram.elements) == 1
-
-
-def test_composition_analyser_stays_unscoped():
-    """Composition cards describe every element, so they narrow nothing."""
-    cards = analyse_composition(_ctx_for(correlated_particles()))
-    assert {s.node_type for s in cards} == {"element_bar_chart_plot", "pie_chart_plot"}
-    assert all(s.elements == () for s in cards)
-
-
 def test_comparison_analyser_finds_a_real_difference():
     """Samples drawn from clearly different distributions are reported."""
     win = FakeWindow({"LOW": lognormal_particles(400, "56Fe", 1.0, seed=1),
@@ -849,21 +793,6 @@ def test_comparison_analyser_needs_more_than_one_sample():
     assert analyse_comparison(_ctx_for(correlated_particles())) == []
 
 
-def test_outlier_analyser_ignores_an_ordinary_heavy_tail():
-    """A plain log-normal element is not flagged, despite its long tail."""
-    particles = lognormal_particles(600, "56Fe", 1.0, sigma=1.0, seed=6)
-    assert _analyse_outlier(_ctx_for(particles)) == []
-
-
-def test_outlier_analyser_finds_a_detached_population():
-    """A genuinely separate high-concentration group is flagged."""
-    particles = lognormal_particles(600, "56Fe", 1.0, sigma=0.3, seed=6)
-    particles += [{"elements": {"56Fe": 1e6}} for _ in range(30)]
-    cards = _analyse_outlier(_ctx_for(particles))
-    assert cards
-    assert cards[0].category == "outlier"
-
-
 # ──────────────────────────────────────────────────────────────────────────────
 # analyse() dispatch
 # ──────────────────────────────────────────────────────────────────────────────
@@ -871,9 +800,9 @@ def test_outlier_analyser_finds_a_detached_population():
 def test_analyse_runs_only_the_requested_category():
     """Asking for one category runs that one and nothing else."""
     ctx = _ctx_for(correlated_particles())
-    cards = analyse(ctx, categories=["distribution"])
+    cards = analyse(ctx, categories=["correlation"])
     assert cards
-    assert {s.category for s in cards} == {"distribution"}
+    assert {s.category for s in cards} == {"correlation"}
 
 
 def test_analyse_runs_everything_by_default():
@@ -917,12 +846,12 @@ def test_worker_runs_only_its_categories():
     scene = FakeScene([])
     scope = resolve_scope(scene, win)
     particles, idx = gather_scope_data(scene, win, scope)
-    worker = SearchWorker(scope, particles, idx, categories=["composition"])
+    worker = SearchWorker(scope, particles, idx, categories=["correlation"])
     captured = []
     worker.results_ready.connect(captured.append)
     worker.run()
     assert captured[-1]
-    assert {s.category for s in captured[-1]} == {"composition"}
+    assert {s.category for s in captured[-1]} == {"correlation"}
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -1161,15 +1090,6 @@ def test_bimodality_scan_quiet_on_a_single_population():
     assert _scan_bimodality(_ctx_for(particles)) == []
 
 
-def test_distribution_analyser_includes_split_and_spread_cards():
-    """The category reports both the split and the ordinary spread cards."""
-    cards = analyse_distribution(_ctx_for(sized_particles(900)))
-    kinds = {s.node_type for s in cards}
-    assert "histogram_plot" in kinds
-    assert "box_plot" in kinds
-    assert any("populations" in s.title for s in cards)
-
-
 def test_dedupe_keeps_several_distinct_histograms():
     """Histograms for different elements or units are not merged."""
     def card(element, unit, confidence):
@@ -1193,7 +1113,7 @@ def test_dedupe_keeps_several_distinct_histograms():
         card("56Fe", "Element Diameter (nm)", 0.9),
         card("55Mn", "Element Diameter (nm)", 0.8),
         card("56Fe", "Counts", 0.7),
-    ])
+    ], per_type_limit=3)
     assert len(kept) == 3
 
 
@@ -1337,33 +1257,6 @@ def joint_outlier_particles(n=800, extreme=25, seed=5):
                           "27Al": math.exp(rng.gauss(2, 0.4))}}
             for _ in range(extreme)]
     return out
-
-
-def test_joint_outliers_name_the_co_extreme_pair():
-    """Particles extreme in two elements at once are found and identified."""
-    cards = _analyse_joint_outlier(_ctx_for(joint_outlier_particles()))
-    assert cards
-    assert set(cards[0].elements) == {"56Fe", "208Pb"}
-    assert cards[0].node_type == "correlation_plot"
-    assert cards[0].category == "outlier"
-
-
-def test_joint_outliers_absent_from_ordinary_data():
-    """Data without a doubly-extreme group produces nothing."""
-    ctx = _ctx_for(joint_outlier_particles(extreme=0))
-    assert _analyse_joint_outlier(ctx) == []
-
-
-def test_joint_outliers_need_two_elements():
-    """A single element cannot produce a joint outlier."""
-    assert _analyse_joint_outlier(
-        _ctx_for(lognormal_particles(300, "56Fe", 1.0))) == []
-
-
-def test_outlier_category_runs_both_tests():
-    """The category covers the single-element and joint tests together."""
-    cards = DETECTORS["outlier"].run(_ctx_for(joint_outlier_particles()), None)
-    assert any(s.node_type == "correlation_plot" for s in cards)
 
 
 def test_the_same_finding_of_another_isotope_is_shown_once():

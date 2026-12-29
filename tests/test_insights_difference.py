@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from results.insights.evidence import table_from
-from results.insights.figures.build import about_all_samples, figure_for
+from results.insights.figures.build import figure_for
 from results.insights.figures.context import context_from
 from results.insights.figures.difference import find_difference
 from results.insights.figures.short import BLUE, MOST_NAMED, NO_NAME
@@ -54,9 +54,9 @@ def page(shares, key="signature", **more):
     table = table_from(units, pool)
     particles = join_particles([pool[m] for _label, members in units for m in members])
     s = Suggestion("t", "r", key, 0.8, "box_plot", elements=("48Ti",), explain_key=key)
-    ctx = context_from(particles, ["48Ti"], {}, multi_sample=len(units) > 1, groups=len(units), table=table)
+    ctx = context_from(particles, {}, table)
     spec = figure_for(s, ctx)
-    assert render_problems(spec, table) == []
+    assert spec is None or render_problems(spec, table) == []
     return spec
 
 
@@ -111,10 +111,10 @@ def test_nothing_is_said_about_where_particles_come_from():
     assert not any(word in said for word in ("natural", "engineered", "source", "contamination"))
 
 
-def test_one_sample_has_no_difference_and_keeps_the_design_of_before():
+def test_one_sample_has_no_difference_and_no_figure():
     assert find_difference({"A": np.array([1.0])}) is None
     assert find_difference({}) is None
-    assert page({"A": 40})["panels"][0]["kind"] == "bar"
+    assert page({"A": 40}) is None
 
 
 def test_the_card_says_the_same_as_the_figure():
@@ -128,9 +128,3 @@ def test_the_card_says_the_same_as_the_figure():
     assert [card.title for card in cards] == ["Sb is different in 48Ti"]
     said = text(page({"Sa": 20, "Sb": 62, "Sc": 25, "Sd": 22}))
     assert cards[0].reasoning.lower().rstrip(".") in said.lower() and cards[0].samples == ()
-
-
-def test_which_findings_compare_all_samples():
-    def of(key):
-        return about_all_samples(Suggestion("t", "r", key, 0.5, "x"))
-    assert of("comparison") and of("signature") and of("correlation") and not of("composition")

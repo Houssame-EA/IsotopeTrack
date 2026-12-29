@@ -140,7 +140,7 @@ def test_tio2_flags_every_ti_oxide(abund):
     st = statuses(parts)
     assert {st.get(c) for c in ("63Cu", "64Zn", "65Cu", "66Zn")} == {"interference"}
     titles = [c.title for c in analyse_interference(context(parts))]
-    assert "64Zn and 66Zn particles may be Ti interferences" in titles
+    assert "64Zn and 66Zn particles may be made by Ti" in titles
 
 
 def test_saturating_parent_is_checked_on_a_minor_isotope(abund):
@@ -161,7 +161,7 @@ def test_real_zno_particles_leave_a_partial_flag(abund):
     st = statuses(particles)
     assert st["64Zn"] == "partial"
     card = next(c for c in analyse_interference(context(particles)) if "64Zn" in c.title)
-    assert "look like real Zn" in card.reasoning
+    assert "come without it and look real" in card.reasoning
 
 
 def test_real_zn_inside_ti_particles_is_not_an_interference(abund):

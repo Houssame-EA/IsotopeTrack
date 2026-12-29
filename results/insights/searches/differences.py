@@ -12,12 +12,14 @@ from results.insights.figures.difference import (
     said_of_amounts,
     said_of_shares,
 )
+from results.insights.figures.interference import made_by
 from results.insights.figures.pairs import (
     fixed_ratio,
     found_together,
     split_ratio,
 )
 from results.insights.figures.populations import two_kinds, two_ratios_or_one, two_sizes
+from results.insights.figures.short import listed, of_groups
 from results.insights.figures.view import view_of_search
 from results.insights.searches.comparison import comparison_groups
 from utils.unit import units
@@ -58,15 +60,26 @@ def said_again(ctx: AnalysisContext, found):
     kept, view = [], None
     for s in found:
         about_pairs = PAIRS.get(s.explain_key)
-        if about_pairs and len(s.elements) == about_pairs[1]:
+        if about_pairs:
             view = view or view_of_search(ctx)
-            said = about_pairs[0](view, *s.elements)
+            said = about_pairs[0](view, *s.elements) if len(s.elements) == about_pairs[1] else None
             if said is not None:
-                s.title, s.reasoning, s.samples, s.sample_groups = said.headline, said.measured, (), {}
+                words = of_groups if ctx.scope.clusters else str
+                s.title, s.reasoning, s.samples, s.sample_groups = words(said.headline), words(said.measured), (), {}
                 kept.append(s)
             continue
-        if s.explain_key not in ("comparison", "signature") or len(s.elements) != 1:
+        if s.explain_key == "interference" and s.elements[0] in ctx.matrix and s.facts:
+            view = view or view_of_search(ctx)
+            said = made_by(view, *s.elements[:2], s.facts["species"], s.facts["note"], s.facts["least"])
+            if said is not None:
+                where = f" Seen in {listed(said.only)}." if said.only else ""
+                s.reasoning, s.samples, s.sample_groups = " ".join(f"{said.measured} {s.facts['more']}{where}".split()), (), {}
+                kept.append(s)
+            continue
+        if s.explain_key not in ("comparison", "signature"):
             kept.append(s)
+            continue
+        if len(s.elements) != 1:
             continue
         isotope = s.elements[0]
         if s.explain_key == "signature":

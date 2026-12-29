@@ -132,6 +132,7 @@ PANEL_DEFAULTS = {
     'c_label': '',
     'text_styles': {},
     'item_labels': {},
+    'item_colors': {},
     'corr_method': 'pearson',
     'net_method': 'pearson',
     'log_values': False,

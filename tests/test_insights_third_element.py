@@ -49,8 +49,7 @@ def scene(makers, size=700, rename=None):
     units = [(name, (name,)) for name in pool]
     rows = [{**row, "source_sample": name} for name, found in pool.items() for row in found]
     ctx = context_for_stream({"type": "multiple_sample_data", "sample_names": list(pool), "particle_data": rows})
-    figure = context_from(join_particles(list(pool.values())), [P6, P7, FE], {}, multi_sample=len(units) > 1,
-                          groups=len(units), table=table_from(units, pool))
+    figure = context_from(join_particles(list(pool.values())), {}, table_from(units, pool))
     return view_of_table(figure), view_of_search(ctx), figure, ctx
 
 

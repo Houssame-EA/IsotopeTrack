@@ -22,6 +22,13 @@ from results.insights.figures.pairs import (
     number,
 )
 from results.insights.figures.populations import RIGHT
+from results.insights.figures.ratio_window import (
+    bias_of,
+    corrected,
+    in_window,
+    ratio_value,
+    window_rule,
+)
 from results.insights.figures.short import BLUE, GREY, PLAIN, short_page
 from results.insights.figures.view import View
 
@@ -60,28 +67,6 @@ class Shift(Said):
     errors: float = 0.0
 
 
-def _in_window(view: View, num, den, window):
-    """The particles whose ratio can be trusted: both isotopes found, and the larger one neither weak nor saturated."""
-    a, b = view.amount_in_counts(num), view.amount_in_counts(den)
-    use = (a > 0) & (b > 0)
-    if window:
-        signal = view.amount_in_counts(window[0])
-        use &= signal >= window[1]
-        if len(window) > 2 and window[2] is not None:
-            use &= signal < window[2]
-    return a, b, use
-
-
-def _window_rule(num, den, window) -> str:
-    """The same particles as a filter of the Figure Builder."""
-    rule = f"counts:{num} > 0 and counts:{den} > 0"
-    if window:
-        rule += f" and counts:{window[0]} >= {window[1]:.6g}"
-        if len(window) > 2 and window[2] is not None:
-            rule += f" and counts:{window[0]} < {window[2]:.6g}"
-    return rule
-
-
 def _difference(a, b, more, less, classes):
     """The relative difference of a ratio between two groups, compared inside each class and then averaged.
 
@@ -101,7 +86,7 @@ def _difference(a, b, more, less, classes):
     return float(np.average(found, weights=weights)), float(np.sum(weights) ** -0.5)
 
 
-def ratio_with(view: View, num, den, third, window=None) -> Shift | None:
+def ratio_with(view: View, num, den, third, window=None, bias=1.0) -> Shift | None:
     """Whether an isotope ratio is another one in the particles with more of a third element.
 
     The ratio of a group is that of its summed counts. The groups are compared inside each sample, so that a sample
@@ -115,11 +100,12 @@ def ratio_with(view: View, num, den, third, window=None) -> Shift | None:
         third: An isotope of another element.
         window: ``(isotope, lowest, highest)`` counts between which the ratio is trusted, see
             :func:`~results.insights.searches.isotope_values.ratio_cut`.
+        bias: The factor that corrects the ratio for mass bias.
 
     Returns:
         What was found, or None when the ratio does not clearly change.
     """
-    a, b, use = _in_window(view, num, den, window)
+    a, b, use = in_window(view, num, den, window, bias)
     amount = view.amount(third)
     held = use & (amount > 0)
     if held.sum() < FEWEST_IN_GROUP:
@@ -180,28 +166,28 @@ def third_figure(s, ctx: FigureContext) -> dict | None:
     if not start:
         return None
     (view, names, unit), (num, den, third) = start, s.elements
-    window = (s.facts or {}).get("ratio_cut")
-    said = ratio_with(view, num, den, third, window)
+    window, bias = (s.facts or {}).get("ratio_cut"), bias_of(ctx, num, den)
+    said = ratio_with(view, num, den, third, window, bias)
     if not said:
         return None
-    used, value = _window_rule(num, den, window), expression_of(unit, third)
+    used, value = window_rule(num, den, window), expression_of(unit, third)
     more = f"{value} > {said.cut:.6g}"
     words = (f"more {third}", f"less or no {third}") if said.cut else (f"with {third}", f"without {third}")
     groups = [{"name": words[0], "when": more, "color": BLUE}, {"name": words[1], "when": f"not ({more})", "color": GREY}]
     panels = [{"kind": "histogram", "title": f"How much {third} is in the {_element(num)} particles?", "value": value,
                "log_x": True, "bins": 8, "color": GREY, "filter": used, "x_label": f"{third} ({_unit_text(ctx, unit)})",
-               "y_label": "Particles", "y2": f"{num} / {den}", "y2_mode": "mean", "y2_label": f"{num} / {den} (± 95%)",
+               "y_label": "Particles", "y2": ratio_value(num, den, bias), "y2_mode": "mean", "y2_label": f"{num} / {den} (± 95%)",
                "y2_color": RIGHT, **PLAIN}]
     dark = "#4b5563"
     if len(names) < 2:
         rules = [{**group, "color": color} for group, color in zip(groups, (BLUE, dark))]
     else:
-        a, b, use = _in_window(view, num, den, window)
+        a, b, use = in_window(view, num, den, window)
         big = sorted(names, key=lambda name: -(view.samples[name] & use).sum())[:MOST_SAMPLES]
         rules = [{"name": f"{name}, {'more' if said.cut else 'with'}" if place == 0 else f"{'less' if said.cut else 'without'}",
                   "when": f"sample == {json.dumps(name)} and ({group['when']})", "color": (BLUE, dark)[place]}
                  for name in names if name in big for place, group in enumerate(groups)]
-    panels.append({"kind": "estimate", "title": f"With {words[0]}, and with {words[1]}" if said.cut else f"{words[0].capitalize()}, and {words[1]}", "value": f"{num} / {den}",
+    panels.append({"kind": "estimate", "title": f"With {words[0]}, and with {words[1]}" if said.cut else f"{words[0].capitalize()}, and {words[1]}", "value": ratio_value(num, den, bias),
                    "filter": used, "group_by": "rules", "rules": rules, "show_other": False, "est_median": False,
                    "est_replicates": False, "annotate": False, "show_n": False, "x_label": f"{num} / {den} (± 95%)", **PLAIN})
-    return short_page(panels, _text(said), ctx, (1.1, 1.0))
+    return short_page(panels, _text(said) + corrected(bias), ctx, (1.1, 1.0))

@@ -181,7 +181,8 @@ def draw_bar(fig, ax, panel, table, report, style):
         cats, series = item_names, [(g.label, g.color) for g in groups]
     else:
         cats = [g.label for g in groups]
-        series = [(name, pal[k % len(pal)]) for k, name in enumerate(item_names)]
+        own = panel.get('item_colors') or {}
+        series = [(name, own.get(exprs[k]) or pal[k % len(pal)]) for k, name in enumerate(item_names)]
         H, ERR, LOW, HIGH = H.T, ERR.T, LOW.T, HIGH.T
     n_series = H.shape[1]
     stacked = bool(panel.get('stacked')) and n_series > 1
