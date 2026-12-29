@@ -187,6 +187,70 @@ def test_replicate_findings_still_get_their_own_selector(canvas, panel):
     assert "replicates apart" in panel._card_source(s)
 
 
+def _fe(samples, elements=("56Fe",)):
+    """A finding about Fe in the groups A and B."""
+    return Suggestion("Fe by group", "r", "comparison", 0.8, "box_plot", elements=elements, samples=samples,
+                      sample_groups=tuple((name, name[0]) for name in samples))
+
+
+@pytest.mark.parametrize("grouped", [True, False])
+@pytest.mark.parametrize("number", [0, 1])
+def test_a_figure_connects_to_the_node_that_has_the_samples(canvas, panel, grouped, number):
+    """Also when everything is searched: the figure gets what the user's node sends, and can be drawn."""
+    from tests.figure_checks import render_problems, table_for
+    _app, _dlg, sc, multi, _single, _owner = canvas
+    for config in multi.sample_config.values():
+        config["sum_group"] = config["sum_group"] if grouped else ""
+    panel.set_node(number) if number else panel.scan(force=True)
+    before = len(sc.workflow_nodes)
+    panel._add_figure(_fe(("A_1", "A_2", "B_1", "B_2")))
+    (figure,) = sc.workflow_nodes[before:]
+    assert any(lk.source_node is multi and lk.sink_node is figure for lk in sc.workflow_links)
+    sent = multi.get_output_data()
+    assert sent["sample_names"] == (["A", "B"] if grouped else ["A_1", "A_2", "B_1", "B_2"])
+    assert render_problems(figure.config, table_for(sent, "Counts")) == []
+
+
+def test_a_node_of_its_own_when_no_node_has_what_is_needed(canvas, panel):
+    """Node 1 has no C and no Pb, and with two nodes that fit it is not clear which one is meant."""
+    from results.canvas.kinds import NODE_KINDS
+    _app, _dlg, sc, multi, _single, owner = canvas
+    panel.scan(force=True)
+    assert panel._direct_node(_fe(("A_1", "B_1"))) is multi
+    assert panel._direct_node(_fe(("A_1", "C"))) is None
+    assert panel._direct_node(_fe(("A_1", "B_1"), ("208Pb",))) is None
+    second = NODE_KINDS["multiple_sample_selector"](owner)
+    second.selected_samples = list(multi.selected_samples)
+    sc.add_node(second, QPointF(300, 700))
+    assert panel._direct_node(_fe(("A_1", "B_1"))) is None
+
+
+def test_sample_nodes_have_one_highlight(canvas):
+    """Hovering a Single Sample node draws the ring of all nodes and nothing else."""
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from PySide6.QtWidgets import QGraphicsSceneHoverEvent
+    _app, _dlg, sc, _multi, single, _owner = canvas
+    item = sc.node_items[single]
+    images = []
+    for hovered in (False, True):
+        if hovered:
+            item.hoverEnterEvent(QGraphicsSceneHoverEvent(QEvent.GraphicsSceneHoverEnter))
+            item.hover_timer.stop()
+        image = QImage(200, 200, QImage.Format_ARGB32)
+        image.fill(QColor("white"))
+        painter = QPainter(image)
+        painter.translate(40, 40)
+        item.paint(painter, None)
+        painter.end()
+        images.append(image)
+    radius, centre = item.icon_d / 2 + 6, (40 + item.width / 2, 44 + item.icon_d / 2)
+    outside = [(x, y) for x in range(200) for y in range(200)
+               if (x - centre[0]) ** 2 + (y - centre[1]) ** 2 > radius ** 2]
+    assert all(images[0].pixel(x, y) == images[1].pixel(x, y) for x, y in outside)
+    assert images[0] != images[1]
+
+
 def _settle(app, until, seconds=20.0):
     """Process events until *until* is true or the time runs out."""
     import time

@@ -1,7 +1,6 @@
 """What is drawn of the nodes that choose samples."""
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QPen
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from results.canvas.node_item import NodeItem, StatusNodeMixin
@@ -18,7 +17,6 @@ class SampleSelectorNodeItem(NodeItem, StatusNodeMixin):
         wf.configuration_changed.connect(self.update)
         wf.configuration_changed.connect(self._trigger)
         self.setAcceptHoverEvents(True)
-        self._hovered = False
 
         self._tooltip_widget = ModernNodeTooltip()
         self._tooltip_widget.hide()
@@ -37,14 +35,6 @@ class SampleSelectorNodeItem(NodeItem, StatusNodeMixin):
             badge, bc = "⟳", DS.PURPLE
         else:
             badge, bc = "!", DS.ERROR
-
-        if self._hovered:
-            glow_color = QColor("#6366F1")
-            for i in range(18, 0, -1):
-                glow_color.setAlpha(int(120 * (1 - i / 18)))
-                painter.setPen(QPen(glow_color, i * 1.2))
-                painter.setBrush(Qt.NoBrush)
-                painter.drawEllipse(self.boundingRect().center(), i * 2.2, i * 2.2)
 
         if self._is_calc_busy():
             badge, bc = "⏳", DS.WARNING
@@ -132,7 +122,6 @@ class SampleSelectorNodeItem(NodeItem, StatusNodeMixin):
 
     def hoverEnterEvent(self, event):
         super().hoverEnterEvent(event)
-        self._hovered = True
         self.hover_pos = event.screenPos()
         self.hover_timer.start(400)
         self.update()
@@ -146,7 +135,6 @@ class SampleSelectorNodeItem(NodeItem, StatusNodeMixin):
     def hoverLeaveEvent(self, event):
         self.hover_timer.stop()
         self._tooltip_widget.hide()
-        self._hovered = False
         super().hoverLeaveEvent(event)
         self.hover_pos = None
         self.update()

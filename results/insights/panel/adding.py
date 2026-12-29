@@ -11,7 +11,15 @@ from core.model import isotopes_of
 from results.figure_builder.core.limits import detection_limits
 from results.figure_builder.core.massbias import node_reference
 from results.insights import evidence as _evidence
-from results.insights.canvas_nodes import find_batch_node, find_selector
+from results.insights.canvas_nodes import (
+    OneNode,
+    checked_samples,
+    find_batch_node,
+    find_selector,
+    node_labels,
+    node_number,
+    selector_nodes,
+)
 from results.insights.figures.build import figure_for
 from results.insights.figures.context import context_from
 from results.insights.panel.describe import (
@@ -20,6 +28,7 @@ from results.insights.panel.describe import (
     selection_units,
 )
 from results.insights.panel.placing import find_source_node, place_branch
+from results.insights.replicates import user_group_map
 from results.insights.scope import raw_pool
 from results.insights.suggestion import Suggestion
 from results.particle_reader import join_particles, keep_isotopes, particle_values
@@ -71,13 +80,50 @@ class AddingPart:
         """The selector node a card's plot connects straight to, or ``None``.
 
         When one numbered node is searched, its plots hang off that node and
-        get exactly what it sends on; findings about single replicates still
-        get their own selector (see :data:`~results.insights.panel.describe.OWN_SELECTOR_CATEGORIES`).
+        get exactly what it sends on. When everything is searched, they hang
+        off the sample node that sends on what the finding needs, if there is
+        one and only one (see :meth:`_sends_what_it_needs`). Findings about
+        single replicates still get their own selector (see
+        :data:`~results.insights.panel.describe.OWN_SELECTOR_CATEGORIES`).
         """
         scope = self._scope
-        if scope is None or scope.origin != "node" or scope.blanks or s.category in OWN_SELECTOR_CATEGORIES:
+        if scope is None or s.category in OWN_SELECTOR_CATEGORIES:
             return None
-        return find_selector(self._scene, scope.node_number)
+        if scope.origin == "node":
+            return None if scope.blanks else find_selector(self._scene, scope.node_number)
+        nodes = [node for node in selector_nodes(self._scene) if self._sends_what_it_needs(node, s)]
+        return nodes[0] if len(nodes) == 1 else None
+
+    def _sends_what_it_needs(self, node, s: Suggestion) -> bool:
+        """Whether a sample node sends on the samples and isotopes of a finding.
+
+        Args:
+            node: A Single or Multi-Sample node.
+            s: The finding.
+        """
+        checked = set(checked_samples(node))
+        if not checked or checked & set(self._scope.blanks):
+            return False
+        if not checked >= {member for _label, members in selection_units(s, self._scope) for member in members}:
+            return False
+        labels = node_labels(node)
+        return not labels or set(labels) >= set(s.elements)
+
+    def _units_of(self, node):
+        """The samples as a node sends them on: ``(label, members)`` pairs, one for each group that it puts together.
+
+        A figure behind the node only knows these names. Replicates that Insights recognised by their names, but
+        that the node keeps apart, are therefore samples of their own.
+        """
+        if self._scope.clusters:
+            return node_units(self._scope)
+        loaded = raw_pool(self._scene, self._pw, self._scope)
+        names = [name for name in checked_samples(node) if len(loaded.get(name) or ())]
+        together = user_group_map(OneNode(node), names)
+        units: dict[str, list[str]] = {}
+        for name in names:
+            units.setdefault(together.get(name, name), []).append(name)
+        return [(label, tuple(members)) for label, members in units.items()]
 
     def _add_figure(self, s: Suggestion):
         """Add the figure that walks through a finding, panels a to f with a legend.
@@ -90,11 +136,12 @@ class AddingPart:
             s: The finding.
         """
         direct = self._direct_node(s)
-        units = node_units(self._scope) if direct is not None else selection_units(s, self._scope)
+        units = self._units_of(direct) if direct is not None else selection_units(s, self._scope)
         samples = [m for _label, members in units for m in members]
         pool = raw_pool(self._scene, self._pw, self._scope)
-        if direct is not None and self._scope.labels:
-            pool = {name: keep_isotopes(pool.get(name) or [], self._scope.labels) for name in samples}
+        sent = self._scope.labels or (node_labels(direct) if direct is not None else ())
+        if direct is not None and sent:
+            pool = {name: keep_isotopes(pool.get(name) or [], sent) for name in samples}
         particles = join_particles([pool.get(name) or [] for name in samples])
         labels = list(s.elements)
         for panel in (s.config or {}).get("panels") or []:
@@ -179,7 +226,7 @@ class AddingPart:
             scene.add_node(plot_node, parked)
             scene.add_link(direct, "output", plot_node, "input")
             place_branch(scene, [plot_node], direct)
-            self._flash_status(f"Added plot, connected to node {self._scope.node_number}")
+            self._flash_status(f"Added plot, connected to node {node_number(direct)}")
             return
 
         selector = self._build_scoped_selector(s, NODE_KINDS, narrow_elements)
