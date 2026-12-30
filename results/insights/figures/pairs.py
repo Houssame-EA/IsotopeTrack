@@ -83,7 +83,7 @@ def percent(value) -> str:
 
 
 def _where(some, looked_at, view) -> str:
-    """``in every sample``, ``in A6 and A7``, or nothing when there is only one sample.
+    """``in every sample``, ``in A6 and A7``, ``in all samples together`` when no sample shows it alone, or nothing for one sample.
 
     Args:
         some: The samples that have what was found.
@@ -92,6 +92,8 @@ def _where(some, looked_at, view) -> str:
     """
     if len(view.samples) < 2:
         return ""
+    if not some:
+        return " in all samples together"
     if len(some) < len(looked_at) or len(some) <= 3 and len(some) < len(view.samples):
         return f" in {listed(some)}"
     return " in every sample" if len(some) == len(view.samples) else f" in all {len(some)} samples with enough particles"

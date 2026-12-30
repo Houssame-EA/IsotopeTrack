@@ -86,6 +86,14 @@ def test_a_ratio_far_from_nature():
     assert said.measured in spec["panels"][-1]["text"] and render_problems(spec, figure.table) == []
 
 
+def test_a_ratio_that_no_sample_shows_alone():
+    """Many samples with few particles: the whole search used to end here."""
+    many = {f"S{i}": two_isotopes(S8, S9, 0.026, middle=6000) for i in range(30)}
+    view, _search, _figure, ctx = views(*samples(many, size=5))
+    said = against_nature(view, S9, S8, ratio_facts(ctx, S9, S8)["ratio_cut"])
+    assert said.headline.endswith("below the natural ratio in all samples together") and said.only == ()
+
+
 def test_a_natural_ratio_says_nothing():
     """Also with a few percent of mass bias."""
     ctx = views(*samples({"Sa": two_isotopes(S8, S9, 0.0508 * 1.05), "Sb": two_isotopes(S8, S9, 0.0508 * 1.05)}, size=1500))[3]
