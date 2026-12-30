@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from tools.claude_desktop import SHOWN, chosen
 from tools.theme import Palette, dialog_qss, theme
 from widget.modern_controls import ToggleSwitch, chevron_icon, mix_colors
 from utils.unit import (
@@ -33,12 +34,14 @@ PAGE_APPEARANCE = "appearance"
 PAGE_UNITS = "units"
 PAGE_AUTOSAVE = "autosave"
 PAGE_UPDATES = "updates"
+PAGE_CLAUDE = "claude"
 
 _PAGES = (
     (PAGE_APPEARANCE, "Appearance", "fa6s.palette"),
     (PAGE_UNITS, "Units && Format", "fa6s.ruler"),
     (PAGE_AUTOSAVE, "Auto Save", "fa6s.floppy-disk"),
     (PAGE_UPDATES, "Updates && Privacy", "fa6s.shield-halved"),
+    (PAGE_CLAUDE, "Claude Desktop", "fa6s.link"),
 )
 
 _SETTINGS_ORG = "IsotopeTrack"
@@ -433,15 +436,9 @@ class SettingsWindow(QDialog):
             (PAGE_AUTOSAVE, self._build_autosave),
             (PAGE_UPDATES, self._build_updates),
         ):
-            page = builder()
-            page.finish()
-            scroll = QScrollArea()
-            scroll.setObjectName("settingsScroll")
-            scroll.setWidgetResizable(True)
-            scroll.setFrameShape(QFrame.Shape.NoFrame)
-            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            scroll.setWidget(page)
-            self._page_index[key] = self._stack.addWidget(scroll)
+            self._add_page(key, builder)
+        self._claude_page = None
+        self.show_claude(chosen(SHOWN))
         root.addWidget(self._stack, 1)
 
         ref = weakref.ref(self)
@@ -502,6 +499,28 @@ class SettingsWindow(QDialog):
         except ImportError:
             _itk_log.debug("App version unavailable")
         return side
+
+    def _add_page(self, key, builder) -> None:
+        """Build a page and put it into a frame that scrolls."""
+        page = builder()
+        page.finish()
+        scroll = QScrollArea()
+        scroll.setObjectName("settingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(page)
+        self._page_index[key] = self._stack.addWidget(scroll)
+
+    def show_claude(self, shown: bool) -> None:
+        """Show or hide the page of the link with Claude Desktop, see :mod:`ui.claude_entry`."""
+        if shown and self._claude_page is None:
+            self._add_page(PAGE_CLAUDE, self._build_claude)
+        elif shown:
+            self._claude_page.tell()
+        self._nav_buttons[PAGE_CLAUDE].setVisible(shown)
+        if not shown and self._stack.currentIndex() == self._page_index.get(PAGE_CLAUDE):
+            self.show_page(PAGE_APPEARANCE)
 
     def show_page(self, key: str) -> None:
         """Show the page named *key* (one of the ``PAGE_*`` constants)."""
@@ -760,6 +779,13 @@ class SettingsWindow(QDialog):
                      self._crash_toggle)
         return page
 
+    def _build_claude(self) -> _Page:
+        from ui.dialogs.claude_page import ClaudePage
+        page = _Page("Claude Desktop", "Ask in Claude Desktop about the particles that are open in IsotopeTrack. "
+                     "The analysis runs on this computer. Dev new.")
+        self._claude_page = ClaudePage(page, self)
+        return page
+
     def _check_updates_now(self) -> None:
         owner = self.parent()
         windows = [owner] if owner is not None else _main_windows()
@@ -779,6 +805,8 @@ class SettingsWindow(QDialog):
             toggle.setChecked(value)
             toggle.blockSignals(False)
         self._load_units(units.current)
+        if self._claude_page is not None:
+            self._claude_page.tell()
         self._sync_theme_cards()
 
     def _apply_theme(self) -> None:
@@ -787,6 +815,8 @@ class SettingsWindow(QDialog):
         for btn in self._nav_buttons.values():
             btn.setIcon(qta.icon(btn.property("iconName"),
                                  color=p.text_secondary, color_active=p.text_primary))
+        if self._claude_page is not None:
+            self._claude_page.tell()
         self._sync_theme_cards()
         for w in self.findChildren(ToggleSwitch):
             w.update()

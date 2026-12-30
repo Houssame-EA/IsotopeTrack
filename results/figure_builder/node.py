@@ -30,12 +30,25 @@ class FigureBuilderNode(WorkflowNode):
         self.parent_window = parent_window
         self.position = None
         self.config = E.default_spec()
+        self.code_problems = {}
         self.input_data = None
+
+    @property
+    def input_data(self):
+        """dict | None: The data of the figure, in the units of the Settings. Without it nothing else is kept either."""
+        return self._input
+
+    @input_data.setter
+    def input_data(self, data):
+        self._input = data
+        if data is None:
+            self._source = self._code = None
 
     def process_data(self, input_data):
         """Receive the upstream stream and fill empty axes with the first isotopes."""
         if not input_data:
             return
+        self._source = input_data
         input_data = units.convert_input(input_data)
         self.input_data = input_data
         self.config = E.normalise_spec(self.config)
@@ -54,7 +67,38 @@ class FigureBuilderNode(WorkflowNode):
             attach_limits(table, window)
         from results.figure_builder.core.massbias import attach
         attach(table, window, getattr(self, 'scene_ref', None))
+        self.redraw_code(self.config)
         return table
+
+    @property
+    def code(self):
+        """results.ai.live_code.CodeRunner: Runs the code of the AI on the particles of this node."""
+        if self._code is None:
+            from results.ai.live_code import CodeRunner
+            self._code = CodeRunner()
+        self._code.feed(self._source, self.parent_window or (self._source or {}).get('parent_window'))
+        return self._code
+
+    def redraw_code(self, spec):
+        """Draw the figures of the AI again whose samples or code changed.
+
+        Args:
+            spec (dict): The design; its panels are changed in place. What went wrong is in ``code_problems``, by panel.
+
+        Returns:
+            set[str]: The panels with a new drawing.
+        """
+        coded = [panel for panel in spec.get('panels') or [] if panel.get('kind') == 'drawn' and (panel.get('code') or '').strip()]
+        self.code_problems, new = {}, set()
+        if coded:
+            from results.ai.live_code import draw_again
+            for panel in coded:
+                changed, problem = draw_again(panel, self.code)
+                if changed:
+                    new.add(panel['id'])
+                if problem:
+                    self.code_problems[panel['id']] = problem
+        return new
 
     @property
     def _figure_thumbnail(self):

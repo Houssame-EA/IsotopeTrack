@@ -6,6 +6,7 @@ from results.ai.acquisition import WindowAcquisition, quality_frame
 from results.ai.benchmark import build_questions, score
 from results.ai.data import Dataset
 from results.ai.dialog import runs_here
+from results.ai.large_table import LargeTable
 from results.ai.prompts import (
     build_system_prompt,
     dataset_brief,
@@ -93,3 +94,28 @@ def test_an_empty_conversation_shows_questions(dialog):  # noqa: F811
 def test_only_a_model_on_this_computer_is_called_local():
     assert runs_here({"backend": "ollama"}) and runs_here({"backend": "mlx", "mlx_host": "http://localhost:8080"})
     assert not runs_here({"backend": "custom"}) and not runs_here({"backend": "mlx", "mlx_host": "http://10.0.0.5:8080"})
+
+
+def test_the_limits_of_a_large_table_do_not_copy_every_column(data, monkeypatch):
+    """Copying all columns for every isotope and sample took minutes in a project with 76 isotopes and 18 samples."""
+    context = data[2]
+    usual = Dataset(context)
+    masses = {el: {"mass_fg": dict.fromkeys(usual.samples, 0.02), "diameter_nm": dict.fromkeys(usual.samples, 20.0)}
+              for el in usual.elements}
+    usual.set_limits({el: dict(entry) for el, entry in masses.items()})
+    monkeypatch.setattr("results.ai.data.LARGE", 1)
+    large = Dataset(context)
+    assert type(large.df).__name__ == "LargeTable"
+    taken = []
+    get = LargeTable.__getitem__
+    monkeypatch.setattr(LargeTable, "__getitem__", lambda self, key: taken.append(key) or get(self, key))
+    large.set_limits(masses)
+    assert all(isinstance(key, str) or len(key) == 1 for key in taken)
+    assert large.limits() == usual.limits()
+    for el in usual.elements:
+        for sample in usual.samples:
+            rows = usual.df[usual.df["sample"] == sample]
+            found = (rows[f"particle_mass_fg_{el}"] / rows[f"mass_fg_{el}"]).dropna() \
+                if f"particle_mass_fg_{el}" in rows else []
+            ratio = float(np.median(found)) if len(found) else 1.0
+            assert usual.limits()[el]["particle_mass_fg"][sample] == pytest.approx(0.02 * ratio)

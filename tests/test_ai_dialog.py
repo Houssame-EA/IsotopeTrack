@@ -18,7 +18,8 @@ from results.ai.benchmark import DATASETS, build_questions, make_variant, refere
 from results.ai.node import AIAssistantNode
 from results.ai.synthetic import make_dataset
 from results.ai.prompts import NO_CODE_PREFIX
-from results.ai.widgets import FigureBubble, InteractiveTableBubble, NoticeBubble, StreamBubble
+from results.ai.check_view import CheckedFigure
+from results.ai.widgets import InteractiveTableBubble, NoticeBubble, StreamBubble
 
 
 class ScriptedWorker(QObject):
@@ -120,7 +121,8 @@ def test_failed_code_is_corrected_and_takeaway_checked(dialog):
     _pump(dialog)
     assert not ScriptedWorker.script
     assert len(_of(dialog, InteractiveTableBubble)) == 1
-    assert len(_of(dialog, FigureBubble)) == 1
+    [figure] = _of(dialog, CheckedFigure)
+    assert figure.theirs._fig is not None and figure.line.label.text()
     notices = [w._lbl.text() for w in _of(dialog, NoticeBubble)]
     assert any('corrected its code 1 time' in n for n in notices)
     assert any('12.5' in n for n in notices) and not any('94.42' in n for n in notices)
@@ -186,7 +188,7 @@ def test_export_report(dialog, tmp_path, monkeypatch):
     ScriptedWorker.script += [
         "Plotting.\n```python\nfig, ax = plt.subplots()\nax.plot([1, 2], [1, 4])\n"
         "ax.set_xlabel('x'); ax.set_ylabel('y')\n```",
-        "A straight line.",
+        "It is only a line, as you asked.", "A straight line.",
     ]
     dialog._input.setText("plot")
     dialog._send()
@@ -196,6 +198,26 @@ def test_export_report(dialog, tmp_path, monkeypatch):
     dialog._export_report()
     html = target.read_text()
     assert 'data:image/png;base64' in html and 'Code that ran' in html
+
+
+HISTOGRAM = ("Ti.\n```python\nfig, ax = plt.subplots()\nax.hist(df[col('mass_fg', 'Ti')].dropna(){}, bins=30)\n"
+             "ax.set_xlabel('Ti mass (fg)'); ax.set_ylabel('Particles')\n```")
+
+
+@pytest.mark.parametrize("second", [HISTOGRAM.format(""), "It is right like this.", "```python\nraise ValueError('no')\n```"])
+def test_the_model_is_asked_once_about_a_figure_that_is_not_the_same(dialog, second):
+    """A corrected figure takes its place; without one, or when its code fails, the first figure stays."""
+    failed = "ValueError" in second
+    ScriptedWorker.script += [HISTOGRAM.format(".head(200)"), *[second] * (4 if failed else 1), "Most are small."]
+    dialog._input.setText("Ti mass?")
+    dialog._send()
+    _pump(dialog)
+    [figure] = _of(dialog, CheckedFigure)
+    asked = [request for request in ScriptedWorker.requests if "[FIGURE CHECK] The app" in request.msgs[-1]["content"]]
+    assert len(asked) == 1 and "NOT THE SAME" in asked[0].msgs[-1]["content"]
+    assert ("Checked: the same" in figure.line.label.text()) == (second == HISTOGRAM.format(""))
+    kept = [record for record in dialog._cur.transcript if record["kind"] == "figure"]
+    assert len(kept) == 1 and kept[0]["check"]["state"] == ("same" if second == HISTOGRAM.format("") else "different")
 
 
 def test_benchmark_reference_passes_and_wrong_model_fails():

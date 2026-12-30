@@ -77,7 +77,8 @@ class PastePart:
                 self.spec['panels'].append(panel)
         self.sketch.set_spec(self.spec)
         self.sketch.select(made[0]['id'])
-        self._status_note = f"{len(made)} image{'s' if len(made) > 1 else ''} pasted"
+        images, several = all(panel['kind'] == 'image' for panel in made), 's' if len(made) > 1 else ''
+        self._status_note = f"{len(made)} image{several} pasted" if images else f"{len(made)} panel{several} added"
         self._on_layout()
 
     def _add_together(self, made: list[dict], empty: bool):

@@ -32,6 +32,9 @@ import pandas as pd
 
 from results.ai import analysis
 from results.ai.analysis import element_symbol
+from results.ai.check_groups import groups_in
+from results.ai.check_records import Recorder
+from results.ai.check_shows import shows
 from results.ai.figures import (
     NAMESPACE as FIGURE_NAMESPACE, PANEL_LABEL_GID, STYLE, FigureCollector, PyplotShim, axes_title,
     describe_figure, lab_colors, render_png, style_figure,
@@ -41,6 +44,7 @@ from results.ai.saved_chats import pack_figure
 _itk_log = logging.getLogger("IsotopeTrack.results.ai.sandbox")
 
 CODE_EXEC_TIMEOUT = None
+MOST_NEW_COLUMNS = 40
 MAX_STDOUT_CHARS = 20000
 MAX_TABLE_ROWS = 2000
 
@@ -321,6 +325,8 @@ class ExecResult:
         notes (list): Things the model should know that need no fix, e.g. a
             figure left out because nothing was drawn on it.
         numbers (list): Every number produced, for the fabrication check.
+        records (list): What the functions of the app gave to the code, for the check of its figures.
+        groups (dict): Groups of samples that the code made, by their names.
     """
 
     text: str = ''
@@ -331,6 +337,8 @@ class ExecResult:
     warnings: list = field(default_factory=list)
     notes: list = field(default_factory=list)
     numbers: list = field(default_factory=list)
+    records: list = field(default_factory=list)
+    groups: dict = field(default_factory=dict)
 
     @property
     def produced(self):
@@ -463,6 +471,15 @@ def error_hint(exc, ns, ds):
     return '\n'.join("Hint: " + h for h in hints)
 
 
+def _load_the_rest_of_numpy():
+    """numpy loads a few parts at their first use, which generated code cannot do: it has no imports."""
+    some = np.ones(2)
+    return some.mean(), some.std(), some.var(), some.min(), some.max(), some.any(), str(some), repr(some)
+
+
+_load_the_rest_of_numpy()
+
+
 def _bind(fn, ds):
     """Close an analysis function over the dataset, keeping its docstring."""
     def bound(*args, **kwargs):
@@ -473,7 +490,7 @@ def _bind(fn, ds):
     return bound
 
 
-def build_namespace(ds, collector, tables, findings):
+def build_namespace(ds, collector, tables, findings, recorder=None):
     """Assemble what generated code can see.
 
     Args:
@@ -481,10 +498,13 @@ def build_namespace(ds, collector, tables, findings):
         collector (FigureCollector): Receives the figures.
         tables (list): Receives ``show_table`` output.
         findings (list): Receives ``record_finding`` output.
+        recorder (Recorder): Keeps what the functions of the app return.
 
     Returns:
         dict: The exec namespace.
     """
+    recorder = recorder or Recorder()
+
     def show_table(data, rows=None, title=''):
         """Show a DataFrame, a dict, a list of dicts or headers and rows as a table."""
         if isinstance(rows, str) and not title:
@@ -528,7 +548,7 @@ def build_namespace(ds, collector, tables, findings):
     ns = {
         '__builtins__': SAFE_BUILTINS,
         'np': np, 'pd': pd, 'math': math, 'Counter': Counter, 'defaultdict': defaultdict,
-        'df': ds.df, 'particles': ds.particles, 'elements': ds.elements,
+        'df': ds.df.copy(deep=False), 'particles': ds.particles, 'elements': ds.elements,
         'samples': ds.samples, 'sample_names': ds.samples,
         'sample_name': ds.default_sample, 'runs': ds.runs(),
         'limits': ds.limits(), 'per_ml_factor': ds.per_ml_factor(),
@@ -536,12 +556,13 @@ def build_namespace(ds, collector, tables, findings):
         'show_table': show_table, 'record_finding': record_finding,
         'lod': lod, 'col': col, 'element': ds.resolve_element, 'symbol': element_symbol,
         'new_figure': collector.new_figure, 'plt': plt,
-        'signal': signal, 'sample_summary': sample_summary, 'data_quality': data_quality, 'lab_style': lab_style,
+        'signal': recorder.kept(signal), 'sample_summary': recorder.kept(sample_summary), 'data_quality': recorder.kept(data_quality),
+        'lab_style': lab_style, 'shows': shows,
         'SAMPLE_COLORS': lab_colors(ds.samples),
     }
     ns.update(FIGURE_NAMESPACE)
     for name, fn in analysis.FUNCTIONS.items():
-        ns[name] = _bind(fn, ds)
+        ns[name] = recorder.kept(_bind(fn, ds), name)
     try:
         from scipy import stats
         ns['stats'] = stats
@@ -662,6 +683,23 @@ def _finish_figures(collector, result):
             result.warnings.append(f"Figure {i} is empty: nothing was drawn on it, so nothing could be shown.")
 
 
+def _keep_what_was_made(ns, ds, recorder, result):
+    """Keep what the check of the figures needs, and the columns that the code added to the table for the next one.
+
+    The code worked on a copy, so that it cannot change the values that the app has.
+    """
+    frame = ns.get('df')
+    try:
+        if isinstance(frame, pd.DataFrame) and len(frame) == len(ds.df) and frame.index.equals(ds.df.index):
+            for name in [one for one in frame.columns if one not in ds.df.columns][:MOST_NEW_COLUMNS]:
+                ds.df[name] = frame[name]
+        if result.figures:
+            result.records = recorder.records
+            result.groups = groups_in(ns, ds.samples, ds.df if len(ds.df) else None, ds.usual_columns)
+    except Exception:
+        _itk_log.exception("What the code made could not be read")
+
+
 def execute(code, ds, timeout=CODE_EXEC_TIMEOUT, stop_event=None):
     """Run generated code against a dataset.
 
@@ -687,9 +725,9 @@ def execute(code, ds, timeout=CODE_EXEC_TIMEOUT, stop_event=None):
         result.error = refused
         return result
     collector = FigureCollector()
-    tables, findings = [], []
+    tables, findings, recorder = [], [], Recorder()
     try:
-        ns = build_namespace(ds, collector, tables, findings)
+        ns = build_namespace(ds, collector, tables, findings, recorder)
     except Exception as e:
         _itk_log.exception("Could not prepare the sandbox")
         result.error = f"The data could not be prepared — {type(e).__name__}: {e}"
@@ -751,6 +789,7 @@ def execute(code, ds, timeout=CODE_EXEC_TIMEOUT, stop_event=None):
         result.error = err[0]
         collector.figures = [f for f in collector.figures if _has_content(f)]
     _finish_figures(collector, result)
+    _keep_what_was_made(ns, ds, recorder, result)
     nums = floats_in_text(text)
     for t in tables:
         nums.extend(_numbers_in_table(t))
@@ -802,6 +841,17 @@ def compact_table(tbl, max_rows=15):
     return "\n".join(lines)
 
 
+def _check_note(check):
+    """What the model hears of the check that the app made of a figure; nothing when it could not be checked."""
+    if not check:
+        return ''
+    if check['state'] == 'unknown':
+        why = f" ({check['problem']})" if check.get('problem') else ''
+        return f"\nCHECK BY THE APP: it could not work out this figure{why}. shows(ax, ...) tells it what a plot shows."
+    return (f"\nCHECK BY THE APP ({'NOT THE SAME' if check['state'] == 'different' else 'the same'}), "
+            f"also shown to the user: {check['words']}")
+
+
 def result_digest(result, max_rows=15, max_text=2500):
     """Everything a result tells the model, compacted for its context window.
 
@@ -822,7 +872,7 @@ def result_digest(result, max_rows=15, max_text=2500):
     for tbl in result.tables:
         parts.append(compact_table(tbl, max_rows))
     for fig in result.figures:
-        parts.append("FIGURE SHOWN TO THE USER:\n" + fig['description'])
+        parts.append("FIGURE SHOWN TO THE USER:\n" + fig['description'] + _check_note(fig.get('check')))
     if result.warnings:
         parts.append("FIGURE CHECKS:\n" + "\n".join(f"- {w}" for w in result.warnings))
     if result.notes:

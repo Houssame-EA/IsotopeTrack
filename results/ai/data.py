@@ -36,6 +36,10 @@ QUANTITIES = {
     'mole_pct': 'mole_percentages',
 }
 
+BASE_COLUMNS = ('sample', 'run', 't_start', 't_end', 'duration_ms', 'n_elements', 'combo', 'class', 'total_mass_fg',
+                'total_moles_fmol', 'total_particle_mass_fg')
+"""Columns of the table that are not for one isotope."""
+
 QUANTITY_UNITS = {
     'counts': 'counts', 'mass_fg': 'fg', 'moles_fmol': 'fmol', 'diameter_nm': 'nm',
     'particle_mass_fg': 'fg', 'particle_diameter_nm': 'nm',
@@ -88,6 +92,26 @@ def _float(v):
     except (TypeError, ValueError):
         return float('nan')
     return out if out == out else float('nan')
+
+
+NO_ROWS = np.zeros(0, dtype=np.intp)
+
+
+def _middle(values, rows):
+    """Median of the usable values in some rows.
+
+    Args:
+        values (numpy.ndarray | None): A value for every row.
+        rows (numpy.ndarray): The rows to look at.
+
+    Returns:
+        float: Median of the finite values above zero, 0 when there are none.
+    """
+    if values is None:
+        return 0.0
+    found = values[rows]
+    found = found[np.isfinite(found) & (found > 0)]
+    return float(np.median(found)) if found.size else 0.0
 
 
 class ParticleDicts(Sequence):
@@ -219,6 +243,7 @@ class Dataset:
         particles (Sequence[dict]): Raw particle dictionaries.
         kind (str): ``sample_data`` or ``multiple_sample_data``.
         sample_names (list): Samples in canvas order.
+        check_values (results.ai.check_values.Values | None): What the check of figures read, once there was one.
     """
 
     def __init__(self, data_context=None, parent_window=None):
@@ -239,6 +264,7 @@ class Dataset:
         self._acquisition = None
         self._acquisition_done = False
         self._lock = threading.Lock()
+        self.check_values = None
         names = list(self.data_context.get('sample_names') or [])
         if not names and self.data_context.get('sample_name'):
             names = [self.data_context.get('sample_name')]
@@ -261,6 +287,12 @@ class Dataset:
                 if self._df is None:
                     self._df = particle_frame(self._stream, self.default_sample)
         return self._df
+
+    @property
+    def usual_columns(self):
+        """Columns that every table has, without those that the code of a model added."""
+        wanted = [f'{quantity}_{label}' for quantity in QUANTITIES for label in self.elements]
+        return {*BASE_COLUMNS, *wanted}
 
     @property
     def elements(self):
@@ -468,6 +500,7 @@ class Dataset:
         if not len(self):
             return
         df = self.df
+        rows_of = None
         for el, entry in limits.items():
             masses = entry.get('mass_fg') or {}
             if not masses or 'particle_mass_fg' in entry:
@@ -475,28 +508,45 @@ class Dataset:
             m_col, pm_col, pd_col = f'mass_fg_{el}', f'particle_mass_fg_{el}', f'particle_diameter_nm_{el}'
             if m_col not in df.columns:
                 continue
+            if rows_of is None:
+                rows_of = df[['sample']].groupby('sample', sort=False).indices
+            ratios, factors = self._compound_factors(m_col, pm_col, pd_col)
             p_mass, p_diam = {}, {}
             for sample, lod in masses.items():
-                rows = df[df['sample'] == sample]
-                ratio = 1.0
-                if pm_col in df.columns:
-                    r = (rows[pm_col] / rows[m_col]).to_numpy(dtype=float)
-                    r = r[np.isfinite(r) & (r > 0)]
-                    if r.size:
-                        ratio = float(np.median(r))
+                rows = rows_of.get(sample, NO_ROWS)
+                ratio = _middle(ratios, rows) or 1.0
                 p_mass[sample] = float(lod) * ratio
-                if pd_col in df.columns and pm_col in df.columns:
-                    k = (rows[pd_col] / np.cbrt(rows[pm_col])).to_numpy(dtype=float)
-                    k = k[np.isfinite(k) & (k > 0)]
-                    if k.size:
-                        p_diam[sample] = float(np.median(k)) * float(np.cbrt(p_mass[sample]))
-                        continue
+                factor = _middle(factors, rows)
+                if factor:
+                    p_diam[sample] = factor * float(np.cbrt(p_mass[sample]))
+                    continue
                 d = (entry.get('diameter_nm') or {}).get(sample)
                 if d and abs(ratio - 1.0) < 1e-9:
                     p_diam[sample] = float(d)
             entry['particle_mass_fg'] = p_mass
             if p_diam:
                 entry['particle_diameter_nm'] = p_diam
+
+    def _compound_factors(self, m_col, pm_col, pd_col):
+        """What links the element mass of every particle to its compound mass and diameter.
+
+        Args:
+            m_col (str): Column of the element mass.
+            pm_col (str): Column of the compound mass.
+            pd_col (str): Column of the compound diameter.
+
+        Returns:
+            tuple: Compound mass by element mass, and diameter by the cube root
+            of the compound mass, as arrays; ``None`` without these columns.
+        """
+        df = self.df
+        if pm_col not in df.columns:
+            return None, None
+        with np.errstate(divide='ignore', invalid='ignore'):
+            mass = df[pm_col].to_numpy(dtype=float)
+            ratios = mass / df[m_col].to_numpy(dtype=float)
+            factors = df[pd_col].to_numpy(dtype=float) / np.cbrt(mass) if pd_col in df.columns else None
+        return ratios, factors
 
     def lod(self, element, quantity='mass_fg', sample=None):
         """Detection limit of one element.
@@ -522,13 +572,7 @@ class Dataset:
 
     def concentrations_available(self):
         """Whether particle number concentrations can be computed."""
-        meta = self.data_context.get('concentration_meta')
-        if not isinstance(meta, dict) or not meta:
-            return False
-        for entry in meta.values():
-            if isinstance(entry, dict) and entry.get('volume_ml'):
-                return True
-        return False
+        return bool(self.per_ml_factor())
 
     def per_ml_factor(self):
         """Particles-per-mL factor of each sample, from the concentration metadata.
@@ -547,4 +591,32 @@ class Dataset:
             dil = _float(entry.get('dilution_factor', 1.0))
             if vol > 0 and dil == dil:
                 out[str(sample)] = dil / vol
+        missing = [sample for sample in self.samples if sample not in out] if out else []
+        if missing and len(meta) == 1:
+            out.update(self._factors_of_parts(missing, _float(next(iter(meta.values())).get('dilution_factor', 1.0))))
         return out
+
+    def _factors_of_parts(self, samples, together):
+        """Particles-per-mL factor of samples that a node put together, from the main window.
+
+        Args:
+            samples (list[str]): The samples.
+            together (float): Dilution that the node has for all of them.
+
+        Returns:
+            dict[str, float]: Those whose volume is known.
+        """
+        volume, dilution = (getattr(self._parent_window, name, None) for name in ('effective_volume_ml', 'get_sample_dilution'))
+        if volume is None or dilution is None:
+            return {}
+        found = {}
+        for sample in samples:
+            try:
+                size, own = _float(volume(sample)), _float(dilution(sample))
+            except Exception:
+                _itk_log.exception("The volume of %s could not be read", sample)
+                continue
+            if size > 0 and own == own:
+                found[sample] = size, own
+        same = len({own for _, own in found.values()}) == 1
+        return {sample: (together if same and together == together else own) / size for sample, (size, own) in found.items()}

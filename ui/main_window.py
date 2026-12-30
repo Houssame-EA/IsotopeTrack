@@ -61,7 +61,7 @@ from tools.toast import ToastManager
 from tools.undo_manager import UndoManager
 from tools.update_checker import UpdateChecker
 from tools.welcome import add_recent_project
-from ui import importing, session
+from ui import claude_entry, importing, session
 from ui.busy_lock import when_free
 from ui.dialogs import calibration as calibration_ui
 from ui.isotope_chooser import IsotopeChooser
@@ -147,6 +147,7 @@ class MainWindow(QMainWindow):
         self._undo_manager = UndoManager(self)
         self._undo_manager.start()
         laser.listen(self)
+        claude_entry.listen(self)
         self._update_checker = UpdateChecker(self)
         if hasattr(app, "flush_pending_opens"):
             QTimer.singleShot(0, app.flush_pending_opens)

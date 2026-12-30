@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 
 import results.ai.dialog as D
 from results.ai import saved_chats
+from results.ai.check_view import CheckedFigure
 from results.ai.node import AIAssistantNode
 from results.ai.report import build_html
 from results.ai.saved_chats import (
@@ -89,9 +90,11 @@ def test_a_conversation_comes_back_as_it_was(dialog):  # noqa: F811
         assert [chat.title for chat in again._conversations] == ["How is the iron?", "What is a detection limit?"]
         assert again._current_idx == 0 and len(again._conv_items) == 2
         shown = [type(widget) for widget in again._widgets]
-        for kind in (InteractiveTableBubble, FigureBubble, CodeBubble):
+        for kind in (InteractiveTableBubble, CheckedFigure, CodeBubble):
             assert shown.count(kind) == before.count(kind) == 1
-        assert _of(again, FigureBubble)[0]._fig is not None and _of(again, FigureBubble)[0]._title == "Iron"
+        [figure], [first] = _of(again, CheckedFigure), _of(dialog, CheckedFigure)
+        assert figure.theirs._fig is not None and figure.theirs._title == "Iron"
+        assert figure.line.label.text() == first.line.label.text() and (figure.ours is None) == (first.ours is None)
         assert again._history[:-1] == dialog._conversations[0].history[:-1]
         assert not again._conversations[1].widgets and again._conversations[1].waiting
         again._switch_conversation(again._conversations[1].id)

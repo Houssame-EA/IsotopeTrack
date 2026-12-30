@@ -3,15 +3,20 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import QPoint, QPointF
-from PySide6.QtWidgets import QMenu
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtWidgets import QApplication, QMenu
 
+from results.ai.live_code import with_code
+from results.ai.live_panels import with_live
 from results.canvas.style import DS
 
 _itk_log = logging.getLogger("IsotopeTrack.results.ai.to_builder")
 
 KIND = 'figure_builder'
 """The kind of node of the Figure Builder."""
+
+OTHER_DATA = ("The figure is on the page as a finished drawing: this Figure Builder does not have the same samples. In a new Figure Builder it is "
+              "drawn from your samples.")
 
 
 def builders_of(node):
@@ -35,19 +40,53 @@ def choices(there):
               for number, count in enumerate(counts, 1)), "New Figure Builder"]
 
 
-def add_to_builder(scene, builder, panels):
+def from_samples(builder, bubble, drawn):
+    """The panels of a figure as the Figure Builder draws them from its own samples, as far as that shows the same.
+
+    A plot that the app knows becomes a usual panel, see :mod:`results.ai.live_panels`. Any other one keeps its drawing and
+    the code of the AI, which runs again with other samples, see :mod:`results.ai.live_code`.
+
+    Args:
+        builder (FigureBuilderNode): The Figure Builder, with its data.
+        bubble (FigureBubble): The figure.
+        drawn (list[dict]): Its finished drawing, from :meth:`results.ai.widgets.FigureBubble.panels`.
+
+    Returns:
+        tuple[list[dict], bool, str]: The panels, whether any of them has the samples, and the title over all plots.
+    """
+    stored = drawn[0].get('drawn') or drawn[0]['image']
+    panels, count, heading = with_live(drawn, bubble.live, builder.build_table()) if any(bubble.live) else (drawn, 0, stored.get('heading') or '')
+    left = [number for number, panel in enumerate(panels) if panel.get('kind') == 'drawn']
+    if left and bubble.code and bubble.code[2] and bubble.code[2] == builder.code.data():
+        code, number, _ = bubble.code
+        made, _ = builder.code.run(code, number)
+        coded = with_code(made, code, number, builder.code) if len(made) == len(panels) else None
+        for place in left if coded else ():
+            panels[place] = {**coded[place], **({'rect': panels[place]['rect']} if 'rect' in panels[place] else {})}
+        if coded:
+            return panels, True, heading or (made[0]['drawn'].get('heading') or '')
+    return panels, count > 0, heading
+
+
+def add_to_builder(scene, builder, bubble, drawn):
     """Add a figure to the page of a Figure Builder, and show its window.
 
     Args:
         scene (CanvasScene): The canvas.
         builder (FigureBuilderNode): The Figure Builder.
-        panels (list[dict]): From :meth:`results.ai.widgets.FigureBubble.panels`.
+        bubble (FigureBubble): The figure.
+        drawn (list[dict]): Its finished drawing, from :meth:`results.ai.widgets.FigureBubble.panels`.
+
+    Returns:
+        bool: Whether it is drawn from the samples of the Figure Builder.
     """
     scene.node_items[builder].configure_node()
+    panels, real, _ = from_samples(builder, bubble, drawn)
     builder._figure_dialog.add_images(panels)
+    return real
 
 
-def new_builder(node, panels):
+def new_builder(node, bubble, drawn):
     """Put a new Figure Builder with a figure under a node, and show its window.
 
     It gets the data of the node too, so that more panels can be drawn beside the figure. The page is as large as
@@ -55,7 +94,8 @@ def new_builder(node, panels):
 
     Args:
         node (AIAssistantNode): The node.
-        panels (list[dict]): From :meth:`results.ai.widgets.FigureBubble.panels`.
+        bubble (FigureBubble): The figure.
+        drawn (list[dict]): Its finished drawing, from :meth:`results.ai.widgets.FigureBubble.panels`.
 
     Returns:
         FigureBuilderNode: The new one.
@@ -65,15 +105,16 @@ def new_builder(node, panels):
     from results.figure_builder.core.spec import make_panel, normalise_spec
     scene = node.scene_ref
     builder = NODE_KINDS[KIND](scene.parent_window)
-    builder.config['panels'] = [make_panel(**{'rect': [0.0, 0.0, 1.0, 1.0], **panel}) for panel in panels]
-    figure, stored = builder.config['figure'], panels[0].get('drawn') or panels[0]['image']
-    figure['width'], figure['height'] = stored['size']
-    figure['title'] = stored.get('heading') or ''
-    builder.config = normalise_spec(builder.config)
     _, item = scene.add_node(builder, _free_place(scene, node))
     for link in [link for link in scene.workflow_links if link.sink_node is node]:
         if rules.problem_of(scene.workflow_links, link.source_node, builder) is None:
             scene.add_link(link.source_node, link.source_channel, builder, 'input')
+    panels, _, heading = from_samples(builder, bubble, drawn)
+    builder.config['panels'] = [make_panel(**{'rect': [0.0, 0.0, 1.0, 1.0], **panel}) for panel in panels]
+    figure, stored = builder.config['figure'], drawn[0].get('drawn') or drawn[0]['image']
+    figure['width'], figure['height'] = stored['size']
+    figure['title'] = heading
+    builder.config = normalise_spec(builder.config)
     item.configure_node()
     return builder
 
@@ -116,15 +157,18 @@ class SendsFigures:
         if not panels:
             self._tell("The figure could not be drawn")
             return False
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             if chosen is None:
-                new_builder(node, panels)
-            else:
-                add_to_builder(node.scene_ref, chosen, panels)
+                new_builder(node, bubble, panels)
+            elif not add_to_builder(node.scene_ref, chosen, bubble, panels) and (any(bubble.live) or bubble.code):
+                self._tell(OTHER_DATA)
         except Exception:
             _itk_log.exception("The figure could not be sent to the Figure Builder")
             self._tell("The figure could not be sent")
             return False
+        finally:
+            QApplication.restoreOverrideCursor()
         return True
 
     def _ask_builder(self, there, button):

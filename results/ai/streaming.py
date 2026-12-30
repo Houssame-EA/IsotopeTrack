@@ -492,13 +492,16 @@ class CodeWorker(QThread):
         self._stop.set()
 
     def run(self):
-        """Execute the code and hand back the result."""
+        """Execute the code, check its figures and hand back the result."""
         from results.ai.sandbox import ExecResult, execute
         try:
             res = execute(self.code, self.dataset, self.timeout, stop_event=self._stop)
         except Exception as e:
             _itk_log.exception("Sandbox run failed")
             res = ExecResult(error=f"{type(e).__name__}: {e}")
+        if res.figures and not self._stop.is_set():
+            from results.ai.check import check_result
+            check_result(self.code, res, self.dataset)
         self.result_ready.emit(self.code, res)
 
 

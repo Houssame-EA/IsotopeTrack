@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from results.ai.attachments import (
     IMAGE_EXTS, extract_pdf_text, read_image_b64, read_text_file,
 )
+from results.ai.claude_chat import WorksForClaude
 from results.ai.data import Dataset
 from results.ai.effort import check_request, context_for, effort_of, room_for_reply
 from results.ai.exploration import (
@@ -50,6 +51,7 @@ from results.ai.servers import (
     note_model_in_use, park_thread, retire_thread, shutdown_launched_servers,
 )
 from results.ai.settings import CustomizeDialog
+from results.ai.check import request
 from results.ai.start_page import StartPage
 from results.ai.streaming import CodeWorker, StreamWorker
 from results.ai.theme import CODE_RE, Theme, cut_after_code, fs, strip_thinking
@@ -88,7 +90,7 @@ CHIPS = 4
 """Questions that stay above a conversation once it began."""
 
 
-class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
+class AIChatDialog(ModelSide, SavedChats, SendsFigures, WorksForClaude, QDialog):
     """Chat window of the AI Assistant node."""
 
     COMPOSER_HINT = "Enter to send · Shift+Enter for a new line"
@@ -191,7 +193,8 @@ class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
     @property
     def _working(self):
         """Whether a question, an exploration or the start of a model is going on."""
-        return bool(self._turn is not None or self._worker or self._code_worker or self._exp_mode or self._loading)
+        return bool(self._turn is not None or self._worker or self._code_worker or self._exp_mode or self._loading
+                    or self._claude_worker)
 
     def _worker_cfg(self):
         """Backend settings for one request, with the reply budget set."""
@@ -491,6 +494,9 @@ class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
         self._history.append({"role": "assistant", "content": clean})
         codes = [c.strip() for c in CODE_RE.findall(clean) if c.strip()]
         prose = CODE_RE.sub('', clean).strip()
+        if not codes and self._turn.get('kept'):
+            self._after_codes(self._turn.pop('kept'), shown=True)
+            return
         if not codes:
             has_data = self._ds is not None and len(self._ds) > 0
             turn = self._turn or {}
@@ -551,13 +557,18 @@ class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
         self._turn['prose'] = self._turn.get('intro_prose', prose)
         self._run_codes(codes, self._after_codes)
 
-    def _after_codes(self, results):
-        """Show the results, ask for fixes when needed, then ask for the takeaway."""
+    def _after_codes(self, results, shown=False):
+        """Show the results, ask for fixes when needed, then ask for the takeaway.
+
+        Args:
+            results (list[tuple[str, ExecResult]]): Each code with what it gave.
+            shown (bool): Whether they are on screen already, as when the model did not change its figure.
+        """
         if self._turn is None:
             return
         self._hold_focus()
         prose = self._turn.get('prose', '')
-        for code, res in results:
+        for code, res in results if not shown else ():
             self._turn['attempt_widgets'].extend(self._show_result(code, res))
         self._scrollb()
         errors = [r.error for _, r in results if r.error]
@@ -580,6 +591,20 @@ class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
             self._turn['attempt_widgets'].append(self._add_widget(NoticeBubble(
                 "The figure has problems (" + warns[0] + ") — asking the model to redraw it.", kind='info')))
             self._tlbl.setText("Improving the figure…")
+            self._request_answer()
+            return
+        if errors and self._turn.get('kept'):
+            self._add_widget(NoticeBubble("The corrected code did not work. This is the figure from before.", kind='warn'))
+            self._after_codes(self._turn.pop('kept'))
+            return
+        asked = '' if errors or not self._cfg.get('fix_figures', True) else request([figure for _, r in results for figure in r.figures])
+        if asked and effort.figure_fixes and not self._turn.get('check_asked'):
+            self._turn['check_asked'], self._turn['kept'] = True, results
+            self._turn['figure_fixes'] += 1
+            self._history.append({"role": "user", "content": asked})
+            self._turn['attempt_widgets'].append(self._add_widget(NoticeBubble(
+                "IsotopeTrack could not confirm the figure. The model is asked once to correct it.", kind='info')))
+            self._tlbl.setText("Checking the figure again…")
             self._request_answer()
             return
         if errors:
@@ -703,6 +728,9 @@ class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
         """Stop what is going on, wherever it is. The questions in the line are kept, but not asked."""
         if not self._working:
             return
+        if self._claude_worker is not None:
+            self._claude_stop()
+            return
         self._user_stopped = True
         self._queue.hold()
         if self._loading is not None:
@@ -766,6 +794,9 @@ class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
         """Empty the conversation on screen."""
         if self._working:
             self._do_stop()
+        if self._cur.of_claude:
+            self.claude_gave_up()
+            self._cur.names_line = None
         self._queue.clear()
         for w in list(self._widgets):
             w.setParent(None)
@@ -1111,6 +1142,7 @@ class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
         empty = not self._widgets
         self._middle.setCurrentWidget(self._start if empty else self._chat_stack)
         self._sug.setVisible(self._ready and not empty)
+        self._fit_to_conversation()
 
     def _ask(self, question):
         """Send a question that was clicked. What is written in the box stays there."""
@@ -1227,6 +1259,8 @@ class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
         self._status = QLabel("Not connected")
         self._status.setObjectName('fbStatus')
         bar.addWidget(self._status)
+        bar_right = QHBoxLayout()
+        bar.addLayout(bar_right)
         bar.addSpacing(8)
         self._export_btn = QPushButton(' Export report…')
         self._export_btn.setObjectName('fbPrimary')
@@ -1388,6 +1422,7 @@ class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
         self._queue.resumed.connect(self._next_question)
         outer_l.addWidget(self._queue)
         outer_l.addWidget(self._composer)
+        self._build_claude(outer_l, bar_right)
         main.addWidget(outer)
         self._inp_frame = outer
         right_col = QWidget()
@@ -1655,6 +1690,8 @@ class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
             return
 
         conv = self._conversations[idx]
+        if conv.of_claude:
+            self.claude_gave_up()
         was_current = (idx == self._current_idx)
 
         item = self._conv_items.pop(conv_id, None)
@@ -1806,7 +1843,7 @@ class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
             prompt_tokens + completion_tokens
         limit = int(self._cfg.get('num_ctx', 8192) or 8192)
         share = f" · {prompt_tokens * 100 // limit}% of {limit:,} ctx" if limit else ""
-        self._usage.setVisible(True)
+        self._usage.setVisible(not self._cur.of_claude)
         self._usage.setText(
             f"{prompt_tokens:,} in · {completion_tokens:,} out{share} · "
             f"session {self._session_tokens:,}")
@@ -2063,6 +2100,7 @@ class AIChatDialog(ModelSide, SavedChats, SendsFigures, QDialog):
                 app started. The application does this when it quits.
         """
         self._queue.clear()
+        self.claude_gave_up()
         self._next_cfg = self._next_data = None
         if self._working:
             try:

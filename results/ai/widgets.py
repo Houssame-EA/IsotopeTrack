@@ -568,6 +568,7 @@ class ExplorationBubble(QFrame):
             self._rich.append((r, rationale.strip()))
             lo.addWidget(r)
         children = []
+        from results.ai.check_view import figure_widget
         if result is not None:
             for tbl in result.tables:
                 try:
@@ -577,7 +578,7 @@ class ExplorationBubble(QFrame):
                     _itk_log.exception("Could not show an exploration table")
             for fig in result.figures:
                 try:
-                    children.append(FigureBubble(fig['figure'], fig.get('title', ''), png=fig.get('png'), later=True))
+                    children.append(figure_widget(fig, later=True))
                 except Exception:
                     _itk_log.exception("Could not show an exploration figure")
             if result.text:
@@ -1045,7 +1046,7 @@ class FigureBubble(QFrame):
         self._title_lbl = QLabel(f"▶ {self._title}")
         hdr.addWidget(self._title_lbl)
         hdr.addStretch()
-        self._btns = []
+        self._btns, self.live, self.code = [], [], None
         for text, slot, tip in (("⤢ Open", self._pop_out, "Open in a window with zoom and pan"),
                                 ("⎘ Copy", self._copy_image, "Copy the image to the clipboard"),
                                 ("↓ Save…", self._save, "Save as PNG, SVG, PDF or TIFF"),
@@ -1059,6 +1060,7 @@ class FigureBubble(QFrame):
         lo.addLayout(hdr)
         self._img = QLabel()
         self._img.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self._img.setMinimumWidth(1)
         lo.addWidget(self._img)
         if code:
             self._code = CodeBubble(code)
@@ -1067,6 +1069,15 @@ class FigureBubble(QFrame):
             self._code = None
         self._render()
         self.apply_theme()
+
+    def call(self, name):
+        """Show another name over the figure; a saved file keeps its title.
+
+        Args:
+            name (str): The name.
+        """
+        self._title_lbl.setText(name)
+        self._title_lbl.setToolTip(self._title)
 
     def paintEvent(self, event):
         """Draw a figure that waits, once it stays on screen."""
@@ -1151,6 +1162,19 @@ class FigureBubble(QFrame):
         except Exception:
             _itk_log.exception("Could not draw the figure for another window")
             return []
+
+    def draw_live(self, check, own):
+        """Take what the Figure Builder needs to draw the figure from the particles.
+
+        Args:
+            check (dict): Of the figure, see :func:`results.ai.check.check_result`.
+            own (bool): This is the figure of the app. The code of the AI stands for it only when both are the same.
+        """
+        self.live = list(check.get("live") or []) if own else []
+        if check.get("code") and (not own or check.get("state") == "same"):
+            self.code = check["code"], int(check.get("number") or 0), check.get("data") or ""
+        if any(self.live) or self.code:
+            self._btns[3].setToolTip("Put it on a page of the Figure Builder, drawn from your samples")
 
     def _copy_image(self):
         """Copy the figure for other programs, and for the Figure Builder."""
@@ -1422,6 +1446,11 @@ class Conversation:
         self.draft_files = []
         self.transcript = []
         self.waiting = []
+        self.of_claude = False
+        self.private = False
+        self.names = None
+        self.names_line = None
+        self.private_data = None
         self._auto_title = True
 
         self.scroll = QScrollArea()

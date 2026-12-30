@@ -8,11 +8,13 @@ import shiboken6
 from PySide6.QtCore import QTimer
 
 from results.ai.attachments import try_parse_table
+from results.ai.check_view import figure_widget
 from results.ai.saved_chats import (
     items_of,
     ledger_of,
     pack_chats,
     parts_of,
+    record_check,
     record_table,
     result_of,
     unpack_chats,
@@ -22,7 +24,6 @@ from results.ai.widgets import (
     CodeBubble,
     Conversation,
     ExplorationBubble,
-    FigureBubble,
     InteractiveTableBubble,
     NoticeBubble,
     OutputBubble,
@@ -49,8 +50,7 @@ def result_widgets(code, result, later=False):
     made = [InteractiveTableBubble(table['headers'], table['rows'], table.get('title') or '',
                                    note=table.get('note') or '')
             for table in result.tables if table.get('headers')]
-    made += [FigureBubble(figure['figure'], figure['title'], png=figure.get('png'), later=later)
-             for figure in result.figures]
+    made += [figure_widget(figure, later) for figure in result.figures]
     if result.text:
         cells = try_parse_table(result.text)
         made.append(InteractiveTableBubble(cells[0], cells[1]) if cells else OutputBubble(result.text))
@@ -118,7 +118,8 @@ class SavedChats:
         for table in res.tables:
             self._record('table', table=record_table(table))
         for figure in res.figures:
-            self._record('figure', png=figure.get('png'), packed=figure.get('packed'), title=figure.get('title', ''))
+            self._record('figure', png=figure.get('png'), packed=figure.get('packed'), title=figure.get('title', ''),
+                         check=record_check(figure.get('check')))
         if res.text:
             self._record('text', text=res.text)
         if not more:
@@ -143,7 +144,7 @@ class SavedChats:
 
     def _tell_project(self):
         """Ask to save the project, as the conversations changed."""
-        if hasattr(self.parent_window, 'unsaved_changes'):
+        if hasattr(self.parent_window, 'unsaved_changes') and not self._cur.private:
             self.parent_window.unsaved_changes = True
 
     def saved_chats(self):

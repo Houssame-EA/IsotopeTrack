@@ -90,11 +90,26 @@ def record_table(table):
     return {key: value for key, value in table.items() if key != 'raw'}
 
 
+REAL_DATA = 'live', 'code', 'number', 'data'
+"""What of a check is for the Figure Builder, see :meth:`results.ai.widgets.FigureBubble.draw_live`."""
+
+
+def record_check(check):
+    """What is kept of the check of a figure, see :func:`results.ai.check.check_result`."""
+    return {key: check.get(key) for key in ('state', 'words', 'png', 'packed', *REAL_DATA)} if check else None
+
+
+def _check_of(record):
+    """The check of a saved figure; None for a figure from before there were checks."""
+    check = record.get('check')
+    return {**check, 'figure': unpack_figure(check.get('packed'))} if isinstance(check, dict) else None
+
+
 def pack_chats(conversations, current=0):
     """The conversations for a project.
 
     Args:
-        conversations (Iterable): Each with ``title``, ``history`` and ``transcript``. Empty ones are left out.
+        conversations (Iterable): Each with ``title``, ``history`` and ``transcript``. Empty and private ones are left out.
         current (int): Which one is on screen.
 
     Returns:
@@ -102,7 +117,7 @@ def pack_chats(conversations, current=0):
     """
     kept, shown = [], 0
     for place, chat in enumerate(conversations):
-        if not chat.transcript:
+        if not chat.transcript or getattr(chat, 'private', False):
             continue
         if place == current:
             shown = len(kept)
@@ -151,7 +166,8 @@ def result_of(records):
     return SimpleNamespace(
         tables=[record['table'] for record in of('table') if isinstance(record.get('table'), dict)],
         figures=[{'figure': unpack_figure(record.get('packed')), 'packed': record.get('packed'),
-                  'png': record.get('png') or b'', 'title': record.get('title') or ''} for record in of('figure')],
+                  'png': record.get('png') or b'', 'title': record.get('title') or '', 'check': _check_of(record)}
+                 for record in of('figure')],
         text='\n'.join(str(record.get('text') or '') for record in of('text')),
         findings=[{'claim': str(record.get('text') or '')} for record in of('finding')], error='')
 

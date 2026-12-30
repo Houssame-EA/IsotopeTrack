@@ -238,7 +238,7 @@ FIELDS = [
      {'spectrum'}, None),
     ('Data', 'Text', 'text', '', 'longtext', {'text'}, None),
     ('Data', 'Text', 'text_size', 'Text size (0 = auto)', 'float', {'text'}, (0, 72, 1)),
-    ('Data', 'Python', 'code', '', 'code', {'code'}, None),
+    ('Data', 'Python', 'code', '', 'code', {'code', 'drawn'}, None),
     ('Groups', 'Grouping', 'group_by', 'Group / colour by', 'combo', GROUPING, E.GROUP_MODES),
     ('Groups', 'Grouping', 'color', 'Colour', 'color', PLOTS | {'ternary', 'network', 'number_mass', 'enough'}, None),
     ('Groups', 'Grouping', 'sort_groups', 'Order groups', 'combo', SORTABLE, GROUP_SORTS),

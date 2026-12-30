@@ -17,6 +17,7 @@ import functools
 import io
 import logging
 import math
+import weakref
 
 import matplotlib
 import numpy as np
@@ -37,6 +38,33 @@ from matplotlib.ticker import (
 _itk_log = logging.getLogger("IsotopeTrack.results.ai.figures")
 
 
+BOX_VALUES = weakref.WeakKeyDictionary()
+"""For a plot, what its box and violin plots were made from: values, places, names, whether sideways, whether violins."""
+
+
+def _values_of_groups(given):
+    """The values of each group, as box and violin plots take them."""
+    if getattr(given, 'ndim', 0) == 2:
+        given = list(np.asarray(given, dtype=float).T)
+    elif not len(given) or np.ndim(given[0] if not hasattr(given, 'iloc') else given.iloc[0]) == 0:
+        given = [given]
+    groups = [np.asarray(values, dtype=float).ravel() for values in given]
+    return [values[np.isfinite(values)] for values in groups]
+
+
+def _remember_groups(ax, name, args, kwargs, horizontal):
+    """Keep what a box or violin plot was made from, for :mod:`results.ai.check`."""
+    try:
+        groups = _values_of_groups(args[0] if args else kwargs['x' if name == 'boxplot' else 'dataset'])
+        places = kwargs.get('positions')
+        places = list(range(1, len(groups) + 1)) if places is None else [float(place) for place in places]
+        names = kwargs.get('tick_labels', kwargs.get('labels')) if name == 'boxplot' else None
+        BOX_VALUES.setdefault(ax, []).append((groups, places, [str(one) for one in names] if names is not None else None,
+                                              horizontal, name == 'violinplot'))
+    except Exception:
+        _itk_log.debug("The values of a %s could not be kept", name, exc_info=True)
+
+
 def _marks_groups(name):
     """Wrap an Axes plotting method so the axis that holds the group names is recorded.
 
@@ -55,6 +83,7 @@ def _marks_groups(name):
             self.itk_category_axis = 'y' if horizontal else 'x'
         except Exception:
             pass
+        _remember_groups(self, name, args, kwargs, horizontal)
         return out
     wrapper.itk_wrapped = True
     return wrapper
@@ -370,8 +399,9 @@ class FigureCollector:
             tuple: ``(fig, axes)``; ``axes`` is one Axes for a single panel,
             otherwise a numpy array of Axes.
         """
-        fig = self._make(size or (DEFAULT_SIZE[0] * min(ncols, 3) * 0.85 if ncols > 1 else DEFAULT_SIZE[0],
-                                  DEFAULT_SIZE[1] * min(nrows, 3) * 0.85 if nrows > 1 else DEFAULT_SIZE[1]))
+        usual = (DEFAULT_SIZE[0] * min(ncols, 3) * 0.85 if ncols > 1 else DEFAULT_SIZE[0],
+                 DEFAULT_SIZE[1] * min(nrows, 3) * 0.85 if nrows > 1 else DEFAULT_SIZE[1])
+        fig = self._make(size or tuple(min(side, MAX_SIZE_IN) for side in usual))
         if isinstance(projection, (list, tuple)):
             n = int(nrows) * int(ncols)
             kinds = list(projection) + [None] * (n - len(projection))

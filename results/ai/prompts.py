@@ -18,6 +18,7 @@ import re
 import numpy as np
 
 from results.ai.analysis import SIGNATURES
+from results.ai.check_shows import HELP as SHOWS_HELP
 from results.ai.figures import NAMESPACE as FIGURE_TOOLS, TERNARY
 
 _itk_log = logging.getLogger("IsotopeTrack.results.ai.prompts")
@@ -348,7 +349,8 @@ Make it look professional:
 - never call df.plot(), plt.show(), savefig or tight_layout; the layout is handled for you
 - at most 12 figures per code block; when asked for more, combine related views as lettered panels (label_panels) in fewer figures
 - create a figure only where you draw on it, e.g. inside the if-branch that plots, never before a check that may skip the plot
-- to change a figure the user already has, rewrite its full code with the change"""
+- to change a figure the user already has, rewrite its full code with the change
+""" + SHOWS_HELP
 
 _DOMAIN = """SPICP-TOF-MS
 - One event is one particle passing the plasma. Elements in one event are in one particle, or two particles arrived together by chance: check multi-element claims with coincidence(a, b) or co_occurrence().
@@ -462,6 +464,28 @@ def build_system_prompt(ds, num_ctx=8192, mode='chat', max_turns=10, mass_basis=
         parts.append(exploration_rules(max_turns))
     parts.append(dataset_brief(ds, compact, mass_basis))
     parts.append(NO_TOOLS)
+    return '\n\n'.join(parts)
+
+
+def guide_for_claude(ds):
+    """What Claude Desktop needs to write code for the sandbox: what is there, and the data.
+
+    Args:
+        ds (Dataset): The dataset, as Claude may see it.
+
+    Returns:
+        str: The guide.
+    """
+    class_col = ', class' if 'class' in ds.df.columns else ''
+    parts = ["Single-particle ICP-ToF-MS data, open in IsotopeTrack. run_analysis runs your Python on all particles; what "
+             "show_table(), print() and figures give comes back to you and is shown to the user.\n"
+             "Report what the data shows. Do not name phases, sources or origins unless the user asks you to interpret.",
+             _DATA.replace('{class_col}', class_col).replace('{quantity_rule}', quantity_rule())]
+    if ds.acquisition is not None:
+        parts.append(_ACQUISITION)
+    if len(ds.quality()):
+        parts.append(_QUALITY)
+    parts += [_functions_block(), _OUTPUT, _FIGURES + '\n' + _figure_tools(), _DOMAIN, dataset_brief(ds)]
     return '\n\n'.join(parts)
 
 

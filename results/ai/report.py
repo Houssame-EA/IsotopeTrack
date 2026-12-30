@@ -41,6 +41,19 @@ def _table_html(t, max_rows=200):
             f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>{more}")
 
 
+def _check_html(check):
+    """HTML for the check of a figure: what was found, and the figure of the app."""
+    if not check:
+        return ''
+    from results.ai.check_view import OURS, SAID
+    said = SAID.get(check.get('state'), SAID['unknown'])[0]
+    note = f"<div class='note'><b>{said}</b> {html.escape(check.get('words') or '')}</div>"
+    if not check.get('png'):
+        return note
+    b64 = base64.b64encode(check['png']).decode('ascii')
+    return note + f"<div class='caption'>{OURS}</div><img alt='check' src='data:image/png;base64,{b64}'>"
+
+
 def build_html(title, records, dataset_line=''):
     """Render a conversation transcript.
 
@@ -75,6 +88,7 @@ def build_html(title, records, dataset_line=''):
             b64 = base64.b64encode(png).decode('ascii')
             out.append(f"<div class='caption'>{html.escape(r.get('title', ''))}</div>"
                        f"<img alt='figure' src='data:image/png;base64,{b64}'>")
+            out.append(_check_html(r.get('check')))
         elif kind == 'text':
             out.append(f"<pre>{html.escape(r.get('text', ''))}</pre>")
         elif kind == 'finding':

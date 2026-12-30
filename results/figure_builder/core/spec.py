@@ -415,6 +415,10 @@ PANEL_DEFAULTS = {
     'omap_min_share': 1.0,
     'omap_min_n': 10,
     'code': '',
+    'code_figure': 0,
+    'code_plot': 0,
+    'code_data': '',
+    'code_start': {},
 }
 
 

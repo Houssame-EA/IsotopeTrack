@@ -142,10 +142,26 @@ class OutputPart:
         report = self._panels_drawn.update(self.spec, self.table)
         return picture_of(fig, self._preview_dpi()), report, fig
 
+    def _redraw_code(self):
+        """Draw the figures of the AI again whose code changed, and show their new parts in the settings."""
+        if self.sketch.selected not in self.node.redraw_code(self.spec):
+            return
+        box = self.editor.widgets['code'][1]
+        place, typing = box.textCursor().position(), box.hasFocus()
+        self.editor.set_panel(self._panel(self.sketch.selected))
+        cursor = box.textCursor()
+        cursor.setPosition(min(place, len(box.toPlainText())))
+        box.setTextCursor(cursor)
+        if typing:
+            box.setFocus()
+
     def _render(self):
         t0 = time.perf_counter()
         try:
+            self._redraw_code()
             pm, report, fig = self._draw_preview()
+            for pid, problem in self.node.code_problems.items():
+                report.errors.setdefault(pid, problem)
         except Exception as exc:
             _itk_log.exception('Figure Builder render failed')
             self.status.setText(f'Render failed: {exc}')

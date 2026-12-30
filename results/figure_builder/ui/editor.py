@@ -500,6 +500,8 @@ class PanelEditor(QWidget):
         kind = p.get('kind')
         group = p.get('group_by', 'none')
         grouped = kind in GROUPING
+        if key == 'code' and kind == 'drawn':
+            return bool(p.get('code'))
         if key == 'type_only':
             return kind in kinds and bool((p.get('types') or {}).get('types'))
         if key in ('show_other', 'other_label'):

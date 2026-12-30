@@ -1,7 +1,24 @@
 """The AI Assistant canvas node."""
-from PySide6.QtCore import QObject, QPointF, Signal
+import itertools
+import weakref
+
+from PySide6.QtCore import QObject, QPointF, Qt, Signal
 
 from results.canvas.node import deep_copy_config
+
+_nodes = weakref.WeakSet()
+_uses = itertools.count(1)
+
+
+def nodes_with_data():
+    """The nodes on a canvas that have particles.
+
+    Returns:
+        list[AIAssistantNode]: The one that was used last comes last.
+    """
+    there = [node for node in _nodes if node.input_data and node.input_data.get('particle_data')
+             and (node.scene_ref is None or node in getattr(node.scene_ref, 'workflow_nodes', [node]))]
+    return sorted(there, key=lambda node: node.used)
 
 
 class AIAssistantNode(QObject):
@@ -35,6 +52,8 @@ class AIAssistantNode(QObject):
         self.chat_dialog = None
         self.scene_ref = None
         self._saved_chats = {}
+        self.used = next(_uses)
+        _nodes.add(self)
         self.config = deep_copy_config(self.DEFAULT_CONFIG)
 
     @property
@@ -64,6 +83,7 @@ class AIAssistantNode(QObject):
             d (dict): The upstream data context.
         """
         self.input_data = d
+        self.used = next(_uses)
         if self.chat_dialog and self.chat_dialog.isVisible():
             self.chat_dialog.update_data_context(d)
         self.configuration_changed.emit()
@@ -94,17 +114,37 @@ class AIAssistantNode(QObject):
         Returns:
             bool: Always True.
         """
-        from results.ai.dialog import AIChatDialog
+        self.used = next(_uses)
         if pw is not None:
             self.parent_window = pw
-        if not self.chat_dialog:
-            self.chat_dialog = AIChatDialog(self, pw)
-        if self.input_data:
-            self.chat_dialog.update_data_context(self.input_data)
+        self._make_window()
         self.chat_dialog.show()
         self.chat_dialog.raise_()
         self.chat_dialog.activateWindow()
         return True
+
+
+    def _make_window(self):
+        """Make the chat window when there is none, and give it the data."""
+        from results.ai.dialog import AIChatDialog
+        if not self.chat_dialog:
+            self.chat_dialog = AIChatDialog(self, self.parent_window)
+        if self.input_data:
+            self.chat_dialog.update_data_context(self.input_data)
+
+    def open_behind(self):
+        """Open the chat window without taking the keyboard, for a question that comes from Claude Desktop.
+
+        Returns:
+            AIChatDialog: The window.
+        """
+        if self.chat_dialog and self.chat_dialog.isVisible():
+            return self.chat_dialog
+        self._make_window()
+        self.chat_dialog.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.chat_dialog.show()
+        self.chat_dialog.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
+        return self.chat_dialog
 
 
 def create_ai_assistant_node(pw):

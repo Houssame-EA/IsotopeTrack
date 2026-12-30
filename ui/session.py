@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from save_export.autosave import AutosaveManager
 from tools import welcome
 from tools.bug_report_dialog import ask_crash_consent_once
+from tools.claude_desktop import ENABLED, SHOWN, chosen
 from tools.theme import theme
 from tools.update_checker import auto_check_enabled
 from utils.unit import units
@@ -61,6 +62,14 @@ def plan_first_steps(window):
     QTimer.singleShot(2500, window, lambda: _ask_about_crash_reports(window))
     if auto_check_enabled():
         window._update_checker.check_later(4000)
+    if chosen(SHOWN) and chosen(ENABLED):
+        QTimer.singleShot(3000, window, _open_link)
+
+
+def _open_link():
+    """Open the link with Claude Desktop that the user turned on before."""
+    from results.ai.claude_link import start_if_wanted
+    start_if_wanted()
 
 
 def _greet(window):

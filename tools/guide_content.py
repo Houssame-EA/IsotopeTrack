@@ -3079,7 +3079,23 @@ SECTION_RESULTS = dict(
                     saved with the project, and <b>→ Figure Builder</b> above a
                     figure puts it on a page of the Figure Builder, where its
                     colours, names, lines, axes and texts can be
-                    changed.</p>
+                    changed. It is drawn there from your samples, and follows
+                    them when you change them. The figure "Made by
+                    IsotopeTrack" becomes a usual panel when that shows the
+                    same numbers. Any other figure keeps the Python code of
+                    the AI, which you can read and change under
+                    <b>Data → Python</b>.</p>
+                    <p><b>Every figure of the AI is checked.</b> IsotopeTrack
+                    reads what is drawn on it, works it out again from the
+                    particles with its own script, and shows its own figure
+                    beside it. <b>Checked: the same</b> means that the numbers
+                    on the figure are right, not that what the AI writes about
+                    them is. <b>Not the same</b> says what is different, such
+                    as particles that the AI left out or names that are mixed
+                    up; the AI is then asked once to correct it. When the AI
+                    shows only a part of the particles, the line says which.
+                    <b>Not checked</b> is for a figure that IsotopeTrack
+                    cannot work out again.</p>
                     <p><b>Clustering</b> puts particles with about the same
                     elements together. Its table shows what each group is made
                     of, how common it is in every sample, and which sample is
