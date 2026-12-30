@@ -306,7 +306,7 @@ IsotopeTrack builds upon the work of the spICP-MS community. We are deeply grate
 
 ### SPCal
 
-We particularly acknowledge **SPCal**, developed by T. E. Lockwood, R. Gonzalez de Vega, L. Schlatt, and D. Clases. Certain algorithmic approaches and detection methods implemented in IsotopeTrack were informed by their work.
+We particularly acknowledge **SPCal**, developed by T. E. Lockwood, R. Gonzalez de Vega, L. Schlatt, and D. Clases. Certain algorithmic approaches and detection methods implemented in IsotopeTrack were informed by their work. The lookup table `processing/cpln_quantiles.npz` is taken unchanged from [SPCal](https://github.com/djdt/spcal) (GPL-3.0-or-later).
 
 > Lockwood, T. E., Gonzalez de Vega, R., & Clases, D. (2021). *An interactive Python-based data processing platform for single particle and single cell ICP-MS.* Journal of Analytical Atomic Spectrometry, **36**(11), 2536–2544.
 > [https://doi.org/10.1039/D1JA00297J](https://doi.org/10.1039/D1JA00297J)
