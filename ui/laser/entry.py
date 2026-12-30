@@ -7,8 +7,8 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from ui import session
 from ui.busy_lock import unless_busy
 
-KEYS = "Ctrl+Alt+L"
-"""Show or hide the part; Command and Option on a Mac."""
+KEYS = "Ctrl+Alt+Shift+L"
+"""Show or hide the part; Command, Option and Shift on a Mac."""
 
 
 def _settings():

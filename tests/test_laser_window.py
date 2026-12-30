@@ -636,7 +636,10 @@ def test_its_part_of_the_sidebar_is_hidden_until_the_keys_are_pressed(new_window
     first, second = new_window(), new_window()
     assert not first.sidebar.laser.isVisible() and not second.sidebar.laser.isVisible()
     second.activateWindow()
-    QTest.keyClick(second, Qt.Key.Key_L, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
+    held = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+    QTest.keyClick(second, Qt.Key.Key_L, held)
+    assert not second.sidebar.laser.isVisible()
+    QTest.keyClick(second, Qt.Key.Key_L, held | Qt.KeyboardModifier.ShiftModifier)
     assert first.sidebar.laser.isVisible() and second.sidebar.laser.isVisible()
     assert new_window().sidebar.laser.isVisible()
     entry.show_or_hide(first)
