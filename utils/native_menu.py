@@ -421,7 +421,8 @@ def close_choice(picked):
         _log.info("The system menu did not tell its choice; the item pointed at is used")
     late = [] if chosen is not None else _OPEN["registry"]
     _OPEN.update(registry=[], chosen=None, pointed=None, late=late)
-    _log.debug("System menu closed: picked=%s, chosen=%s", picked, chosen is not None)
+    _log.debug("System menu closed: picked=%s, chosen=%r", picked,
+               clean_text(chosen.text())[0] if chosen is not None and alive(chosen) else None)
     return chosen
 
 

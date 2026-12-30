@@ -17,6 +17,11 @@ import multiprocessing
 
 multiprocessing.freeze_support()
 
+if __name__ == '__main__' and '--claude-bridge' in sys.argv[1:]:
+    from tools.claude_bridge import main as claude_bridge
+    claude_bridge()
+    sys.exit(0)
+
 os.environ['NUMBA_THREADING_LAYER'] = 'workqueue'
 os.environ.setdefault('JOBLIB_MULTIPROCESSING', '0')
 from utils import early_imports
@@ -41,7 +46,7 @@ from utils.pyqtgraph_patches import apply_pyqtgraph_patches
 from utils.dialog_chrome import install_dialog_chrome
 from utils.file_dialog_memory import install_file_dialog_memory
 from utils.native_menu import install_native_menus
-from utils import crash_trace
+from utils import crash_trace, freeze_trace
 from ui.busy_lock import is_busy, keep_window_when_busy
 from utils.worker_pool import stop_worker_pool
 from ui.main_window import MainWindow
@@ -143,9 +148,11 @@ if __name__ == "__main__":
 
     coordinator = SplashCoordinator(main_window_class=MainWindow, cli_parser=cli_parser)
     coordinator.start()
+    freeze_trace.start(LOG_DIR)
 
     exit_code = app.exec()
     closing_since = time.perf_counter()
+    freeze_trace.stop()
 
     ai_servers = sys.modules.get('results.ai.servers')
     if ai_servers is not None:
