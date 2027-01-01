@@ -34,5 +34,6 @@ Attributes:
 | `take_waiting_files` | `(window, project)` | Take over the data files that wait for their isotopes in an older project. |
 | `fill` | `(window, name, signals, run_info=None, time=None, analysed=None)` | Give a sample signals that were read. |
 | `_dwell_time` | `(run_info)` | The time of one point in milliseconds, None when the run does not tell it. |
+| `complete_dwell_times` | `(window)` | Work out the dwell time of samples that do not tell it, from the time of their points. |
 | `_date` | `(analysed)` | A date the way it is shown. |
 | `out_of_reach` | `(sources)` | The samples whose run folder or file cannot be read now. |

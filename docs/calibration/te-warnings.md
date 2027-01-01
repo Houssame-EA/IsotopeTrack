@@ -8,10 +8,10 @@ The warnings of the Transport Rate window, about the method that is shown.
 
 ### `RunDrift` *(extends `CalibrationDrift`)*
 
-Drift inside the particle samples and the ionic standards of the method that is shown.
+Slow drift inside the particle samples and the ionic standards of the method that is shown.
 
 The background of a particle sample can be followed by a moving window, as
-in the main window. The time of a moment can be left out of a standard.
+in the main window.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -22,7 +22,19 @@ in the main window. The time of a moment can be left out of a standard.
 | `show` | `(self, key, isotope)` | Show the signal of a run. |
 | `changed` | `(self, key)` | Use a run again, after a time range was left out or taken back. |
 | `solution` | `(self, key, drift)` | dict: See :meth:`CalibrationDrift.solution`. |
-| `_change` | `(self, key, drift, points, now, solved)` | Set the moving window of a sample, or take it away again. |
+| `_change` | `(self, key, points, now, solved)` | Set the moving window of a sample, or take it away again. |
+| `use_settings` | `(self, key, settings)` | Change the detection settings of a particle sample. |
+
+### `RunSpikes` *(extends `CalibrationSpikes`)*
+
+Spikes inside the particle samples and the ionic standards of the method that is shown.
+
+In a particle sample the background can follow them with a short window, as in the main window.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `matters` | `(self, key, moment)` | bool: Whether a spike changes what is worked out from the run. |
+| `solution` | `(self, key, moment)` | dict: See :meth:`CalibrationSpikes.solution`. |
 
 ### `RunsClosed` *(extends `CalibrationClosed`)*
 

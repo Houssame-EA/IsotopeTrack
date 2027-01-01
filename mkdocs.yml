@@ -106,12 +106,13 @@ nav:
     - "isotope_masses.py": main_window/isotope-masses.md
     - "multi_signal.py": main_window/multi-signal.md
     - "open_data.py": main_window/open-data.md
+    - "saturation_history.py": main_window/saturation-history.md
     - "saturation.py": main_window/saturation.md
+    - "saturation_window.py": main_window/saturation-window.md
     - "settings_dialog.py": main_window/settings-dialog.md
     - "history.py": main_window/history.md
     - "plots.py": main_window/plots.md
     - "window.py": main_window/window.md
-    - "three_isotopes.py": main_window/three-isotopes.md
     - "icons.py": main_window/icons.md
     - "importing.py": main_window/importing.md
     - "isotope_chooser.py": main_window/isotope-chooser.md
@@ -154,6 +155,7 @@ nav:
     - "runs.py": main_window/runs.md
     - "saturation.py": main_window/saturation.md
     - "sketch.py": main_window/sketch.md
+    - "spikes.py": main_window/spikes.md
     - "steps.py": main_window/steps.md
     - "amounts.py": main_window/amounts.md
     - "breaking_label.py": main_window/breaking-label.md
@@ -182,13 +184,14 @@ nav:
     - "isotopes.py": app/isotopes.md
     - "limit_history.py": app/limit-history.md
     - "linear_limits.py": app/linear-limits.md
+    - "mass_limits.py": app/mass-limits.md
     - "results.py": app/results.md
     - "sample_info.py": app/sample-info.md
     - "samples.py": app/samples.md
     - "saturation.py": app/saturation.md
     - "signals.py": app/signals.md
     - "spectrum.py": app/spectrum.md
-    - "three_isotopes.py": app/three-isotopes.md
+    - "spikes.py": app/spikes.md
     - "window_attributes.py": app/window-attributes.md
 - Theme System:
     - Overview: theme/index.md

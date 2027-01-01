@@ -1,9 +1,12 @@
 # `limit_history.py`
 
-The limits of the detector on earlier days, kept in a small file for all projects.
+The limits that samples showed on earlier days, kept in a file for all projects.
 
-Each entry is a day, an instrument and a dwell time. Nu and TOFWERK runs are
-never put together, and neither are dwell times that are far apart.
+Every sample that shows its own limits is added by itself, once they were
+looked for. The shape of the mass curve can be fitted again from them, see
+:mod:`core.checks.curve_fit`. The shape that the user chose is kept here too, and
+is the one of every new project. A project keeps its own, so its results do
+not change when another shape is chosen later.
 
 ---
 
@@ -11,31 +14,36 @@ never put together, and neither are dwell times that are far apart.
 
 | Name | Value |
 |------|-------|
-| `FILE` | `'detector_limits.json'` |
-| `SAME_DWELL` | `2.0` |
+| `FILE` | `'saturation_history.json'` |
+| `INSTRUMENTS` | `{NU: 'Nu Vitesse', TOFWERK: 'TOFWERK', DATA: 'Data file'}` |
+| `DAY` | `re.compile('(20\\d\\d-[01]\\d-[0-3]\\d)(?:_(\\d\\d)h(\\d\…` |
 
 ## Classes
 
 ### `Day`
 
-What the samples of a day showed.
+The samples of a project that were measured on the same day with the same dwell time.
 
 Attributes:
-    instrument (str): :data:`NU` or :data:`TOFWERK`.
-    day (str): Date of the measurement, ``"2026-12-11"``.
+    key (str): What tells it from others.
+    date (str): ``"2026-12-11"``, empty when it is not known.
+    project (str): Name of the project, or of its folder when it was never saved.
+    instrument (str): One of :data:`INSTRUMENTS`.
     dwell (float): Dwell time in ms.
-    accumulations (int | None): Extractions in a point.
-    samples (dict[str, dict[str, float]]): The limits of each sample, in
-        counts above the background, by isotope.
+    records (tuple[dict, ...]): Its samples, see :func:`record_of`.
+    used (bool): Whether it is ticked for a fit.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `key` | `(self)` | tuple: What makes it another entry. |
-| `limits` | `(self)` | dict[str, float]: The middle limit of each isotope. |
+| `session` | `(self)` | core.checks.curve_fit.Session: What a fit needs of it. |
+| `elements` | `(self)` | list[str]: The elements that show a limit, by mass. |
 
 ### `LimitHistory`
 
-The entries of the file.
+The records of the file, and the shapes that the user chose.
+
+The file is read again before each change, because another window of the
+app can have changed it.
 
 Args:
     path (str | None): The file; None for the one of the user.
@@ -44,7 +52,24 @@ Args:
 |--------|-----------|-------------|
 | `__init__` | `(self, path=None)` |  |
 | `_load` | `(self)` |  |
-| `_save` | `(self)` |  |
-| `remember` | `(self, days)` | Keep what samples showed. A sample that is there already is replaced. |
-| `forget` | `(self, key)` | Take an entry out. |
-| `like` | `(self, instrument, dwell)` | The entries that can be compared with a run. |
+| `_save` | `(self, kept)` |  |
+| `register` | `(self, records, without=())` | Keep what samples showed. A sample that is there already is replaced. |
+| `days` | `(self)` | list[Day]: The sessions, the latest first. |
+| `use_day` | `(self, key, on)` | Tick a session for the fit, or take the tick away. |
+| `remove` | `(self, keys)` | Take sessions out. |
+| `shapes` | `(self)` | dict[str, dict]: The shape for new projects by instrument, without those of the app. |
+| `choose` | `(self, instrument, form)` | Use a shape in new projects. |
+
+## Functions
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `default_path` | `()` | str: The file of the user. |
+| `instrument_of` | `(window, sample)` | The instrument that measured a sample. |
+| `_moment` | `(window, sample)` | Date and time of a sample, ``"2026-12-11T10:21:00"``, as far as they are known. |
+| `_project` | `(window, sample)` | The name of the project, or of the folder with its samples when it was never saved. |
+| `record_of` | `(window, sample, found)` | What the history keeps of a sample. |
+| `_day_key` | `(record)` |  |
+| `history` | `()` | LimitHistory: The one of the user. |
+| `shape_for` | `(shapes, instrument)` | The shape of an instrument. |
+| `most_used` | `(days)` | The instrument with the most sessions. |

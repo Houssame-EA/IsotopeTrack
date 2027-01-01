@@ -13,6 +13,7 @@ The window with the results canvas, its palette and the Insights.
 | `__init__` | `(self, parent=None)` |  |
 | `batched_windows` | `(self)` | list[MainWindow]: The windows that the Batch Windows nodes take, also closed ones. |
 | `refresh_data` | `(self, changed_samples=None)` | Update the nodes that use samples whose results changed. |
+| `end` | `(self)` | Close for good: let go of the particles in the nodes, and free the window. |
 | `_show_refresh_progress` | `(self, remaining, total)` | Show in the status bar how many nodes are still updating. |
 | `_apply_chrome_theme` | `(self)` | Re-style the dialog chrome and its header controls for the current theme. |
 | `_logo_style` | `()` |  |

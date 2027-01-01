@@ -43,6 +43,6 @@ path of its run.
 | `_choice` | `(texts, tip='')` |  |
 | `_number` | `(low, high, decimals, step, tip='')` |  |
 | `_whole` | `(low, high, step, tip='')` |  |
-| `_check` | `(tip)` |  |
+| `_check` | `(tip, text='')` |  |
 | `_value` | `(editor)` | What the user chose in a widget. |
 | `_set_value` | `(editor, value)` | Show a value in a widget. |

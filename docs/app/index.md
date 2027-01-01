@@ -30,7 +30,7 @@ Detecting the particles of a project's samples.
 **0** classes &nbsp;·&nbsp; **23** functions &nbsp;·&nbsp; **0** methods
 
 ### [`drift.py`](drift.md)
-Drift of the background in the samples of a project, and letting the detection follow it.
+Slow drift of the background in the samples of a project, and letting the detection follow it.
 
 **2** classes &nbsp;·&nbsp; **7** functions &nbsp;·&nbsp; **12** methods
 
@@ -55,14 +55,19 @@ The isotopes of a project, and where their signals come from.
 **0** classes &nbsp;·&nbsp; **11** functions &nbsp;·&nbsp; **0** methods
 
 ### [`limit_history.py`](limit-history.md)
-The limits of the detector on earlier days, kept in a small file for all projects.
+The limits that samples showed on earlier days, kept in a file for all projects.
 
-**2** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **8** methods
+**2** classes &nbsp;·&nbsp; **9** functions &nbsp;·&nbsp; **11** methods
 
 ### [`linear_limits.py`](linear-limits.md)
 The highest counts that the detector still counts well, for the isotopes of a project.
 
-**1** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **14** methods
+**1** classes &nbsp;·&nbsp; **4** functions &nbsp;·&nbsp; **15** methods
+
+### [`mass_limits.py`](mass-limits.md)
+The limits that follow from the mass, for the samples of a window, see :mod:`core.checks.mass_curve`.
+
+**1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **7** methods
 
 ### [`results.py`](results.md)
 The numbers worked out from the particles that were detected.
@@ -77,12 +82,12 @@ What is known about a sample besides its signals.
 ### [`samples.py`](samples.md)
 The samples of a project: adding them, giving them their signals, comparing them.
 
-**1** classes &nbsp;·&nbsp; **12** functions &nbsp;·&nbsp; **0** methods
+**1** classes &nbsp;·&nbsp; **13** functions &nbsp;·&nbsp; **0** methods
 
 ### [`saturation.py`](saturation.md)
 The detector linear-range filter applied to a project's samples.
 
-**1** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **20** methods
+**1** classes &nbsp;·&nbsp; **1** functions &nbsp;·&nbsp; **23** methods
 
 ### [`signals.py`](signals.md)
 The signal of an isotope in a sample, with what was detected in it.
@@ -94,10 +99,10 @@ The resolved spectrum of a sample, and what it says about an isotope.
 
 **2** classes &nbsp;·&nbsp; **9** functions &nbsp;·&nbsp; **0** methods
 
-### [`three_isotopes.py`](three-isotopes.md)
-Calculated limits of the detector for the samples of a window, see :mod:`core.checks.three_isotopes`.
+### [`spikes.py`](spikes.md)
+Spikes of the background in the samples of a project, and letting the detection follow them.
 
-**0** classes &nbsp;·&nbsp; **8** functions &nbsp;·&nbsp; **0** methods
+**1** classes &nbsp;·&nbsp; **5** functions &nbsp;·&nbsp; **1** methods
 
 ### [`window_attributes.py`](window-attributes.md)
 Attributes of the main window whose values now belong to another object.

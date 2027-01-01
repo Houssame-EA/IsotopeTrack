@@ -29,6 +29,10 @@ The limits that were found in the samples of a window, kept until its signals ch
 Args:
     window (MainWindow): The window; held weakly.
 
+Attributes:
+    looked (callable | None): Called with the names of the samples whose
+        limits were looked for, at the end of a search.
+
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, window)` |  |
@@ -38,6 +42,7 @@ Args:
 | `_job` | `(self, sample, symbol)` | What to do for a limit that is not known. |
 | `_keep` | `(self, sample, symbol, state, job)` |  |
 | `known` | `(self, sample, symbol)` | The linear range of an element in a sample, as far as it was looked for. |
+| `found` | `(self, sample)` | The linear ranges that a sample shows by itself. |
 | `elsewhere` | `(self, sample, isotope)` | The limit of an isotope in the other samples. |
 | `why_not` | `(self, sample, symbol)` | Why the limit of an element cannot be found in a sample. |
 | `likely` | `(self, sample, isotope)` | About where the limit of an isotope may be, to decide whether its particles are worth a look. |

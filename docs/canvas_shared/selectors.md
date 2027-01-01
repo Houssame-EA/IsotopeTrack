@@ -23,6 +23,7 @@ connected to the node triggered the same work and kept its own copy.
 |--------|-----------|-------------|
 | `_share_particles` | `(self, key, sources, collect)` | The node's particles, worked out only when something changed. |
 | `_particle_sources` | `(self, samples)` | The particle lists that hold *samples*: the batch, or one list each. |
+| `isotopes_left` | `(self)` | The chosen isotopes without those that were taken out of the project since. |
 | `_filter` | `(self, particles)` | The particles holding a chosen isotope, with only those isotopes. |
 
 ### `OwnDilutions`

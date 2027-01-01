@@ -1,6 +1,6 @@
 # `drift.py`
 
-Drift of the background in the samples of a project, and letting the detection follow it.
+Slow drift of the background in the samples of a project, and letting the detection follow it.
 
 What drift is and how it is found is in :mod:`core.checks.drift`. The detection
 follows a drift when the window of its background is short enough; then nothing
@@ -46,7 +46,7 @@ Finds the drift in runs, and remembers it while the data stay the same.
 | `__init__` | `(self)` |  |
 | `_state` | `(source, run, names, clock)` | What the result for a run depends on, None when a signal is gone. |
 | `run` | `(self, source)` | Look at every run, in small steps so that the window can be kept alive. |
-| `_levels` | `(source, run, names, clock)` | The background of a run, one isotope after the other; None when a signal is gone. |
+| `_look` | `(source, run, names, clock)` | The drifts of a run, one isotope after the other; None when a signal is gone. |
 | `forget` | `(self)` | Forget every run, such as when the project is closed. |
 
 ## Functions
@@ -57,6 +57,6 @@ Finds the drift in runs, and remembers it while the data stay the same.
 | `_step` | `(window, sample)` | Seconds from one point of a sample to the next, None when it has no time axis. |
 | `measured` | `(window, sample, drift)` | The isotopes of a drift that the user still measures. |
 | `not_followed` | `(window, sample, drift)` | The isotopes whose detection does not follow a drift yet. |
-| `window_points` | `(window, sample, drift)` | Points of the moving window that follows a drift. |
+| `window_points` | `(window, sample)` | Points of the moving window that follows a drift. |
 | `follow` | `(window, sample, drift)` | Let the detection of a sample follow a drift, by a moving window for the background. |
 | `stop_following` | `(window, sample, drift, before)` | Take the moving window of a drift away again. |

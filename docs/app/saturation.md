@@ -5,9 +5,11 @@ The detector linear-range filter applied to a project's samples.
 :class:`SaturationFilter` keeps the filter's settings and moves the particles of
 events above the limit of an isotope out of the detection results, and back
 again. The limits are found in the samples themselves, see
-:mod:`app.linear_limits`, or typed; the windows are computed in
-:mod:`core.detection.saturation`. The button, menu and settings dialog of the
-filter are in :mod:`ui.dialogs.saturation`.
+:mod:`app.linear_limits`; an element that does not show its own gets it from
+its mass, see :mod:`app.mass_limits`; or they are typed. The windows are
+computed in :mod:`core.detection.saturation`. The button and menu of the filter
+are in :mod:`ui.dialogs.saturation`, its window in
+:mod:`ui.dialogs.saturation_window`.
 
 ---
 
@@ -19,7 +21,7 @@ filter are in :mod:`ui.dialogs.saturation`.
 | `WINDOW_ATTRIBUTES` | `{'saturation_filter_enabled': 'enabled', 'saturation_high…` |
 | `SOURCE_MEASURED` | `'measured'` |
 | `SOURCE_TYPED` | `'typed'` |
-| `SOURCE_CALCULATED` | `'calculated'` |
+| `SOURCE_CURVE` | `'mass curve'` |
 | `SOURCE_NONE` | `'none'` |
 
 ## Classes
@@ -34,19 +36,25 @@ info, stored spectra, time arrays and the filter's own per-sample stores.
 Attributes:
     enabled (bool): Whether the filter is on.
     highlight (bool): Whether particles above the limit are highlighted in the plot.
-    remove (bool): True to remove events above the limit on all isotopes
-        and take their time out; False to keep them and only highlight them.
+    remove (bool): True to leave events above the limit out on all isotopes,
+        with their time; False to keep them and only mark them.
+    on_curve (bool): True to give every isotope the limit of the mass
+        curve, also those that show their own.
     overrides (dict): Limits typed for all samples, ``{isotope: counts per point}``.
     sample_overrides (dict): Limits typed for one sample,
         ``{sample: {isotope: counts per point}}``.
-    calculated (dict): Limits from three other isotopes of the sample, see
-        :mod:`app.three_isotopes`, ``{sample: {isotope: counts per point}}``.
     measured (app.linear_limits.LinearLimits): The limits that were found.
+    curve (app.mass_limits.MassLimits): The limits that follow from them and the mass.
+    shapes (dict[str, dict]): The shapes of the mass curve that this
+        project uses, by instrument, see :mod:`app.limit_history`.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, window)` | Create the filter of *window*, off, with the saved settings. |
 | `_window` | `(self)` | The main window, held weakly so the filter never keeps a closed window alive. |
+| `shapes` | `(self)` | dict[str, dict]: See :attr:`app.mass_limits.MassLimits.shapes`. |
+| `shapes` | `(self, shapes)` |  |
+| `_register` | `(self, samples)` | Add what samples showed to the history of the detector. |
 | `load_settings` | `(self)` | Read the saved settings; a missing one keeps its default. |
 | `save_settings` | `(self)` | Save the settings for the next sessions. |
 | `limit_info` | `(self, sample_name, isotopes=None)` | Each isotope's limit in a sample, with where it comes from. |

@@ -35,7 +35,7 @@ The links between the nodes, and the ports where they begin and end.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent=None)` |  |
-| `_advance_dots` | `(self)` |  |
+| `move_dots` | `(self, place)` | Draw the dots at another place. |
 | `set_curve_path` | `(self, path)` |  |
 | `set_pen` | `(self, pen)` |  |
 | `boundingRect` | `(self)` |  |

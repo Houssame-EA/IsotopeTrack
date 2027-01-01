@@ -1,6 +1,6 @@
 # `run_warnings.py`
 
-The warnings inside the calibration windows: a signal that drifts, and a point that is not on the line.
+The warnings inside the calibration windows: a signal that drifts or has spikes, and a point that is not on the line.
 
 The Sensitivity window (:mod:`calibration_methods.ionic_warnings`) and the
 Transport Rate window (:mod:`calibration_methods.te_warnings`) say here where
@@ -8,6 +8,12 @@ their runs and their points are. How a drift is found, the card and its buttons
 are the ones of the main window, see :mod:`ui.warnings`.
 
 ---
+
+## Constants
+
+| Name | Value |
+|------|-------|
+| `MEAN_CHANGE` | `0.005` |
 
 ## Classes
 
@@ -34,23 +40,42 @@ Args:
 
 ### `CalibrationDrift` *(extends `RunDriftKind`)*
 
-Drift inside the runs of a calibration.
-
-The time of a moment can be left out of a standard. It stays in the card
-then, so that it can be taken back.
+Slow drift inside the runs of a calibration.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, window)` |  |
 | `run_of` | `(self, key)` | The run with this key, None when it is gone. |
 | `show` | `(self, key, isotope)` | Show the signal of an isotope in a run. |
 | `changed` | `(self, key)` | Use a run again, after a time range was left out or taken back. |
 | `solution` | `(self, key, drift)` | What helps against a drift. |
-| `clear` | `(self)` | Forget everything. |
 | `messages` | `(self)` | list[ui.warnings.card.Message]: One for each drift of every run. |
 | `_message` | `(self, key, run, drift, **more)` |  |
 | `_show` | `(self, key, drift, isotope)` |  |
-| `_leave_out` | `(self, key, drift)` | Leave the time of a moment out of a run, for all isotopes. |
+
+### `CalibrationSpikes` *(extends `RunKind`)*
+
+Spikes inside the runs of a calibration.
+
+The time of a spike can be left out of a standard. It stays in the card
+then, so that it can be taken back. The runs and how they are shown are
+those of the kind that looks for drift.
+
+Args:
+    window (QWidget): The window; held weakly.
+    drift (CalibrationDrift): That kind.
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `__init__` | `(self, window, drift)` |  |
+| `signals` | `(self)` | RunSignals: The chosen isotopes in every run. |
+| `place` | `(self)` | object: What the window shows. |
+| `matters` | `(self, key, moment)` | bool: Whether a spike changes what is worked out from the run. |
+| `solution` | `(self, key, moment)` | What helps against a spike. |
+| `clear` | `(self)` | Forget everything. |
+| `messages` | `(self)` | list[ui.warnings.card.Message]: One for each moment of every run. |
+| `_message` | `(self, key, run, moment, **more)` |  |
+| `_show` | `(self, key, moment, isotope)` |  |
+| `_leave_out` | `(self, key, moment)` | Leave the time of a spike out of a run, for all isotopes. |
 | `_take_back` | `(self, key, region)` |  |
 
 ### `CalibrationClosed` *(extends `ClosedKind`)*
@@ -116,7 +141,8 @@ The warnings of a calibration window. Nothing is looked for while the window is 
 
 Attributes:
     closed (CalibrationClosed): Isotopes that the autoblanker closed.
-    drift (CalibrationDrift): Signals that change.
+    drift (CalibrationDrift): Signals that change slowly.
+    spikes (CalibrationSpikes): Signals that change for a moment.
     lines (NotLinearKind): Points that are not on a line.
     board (WarningBoard): What shows them.
     toasts (ToastManager): The small messages of the window.
@@ -125,14 +151,15 @@ Args:
     window (QWidget): The window.
     toolbar (QWidget): Its toolbar, which the card leaves free.
     add_button (callable): Puts a button into the toolbar.
-    drift (CalibrationDrift): Finds signals that change.
+    drift (CalibrationDrift): Finds signals that change slowly.
     lines (NotLinearKind): Finds points that are not on a line.
     closed (CalibrationClosed): Finds what the autoblanker closed.
+    spikes (CalibrationSpikes): Finds signals that change for a moment.
     behind (QWidget | None): See :class:`ui.warnings.board.WarningBoard`.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `__init__` | `(self, window, toolbar, add_button, drift, lines, closed, behind=None)` |  |
+| `__init__` | `(self, window, toolbar, add_button, drift, lines, closed, spikes, behi` |  |
 | `is_looking` | `(self)` | bool: Whether the search goes on. |
 | `look` | `(self)` | Look at all runs again, because there are other signals. |
 | `refresh` | `(self)` | Show what is wrong now, because the lines changed. |
@@ -145,4 +172,4 @@ Args:
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `_seconds` | `(drift)` |  |
+| `_seconds` | `(moment)` |  |

@@ -25,10 +25,12 @@ Attributes:
     workflow_links (list[WorkflowLink]): The links.
     node_items (dict): Node → what is drawn of it.
     link_items (dict): Link → what is drawn of it.
+    moving (bool): Whether the dots and rings move, because the canvas can be seen.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent_window=None)` | Make an empty canvas. |
+| `_look_at_size` | `(self, _regions)` | Fit the reachable part of the canvas to the nodes, a moment after the last change. |
 | `add_node` | `(self, node, place)` | Put a node on the canvas. |
 | `add_node_of_type` | `(self, kind, place)` | Put a new node on the canvas, on the nearest point of the grid. |
 | `_give_number` | `(self, node)` | Give a node that Insights looks through a number that no other node has; one from a project keeps its own. |
@@ -45,6 +47,8 @@ Attributes:
 | `send_over` | `(self, link)` | Send the data of a node over one link, unless data is held. |
 | `flush_data_flow` | `(self)` | Send the data of every node over all its links, once. |
 | `refresh_sources` | `(self, changed_samples=None, progress=None)` | Work out again the nodes that use changed samples, see :func:`results.canvas.flow.refresh_sources`. |
+| `set_moving` | `(self, on)` | Move what moves on the canvas, or let it rest while nobody sees it. |
+| `_move_dots` | `(self)` | Move the dots of every link a little further. |
 | `refresh_attention` | `(self)` | Let every node look whether the user should open it, such as after samples were added. |
 | `_units_changed` | `(self, *_)` | Let every figure draw in the new units. |
 | `_remember` | `(self, what, undone, kind, text, details)` | Keep how to undo a step of the user and write it in the log, unless it is itself part of an undo. |

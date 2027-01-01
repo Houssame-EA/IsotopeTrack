@@ -55,9 +55,14 @@ Choosing the data to import, and the questions and messages of an import.
 **0** classes &nbsp;·&nbsp; **8** functions &nbsp;·&nbsp; **0** methods
 
 ### [`saturation.py`](saturation.md)
-Button, menu and settings dialog of the detector linear-range filter.
+Button and menu of the detector linear-range filter.
 
-**0** classes &nbsp;·&nbsp; **16** functions &nbsp;·&nbsp; **0** methods
+**0** classes &nbsp;·&nbsp; **10** functions &nbsp;·&nbsp; **0** methods
+
+### [`saturation_window.py`](saturation-window.md)
+The window with the limits of the detector in a sample, and what happens to the particles above them.
+
+**1** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **17** methods
 
 ### [`settings_dialog.py`](settings-dialog.md)
 Settings window of IsotopeTrack.
@@ -78,11 +83,6 @@ The plots of a single-ion distribution: its histogram, σ by mass, and how well 
 The window of the single-ion distribution that is loaded.
 
 **1** classes &nbsp;·&nbsp; **0** functions &nbsp;·&nbsp; **14** methods
-
-### [`three_isotopes.py`](three-isotopes.md)
-The window that calculates limits of the detector from a light, a middle and a heavy isotope.
-
-**2** classes &nbsp;·&nbsp; **2** functions &nbsp;·&nbsp; **15** methods
 
 ### [`icons.py`](icons.md)
 The icons of what is in several windows, so that the same thing has the same icon everywhere.

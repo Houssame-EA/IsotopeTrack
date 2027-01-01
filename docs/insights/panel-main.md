@@ -32,6 +32,7 @@ instantiating this directly.
 | `scan` | `(self, force: bool=False)` | Search for whatever the picked plot types still need. |
 | `_refresh_clicked` | `(self)` | Search again from scratch after the refresh button is pressed. |
 | `_resolve` | `(self) → AnalysisScope` | The scope for the node being searched, or every loaded sample under "All". |
+| `_theme_changed` | `(self, _name)` | Follow the theme. A function in place of this method would keep the closed panel, and its canvas, for good. |
 | `_on_units_changed` | `(self, *_)` | Write the findings again in the newly chosen units. |
 | `refresh` | `(self)` | Search everything again from scratch. |
 | `_check_scope` | `(self)` | Search again when the loaded samples or replicate groups have changed. |
@@ -46,4 +47,4 @@ instantiating this directly.
 | `showEvent` | `(self, event)` | Start searching as soon as the panel is shown. |
 | `hideEvent` | `(self, event)` | Stop watching for data changes while hidden. |
 | `closeEvent` | `(self, event)` | Release resources if the panel is ever closed directly. |
-| `_teardown` | `(self)` | Drop the theme subscription and stop any running analysis. |
+| `stop` | `(self, *_)` | Stop watching for changes, and any running analysis. |

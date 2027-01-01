@@ -1,6 +1,6 @@
 # `drift.py`
 
-The warning about a background that does not stay where it was.
+The warning about a background that goes slowly up or down during the run.
 
 ---
 
@@ -8,7 +8,7 @@ The warning about a background that does not stay where it was.
 
 ### `RunDriftKind` *(extends `RunKind`)*
 
-Drift inside runs. What helps depends on the window.
+Slow drift inside runs. What helps depends on the window.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -29,7 +29,7 @@ Args:
 | `place` | `(self)` | str \| None: The open sample. |
 | `messages` | `(self)` | list[ui.warnings.card.Message]: One for each drift of the open sample. |
 | `_message` | `(self, window, sample, drift, isotopes, lead)` |  |
-| `_show` | `(self, drift, isotope)` | Open the isotope and zoom to the drift. |
+| `_show` | `(self, drift, isotope)` | Open the isotope and show its whole run. |
 | `_change` | `(self, sample, drift, solved)` | Set the moving window, or take it away again. |
 
 ## Functions
@@ -37,4 +37,5 @@ Args:
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `drift_message` | `(place, drift, isotopes, lead, **more)` | What the card says about a drift. |
+| `and_others` | `(isotopes)` | How many isotopes there are besides the one that is named. |
 | `moving_window` | `(points, seconds, solved)` | What the card says about a moving window for the background. |

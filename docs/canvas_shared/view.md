@@ -11,6 +11,8 @@ The part of the canvas that is shown: zoom, scrolling and what is dropped on it.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `__init__` | `(self, parent_window=None)` |  |
+| `showEvent` | `(self, event)` | Let the canvas move while it can be seen. |
+| `hideEvent` | `(self, event)` | Let it rest. |
 | `_apply_view_theme` | `(self)` |  |
 | `_safe_apply_view_theme` | `(self)` |  |
 | `_view_disconnect_theme` | `(self)` |  |

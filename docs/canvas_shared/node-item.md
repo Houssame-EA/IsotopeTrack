@@ -13,7 +13,8 @@ What is drawn of a node, and what nodes with a status have in common.
 | `__init__` | `(self, workflow_node, parent=None)` |  |
 | `needs_attention` | `(self)` | Whether the node should pulse to ask the user to open it. |
 | `acknowledge_attention` | `(self)` | Note that the user opened the node, so what it reported is now seen. |
-| `refresh_attention` | `(self)` | Start or stop the pulsing ring to match :meth:`needs_attention`. |
+| `refresh_attention` | `(self)` | Start or stop the pulsing ring to match :meth:`needs_attention`; it rests while the canvas is not seen. |
+| `rest` | `(self)` | Stop the pulsing ring, until the node looks again whether it needs attention. |
 | `_on_attention_step` | `(self, value)` |  |
 | `paint_attention` | `(self, painter, cx, cy, r)` | Draw the amber ring that grows and fades around the node's circle. |
 | `paint_icon_node` | `(self, painter, grad_colors, icon_name, label_text, badge_text='', bad` | Paint a circular icon node with its label. |
