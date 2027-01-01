@@ -109,6 +109,8 @@ class PageWindow(QDialog):
     def add_buttons(self, left, right):
         """Add the buttons at the bottom of the window.
 
+        On macOS a tick box asks for less room than its text needs, so the next one covered its end.
+
         Args:
             left (Iterable[QWidget]): Those that are used less, on the left.
             right (Iterable[QWidget]): Those that end the work, the main one last.
@@ -116,6 +118,7 @@ class PageWindow(QDialog):
         row = QHBoxLayout()
         row.setSpacing(8)
         for widget in left:
+            widget.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
             row.addWidget(widget)
         row.addStretch(1)
         for widget in right:

@@ -43,9 +43,10 @@ _itk_log = logging.getLogger("IsotopeTrack.undo")
 _LINEAR_RANGE_FIELDS = (
     'saturation_filter_enabled',
     'saturation_remove',
+    'saturation_on_curve',
+    'saturation_shapes',
     'saturation_limit_overrides',
     'saturation_sample_limits',
-    'saturation_calculated_limits',
 )
 _COINCIDENCE_FIELDS = ('coincidence_method', 'overlap_threshold_percentage')
 _MASS_FRACTION_SERVICE_FIELDS = (

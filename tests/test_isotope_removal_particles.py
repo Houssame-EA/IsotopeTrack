@@ -26,6 +26,7 @@ def window(request, tmp_path):
     from ui.main_window import MainWindow
     w = MainWindow()
     build(w, tmp_path)
+    w.saturation_remove = True
     saturation_ui.on_toggled(w, request.param)
     w.on_sample_selected(w.sample_table.item(0, 0))
     app.processEvents()

@@ -434,10 +434,10 @@ def test_the_settings_of_the_detection(tmp_path, new_window, reopened, method):
     run = write_run(tmp_path, "A", points=20000, every=50)
     main, shown = particle_window(new_window, [run], method)
     table = shown.detection_params_table
-    assert {**default_settings(), **table.settings_of(run)} == default_settings()
+    assert {**default_settings(), **table.settings_of(run)} == {**default_settings(), "follow_spikes": False}
     changed = {"method": "Automatic", "manual_threshold": 80.0, "min_continuous": 2, "alpha": 1e-5, "sigma": 0.45,
                "iterative": False, "use_window_size": True, "window_size": 3000,
-               "integration_method": "Midpoint", "split_method": "No Splitting", "valley_ratio": 0.3}
+               "follow_spikes": True, "integration_method": "Midpoint", "split_method": "No Splitting", "valley_ratio": 0.3}
     assert set(changed) == set(table.settings_of(run))
     table.change(run, changed)
     assert table.settings_of(run) == changed

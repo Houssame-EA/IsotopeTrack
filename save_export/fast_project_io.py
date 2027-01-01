@@ -104,9 +104,10 @@ def build_metadata(mw: MainWindow):
         'sidebar_visible': getattr(mw, 'sidebar_visible', True),
         'saturation_filter_enabled': getattr(mw, 'saturation_filter_enabled', False),
         'saturation_remove': getattr(mw, 'saturation_remove', True),
+        'saturation_on_curve': getattr(mw, 'saturation_on_curve', False),
+        'saturation_shapes': getattr(mw, 'saturation_shapes', {}),
         'saturation_limit_overrides': getattr(mw, 'saturation_limit_overrides', {}),
         'saturation_sample_limits': getattr(mw, 'saturation_sample_limits', {}),
-        'saturation_calculated_limits': getattr(mw, 'saturation_calculated_limits', {}),
         'saturation_filtered_peaks': getattr(mw, 'saturation_filtered_peaks', {}),
         'saturation_windows': getattr(mw, 'saturation_windows', {}),
         'saturation_excluded_time_s': getattr(mw, 'saturation_excluded_time_s', {}),
@@ -679,14 +680,16 @@ def _restore_metadata(mw: MainWindow, metadata):
         'element_parameter_hashes',
         'saturation_filter_enabled', 'saturation_filtered_peaks',
         'saturation_windows', 'saturation_excluded_time_s',
-        'saturation_remove', 'saturation_limit_overrides', 'saturation_sample_limits',
-        'saturation_calculated_limits',
+        'saturation_limit_overrides', 'saturation_sample_limits',
         'sample_flow_rate_ul_s', 'sample_flow_rate_unit',
     ]
     
     for attr in simple_attrs:
         if attr in metadata:
             setattr(mw, attr, metadata[attr])
+    mw.saturation_remove = metadata.get('saturation_remove', True)
+    mw.saturation_on_curve = metadata.get('saturation_on_curve', False)
+    mw.saturation_shapes = metadata.get('saturation_shapes', {})
     coincidence.from_project(mw, metadata)
     mw.mass_rules = MassRules.from_project(metadata.get('mass_rules'))
     particles_as_tables(mw)

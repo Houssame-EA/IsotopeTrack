@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import time
 
+import shiboken6
 from PySide6.QtCore import QObject, QTimer
 
 from app.linear_limits import WAITING
@@ -57,6 +58,9 @@ class InSteps(QObject):
             self._steps = None
 
     def _begin(self):
+        """Begin, unless the window was closed while the app was busy."""
+        if not shiboken6.isValid(self):
+            return
         self.stop()
         self._steps = self._make_steps()
         self._timer.start()

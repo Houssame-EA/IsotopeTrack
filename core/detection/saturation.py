@@ -85,6 +85,9 @@ def above_limit(particle, limit):
 def find_saturation_windows(detected, time_arr, limits):
     """Time windows of the particles above the linear range, on any isotope.
 
+    A point lasts for its whole dwell time, half before and half after its time
+    on the axis. Without these halves a particle of a single point took no time.
+
     Args:
         detected (dict): ``{isotope: [particle, ...]}``.
         time_arr (ndarray): Sample time axis, in seconds.
@@ -94,6 +97,7 @@ def find_saturation_windows(detected, time_arr, limits):
         list: Merged ``(t0, t1)`` windows, in seconds.
     """
     n = len(time_arr)
+    half = float(time_arr[-1] - time_arr[0]) / (n - 1) / 2 if n > 1 else 0.0
     windows = []
     for isotope, particles in detected.items():
         limit = limits.get(isotope)
@@ -102,7 +106,7 @@ def find_saturation_windows(detected, time_arr, limits):
         for p in particles or []:
             if above_limit(p, limit):
                 left, right = _bounds(p, n)
-                windows.append((float(time_arr[left]), float(time_arr[right])))
+                windows.append((float(time_arr[left]) - half, float(time_arr[right]) + half))
     return merge_time_windows(windows)
 
 

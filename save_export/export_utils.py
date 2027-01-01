@@ -31,6 +31,20 @@ import logging
 _itk_log = logging.getLogger("IsotopeTrack.save_export.export_utils")
 
 
+def _window_cell(params):
+    """The length of the moving window for the background, in points.
+
+    Args:
+        params (dict): Detection settings of an isotope.
+
+    Returns:
+        str: ``"N/A"`` when the background is one level for the run.
+    """
+    if params.get('use_window_size', False):
+        return str(params.get('window_size', 5000))
+    return f"{params['spike_window']} (only in spikes)" if params.get('spike_window') else "N/A"
+
+
 def _method_cell(main_window, sample_name, isotope, params):
     """Return the detection method of an element for the exported parameters.
 
@@ -518,9 +532,9 @@ def export_saturation_filter_info(main_window, summary_file, selected_samples):
     summary_file.write(f"Status,{'ON' if enabled else 'OFF'}\n")
     if enabled and f is not None:
         summary_file.write(
-            f"Particles above the limit,{'Removed' if f.remove else 'Kept (highlighted only)'}\n")
+            f"Particles above the limit,{'Left out' if f.remove else 'Kept (only marked)'}\n")
         summary_file.write(
-            "Limits,Measured in each sample from the isotopes of the element (5 % of the counts lost), typed, or calculated from three other isotopes\n")
+            "Limits,Measured in each sample from the isotopes of the element (5 % of the counts lost), from the mass curve of the sample, or typed\n")
         summary_file.write("Sample,Isotope,Limit (counts/point),Source\n")
         for sample_name in selected_samples:
             try:
@@ -836,7 +850,7 @@ def export_summary_file_with_mass_fractions(main_window: MainWindow, summary_fil
                         params.get('integration_method', "Background"),
                         str(params.get('iterative', True)),
                         str(use_window),
-                        str(params.get('window_size', 5000)) if use_window else "N/A",
+                        _window_cell(params),
                         params.get('split_method', "1D Watershed"),
                         str(params.get('valley_ratio', 0.50)),
                         str(params.get('share_split_counts', True)),
@@ -1170,7 +1184,7 @@ def export_sample_file_with_mass_fractions(main_window: MainWindow, sample_name,
                 params.get('integration_method', 'Background'),
                 str(params.get('iterative', True)),
                 str(use_window),
-                str(params.get('window_size', 5000)) if use_window else "N/A",
+                _window_cell(params),
                 params.get('split_method', '1D Watershed'),
                 str(params.get('valley_ratio', 0.50)),
                 str(params.get('share_split_counts', True)),

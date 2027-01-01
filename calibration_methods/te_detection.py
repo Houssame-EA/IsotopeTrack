@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from core.detection.background import dwell_of, ends_of
+from core.checks.spikes import points_in_piece
+from core.detection.background import dwell_of
 from core.detection.exclusions import peaks_outside, without_regions
 
 
@@ -29,7 +30,8 @@ def detect_sample(peak_detector, signal, time_array, params, regions=()):
         in, the ``lambda_bkgd`` and ``threshold`` that were used, and ``params``.
     """
     searched = without_regions(signal, time_array, regions)
-    _, background, threshold, _, _ = peak_detector.detect_peaks_with_poisson(
+    dwell = dwell_of(time_array)
+    _, background, threshold, _, levels = peak_detector.detect_peaks_with_poisson(
         peak_detector.optimize_data_types(np.asarray(searched)),
         alpha=params['alpha'],
         method=params['method'],
@@ -38,8 +40,9 @@ def detect_sample(peak_detector, signal, time_array, params, regions=()):
         iterative=params.get('iterative', True),
         use_window_size=params.get('use_window_size', False),
         window_size=params.get('window_size', 5000),
+        spike_window=points_in_piece(dwell) if params.get('follow_spikes') and dwell > 0 else 0,
     )
-    ends = ends_of(searched, background, threshold, dwell_of(time_array))
+    ends = peak_detector.ends_for(searched, levels, dwell)
     particles = peak_detector.find_particles_safe(
         time_array, searched, background, threshold,
         min_continuous_points=params['min_continuous'],

@@ -4,7 +4,8 @@ from scipy.stats import poisson
 from scipy.signal import find_peaks
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.processing.peak_detection")
-from core.detection.background import dwell_of, ends_of
+from core.checks.spikes import find_spikes, follow_spikes
+from core.detection.background import dwell_of, ends_of, ends_with_spikes
 from core.detection.settings import AUTO_WATERSHED
 from tools.logging_utils import log_context
 from processing import detection_registry
@@ -1337,10 +1338,7 @@ class PeakDetection:
         uses_spread = detection_registry.get(method).uses_spread
 
         if use_window_size:
-            kernel = np.ones(window_size) / window_size
-            lambda_for_threshold = np.convolve(
-                np.pad(signal, window_size // 2, mode='reflect'), kernel, mode='valid'
-            )[:len(signal)]
+            lambda_for_threshold = uniform_filter1d(np.asarray(signal, dtype=np.float64), size=window_size, mode='mirror')
             threshold = np.full_like(signal, np.inf)
             prev_threshold = np.full_like(signal, np.inf)
         else:
@@ -1422,6 +1420,34 @@ class PeakDetection:
             'window_applied': use_window_size,
             'window_size_used': window_size if use_window_size else None,
         }
+
+    def _follow_spikes(self, signal, found, points, alpha, sigma):
+        """Give the spikes of a background a level and a threshold of their own.
+
+        The limits of detection stay those of the rest of the run.
+
+        Args:
+            signal (ndarray): Signal data.
+            found (dict): From :meth:`calculate_iterative_threshold`, changed in place.
+            points (int): Length of the short moving window.
+            alpha (float): Significance level.
+            sigma (float): Sigma parameter.
+        """
+        spikes = find_spikes(signal, points)
+        if not spikes:
+            return
+        background, threshold = found['background'], found['threshold']
+        method = detection_registry.get(found['method_used'])
+
+        def threshold_at(place, levels):
+            if not (method.is_manual or method.uses_spread):
+                return self._calculate_array_threshold(levels, method.id, alpha, sigma)
+            usual, top = (np.asarray(one[place] if np.ndim(one) else one, dtype=float) for one in (background, threshold))
+            return levels + (top - usual) * np.sqrt(levels / np.maximum(usual, 1e-9))
+
+        found['background'], found['threshold'] = follow_spikes(
+            signal, background, threshold, spikes, points, threshold_at)
+        found['outside_spikes'] = background, threshold
 
     def _gaussian_threshold(self, signal, threshold, alpha, use_window_size, window_size):
         """Return the background and Gaussian threshold from the points below a threshold.
@@ -1548,6 +1574,8 @@ class PeakDetection:
                             use_window_size=use_window_size,
                             window_size=window_size,
                         )
+                        if params.get('spike_window'):
+                            self._follow_spikes(signal, threshold_data, params['spike_window'], alpha, sigma)
                         threshold_data['iterative_used'] = use_iterative
                         all_threshold_data[element_key] = threshold_data
 
@@ -2243,7 +2271,7 @@ class PeakDetection:
                                   manual_threshold=10.0, element_thresholds=None,
                                   current_sample=None,
                                   sigma=0.55, iterative=True,
-                                  use_window_size=False, window_size=5000):
+                                  use_window_size=False, window_size=5000, spike_window=0):
         """Detect peaks using Poisson-based methods with iterative calculation.
 
         Args:
@@ -2260,6 +2288,7 @@ class PeakDetection:
             iterative         (bool):    Enable iterative background refinement (default True)
             use_window_size   (bool):    Use rolling-window background (default False)
             window_size       (int):     Window size for rolling background (default 5000)
+            spike_window      (int):     Points of the short window that is only used in spikes; 0 for none
 
         Returns:
             tuple: (signal, lambda_bkgd, threshold, mean_nonzero, threshold_data)
@@ -2277,6 +2306,8 @@ class PeakDetection:
                 use_window_size=use_window_size,
                 window_size=window_size,
             )
+            if spike_window:
+                self._follow_spikes(signal, threshold_data, spike_window, alpha, sigma)
             lambda_bkgd = threshold_data['background']
             threshold = threshold_data['threshold']
 
@@ -2313,6 +2344,22 @@ class PeakDetection:
         mean_nonzero = np.mean(signal[signal > 0]) if len(signal[signal > 0]) > 0 else 0
         return signal, lambda_bkgd, threshold, mean_nonzero, threshold_data
 
+    @staticmethod
+    def ends_for(signal, levels, dwell):
+        """The level at which particles begin and end, when that is not the background.
+
+        Args:
+            signal (ndarray): Signal data.
+            levels (dict): Its thresholds, see :meth:`calculate_thresholds_batch_safe`.
+            dwell (float): Time of one point, in seconds.
+
+        Returns:
+            ndarray | None: See :func:`core.detection.background.ends_of`.
+        """
+        if 'outside_spikes' in levels:
+            return ends_with_spikes(signal, levels['background'], levels['threshold'], levels['outside_spikes'], dwell)
+        return ends_of(signal, levels['background'], levels['threshold'], dwell)
+
     def find_in_signals(self, time, searches):
         """Find the particles of several isotopes of one sample; safe to run in a thread.
 
@@ -2329,7 +2376,7 @@ class PeakDetection:
         found, dwell = {}, dwell_of(time)
         for name, (signal, settings, levels) in searches.items():
             try:
-                ends = ends_of(signal, levels['background'], levels['threshold'], dwell)
+                ends = self.ends_for(signal, levels, dwell)
                 found[name] = self.find_particles_safe(
                     time, signal, levels['background'], levels['threshold'],
                     min_continuous_points=int(settings['min_continuous']),

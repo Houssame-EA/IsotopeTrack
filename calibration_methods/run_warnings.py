@@ -1,4 +1,4 @@
-"""The warnings inside the calibration windows: a signal that drifts, and a point that is not on the line.
+"""The warnings inside the calibration windows: a signal that drifts or has spikes, and a point that is not on the line.
 
 The Sensitivity window (:mod:`calibration_methods.ionic_warnings`) and the
 Transport Rate window (:mod:`calibration_methods.te_warnings`) say here where
@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 from PySide6.QtCore import QEvent, QObject
 
+from app.spikes import SpikeSearch
 from core.checks.linearity import find_off_line
 from core.detection.exclusions import kept_points, regions_of
 from core.model import Isotope
@@ -21,7 +22,9 @@ from ui.warnings.board import Kind, WarningBoard
 from ui.warnings.closed import ClosedKind
 from ui.warnings.card import Message, percent
 from ui.warnings.drift import RunDriftKind, drift_message
+from ui.warnings.runs import RunKind
 from ui.warnings.sketch import points_sketch
+from ui.warnings.spikes import spike_message
 from ui.warnings.steps import InSteps
 from ui.widgets.signal_curves import show_level
 
@@ -70,16 +73,12 @@ class RunSignals:
         return np.where(kept_points(run.time, regions), signal, np.nan)
 
 
+MEAN_CHANGE = 0.005
+"""How much a spike changes the mean of a standard, at least, to be worth a warning."""
+
+
 class CalibrationDrift(RunDriftKind):
-    """Drift inside the runs of a calibration.
-
-    The time of a moment can be left out of a standard. It stays in the card
-    then, so that it can be taken back.
-    """
-
-    def __init__(self, window):
-        super().__init__(window)
-        self._left_out = {}
+    """Slow drift inside the runs of a calibration."""
 
     def run_of(self, key):
         """The run with this key, None when it is gone."""
@@ -107,17 +106,8 @@ class CalibrationDrift(RunDriftKind):
         Returns:
             dict: Fields of :class:`ui.warnings.card.Message`.
         """
-        if drift.slow:
-            return {"advice": "Its mean is used, so this standard may be wrong. Leave out a part of the run on "
-                              "the plot, or measure it again."}
-        return {"advice": f"Suggestion: leave out {_seconds(drift)}, so that the mean of the standard is right.",
-                "action": "Leave out", "action_tip": "It is a grey range on the plot. You can move it there.",
-                "act": lambda _: self._leave_out(key, drift)}
-
-    def clear(self):
-        """Forget everything."""
-        super().clear()
-        self._left_out.clear()
+        return {"advice": "Its mean is used, so this standard may be wrong. Leave out a part of the run on "
+                          "the plot, or measure it again."}
 
     def messages(self):
         """list[ui.warnings.card.Message]: One for each drift of every run."""
@@ -126,41 +116,111 @@ class CalibrationDrift(RunDriftKind):
             run = self.run_of(key)
             for drift in drifts if run is not None else ():
                 messages.append(self._message(key, run, drift, **self.solution(key, drift)))
-        for key, kept in self._left_out.items():
-            run = self.run_of(key)
-            for drift, region in kept if run is not None else ():
-                if region in run.regions:
-                    messages.append(self._message(
-                        key, run, drift, solved=True, advice=f"✓ {_seconds(drift)} is left out.",
-                        action="Take back", act=lambda _, key=key, region=region: self._take_back(key, region)))
         return messages
 
     def _message(self, key, run, drift, **more):
         lead = drift.changes[0][0]
-        return drift_message(f"in {run.name}", drift, list(drift.changes), lead,
-                             key=(key, drift.slow, round(drift.start, 1)),
+        return drift_message(f"in {run.name}", drift, list(drift.changes), lead, key=(key, "drift"),
                              show=lambda: self._show(key, drift, lead), **more)
 
     def _show(self, key, drift, isotope):
-        first, last = drift.view
-        show_level(self.show(key, isotope), first, last, float(np.nanmax(drift.curves[isotope])),
-                   None if drift.slow else (drift.start, drift.end))
+        show_level(self.show(key, isotope), *drift.view, float(np.nanmax(drift.curves[isotope])))
 
-    def _leave_out(self, key, drift):
-        """Leave the time of a moment out of a run, for all isotopes."""
-        run, region = self.run_of(key), {"bounds": (drift.start, drift.end), "scope": "sample", "element_key": None}
+
+class CalibrationSpikes(RunKind):
+    """Spikes inside the runs of a calibration.
+
+    The time of a spike can be left out of a standard. It stays in the card
+    then, so that it can be taken back. The runs and how they are shown are
+    those of the kind that looks for drift.
+
+    Args:
+        window (QWidget): The window; held weakly.
+        drift (CalibrationDrift): That kind.
+    """
+
+    title = "Spiked signal"
+
+    def __init__(self, window, drift):
+        super().__init__(window, SpikeSearch())
+        self.drift = drift
+        self._left_out = {}
+
+    def signals(self):
+        """RunSignals: The chosen isotopes in every run."""
+        return self.drift.signals()
+
+    def place(self):
+        """object: What the window shows."""
+        return self.drift.place()
+
+    def matters(self, key, moment):
+        """bool: Whether a spike changes what is worked out from the run."""
+        run = self.drift.run_of(key)
+        length = len(run.time) * run.dwell
+        return max(abs(change) for _, change in moment.changes) * (moment.end - moment.start) >= MEAN_CHANGE * length
+
+    def solution(self, key, moment):
+        """What helps against a spike.
+
+        Args:
+            key (object): Key of the run.
+            moment (core.checks.spikes.Moment): The moment.
+
+        Returns:
+            dict: Fields of :class:`ui.warnings.card.Message`.
+        """
+        return {"advice": f"Suggestion: leave out {_seconds(moment)}, so that the mean of the standard is right.",
+                "action": "Leave out", "action_tip": "It is a grey range on the plot. You can move it there.",
+                "act": lambda _: self._leave_out(key, moment)}
+
+    def clear(self):
+        """Forget everything."""
+        super().clear()
+        self._left_out.clear()
+
+    def messages(self):
+        """list[ui.warnings.card.Message]: One for each moment of every run."""
+        messages = []
+        for key, moments in self.found.items():
+            run = self.drift.run_of(key)
+            for moment in moments if run is not None else ():
+                if self.matters(key, moment):
+                    messages.append(self._message(key, run, moment, **self.solution(key, moment)))
+        for key, kept in self._left_out.items():
+            run = self.drift.run_of(key)
+            for moment, region in kept if run is not None else ():
+                if region in run.regions:
+                    messages.append(self._message(
+                        key, run, moment, solved=True, advice=f"✓ {_seconds(moment)} is left out.",
+                        action="Take back", act=lambda _, key=key, region=region: self._take_back(key, region)))
+        return messages
+
+    def _message(self, key, run, moment, **more):
+        lead = moment.changes[0][0]
+        return spike_message(f"in {run.name}", moment, list(moment.changes), lead, key=(key, round(moment.start, 1)),
+                             show=lambda: self._show(key, moment, lead), **more)
+
+    def _show(self, key, moment, isotope):
+        show_level(self.drift.show(key, isotope), *moment.view, float(np.nanmax(moment.curves[isotope])),
+                   (moment.start, moment.end))
+
+    def _leave_out(self, key, moment):
+        """Leave the time of a spike out of a run, for all isotopes."""
+        run, region = self.drift.run_of(key), {
+            "bounds": (moment.start, moment.end), "scope": "sample", "element_key": None}
         run.regions = [*run.regions, region]
-        self._left_out.setdefault(key, []).append((drift, region))
-        self.found[key] = [other for other in self.found[key] if other is not drift]
-        self.changed(key)
+        self._left_out.setdefault(key, []).append((moment, region))
+        self.found[key] = [other for other in self.found[key] if other is not moment]
+        self.drift.changed(key)
 
     def _take_back(self, key, region):
-        run = self.run_of(key)
+        run = self.drift.run_of(key)
         run.regions = [other for other in run.regions if other != region]
         kept = self._left_out[key]
-        self.found.setdefault(key, []).extend(drift for drift, own in kept if own == region)
+        self.found.setdefault(key, []).extend(moment for moment, own in kept if own == region)
         self._left_out[key] = [one for one in kept if one[1] != region]
-        self.changed(key)
+        self.drift.changed(key)
 
 
 class CalibrationClosed(ClosedKind):
@@ -205,8 +265,8 @@ class CalibrationClosed(ClosedKind):
         self.drift.changed(run)
 
 
-def _seconds(drift):
-    return f"{drift.start:.1f} to {drift.end:.1f} s"
+def _seconds(moment):
+    return f"{moment.start:.1f} to {moment.end:.1f} s"
 
 
 @dataclass(frozen=True)
@@ -356,7 +416,8 @@ class CalibrationWarnings(QObject):
 
     Attributes:
         closed (CalibrationClosed): Isotopes that the autoblanker closed.
-        drift (CalibrationDrift): Signals that change.
+        drift (CalibrationDrift): Signals that change slowly.
+        spikes (CalibrationSpikes): Signals that change for a moment.
         lines (NotLinearKind): Points that are not on a line.
         board (WarningBoard): What shows them.
         toasts (ToastManager): The small messages of the window.
@@ -365,19 +426,20 @@ class CalibrationWarnings(QObject):
         window (QWidget): The window.
         toolbar (QWidget): Its toolbar, which the card leaves free.
         add_button (callable): Puts a button into the toolbar.
-        drift (CalibrationDrift): Finds signals that change.
+        drift (CalibrationDrift): Finds signals that change slowly.
         lines (NotLinearKind): Finds points that are not on a line.
         closed (CalibrationClosed): Finds what the autoblanker closed.
+        spikes (CalibrationSpikes): Finds signals that change for a moment.
         behind (QWidget | None): See :class:`ui.warnings.board.WarningBoard`.
     """
 
-    def __init__(self, window, toolbar, add_button, drift, lines, closed, behind=None):
+    def __init__(self, window, toolbar, add_button, drift, lines, closed, spikes, behind=None):
         super().__init__(window)
-        self.closed, self.drift, self.lines = closed, drift, lines
+        self.closed, self.drift, self.lines, self.spikes = closed, drift, lines, spikes
         self.toasts = ToastManager(window, toolbar)
-        self.board = WarningBoard(window, self.toasts, add_button, [closed, drift, lines], behind)
+        self.board = WarningBoard(window, self.toasts, add_button, [closed, drift, spikes, lines], behind)
         self._searches = [InSteps(self, kind.steps, lambda result, kind=kind: self._take(kind, result),
-                                  lambda kind=kind: self._end(kind)) for kind in (closed, drift)]
+                                  lambda kind=kind: self._end(kind)) for kind in (closed, drift, spikes)]
         self._signals_changed = self._waiting = False
         window.installEventFilter(self)
 
@@ -409,6 +471,7 @@ class CalibrationWarnings(QObject):
             search.stop()
         self.closed.clear()
         self.drift.clear()
+        self.spikes.clear()
         self.lines.clear()
         self.board.clear()
 

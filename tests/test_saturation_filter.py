@@ -1,4 +1,6 @@
 """The linear-range filter: windows in core, limits, settings and actions in app."""
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -10,6 +12,7 @@ from core.detection.saturation import (
     particle_apex_time,
     split_by_windows,
 )
+from ui.dialogs.saturation import status_text
 
 CU63, CU65 = 62.9296, 64.9278
 
@@ -59,8 +62,16 @@ def test_windows_are_flagged_only_above_the_isotope_limit():
     detected = {"208Pb": [big, small], "63Cu": [cu], "1X": [big]}
     windows = find_saturation_windows(
         detected, t, {"208Pb": 2100.0, "63Cu": 850.0, "1X": None})
-    assert windows == [(10.0, 12.0), (60.0, 61.0)]
+    assert windows == [(9.5, 12.5), (59.5, 61.5)]
     assert above_limit(big, 2100.0) and not above_limit(big, None) and not above_limit(None, 1.0)
+
+
+def test_a_particle_of_one_point_takes_the_time_of_this_point():
+    """With points of 2 ms most of the removed particles took no time, and the concentrations were too low."""
+    t = np.arange(1000) * 0.002
+    one = {"left_idx": 10, "right_idx": 10, "max_height": 2500.0}
+    windows = find_saturation_windows({"28Si": [one]}, t, {"28Si": 2000.0})
+    assert sum(end - start for start, end in windows) == pytest.approx(0.002)
 
 
 def test_the_windows_of_many_particles():
@@ -154,7 +165,7 @@ def test_each_sample_shows_its_own_limit(copper):
 def test_the_filter_looks_for_the_limits_by_itself(copper):
     linear = copper.saturation_filter
     before = copper.sample_detected_peaks["S"]["63Cu"]
-    linear.enabled = True
+    linear.enabled = linear.remove = True
     taken = linear.apply()
     limit = linear.limits("S")["63Cu"]
     assert taken == sum(peak["max_height"] > limit for peak in before) > 100
@@ -213,7 +224,7 @@ def test_an_element_without_large_particles_is_not_looked_for(copper):
 
 def test_filter_and_restore_round_trip_on_the_window(window):
     normal, big, cu = _load(window)
-    window.saturation_filter_enabled = True
+    window.saturation_filter_enabled = window.saturation_remove = True
     assert window.saturation_filter.apply() == 2
     assert window.sample_detected_peaks["S"]["208Pb"] == [normal]
     assert window.sample_detected_peaks["S"]["63Cu"] == []
@@ -246,7 +257,7 @@ def test_filter_holds_its_window_weakly(window):
 
 def test_markers_separate_own_limit_from_another_isotope(window):
     normal, big, cu = _load(window)
-    window.saturation_filter_enabled = True
+    window.saturation_filter_enabled = window.saturation_remove = True
     window.saturation_filter.apply()
     own, others = window.saturation_filter.highlight_groups("S", "208Pb")
     assert [p for p, _ in own] == [big] and others == []
@@ -269,6 +280,7 @@ def test_toggling_puts_the_particles_of_every_sample_together_again(window):
     """Also of the one that is not open, and Results shows that something changed."""
     import ui.dialogs.saturation as sui
     _load(window)
+    window.saturation_remove = True
     window.coincidence_method = "overlap"
     peaks = {name: [{**peak, "total_counts": 100.0} for peak in mine]
              for name, mine in window.sample_detected_peaks["S"].items()}
@@ -286,3 +298,14 @@ def test_toggling_puts_the_particles_of_every_sample_together_again(window):
     sui.on_toggled(window, False)
     assert particles("S") == particles("T") == [{"208Pb": 100.0}, {"208Pb": 100.0, "63Cu": 100.0}]
     assert window.results_canvas.is_outdated
+
+
+def test_the_status_counts_every_sample_and_its_time():
+    """It said how many particles of all samples were removed, but only the time of the open one, such as 0.0 ms."""
+    particle = {"left_idx": 1, "right_idx": 1, "max_height": 9.0}
+    main = SimpleNamespace(
+        saturation_filter=SimpleNamespace(remove=True), current_sample="blank",
+        saturation_filtered_peaks={"A": {"28Si": [particle, particle], "24Mg": [particle]}, "B": {"28Si": [particle]}},
+        saturation_excluded_time_s={"A": 1.5, "B": 0.25})
+    text = status_text(main, 0)
+    assert "4 particle event(s) removed in 2 samples" in text and "1.75 s" in text

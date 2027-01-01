@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from app.drift import points_in
+from core.checks.drift import WINDOW_S
+from core.checks.spikes import points_in_piece
 from calibration_methods.run_warnings import (
     CalibrationClosed,
     CalibrationDrift,
+    CalibrationSpikes,
     CalibrationWarnings,
     NotLinearKind,
     Points,
@@ -19,10 +22,10 @@ SAMPLE, STANDARD, SIZE = "sample", "standard", "size"
 
 
 class RunDrift(CalibrationDrift):
-    """Drift inside the particle samples and the ionic standards of the method that is shown.
+    """Slow drift inside the particle samples and the ionic standards of the method that is shown.
 
     The background of a particle sample can be followed by a moving window, as
-    in the main window. The time of a moment can be left out of a standard.
+    in the main window.
     """
 
     def _runs(self):
@@ -71,24 +74,59 @@ class RunDrift(CalibrationDrift):
             return super().solution(key, drift)
         method, run = self._window().method, self.run_of(key)
         lowest, highest = WINDOW_POINTS
-        points = min(max(points_in(drift.window_s, run.dwell), lowest), highest)
+        points = min(max(points_in(WINDOW_S, run.dwell), lowest), highest)
         now = method.detection_params_table.settings_of(path)
         solved = bool(now["use_window_size"]) and now["window_size"] <= 1.5 * points
         return {**moving_window(points, points * run.dwell, solved), "solved": solved,
-                "act": lambda _: self._change(key, drift, points, now, solved)}
+                "act": lambda _: self._change(key, points, now, solved)}
 
-    def _change(self, key, drift, points, now, solved):
+    def _change(self, key, points, now, solved):
         """Set the moving window of a sample, or take it away again."""
-        window, place = self._window(), (key, drift.slow, round(drift.start, 1))
+        place = key, "drift"
         if solved:
             settings = self._before.pop(place, None) or {"use_window_size": False}
         else:
             self._before[place] = {name: now[name] for name in ("use_window_size", "window_size")}
             settings = {"use_window_size": True, "window_size": points}
+        self.use_settings(key, settings)
+
+    def use_settings(self, key, settings):
+        """Change the detection settings of a particle sample.
+
+        Args:
+            key (tuple[str, str]): Key of its run.
+            settings (dict): The new values.
+        """
+        window = self._window()
         window.method.use_settings(key[1], settings)
         window.warnings.refresh()
         window.warnings.toasts.info("Calculate the transport rate again." if self.run_of(key).found else
                                     "It is used when you detect the particles.", 6000)
+
+
+class RunSpikes(CalibrationSpikes):
+    """Spikes inside the particle samples and the ionic standards of the method that is shown.
+
+    In a particle sample the background can follow them with a short window, as in the main window.
+    """
+
+    def matters(self, key, moment):
+        """bool: Whether a spike changes what is worked out from the run."""
+        return key[0] == SAMPLE or super().matters(key, moment)
+
+    def solution(self, key, moment):
+        """dict: See :meth:`CalibrationSpikes.solution`."""
+        kind, path = key
+        if kind == STANDARD:
+            return super().solution(key, moment)
+        points = points_in_piece(self.drift.run_of(key).dwell)
+        solved = self._window().method.detection_params_table.settings_of(path)["follow_spikes"]
+        size = f"short window of {points:,} points ({points * self.drift.run_of(key).dwell:.2g} s)"
+        return {"advice": f"✓ The background follows the spikes, with a {size}." if solved else
+                f"Suggestion: a {size}, only in the spikes. The rest of the run stays as it is.",
+                "action": "Remove window" if solved else "Apply window", "solved": solved,
+                "action_tip": "It is “Spikes” in the column Window Size of the detection settings.",
+                "act": lambda _: self.drift.use_settings(key, {"follow_spikes": not solved})}
 
 
 class RunsClosed(CalibrationClosed):
@@ -167,4 +205,5 @@ class TransportWarnings(CalibrationWarnings):
 
     def __init__(self, window, toolbar, add_button, behind):
         drift = RunDrift(window)
-        super().__init__(window, toolbar, add_button, drift, MassNotLinear(window), RunsClosed(window, drift), behind)
+        super().__init__(window, toolbar, add_button, drift, MassNotLinear(window), RunsClosed(window, drift),
+                         RunSpikes(window, drift), behind)

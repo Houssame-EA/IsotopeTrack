@@ -1,4 +1,4 @@
-"""Drift of the background in the samples of a project, and letting the detection follow it.
+"""Slow drift of the background in the samples of a project, and letting the detection follow it.
 
 What drift is and how it is found is in :mod:`core.checks.drift`. The detection
 follows a drift when the window of its background is short enough; then nothing
@@ -10,7 +10,7 @@ import numpy as np
 
 from app import detection
 from app.signals import used_signal
-from core.checks.drift import Levels, background_levels, find_drift, points_in_piece
+from core.checks.drift import WINDOW_S, Levels, background_levels, find_drift, points_in_piece
 
 LEAST_WINDOW = 50
 """Points of the shortest window that is set."""
@@ -125,15 +125,15 @@ class DriftSearch:
             if state is None:
                 continue
             if self._known.get(run, (None,))[0] != state:
-                levels = yield from self._levels(source, run, names, clock)
-                if levels is None:
+                found = yield from self._look(source, run, names, clock)
+                if found is None:
                     continue
-                self._known[run] = state, find_drift(levels)
+                self._known[run] = state, found
             yield run, self._known[run][1]
 
     @staticmethod
-    def _levels(source, run, names, clock):
-        """The background of a run, one isotope after the other; None when a signal is gone."""
+    def _look(source, run, names, clock):
+        """The drifts of a run, one isotope after the other; None when a signal is gone."""
         (begin, step), rows = clock, []
         points = points_in_piece(step)
         for name in names:
@@ -144,7 +144,7 @@ class DriftSearch:
             yield None
         if len(set(map(len, rows))) > 1:
             return None
-        return Levels(tuple(names), np.stack(rows), points * step, begin)
+        return find_drift(Levels(tuple(names), np.stack(rows), points * step, begin))
 
     def forget(self):
         """Forget every run, such as when the project is closed."""
@@ -182,23 +182,22 @@ def not_followed(window, sample, drift):
 
     def follows(name):
         own = settings.get(name) or {}
-        return own.get("use_window_size") and own.get("window_size", 5000) * step <= 1.5 * drift.window_s
+        return own.get("use_window_size") and own.get("window_size", 5000) * step <= 1.5 * WINDOW_S
 
     return [name for name, _ in measured(window, sample, drift) if not follows(name)] if step else []
 
 
-def window_points(window, sample, drift):
+def window_points(window, sample):
     """Points of the moving window that follows a drift.
 
     Args:
         window (MainWindow): Window holding the project.
         sample (str): Name of the sample.
-        drift (core.checks.drift.Drift): The drift.
 
     Returns:
         int: The Window Size to set.
     """
-    return max(points_in(drift.window_s, _step(window, sample)), LEAST_WINDOW)
+    return max(points_in(WINDOW_S, _step(window, sample)), LEAST_WINDOW)
 
 
 def follow(window, sample, drift):
@@ -215,7 +214,7 @@ def follow(window, sample, drift):
         dict[str, dict]: What the settings of the changed isotopes were, for
         :func:`stop_following`.
     """
-    points, before = window_points(window, sample, drift), {}
+    points, before = window_points(window, sample), {}
     for name in not_followed(window, sample, drift):
         own = window.sample_parameters[sample].get(name) or {}
         before[name] = {"use_window_size": bool(own.get("use_window_size")),

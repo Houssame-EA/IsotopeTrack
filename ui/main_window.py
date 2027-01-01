@@ -31,6 +31,7 @@ from app.calibration import (
 from app.calibration import take_compounds, take_result, update_limits
 from app.isobaric import IsobaricCorrector
 from app.isobaric import install_window_attributes as install_isobaric_attributes
+from app.limit_history import history
 from app.saturation import SaturationFilter
 from app.saturation import install_window_attributes as install_saturation_attributes
 from app.window_attributes import forward_attributes
@@ -612,9 +613,10 @@ class MainWindow(QMainWindow):
         self.current_sample = None
         self.saturation_limit_overrides = {}
         self.saturation_sample_limits = {}
-        self.saturation_calculated_limits = {}
         self.saturation_filter.measured.forget()
-        self.saturation_remove = True
+        self.saturation_filter.curve.forget()
+        self.saturation_remove = self.saturation_on_curve = False
+        self.saturation_shapes = history().shapes()
         self.mass_fraction_service.reset()
         self._calibration_snapshot = None
         self._ionic_saved_state = None

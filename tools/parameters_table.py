@@ -273,7 +273,7 @@ def _display(d, col):
     if col == COL_WINDOW:
         if d.get('use_window_size'):
             return '✓ {}'.format(int(d.get('window_size', 5000)))
-        return '☐ —'
+        return '☐ spikes {}'.format(d['spike_window']) if d.get('spike_window') else '☐ —'
     if col == COL_INTEG:     return d.get('integration_method', '')
     if col == COL_SPLIT:     return d.get('split_method', '')
     if col == COL_VALLEY:

@@ -1,5 +1,6 @@
 """The pages about the warnings say what the checks of the app find."""
 
+import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -27,33 +28,52 @@ def said(page):
     return page._head.text(), [(mark.text() == "✓", text.text()) for mark, text in page._lines]
 
 
-def test_a_slow_drift_is_found_and_the_window_helps(page):
-    """The same drift gives more right particles with the moving window."""
+def test_a_drift_is_found_and_the_window_helps(page):
+    """The counts of the particles are right at the start and at the end with the moving window."""
     drift = page(help_warnings.DriftVisualizer)
     head, before = said(drift)
-    assert head.startswith("Signal drift: +") and "during the run" in head
-    assert not before[0][0] and not before[1][0]
+    assert head.startswith("Signal drift: +") and "during the run" in head and not before[1][0]
     drift.moving.setChecked(True)
     head, after = said(drift)
-    assert head.startswith("Signal drift: +") and after[0][0]
+    assert head.startswith("Signal drift: +") and after[1][0]
 
 
-@pytest.mark.parametrize("change, sign", [(60, "+"), (-40, "−")])
-def test_a_moment_is_found_where_it_is(page, change, sign):
-    """Its start, its end and its direction."""
+@pytest.mark.parametrize("change, sign", [(100, "+"), (-50, "−")])
+@pytest.mark.parametrize("kind, when", [("SPIKES", "at 18 s for 3."), ("SPIKE", "at 20 s for 0.")])
+def test_a_spike_is_found_where_it_is(page, change, sign, kind, when):
+    """Its start, its length and its direction. The window takes the wrong peaks away."""
     drift = page(help_warnings.DriftVisualizer)
-    drift.kind.setCurrentText("Moment")
+    drift.kind.setCurrentText(getattr(drift, kind))
     drift.change.setValue(change)
-    head, _ = said(drift)
-    assert head.startswith(f"Signal drift: {sign}") and head.endswith("from 27 s to 31 s")
+    head, before = said(drift)
+    assert head.startswith(f"Spiked signal: {sign}") and when in head
+    assert before[1][0] == (change < 0)
+    drift.moving.setChecked(True)
+    assert all(good for good, _ in said(drift)[1])
 
 
 def test_a_steady_run_has_no_drift(page):
-    """And nearly all particles are found."""
+    """And the same particles are found as always."""
     drift = page(help_warnings.DriftVisualizer)
-    drift.kind.setCurrentText("No drift")
+    drift.kind.setCurrentText(drift.STEADY)
     head, lines = said(drift)
-    assert head == "No drift is found" and lines[0][0]
+    assert head == "Nothing is found" and all(good for good, _ in lines)
+
+
+def test_the_signal_is_the_one_of_the_other_pages(page):
+    """Not whole numbers, and particles of many sizes at any time."""
+    drift = page(help_warnings.DriftVisualizer)
+    _, signal, times, counts = drift._signals()["23Na"]
+    assert np.any(signal != np.round(signal))
+    assert np.std(np.diff(np.sort(times))) > 0.5 * np.mean(np.diff(np.sort(times))) and np.std(np.log(counts)) > 0.3
+    simulator = help_dialogs.SPICPToFMSSimulator()
+    run = {"acq_time_s": 3.0, "lambda_bg": 9.0, "particle_rate": 6, "seed": 5}
+    same = simulator.generate(**run, background=(lambda time: np.ones(len(time)), 1.0))[1]
+    double = simulator.generate(**run, background=(lambda time: 1.0 + (time >= 1.5), 2.0))[1]
+    usual = simulator.generate(**run)[1]
+    assert np.mean(same) == pytest.approx(np.mean(usual), rel=0.02)
+    half = len(usual) // 2
+    assert np.median(double[:half]) == pytest.approx(9, rel=0.05) and np.median(double[half:]) == pytest.approx(18, rel=0.05)
 
 
 @pytest.mark.parametrize("element", list(help_warnings.SaturationVisualizer.ELEMENTS))
@@ -80,7 +100,7 @@ def test_the_pages_follow_the_theme():
     window = help_dialogs.DetectionMethodsDialog()
     before = theme.name if hasattr(theme, "name") else None
     try:
-        for title in ("Coincidence", "Signal Drift", "Saturation"):
+        for title in ("Coincidence", "Drift and Spikes", "Saturation"):
             window.open_page(title)
         assert len(window._pages_to_redraw) == 3
         for name in ("dark", "light"):

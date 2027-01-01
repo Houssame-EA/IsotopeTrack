@@ -140,6 +140,7 @@ def build(w, run_root):
         w.plot_widget.add_exclusion_region(0.05 + k / 100, 0.08 + k / 100, scope="sample")
         w.plot_widget.add_exclusion_region(1.20, 1.25, scope="element")
         app.processEvents()
+    w.saturation_remove = True
     saturation_ui.on_toggled(w, True)
     app.processEvents()
     w.on_sample_selected(w.sample_table.item(0, 0))

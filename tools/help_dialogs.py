@@ -261,6 +261,7 @@ class SPICPToFMSSimulator:
         peak_shape="heavy",
         measured_response=True,
         particle_rate=None,
+        background=None,
     ):
         """Generate one simulated trace.
 
@@ -282,6 +283,9 @@ class SPICPToFMSSimulator:
             measured_response (bool): Measured Vitesse single-ion response
                 (True) or the ideal one with a mean pulse of 1 (False).
             particle_rate (float | None): Mean number of particles per second.
+            background (tuple | None): For a background that changes: how
+                high it is over ``lambda_bg`` for an array of times in
+                seconds, and the most that this can be.
 
         Returns:
             tuple: times, signal, particle_centres, peak_width, particle_totals.
@@ -298,7 +302,8 @@ class SPICPToFMSSimulator:
         times = np.arange(n_points, dtype=np.float64) * dwell_s
         signal = np.zeros(n_points, dtype=np.float64)
 
-        ion_rate_s = lambda_bg / resp["mean"] / dwell_s
+        level, most = background or (None, 1.0)
+        ion_rate_s = lambda_bg * most / resp["mean"] / dwell_s
         fine, cdf = self._arrival_cdf(peak_shape)
         centres, totals = [], []
 
@@ -311,6 +316,8 @@ class SPICPToFMSSimulator:
                 pulses = bg_rng.lognormal(mu, resp["sigma"], n_bg)
                 idx = (t_ion / dwell_s).astype(np.int64)
                 keep = idx < n_points
+                if level is not None:
+                    keep &= bg_rng.random(n_bg) * most < level(t_ion)
                 signal += np.bincount(idx[keep], weights=pulses[keep], minlength=n_points)
 
             p_rng = np.random.default_rng([seed, block, 2])
@@ -3091,8 +3098,8 @@ class DetectionMethodsDialog(QDialog):
             ("Coincidence", "fa6s.object-group",
              "Which peaks of different isotopes belong to one particle.",
              self._tab_coincidence),
-            ("Signal Drift", "fa6s.arrow-trend-up",
-             "The background changes during the run: how it is found, and how a moving window follows it.",
+            ("Drift and Spikes", "fa6s.arrow-trend-up",
+             "The background changes during the run or for a moment: how it is found, and how a window follows it.",
              self._tab_drift),
             ("Saturation", "fa6s.gauge-high",
              "Particles that are too high for the detector, and the limit that is measured in your sample.",
@@ -3204,7 +3211,7 @@ class DetectionMethodsDialog(QDialog):
         return self._page_to_redraw(CoincidenceVisualizer())
 
     def _tab_drift(self):
-        """Build the Signal Drift page, with a simulated run.
+        """Build the page about signal drift and spikes, with a simulated run.
 
         Returns:
             QWidget: Page content.

@@ -16,6 +16,7 @@ from functools import lru_cache, partial
 
 import numpy as np
 
+from app.sample_info import blanking
 from app.signals import used_signal
 from core.checks.linear_range import (
     find_linear_range,
@@ -23,6 +24,7 @@ from core.checks.linear_range import (
     usable_isotopes,
 )
 from core.model import Isotope, isotope_at
+from loading.tofwerk_tuning import near_notch
 from save_export.isotope_reserve import read_reserve_channels
 from utils.interference_detection import default_elements, isotope_table
 
@@ -73,11 +75,16 @@ class LinearLimits:
 
     Args:
         window (MainWindow): The window; held weakly.
+
+    Attributes:
+        looked (callable | None): Called with the names of the samples whose
+            limits were looked for, at the end of a search.
     """
 
     def __init__(self, window):
         self._window = weakref.ref(window)
         self._known = {}
+        self.looked = None
 
     def forget(self):
         """Forget every limit, such as when the project is closed."""
@@ -87,10 +94,11 @@ class LinearLimits:
         """Where the isotopes to compare are.
 
         Returns:
-            tuple[list[float], float, dict[float, np.ndarray], dict[float, float]]:
+            tuple[list[float], float | None, dict[float, np.ndarray], dict[float, float]]:
             Their masses, the most abundant first; the natural ratio of the
-            rarer ones over it; those in memory; the channels of those in the
-            project file. No masses when the sample has too few.
+            rarer ones over it, None when the notch filter of a TOFWERK
+            instrument weakens one of them; those in memory; the channels of
+            those in the project file. No masses when the sample has too few.
         """
         window = self._window()
         held = [signals.get(sample) or {} for signals in (
@@ -113,6 +121,9 @@ class LinearLimits:
                 files[mass] = channel
             found.append(isotope)
         masses, natural = isotopes_to_compare(found)
+        notches = (blanking(window.samples.get(sample)) or {}).get("notches") or ()
+        if any(near_notch(mass, notches) for mass in masses):
+            natural = None
         signals = {mass: used_signal(window, sample, *memory[mass]) for mass in masses if mass in memory}
         return masses, natural, signals, {mass: files[mass] for mass in masses if mass in files}
 
@@ -162,6 +173,17 @@ class LinearLimits:
             LinearRange | None: None when it was not found, or not looked for.
         """
         return self._known.get((sample, symbol), (None, None))[1]
+
+    def found(self, sample):
+        """The linear ranges that a sample shows by itself.
+
+        Args:
+            sample (str): Name of the sample.
+
+        Returns:
+            dict[str, LinearRange]: By element symbol.
+        """
+        return {symbol: found for (one, symbol), (_, found) in self._known.items() if one == sample and found is not None}
 
     def elsewhere(self, sample, isotope):
         """The limit of an isotope in the other samples.
@@ -264,7 +286,7 @@ class LinearLimits:
                 for key in [key for key in self._known if key[0] == gone]:
                     del self._known[key]
         pool = ThreadPoolExecutor(max_workers=threads)
-        running = deque()
+        running, done = deque(), []
 
         def finish(sample, symbol, state, job):
             while not job.done():
@@ -285,9 +307,12 @@ class LinearLimits:
                     yield None
                 while running:
                     yield from finish(*running.popleft())
+                done.append(sample)
                 yield sample
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
+            if self.looked is not None and done and self._window() is not None:
+                self.looked(done)
 
     def look(self, samples, threads=4, alive=None):
         """Look for the limits of samples, and wait for them.

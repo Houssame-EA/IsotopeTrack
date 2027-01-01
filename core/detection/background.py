@@ -113,6 +113,32 @@ def ends_of(signal, background, threshold, dwell):
     return np.where(near, background, threshold)
 
 
+def ends_with_spikes(signal, background, threshold, usual, dwell):
+    """The same as :func:`ends_of`, for a run whose spikes have a background of their own.
+
+    The rest of the run gives the same as without them. In a spike the signal
+    is compared as if it had the usual background there.
+
+    Args:
+        signal (np.ndarray): Counts of every point; NaN where nothing was measured.
+        background (np.ndarray): Background of each point.
+        threshold (np.ndarray): Detection threshold of each point.
+        usual (tuple): Background and threshold without the spikes, one value or one per point.
+        dwell (float): Time of one point, in seconds.
+
+    Returns:
+        np.ndarray | None: See :func:`ends_of`.
+    """
+    ends = ends_of(signal, *usual, dwell)
+    if ends is None:
+        return None
+    level, top = usual
+    flat = level + (signal - background) * (top - level) / np.maximum(threshold - background, 1e-9)
+    inside = ends_of(flat, *usual, dwell)
+    near = np.where(background != level, True if inside is None else inside == level, ends == level)
+    return np.where(near, background, threshold)
+
+
 def dwell_of(time):
     """The time of one point.
 

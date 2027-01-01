@@ -3,9 +3,11 @@
 :class:`SaturationFilter` keeps the filter's settings and moves the particles of
 events above the limit of an isotope out of the detection results, and back
 again. The limits are found in the samples themselves, see
-:mod:`app.linear_limits`, or typed; the windows are computed in
-:mod:`core.detection.saturation`. The button, menu and settings dialog of the
-filter are in :mod:`ui.dialogs.saturation`.
+:mod:`app.linear_limits`; an element that does not show its own gets it from
+its mass, see :mod:`app.mass_limits`; or they are typed. The windows are
+computed in :mod:`core.detection.saturation`. The button and menu of the filter
+are in :mod:`ui.dialogs.saturation`, its window in
+:mod:`ui.dialogs.saturation_window`.
 """
 from __future__ import annotations
 
@@ -15,7 +17,9 @@ import weakref
 import numpy as np
 from PySide6.QtCore import QSettings
 
+from app.limit_history import history, record_of
 from app.linear_limits import LinearLimits
+from app.mass_limits import MassLimits
 from app.window_attributes import forward_attributes
 from core.detection.saturation import (
     above_limit,
@@ -37,15 +41,16 @@ WINDOW_ATTRIBUTES = {
     "saturation_filter_enabled": "enabled",
     "saturation_highlight": "highlight",
     "saturation_remove": "remove",
+    "saturation_on_curve": "on_curve",
     "saturation_limit_overrides": "overrides",
     "saturation_sample_limits": "sample_overrides",
-    "saturation_calculated_limits": "calculated",
+    "saturation_shapes": "shapes",
 }
 """The main window's setting attributes -> :class:`SaturationFilter` fields."""
 
 SOURCE_MEASURED = "measured"
 SOURCE_TYPED = "typed"
-SOURCE_CALCULATED = "calculated"
+SOURCE_CURVE = "mass curve"
 SOURCE_NONE = "none"
 
 
@@ -63,14 +68,17 @@ class SaturationFilter:
     Attributes:
         enabled (bool): Whether the filter is on.
         highlight (bool): Whether particles above the limit are highlighted in the plot.
-        remove (bool): True to remove events above the limit on all isotopes
-            and take their time out; False to keep them and only highlight them.
+        remove (bool): True to leave events above the limit out on all isotopes,
+            with their time; False to keep them and only mark them.
+        on_curve (bool): True to give every isotope the limit of the mass
+            curve, also those that show their own.
         overrides (dict): Limits typed for all samples, ``{isotope: counts per point}``.
         sample_overrides (dict): Limits typed for one sample,
             ``{sample: {isotope: counts per point}}``.
-        calculated (dict): Limits from three other isotopes of the sample, see
-            :mod:`app.three_isotopes`, ``{sample: {isotope: counts per point}}``.
         measured (app.linear_limits.LinearLimits): The limits that were found.
+        curve (app.mass_limits.MassLimits): The limits that follow from them and the mass.
+        shapes (dict[str, dict]): The shapes of the mass curve that this
+            project uses, by instrument, see :mod:`app.limit_history`.
     """
 
     def __init__(self, window):
@@ -82,11 +90,14 @@ class SaturationFilter:
         self._window_ref = weakref.ref(window)
         self.enabled = False
         self.highlight = True
-        self.remove = True
+        self.remove = False
+        self.on_curve = False
         self.overrides = {}
         self.sample_overrides = {}
-        self.calculated = {}
         self.measured = LinearLimits(window)
+        self.measured.looked = self._register
+        self.curve = MassLimits(window, self.measured)
+        self.shapes = history().shapes()
         self._triggers = {}
         self.load_settings()
 
@@ -94,6 +105,27 @@ class SaturationFilter:
     def _window(self):
         """The main window, held weakly so the filter never keeps a closed window alive."""
         return self._window_ref()
+
+    @property
+    def shapes(self):
+        """dict[str, dict]: See :attr:`app.mass_limits.MassLimits.shapes`."""
+        return self.curve.shapes
+
+    @shapes.setter
+    def shapes(self, shapes):
+        self.curve.shapes = dict(shapes or {})
+
+    def _register(self, samples):
+        """Add what samples showed to the history of the detector."""
+        window, records, without = self._window, [], []
+        for sample in samples:
+            found = self.measured.found(sample)
+            record = record_of(window, sample, found)
+            if found:
+                records.append(record)
+            else:
+                without.append(record["key"])
+        history().register(records, without)
 
     def load_settings(self):
         """Read the saved settings; a missing one keeps its default."""
@@ -111,8 +143,9 @@ class SaturationFilter:
         """Each isotope's limit in a sample, with where it comes from.
 
         A limit typed for the sample comes first, then one typed for all
-        samples, then the one that the sample shows by itself, then one that
-        was calculated from three other isotopes.
+        samples, then the one that the element shows in the sample, then the
+        one that follows from its mass. With :attr:`on_curve`, what the sample
+        shows only counts when it has no curve.
 
         Args:
             sample_name (str): Sample.
@@ -126,18 +159,20 @@ class SaturationFilter:
         if isotopes is None:
             isotopes = list((self._window.sample_detected_peaks.get(sample_name) or {}).keys())
         here = self.sample_overrides.get(sample_name) or {}
-        calculated = self.calculated.get(sample_name) or {}
+        curve = self.curve.curve(sample_name)
+        on_curve = self.on_curve and curve is not None
         out = {}
         for name in isotopes:
             isotope = Isotope.named(name)
             typed = here.get(name, self.overrides.get(name))
-            found = self.measured.known(sample_name, isotope.element) if typed is None else None
+            found = self.measured.known(sample_name, isotope.element) if typed is None and not on_curve else None
             if typed is not None:
                 out[name] = {'limit': float(typed), 'source': SOURCE_TYPED}
             elif found is not None:
                 out[name] = {'limit': found.limit_at(isotope.mass), 'source': SOURCE_MEASURED}
-            elif name in calculated:
-                out[name] = {'limit': float(calculated[name]), 'source': SOURCE_CALCULATED}
+            elif curve is not None:
+                out[name] = {'limit': self.curve.limit(curve, sample_name, name, on_curve),
+                             'source': SOURCE_CURVE}
             else:
                 out[name] = {'limit': None, 'source': SOURCE_NONE}
         return out
@@ -483,9 +518,7 @@ install_window_attributes = forward_attributes(
     "saturation_filter", WINDOW_ATTRIBUTES,
     convert={"saturation_limit_overrides": lambda limits: dict(limits or {}),
              "saturation_sample_limits": lambda limits: {
-                 sample: dict(typed) for sample, typed in (limits or {}).items() if typed},
-             "saturation_calculated_limits": lambda limits: {
-                 sample: dict(found) for sample, found in (limits or {}).items() if found}})
+                 sample: dict(typed) for sample, typed in (limits or {}).items() if typed}})
 """Class decorator: the main window's setting attributes, backed by ``saturation_filter``.
 
 Projects save and load the filter's settings through them.

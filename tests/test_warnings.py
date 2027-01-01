@@ -1,4 +1,4 @@
-"""The warnings of the main window: signal drift and saturation."""
+"""The warnings of the main window: spikes, signal drift and saturation."""
 from __future__ import annotations
 
 import time as clock
@@ -47,7 +47,7 @@ def look(window, again=False):
     return warnings
 
 
-def button(window, kind="drift"):
+def button(window, kind="spikes"):
     return window.warnings.board.buttons[getattr(window.warnings, kind)]
 
 
@@ -75,26 +75,27 @@ def window(project_window):
 def test_there_is_no_warning_for_steady_signals(project_window):
     for seed, name in enumerate(project_window.data_by_sample):
         fill(project_window, name, seed=seed)
-    assert look(project_window).drift.found == {}
+    warnings = look(project_window)
+    assert warnings.drift.found == {} and warnings.spikes.found == {}
     assert card(project_window).isHidden() and not button(project_window).isVisible()
 
 
 def test_the_warning_is_about_the_open_sample(window):
     warnings, shown = window.warnings, card(window)
     first, second = window.data_by_sample
-    assert set(warnings.drift.found) == {first, second}
-    assert shown.isVisible() and shown.title.text() == "Signal drift" and shown.page.text() == "1 of 2"
+    assert set(warnings.spikes.found) == {first, second} and warnings.drift.found == {}
+    assert shown.isVisible() and shown.title.text() == "Spiked signal" and shown.page.text() == "1 of 2"
     assert shown.isotope.text() == "⁵⁶Fe", "the open isotope comes first"
-    assert shown.value.text().startswith("−") and "at 10 s" in shown.fact.text()
+    assert shown.value.text().startswith("−") and "at 10.0 s" in shown.fact.text()
     assert first in shown.beside.text() + shown.below.toolTip()
     warnings.board.step(1)
-    assert shown.page.text() == "2 of 2" and "at 25 s" in shown.fact.text()
+    assert shown.page.text() == "2 of 2" and "at 25.0 s" in shown.fact.text()
     warnings.board.step(1)
     assert shown.page.text() == "1 of 2"
     window.sample_table.open(second)
     assert shown.isHidden(), "another sample"
     button(window).click()
-    assert second in shown.beside.text() + shown.below.toolTip() and "at 25 s" in shown.fact.text()
+    assert second in shown.beside.text() + shown.below.toolTip() and "at 25.0 s" in shown.fact.text()
     assert not shown.page.isVisible(), "there is only one"
 
 
@@ -108,9 +109,9 @@ def test_a_sample_without_a_problem_has_no_warning(window):
     assert card(window).isHidden() and button(window).isVisible()
 
 
-def test_the_warning_suggests_a_moving_window(window):
+def test_the_warning_suggests_a_short_window(window):
     advice = card(window).advice
-    assert "Suggestion" in advice.text() and "500 points (1 s)" in advice.text()
+    assert "Suggestion" in advice.text() and "50 points (0.1 s), only in the spikes" in advice.text()
     assert advice.height() >= advice.heightForWidth(advice.width())
     assert card(window).action_button.text() == "Apply window"
 
@@ -120,7 +121,7 @@ def test_the_first_card_has_room_for_all_its_text(window):
     window.show()
     fresh = WarningCard(window)
     QApplication.processEvents()
-    fresh.show_message("Signal drift", window.warnings.board.message(), 0, 1)
+    fresh.show_message("Spiked signal", window.warnings.board.message(), 0, 1)
     assert fresh.height() == fresh.layout().sizeHint().height()
     fresh.deleteLater()
 
@@ -154,8 +155,8 @@ def test_the_card_is_drawn_again_only_when_it_changes(window):
 
 
 def test_another_isotope_that_the_user_opens_is_shown(window):
-    drift = window.warnings.drift.found[window.current_sample][0]
-    other = next(name for name, _ in drift.changes if name != "56Fe")
+    moment = window.warnings.spikes.found[window.current_sample][0]
+    other = next(name for name, _ in moment.changes if name != "56Fe")
     window.open_isotope_named(other)
     assert card(window).isotope.text() == window.isotope_named(other).superscript
 
@@ -176,11 +177,11 @@ def test_closing_only_hides_the_card(window):
     first, second = window.data_by_sample
     card(window).close_button.click()
     assert card(window).isHidden() and button(window).isVisible()
-    assert button(window).text() == "Signal drift  2"
+    assert button(window).text() == "Spiked signal  2"
     look(window)
     assert card(window).isHidden() and button(window).isVisible(), "a new search leaves it hidden"
     window.sample_table.open(second)
-    assert card(window).isHidden() and button(window).text() == "Signal drift", "hidden for the others too"
+    assert card(window).isHidden() and button(window).text() == "Spiked signal", "hidden for the others too"
     button(window).click()
     assert card(window).isVisible()
     button(window).click()
@@ -203,7 +204,7 @@ def test_a_click_anywhere_else_hides_the_card(window):
     click_on(window, shown, QPoint(20, 60))
     assert shown.isVisible(), "a click on the card is for the card"
     click_on(window, window.summary_panel)
-    assert shown.isHidden() and button(window).isVisible() and button(window).text() == "Signal drift  2"
+    assert shown.isHidden() and button(window).isVisible() and button(window).text() == "Spiked signal  2"
     look(window)
     window.open_isotope_named("197Au")
     window.sample_table.open(second)
@@ -220,29 +221,33 @@ def test_a_click_anywhere_else_hides_the_card(window):
 
 def test_apply_window_and_remove_it_again(window):
     sample, shown = window.current_sample, card(window)
-    drift = window.warnings.drift.found[sample][0]
-    before = {name: dict(window.sample_parameters[sample][name]) for name, _ in drift.changes}
+    names = {name for moment in window.warnings.spikes.found[sample] for name, _ in moment.changes}
+    before = {name: dict(window.sample_parameters[sample][name]) for name in names}
     window.unsaved_changes = False
     shown.action_button.click()
-    for name, _ in drift.changes:
+    for name in names:
         settings = window.sample_parameters[sample][name]
-        assert settings["use_window_size"] and settings["window_size"] == 500
+        assert settings == {**before[name], "spike_window": 50}, "the rest of the run keeps its background"
         assert name in {isotope.name for isotope in detection.waiting(window)[sample]}
     assert window.unsaved_changes
     assert shown.isVisible() and shown.page.text() == "1 of 2", "nothing goes away"
     assert shown.advice.text().startswith("✓") and shown.action_button.text() == "Remove window"
     shown.action_button.click()
-    assert {name: dict(window.sample_parameters[sample][name]) for name, _ in drift.changes} == before
+    assert not any(window.sample_parameters[sample][name]["spike_window"] for name in names)
     assert shown.action_button.text() == "Apply window"
 
 
-def test_a_window_that_is_set_in_the_table_counts_too(window):
-    for name, _ in window.warnings.drift.found[window.current_sample][0].changes:
-        detection.change_settings(window, window.current_sample, name,
-                                  {"use_window_size": True, "window_size": 500})
+def test_a_short_window_that_is_set_in_the_table_counts_too(window):
+    """An older project can have one for the whole run. It is taken away with the same button."""
+    sample = window.current_sample
+    names = {name for moment in window.warnings.spikes.found[sample] for name, _ in moment.changes}
+    for name in names:
+        detection.change_settings(window, sample, name, {"use_window_size": True, "window_size": 500})
     window.detection_panel._show_rows()
     window.detection_panel._setting_edited(window.parameters_table.row_of("56Fe"), COLUMN_OF["window_size"])
     assert button(window).isVisible() and button(window).text().startswith("✓")
+    card(window).action_button.click()
+    assert not any(window.sample_parameters[sample][name]["use_window_size"] for name in names)
 
 
 def test_a_sample_that_is_followed_keeps_its_button(window):
@@ -251,7 +256,7 @@ def test_a_sample_that_is_followed_keeps_its_button(window):
     window.sample_table.open(second)
     window.sample_table.open(first)
     assert card(window).isHidden() and button(window).isVisible(), "nothing is left to do"
-    assert button(window).text() == "✓ Signal drift  2"
+    assert button(window).text() == "✓ Spiked signal  2"
     window.detect_particles()
     wait_for(lambda: not window.warnings.is_looking)
     assert button(window).isVisible()
@@ -267,7 +272,7 @@ def test_the_menu_command_opens_it_or_says_where_there_is_one(window, monkeypatc
     assert card(window).isVisible() and said == []
     fill(window, first, seed=7)
     look(window, again=True)
-    assert said.pop() == f"Nothing found in this sample, but a signal drift in 1 other, such as {second}"
+    assert said.pop() == f"Nothing found in this sample, but a spiked signal in 1 other, such as {second}"
     fill(window, second, seed=8)
     look(window, again=True)
     assert said.pop() == "Nothing found in the signals of this sample"
@@ -291,7 +296,7 @@ def test_a_removed_sample_has_no_warning_any_more(window, monkeypatch):
     monkeypatch.setattr(window.sample_table, "_confirmed", lambda *a: True)
     first, second = window.data_by_sample
     window.sample_table.remove(first)
-    wait_for(lambda: not window.warnings.is_looking and list(window.warnings.drift.found) == [second])
+    wait_for(lambda: not window.warnings.is_looking and list(window.warnings.spikes.found) == [second])
     button(window).click()
     assert second in card(window).beside.text() + card(window).below.toolTip()
     window.reset_data_structures()
@@ -301,9 +306,10 @@ def test_a_removed_sample_has_no_warning_any_more(window, monkeypatch):
 def test_both_themes_and_a_drift_over_the_whole_run(window):
     dark, shown = theme.is_dark, card(window)
     level = tuple(np.linspace(100, 60, 20))
-    slow = Drift(True, 0.0, 40.0, (("56Fe", -0.4),), {"56Fe": level}, (0.0, 40.0), 10.0)
+    slow = Drift((("56Fe", -0.4),), {"56Fe": level}, (0.0, 40.0))
     window.warnings.drift.found = {window.current_sample: [slow]}
     window.warnings.refresh()
+    button(window, "drift").click()
     try:
         for name in ("dark", "light"):
             theme.set_theme(name)
@@ -410,8 +416,10 @@ def test_saturation_has_its_own_button_and_the_same_card(iron):
 
 
 def test_the_filter_from_the_card_takes_them_out_and_puts_them_back(iron):
+    """As this older project was saved."""
     sample, shown = iron.current_sample, card(iron)
     before = len(iron.sample_detected_peaks[sample]["56Fe"])
+    assert "leave these particles out" in shown.advice.text()
     shown.action_button.click()
     assert iron.saturation_filter.enabled and iron.saturation_filter_button.isChecked()
     assert len(iron.sample_detected_peaks[sample]["56Fe"]) < before
@@ -421,9 +429,42 @@ def test_the_filter_from_the_card_takes_them_out_and_puts_them_back(iron):
     assert not iron.saturation_filter.enabled and len(iron.sample_detected_peaks[sample]["56Fe"]) == before
 
 
+def test_the_filter_from_the_card_only_marks_them(iron):
+    sample = iron.current_sample
+    iron.saturation_filter.remove = False
+    iron.warnings.refresh()
+    shown, before = card(iron), len(iron.sample_detected_peaks[sample]["56Fe"])
+    assert "mark these particles" in shown.advice.text()
+    shown.action_button.click()
+    assert iron.saturation_filter.enabled and len(iron.sample_detected_peaks[sample]["56Fe"]) == before
+    assert "only marked" in shown.advice.text() and "only marked" in iron.saturation_filter_button.text()
+
+
+def search_again(window):
+    """Look for the limits as after a new detection, and open the card."""
+    window.saturation_filter.measured.forget()
+    window.warnings.clear()
+    look(window)
+    button(window, "saturation").click()
+
+
+def test_gold_gets_its_limit_from_the_mass_curve(iron):
+    sample = iron.current_sample
+    signal = iron.data_by_sample[sample]["197Au"] = iron.data_by_sample[sample]["197Au"] * 4
+    iron.sample_detected_peaks[sample]["197Au"] = peaks_of(signal, 5 + 20 * np.arange(2500))
+    search_again(iron)
+    shown = card(iron)
+    if shown.isotope.text() != "¹⁹⁷Au":
+        iron.warnings.board.step(1)
+    assert shown.isotope.text() == "¹⁹⁷Au" and "from the mass curve" in shown.fact.text()
+    assert shown.action_button.text() == "Apply filter" and not shown.entry.isVisible()
+
+
 def test_without_a_limit_the_particles_are_only_shown_and_the_user_can_set_one(iron, monkeypatch):
     sample, shown, said = iron.current_sample, card(iron), []
     monkeypatch.setattr(iron, "notify", lambda text, *_: said.append(text))
+    iron.sample_dwell_times[sample] = 2.0
+    search_again(iron)
     iron.warnings.board.step(1)
     assert shown.isotope.text() == "¹⁹⁷Au" and shown.value.text() == "limit not found"
     assert "Au has only one isotope" in shown.advice.text() and "Nothing is filtered" in shown.advice.text()

@@ -78,6 +78,33 @@ def folded_panels(monkeypatch):
     return kept
 
 
+@pytest.fixture(scope="session")
+def _history_folder(tmp_path_factory):
+    """Keep the limits that tests find away from the user's saturation history."""
+    from app import limit_history
+    folder = tmp_path_factory.mktemp("saturation")
+    limit_history.default_path = lambda: str(folder / "saturation_history.json")
+    limit_history.history.cache_clear()
+    return folder
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _own_history(_history_folder):
+    """Do that before any window is made."""
+
+
+@pytest.fixture(autouse=True)
+def saturation_history(_history_folder):
+    """An empty saturation history for every test.
+
+    Returns:
+        app.limit_history.LimitHistory: The history.
+    """
+    from app.limit_history import history
+    (_history_folder / "saturation_history.json").unlink(missing_ok=True)
+    return history()
+
+
 @pytest.fixture
 def project_window(monkeypatch):
     """A main window with two detected samples, on the iron of the first one.

@@ -7,6 +7,7 @@ from ui.warnings.board import WarningBoard
 from ui.warnings.closed import SampleClosedKind
 from ui.warnings.drift import DriftKind
 from ui.warnings.saturation import SaturationKind
+from ui.warnings.spikes import SpikeKind
 from ui.warnings.steps import InSteps
 
 
@@ -16,6 +17,7 @@ class MainWarnings(QObject):
     Attributes:
         closed (SampleClosedKind): Isotopes that the autoblanker closed.
         drift (DriftKind): Backgrounds that change.
+        spikes (SpikeKind): Backgrounds that go up for a moment.
         saturation (SaturationKind): Particles that are too high.
         board (WarningBoard): What shows them.
 
@@ -25,10 +27,10 @@ class MainWarnings(QObject):
 
     def __init__(self, window):
         super().__init__(window)
-        self.closed, self.drift, self.saturation = (
-            kind(window) for kind in (SampleClosedKind, DriftKind, SaturationKind))
+        self.closed, self.drift, self.spikes, self.saturation = (
+            kind(window) for kind in (SampleClosedKind, DriftKind, SpikeKind, SaturationKind))
         self.board = WarningBoard(window, window.toasts, window.plot_panel.add_to_header,
-                                  [self.closed, self.drift, self.saturation])
+                                  [self.closed, self.drift, self.spikes, self.saturation])
         self._searches = {kind: InSteps(self, kind.steps, lambda result, kind=kind: self._take(kind, result),
                                         lambda kind=kind: self._end(kind))
                           for kind in self.board.buttons}
@@ -84,9 +86,10 @@ class MainWarnings(QObject):
         if kind is not None:
             self.board.open(kind)
             return
-        others = [sample for sample in self.drift.found if sample != window.current_sample]
-        if others:
-            window.notify(f"Nothing found in this sample, but a signal drift in {len(others)} other"
-                          f"{'s' if len(others) > 1 else ''}, such as {others[0]}", "info", 7000)
-        else:
-            window.notify("Nothing found in the signals of this sample", "success")
+        for kind in (self.drift, self.spikes):
+            others = [sample for sample in kind.found if sample != window.current_sample]
+            if others:
+                window.notify(f"Nothing found in this sample, but a {kind.title.lower()} in {len(others)} other"
+                              f"{'s' if len(others) > 1 else ''}, such as {others[0]}", "info", 7000)
+                return
+        window.notify("Nothing found in the signals of this sample", "success")

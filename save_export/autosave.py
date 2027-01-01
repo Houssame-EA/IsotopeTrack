@@ -70,9 +70,10 @@ _FINGERPRINT_FIELDS = (
     '_exclusion_regions_by_sample',
     'saturation_filter_enabled',
     'saturation_remove',
+    'saturation_on_curve',
+    'saturation_shapes',
     'saturation_limit_overrides',
     'saturation_sample_limits',
-    'saturation_calculated_limits',
 )
 
 

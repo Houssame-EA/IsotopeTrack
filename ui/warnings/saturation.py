@@ -7,10 +7,11 @@ from collections import Counter
 import numpy as np
 
 from app.linear_limits import is_high
-from app.saturation import SOURCE_CALCULATED, SOURCE_TYPED
-from core.checks.linear_range import counted
+from app.saturation import SOURCE_CURVE, SOURCE_TYPED
+from core.checks.linear_range import counted, whole_error
 from core.model import Isotope
 from ui.dialogs import saturation as saturation_ui
+from ui.dialogs.saturation_window import parse_limit
 from ui.warnings.board import Kind, tick
 from ui.warnings.card import Message, some
 from ui.warnings.sketch import Line, Sketch
@@ -128,8 +129,8 @@ class SaturationKind(Kind):
         """list[ui.warnings.card.Message]: One for each isotope with particles that are too high."""
         window = self._window()
         linear, sample = window.saturation_filter, window.current_sample
-        state = (sample, linear.enabled, linear.remove, str(linear.overrides),
-                 str(linear.sample_overrides.get(sample)), str(linear.calculated.get(sample)))
+        state = (sample, linear.enabled, linear.remove, linear.on_curve, str(linear.overrides),
+                 str(linear.sample_overrides.get(sample)))
         if self._kept is None or self._kept[0] != state:
             self._kept = state, self._look(window, linear, sample)
         return self._kept[1]
@@ -188,18 +189,22 @@ class SaturationKind(Kind):
         if info["source"] == SOURCE_TYPED:
             return self._typed(linear, sample, name, counts, info["limit"], time)
         isotope = Isotope.named(name)
-        if info["source"] == SOURCE_CALCULATED:
+        if info["source"] == SOURCE_CURVE:
             sketch, ends, _ = self._spikes(linear, sample, name, time, info["limit"])
+            curve = linear.curve.curve(sample)
+            why = ("You put all limits on the curve." if linear.measured.known(sample, isotope.element) is not None
+                   else f"{isotope.element} does not show its own limit here.")
             return self._message(
                 linear, sample, name, counts, info["limit"], sketch=sketch, ends=ends,
-                fact=f"above about {info['limit']:,.0f} counts, calculated from three other isotopes",
-                more="Dev new: right-click the filter button to see how.")
-        found = linear.measured.known(sample, isotope.element)
+                fact=f"above about {info['limit']:,.0f} counts, from the mass curve",
+                more=f"Dev new. {why} It follows from the mass, and from {', '.join(curve.elements)} in this sample, "
+                     f"within about {100 * curve.error:.0f} %.")
+        found, dwell = linear.measured.known(sample, isotope.element), self._window().sample_dwell_times.get(sample)
         sketch, ends = range_sketch(found)
         return self._message(
             linear, sample, name, counts, info["limit"], sketch=sketch, ends=ends,
             fact=f"above {info['limit']:,.0f} counts, measured in this sample",
-            more=f"Where 5 % of the counts are lost, ± {100 * found.error:.0f} %.\n"
+            more=f"Where 5 % of the counts are lost, ± {100 * whole_error(found, dwell):.0f} %.\n"
                  f"{isotope.element} is compared with its rarer isotopes in the particles of this sample.")
 
     def _typed(self, linear, sample, name, counts, limit, time):
@@ -213,13 +218,14 @@ class SaturationKind(Kind):
         count = counts[name]
         others = [f"{other}  {some(number, 'particle')}" for other, number in counts.items() if other != name]
         if not linear.enabled:
-            advice = ("Suggestion: filter these particles. The detector counts too little of them, "
+            what = "leave these particles out" if linear.remove else "mark these particles"
+            advice = (f"Suggestion: {what}. The detector counts too little of them, "
                       "so they look too small.") if count else "No particle is above it."
         elif linear.remove:
             taken = 1000 * linear.excluded_time(sample)
             advice = f"✓ The filter is on. These events are taken out for all isotopes, with their time ({taken:,.0f} ms)."
         else:
-            advice = "✓ The filter is on. These particles are only highlighted, nothing is taken out."
+            advice = "✓ The filter is on. These particles are only marked, nothing is taken out."
         return Message(
             key=Isotope.named(name).element, isotope=Isotope.named(name).superscript, place=f"in {sample}",
             value=some(count, "particle"), more="\n".join(filter(None, (more, *others))),
@@ -257,7 +263,7 @@ class SaturationKind(Kind):
             bool: Whether it is a number, or nothing.
         """
         window = self._window()
-        limit = saturation_ui.parse_limit(text)
+        limit = parse_limit(text)
         if limit is None and text.strip():
             window.notify("Type the limit as a number of counts, such as 1500", "warning")
             return False
@@ -272,7 +278,7 @@ class SaturationKind(Kind):
         """Switch the filter on or off, with the limit that stands in the card."""
         window = self._window()
         linear = window.saturation_filter
-        if text is not None and saturation_ui.parse_limit(text) != linear.limits(sample, [name])[name]:
+        if text is not None and parse_limit(text) != linear.limits(sample, [name])[name]:
             if not self._set_limit(sample, name, text) or not text.strip():
                 return
             if linear.enabled:

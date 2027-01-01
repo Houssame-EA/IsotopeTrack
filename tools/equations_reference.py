@@ -1024,10 +1024,27 @@ TOPIC_DETECTION = [
      shares its mass with another element is not used.</p>
      <p>A limit is believed when at least 3 particles go above it, its own
      error is below 5 %, and the curve is clearly better than a straight
-     line, and r is at most a factor of 2 from the natural ratio. It is not
+     line, and r is at most a factor of 2 from the natural ratio (not looked at
+     when the notch filter of a TOFWERK instrument weakens an isotope). It is not
      found for an element with one isotope, such as Au, or
-     with two isotopes that are nearly equal, such as Ag: nothing is
-     filtered then, and a limit can be typed.</p>"""),
+     with two isotopes that are nearly equal, such as Ag. Their limit
+     follows from the mass (Dev new). It goes up with the mass in the same
+     way in every session; the elements that show their limit in the sample
+     tell how high it is:</p>"""),
+    ("eq", r"L(m) = H \cdot e^{\,0.430\,x \,+\, 0.187\,x^2}, \qquad x = \ln\frac{m}{60}"),
+    ("where", [
+        ("L(m)", "limit of an isotope of mass m, above the background"),
+        ("H", "limit at mass 60, the middle of what the elements of the sample say"),
+        ("Fe", "is always below the curve: 0.89 times as high at 0.2 ms, 0.84 at 0.4 ms and 0.77 from 0.8 ms"),
+    ]),
+    ("h", """
+     <p>An element that was hidden came out 2&nbsp;% away in the middle, and
+     95&nbsp;% within 10&nbsp;%, in seven sessions of a Nu Vitesse with a
+     dwell time of 0.2&nbsp;ms. With longer ones it matters how a particle
+     falls into the points, and every limit is less exact: 95&nbsp;% within
+     13&nbsp;% at 0.4&nbsp;ms and 23&nbsp;% at 0.8&nbsp;ms (200 runs whose
+     points were added together). It is used up to 1.7&nbsp;ms. For TOFWERK
+     runs the curve is not used; a limit can be typed.</p>"""),
     ("ex", """
      <p>In a steel sample, ⁵²Cr and ⁵³Cr give E = 753 counts, so
      L = 0.597 · 753 = <b>450 counts per point</b>. A particle whose highest
@@ -1035,25 +1052,28 @@ TOPIC_DETECTION = [
      <b>all</b> isotopes and its duration is subtracted from the analysis time
      used for concentrations (or, if chosen, it is only highlighted).</p>"""),
     ("h", """
-     <h3>Background that changes: signal drift</h3>
-     <p>The background of each isotope is worked out in pieces of 0.25 s. A
-     moment is found when at least 3 isotopes (or one in ten of them) leave
-     their usual level together. A slow change is found when the background
-     goes steadily up or down over the run.</p>"""),
-    ("eq", r"\mathrm{moment} \Leftrightarrow \left|\frac{b_p}{\tilde{b}} - 1\right| > 0.15"
-           r"\ \mathrm{and}\ > 3\,s"),
-    ("eq", r"\mathrm{slow} \Leftrightarrow \frac{b_{last}}{b_{first}} \geq 1.25\ "
+     <h3>Background that changes: signal drift and spikes</h3>
+     <p>The background of each isotope is worked out in short pieces, 0.1 s
+     for spikes and 0.25 s for drift. A spike is a moment of up to 7 s in
+     which it leaves its usual level, up or down. A drift is found when it
+     goes steadily up or down over the whole run.</p>"""),
+    ("eq", r"\mathrm{spike} \Leftrightarrow \left|\frac{b_p}{\tilde{b}} - 1\right| > 0.12"
+           r"\ \mathrm{and}\ > 5\,s"),
+    ("eq", r"\mathrm{drift} \Leftrightarrow \frac{b_{last}}{b_{first}} \geq 1.25\ "
            r"\mathrm{or}\ \leq 0.8"),
     ("where", [
         ("b_p", "background in one piece"),
         ("b̃", "median of the background in the 15 s around it"),
-        ("s", "usual noise of b_p / b̃ (1.4826 × median of the distances)"),
+        ("s", "usual noise of b_p / b̃ (1.4826 × median of the distances). A spike of one piece alone needs 8 s; "
+              "for the mean of 5 pieces side by side 15 % and 3 s are enough"),
         ("b_first, b_last", "mean background in the first and in the last quarter of the run"),
     ]),
     ("ex", """
      <p>²³Na has 9.0 counts in the first quarter and 13.5 in the last one:
      13.5 / 9.0 = 1.50, so the drift is <b>+50 %</b>. A moving window of 10 s
-     follows it: with a dwell time of 0.2 ms these are 50 000 points.</p>"""),
+     follows it: with a dwell time of 0.2 ms these are 50 000 points. In a
+     spike the window is 0.1 s, 500 points, and the background and the
+     threshold of the rest of the run do not change.</p>"""),
     ("h", """
      <h3>Coincidence: peaks of one particle</h3>
      <p><b>Overlap</b> puts two peaks in one particle when they share enough

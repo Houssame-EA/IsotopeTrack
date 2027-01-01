@@ -220,6 +220,21 @@ def _dwell_time(run_info):
     return run_info["SegmentInfo"][0]["AcquisitionPeriodNs"] * 1e-9 * accumulations * 1000
 
 
+def complete_dwell_times(window):
+    """Work out the dwell time of samples that do not tell it, from the time of their points.
+
+    Projects of TOFWERK runs did not save it at first. Without it the limit of
+    the detector was looked for as in very short points, and came out too high.
+
+    Args:
+        window (MainWindow): Window holding the project.
+    """
+    for sample in window.samples.values():
+        time = sample.signals.time
+        if not sample.info.dwell_time_ms and time is not UNSET and time is not None and len(time) > 1:
+            sample.info.dwell_time_ms = 1000 * float(time[-1] - time[0]) / (len(time) - 1)
+
+
 def _date(analysed):
     """A date the way it is shown.
 

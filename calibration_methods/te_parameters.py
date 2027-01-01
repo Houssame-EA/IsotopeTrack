@@ -33,7 +33,7 @@ COLUMNS = (
     ("Alpha", 100, ""),
     ("Sigma", 75, "Sigma for Compound Poisson LogNormal threshold calculation"),
     ("Iterative", 75, "Enable iterative background estimation (recommended)"),
-    ("Window Size", 175, "Enable / set a custom rolling-window size for background estimation"),
+    ("Window Size", 240, "Enable / set a custom rolling-window size for background estimation"),
     ("Integration Method", 140, "How particle counts are integrated (Background / Threshold / Midpoint)"),
     ("Split Method", 130, "Peak-splitting algorithm applied to overlapping particles"),
     ("Valley Ratio", 105, "Valley-to-peak ratio for 1D Watershed splitting (lower = fewer splits); "
@@ -101,8 +101,9 @@ class DetectionSettingsTable(QTableWidget):
         layout.setSpacing(3)
         layout.addWidget(editors["use_window_size"])
         layout.addWidget(editors["window_size"])
+        layout.addWidget(editors["follow_spikes"])
         cells = {**editors, "use_window_size": window}
-        del cells["window_size"]
+        del cells["window_size"], cells["follow_spikes"]
         for column, widget in enumerate(cells.values(), 2):
             self.setCellWidget(row, column, widget)
         return editors
@@ -192,6 +193,8 @@ def _editors():
         "iterative": _check("Enable iterative background estimation.\nRecommended for most data sets."),
         "use_window_size": _check("Enable a custom rolling-window size for background estimation"),
         "window_size": _whole(*WINDOW_POINTS, 100, "Number of points used for the rolling background window"),
+        "follow_spikes": _check("Give short spikes of the background a level of their own.\n"
+                                "The rest of the run stays as it is.", "Spikes"),
         "integration_method": _choice(["Background", "Threshold", "Midpoint"],
                                       "How particle signal is integrated:\n"
                                       "  Background – subtract background level\n"
@@ -243,8 +246,8 @@ def _whole(low, high, step, tip=""):
     return box
 
 
-def _check(tip):
-    box = QCheckBox()
+def _check(tip, text=""):
+    box = QCheckBox(text)
     box.setToolTip(tip)
     return box
 

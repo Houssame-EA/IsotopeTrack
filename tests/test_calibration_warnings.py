@@ -145,30 +145,31 @@ def test_a_slope_typed_by_hand_is_not_judged(sensitivity):
     assert shown(window.warnings, window.warnings.lines) == ([], False)
 
 
-def test_a_moment_in_a_standard_is_left_out(sensitivity):
+def test_a_spike_in_a_standard_is_left_out(sensitivity):
     window = sensitivity(dip=20)
     warnings, card = window.warnings, window.warnings.board.card
-    (message,), _ = shown(warnings, warnings.drift)
+    (message,), _ = shown(warnings, warnings.spikes)
+    assert warnings.drift.messages() == []
     assert message.isotope in ("¹⁹⁷Au", "¹⁰⁷Ag") and message.place == "in 10 ppb" and message.value in ("−60 %", "−61 %")
     slope = window.fits.results["197Au"]["zero"]["slope"]
-    warnings.board.open(warnings.drift)
+    warnings.board.open(warnings.spikes)
     card.show_button.click()
     assert window.tab_widget.currentIndex() == 0
-    assert window.count_vs_time_widget.viewRange()[0] == pytest.approx([15, 27], abs=2)
+    assert window.count_vs_time_widget.viewRange()[0] == pytest.approx([18, 24], abs=0.5)
 
-    warnings.board.open(warnings.drift)
+    warnings.board.open(warnings.spikes)
     card.action_button.click()
     wait_for(warnings)
     (region,) = window.standards["10 ppb"].regions
     assert region["bounds"] == pytest.approx((20, 22), abs=0.3) and region["scope"] == "sample"
     assert window.fits.results["197Au"]["zero"]["slope"] > slope * 1.02 and window.tab_widget.currentIndex() == 0
-    assert warnings.board.buttons[warnings.drift].text() == "✓ Signal drift"
-    warnings.board.open(warnings.drift)
+    assert warnings.board.buttons[warnings.spikes].text() == "✓ Spiked signal"
+    warnings.board.open(warnings.spikes)
     card.action_button.click()
     wait_for(warnings)
     assert window.standards["10 ppb"].regions == []
     assert window.fits.results["197Au"]["zero"]["slope"] == pytest.approx(slope)
-    assert not warnings.drift.messages()[0].solved
+    assert not warnings.spikes.messages()[0].solved
 
 
 def test_repeats_that_changed_are_corrected(sensitivity):
@@ -253,29 +254,64 @@ def calculated(dialog, mass):
     wait_for(dialog.warnings)
 
 
-def test_drift_in_samples_and_standards(transport):
-    """A moving window helps a sample; the time of a moment is left out of a standard."""
+def test_drift_in_a_sample(transport):
+    """A moving window for the whole run helps."""
     dialog, mass = transport
     warnings, card = dialog.warnings, dialog.warnings.board.card
-    of_sample, of_standard = warnings.drift.messages()
-    assert of_sample.place == "in 60 nm" and of_sample.action == "Apply window"
-    assert of_standard.place == "in 10 ppb" and of_standard.action == "Leave out"
+    (message,) = warnings.drift.messages()
+    assert message.place == "in 60 nm" and message.action == "Apply window"
     warnings.board.open(warnings.drift)
     card.action_button.click()
     settings = mass.detection_params_table.settings_of("/60 nm")
     assert settings["use_window_size"] and settings["window_size"] == 10_000
     assert warnings.drift.messages()[0].solved and card.action_button.text() == "Remove window"
     calculated(dialog, mass)
-    rate, found = mass._rate, mass.samples["/60 nm"].found
+    found = mass.samples["/60 nm"].found
     warnings.board.open(warnings.drift)
     card.action_button.click()
     assert not mass.detection_params_table.settings_of("/60 nm")["use_window_size"]
     assert mass.samples["/60 nm"].found is not found
 
+
+def test_a_spike_in_a_standard_and_in_a_sample(transport):
+    """Its time is left out of a standard. The background of a sample follows it, only there."""
+    dialog, mass = transport
+    warnings, run = dialog.warnings, mass.samples["/80 nm"]
+    run.signal = run.signal.copy()
+    inside = slice(int(10 / STEP), int(10.4 / STEP))
+    run.signal[inside] += np.random.default_rng(3).poisson(28.0, inside.stop - inside.start)
+    warnings.clear()
+    mass.signals_changed.emit()
+    calculated(dialog, mass)
+    of_sample, of_standard = warnings.spikes.messages()
+    assert of_sample.place == "in 80 nm" and of_sample.action == "Apply window" and "only in the spikes" in of_sample.advice
+    assert of_standard.place == "in 10 ppb" and of_standard.action == "Leave out" and of_standard.value.startswith("−")
+    assert not of_sample.solved
+    before = [particle["left_idx"] for particle in run.particles]
+    of_sample.act("")
+    assert mass.detection_params_table.settings_of("/80 nm")["follow_spikes"] and warnings.spikes.messages()[0].solved
+    after = [particle["left_idx"] for particle in run.particles]
+    count = lambda places: sum(inside.start - 100 <= place < inside.stop + 100 for place in places)
+    assert count(before) > count(after) and count(after) == pytest.approx(3, abs=1)
+    assert len(before) - count(before) == len(after) - count(after), "the rest of the run stays as it was"
+    warnings.spikes.messages()[0].act("")
+    assert [particle["left_idx"] for particle in run.particles] == before
+
+    rate = mass._rate
     of_standard.act("")
     wait_for(warnings)
     assert len(mass.standards["/10 ppb"].regions) == 1 and mass._rate > rate
-    assert [message.solved for message in warnings.drift.messages()] == [False, True]
+    assert [message.solved for message in warnings.spikes.messages()] == [False, True]
+
+
+def test_a_spike_that_does_not_change_the_mean_is_not_worth_a_warning(sensitivity):
+    window = sensitivity()
+    signal = window.standards["10 ppb"].signals[:, 1]
+    signal[int(20 / STEP):int(20.3 / STEP)] *= 1.5
+    window.warnings.clear()
+    window.warnings.look()
+    wait_for(window.warnings)
+    assert window.warnings.spikes.found and window.warnings.spikes.messages() == []
 
 
 def test_a_size_that_is_counted_too_little(transport):

@@ -1,4 +1,4 @@
-"""Drift of the background: finding it, and letting the detection follow it."""
+"""Slow drift of the background: finding it, and letting the detection follow it."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -7,15 +7,7 @@ import numpy as np
 import pytest
 
 from app import drift as app_drift
-from core.checks.drift import (
-    MOMENT_WINDOW_S,
-    SLOW_WINDOW_S,
-    Levels,
-    background_levels,
-    find_drift,
-    find_moments,
-    points_in_piece,
-)
+from core.checks.drift import Levels, background_levels, find_drift, points_in_piece
 
 STEP = 0.002
 NAMES = ("23Na", "27Al", "48Ti", "56Fe", "197Au")
@@ -61,33 +53,24 @@ def test_a_steady_background_is_no_drift(seed, particles):
 
 
 @pytest.mark.parametrize("particles", (False, True))
-def test_a_moment_with_less_background_is_found(particles):
-    drift, = found(*signals(dip=(30.0, 32.0, 0.65), particles=particles))
-    assert not drift.slow and drift.window_s == MOMENT_WINDOW_S
-    assert drift.start == pytest.approx(30.0, abs=0.3) and drift.end == pytest.approx(32.0, abs=0.3)
+@pytest.mark.parametrize("slope", (-0.5, 0.6))
+def test_a_slow_change_is_found(slope, particles):
+    drift, = found(*signals(slope=slope, particles=particles))
     changes = dict(drift.changes)
-    assert changes["23Na"] == pytest.approx(-0.35, abs=0.04)
+    assert changes["23Na"] == pytest.approx((1 + 0.875 * slope) / (1 + 0.125 * slope) - 1, abs=0.04)
     assert "197Au" not in changes, "its background is too low to matter"
-    assert set(drift.curves) == set(changes)
-    assert drift.view[0] < drift.start and drift.view[1] > drift.end
+    assert set(drift.curves) == set(changes) and drift.view == (0.0, 60.0)
 
 
-def test_a_slow_change_is_found():
-    drift, = found(*signals(slope=-0.5))
-    assert drift.slow and drift.window_s == SLOW_WINDOW_S
-    assert dict(drift.changes)["23Na"] < -0.3
+def test_a_moment_is_no_drift():
+    assert found(*signals(dip=(30.0, 32.0, 0.65))) == [], "it is a spike"
 
 
-def test_one_isotope_alone_is_not_enough_among_several():
+def test_one_isotope_alone_can_drift():
     time, table = signals()
-    _, other = signals(dip=(30.0, 32.0, 0.5))
-    table["23Na"] = other["23Na"]
-    assert found(time, table) == []
-
-
-def test_a_single_measured_isotope_is_looked_at_too():
-    assert len(found(*signals(dip=(30.0, 32.0, 0.6), isotopes=("23Na",)))) == 1
-    assert found(*signals(isotopes=("23Na",))) == []
+    table["23Na"] = signals(slope=-0.5)[1]["23Na"]
+    drift, = found(time, table)
+    assert [name for name, _ in drift.changes] == ["23Na"]
 
 
 def test_short_or_empty_signals_are_no_problem():
@@ -116,13 +99,14 @@ def search(monkeypatch):
 
 
 def test_the_search_goes_through_a_project(search):
-    window = a_window(*signals(dip=(30.0, 32.0, 0.65)))
+    window = a_window(*signals(slope=-0.5))
     (sample, drift), = search(window)
-    assert sample == "A" and drift.start == pytest.approx(30.0, abs=0.3)
+    assert sample == "A" and "23Na" in dict(drift.changes)
     assert search(window) == [(sample, drift)]
     _, steady = signals(seed=2)
     window.data_by_sample["A"] = {**steady, "23Na": window.data_by_sample["A"]["23Na"]}
-    assert search(window) == [], "other data are looked at again, also when only some are new"
+    (_, drift), = search(window)
+    assert list(dict(drift.changes)) == ["23Na"], "other data are looked at again, also when only some are new"
 
 
 def test_the_open_sample_comes_first(monkeypatch):
@@ -140,8 +124,8 @@ def test_the_open_sample_comes_first(monkeypatch):
 
 
 def test_time_that_the_user_leaves_out_does_not_count(search):
-    time, table = signals(dip=(30.0, 32.0, 0.65))
-    regions = [{"bounds": (29.5, 32.5), "scope": "sample", "element_key": None}]
+    time, table = signals(slope=-0.5)
+    regions = [{"bounds": (15.0, 60.0), "scope": "sample", "element_key": None}]
     window = a_window(time, table)
     assert len(search(window)) == 1
     window._exclusion_regions_by_sample = {"A": regions}
@@ -149,44 +133,30 @@ def test_time_that_the_user_leaves_out_does_not_count(search):
 
 
 def test_an_isotope_with_a_short_window_follows_already(search):
-    window = a_window(*signals(dip=(30.0, 32.0, 0.65)))
+    window = a_window(*signals(slope=-0.5))
     (_, drift), = search(window)
     assert {"23Na", "27Al"} <= set(app_drift.not_followed(window, "A", drift))
-    window.sample_parameters["A"]["23Na"].update(use_window_size=True, window_size=500)
-    window.sample_parameters["A"]["27Al"].update(use_window_size=True, window_size=5000)
+    window.sample_parameters["A"]["23Na"].update(use_window_size=True, window_size=5000)
+    window.sample_parameters["A"]["27Al"].update(use_window_size=True, window_size=10_000)
     names = app_drift.not_followed(window, "A", drift)
-    assert "23Na" not in names and "27Al" in names, "5,000 points are too slow for a moment"
+    assert "23Na" not in names and "27Al" in names, "10,000 points are too slow for this run"
     window.isotopes.pop(0)
     assert "23Na" not in dict(app_drift.measured(window, "A", drift)), "it is not measured any more"
 
 
 def test_a_moving_window_can_be_taken_back(search, monkeypatch):
-    window = a_window(*signals(dip=(30.0, 32.0, 0.65)))
+    window = a_window(*signals(slope=-0.5))
     (_, drift), = search(window)
     settings = window.sample_parameters["A"]
     monkeypatch.setattr(app_drift.detection, "change_settings",
                         lambda window, sample, name, values: settings[name].update(values))
-    settings["27Al"].update(use_window_size=True, window_size=5000)
+    settings["27Al"].update(use_window_size=True, window_size=10_000)
     before = app_drift.follow(window, "A", drift)
     assert app_drift.not_followed(window, "A", drift) == []
-    assert settings["23Na"]["window_size"] == settings["27Al"]["window_size"] == 500
+    assert settings["23Na"]["window_size"] == settings["27Al"]["window_size"] == 5000
     app_drift.stop_following(window, "A", drift, before)
     assert not settings["23Na"]["use_window_size"]
-    assert settings["27Al"]["use_window_size"] and settings["27Al"]["window_size"] == 5000
+    assert settings["27Al"]["use_window_size"] and settings["27Al"]["window_size"] == 10_000
     app_drift.follow(window, "A", drift)
     app_drift.stop_following(window, "A", drift, {})
     assert not settings["27Al"]["use_window_size"], "nothing is known from before, so it is off"
-
-
-@pytest.mark.parametrize("level", [2.0, 4.0])
-@pytest.mark.parametrize("trend", [0.0, 1.0])
-def test_one_isotope_alone_does_not_jump_by_a_count(level, trend):
-    """The median of a few counts goes from one whole number to the next."""
-    points = 40_000
-    for seed in range(10):
-        signal = np.random.default_rng(seed).poisson(level * (1 + trend * np.arange(points) / points))
-        found = background_levels(signal.astype(np.float32), 250)
-        assert not find_moments(Levels(("197Au",), found[None], 0.25))
-    signal[20_000:22_000] //= 3
-    (moment,) = find_moments(Levels(("197Au",), background_levels(signal.astype(np.float32), 250)[None], 0.25))
-    assert moment.start == pytest.approx(20, abs=0.5)

@@ -18,7 +18,7 @@ from save_export.fast_project_io import (
     particles_as_tables, save_project_v2, load_project_auto, take_signals
 )
 from app import coincidence, detection, sample_info
-from app.samples import take_waiting_files
+from app.samples import complete_dwell_times, take_waiting_files
 from core.io import isotopes as isotope_names
 from core.model import MassRules, ParticleTable, isotopes_by_name
 from calibration_methods import calibration_registry
@@ -607,6 +607,7 @@ Terminal=false
     def _finalize_load(self):
         """Common post-load setup for both v1 and v2 formats."""
         mw = self.main_window
+        complete_dwell_times(mw)
         mw._raw_spectrum_missing = set()
         mw._raw_spectrum_on_request = samples_waiting_for_spectrum(mw)
 
@@ -714,9 +715,10 @@ Terminal=false
         self.main_window.sample_status = project_data.get('sample_status', {})
         self.main_window.saturation_filter_enabled = project_data.get('saturation_filter_enabled', False)
         self.main_window.saturation_remove = project_data.get('saturation_remove', True)
+        self.main_window.saturation_on_curve = project_data.get('saturation_on_curve', False)
+        self.main_window.saturation_shapes = project_data.get('saturation_shapes', {})
         self.main_window.saturation_limit_overrides = project_data.get('saturation_limit_overrides', {})
         self.main_window.saturation_sample_limits = project_data.get('saturation_sample_limits', {})
-        self.main_window.saturation_calculated_limits = project_data.get('saturation_calculated_limits', {})
         self.main_window.saturation_filtered_peaks = project_data.get('saturation_filtered_peaks', {})
         particles_as_tables(self.main_window)
         self.main_window.saturation_windows = project_data.get('saturation_windows', {})

@@ -1,7 +1,8 @@
-"""The warning about a background that does not stay where it was."""
+"""The warning about a background that goes slowly up or down during the run."""
 from __future__ import annotations
 
 from app import drift as app_drift
+from core.checks.drift import WINDOW_S
 from core.model import Isotope
 from ui.warnings.card import Message, percent, some
 from ui.warnings.runs import RunKind
@@ -22,17 +23,23 @@ def drift_message(place, drift, isotopes, lead, **more):
     Returns:
         ui.warnings.card.Message: The message.
     """
-    first, last = drift.view
-    length = max(last - first, 1e-9)
-    when = "during the run" if drift.slow else f"at {drift.start:.0f} s"
-    others = len(isotopes) - 1
     return Message(
         isotope=Isotope.named(lead).superscript, place=place, value=percent(dict(isotopes)[lead]),
-        sketch=levels_sketch(drift.curves[lead], None if drift.slow else (
-            (drift.start - first) / length, (drift.end - first) / length)),
-        ends=("start", "end of the run") if drift.slow else (f"{first:.0f} s", f"{last:.0f} s"),
-        fact=f"{when}, with {others} more isotope{'s' if others > 1 else ''}" if others else when,
+        sketch=levels_sketch(drift.curves[lead]), ends=("start", "end of the run"),
+        fact=f"during the run{and_others(isotopes)}",
         more="\n".join(f"{name}  {percent(change)}" for name, change in isotopes), **more)
+
+
+def and_others(isotopes):
+    """How many isotopes there are besides the one that is named.
+
+    Args:
+        isotopes (list): All of them.
+
+    Returns:
+        str: Such as ``", with 2 more isotopes"``, empty for one alone.
+    """
+    return f", with {some(len(isotopes) - 1, 'more isotope')}" if len(isotopes) > 1 else ""
 
 
 def moving_window(points, seconds, solved):
@@ -57,7 +64,7 @@ def moving_window(points, seconds, solved):
 
 
 class RunDriftKind(RunKind):
-    """Drift inside runs. What helps depends on the window."""
+    """Slow drift inside runs. What helps depends on the window."""
 
     title = "Signal drift"
 
@@ -106,25 +113,23 @@ class DriftKind(RunDriftKind):
         return messages
 
     def _message(self, window, sample, drift, isotopes, lead):
-        points = app_drift.window_points(window, sample, drift)
+        points = app_drift.window_points(window, sample)
         solved = not app_drift.not_followed(window, sample, drift)
         return drift_message(
-            f"in {sample}", drift, isotopes, lead, key=(drift.slow, round(drift.start, 1)), solved=solved,
+            f"in {sample}", drift, isotopes, lead, key="drift", solved=solved,
             show=lambda: self._show(drift, lead), act=lambda _: self._change(sample, drift, solved),
-            **moving_window(points, drift.window_s, solved))
+            **moving_window(points, WINDOW_S, solved))
 
     def _show(self, drift, isotope):
-        """Open the isotope and zoom to the drift."""
+        """Open the isotope and show its whole run."""
         window = self._window()
         window.open_isotope_named(isotope)
         window.plot_panel.show_view("time")
-        first, last = drift.view
-        window.plot_widget.show_time(first, last, max(drift.curves[isotope]),
-                                     None if drift.slow else (drift.start, drift.end))
+        window.plot_widget.show_time(*drift.view, max(drift.curves[isotope]))
 
     def _change(self, sample, drift, solved):
         """Set the moving window, or take it away again."""
-        window, key = self._window(), (sample, drift.slow, round(drift.start, 1))
+        window, key = self._window(), (sample, "drift")
         if solved:
             app_drift.stop_following(window, sample, drift, self._before.pop(key, {}))
             text = "The moving window is removed"

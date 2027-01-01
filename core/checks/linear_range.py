@@ -41,6 +41,10 @@ LEAST_PARTICLES = 3
 MOST_ERROR = 0.05
 """Largest relative error of a limit that is believed."""
 
+MOVES = ((0.2, 0.02), (0.4, 0.05), (0.8, 0.08))
+"""How much a limit goes up and down at a dwell time in ms, relative, besides its own error. In a long point it matters
+how the particles fall into the points: the same run gave other limits when its points began at another moment."""
+
 LEAST_GAIN = 10.0
 """How much better than a straight line the curve has to be (chi square)."""
 
@@ -166,6 +170,21 @@ def sharpness_at(dwell=None):
     """
     times, values = zip(*SHARPNESS)
     return float(np.interp(np.log(dwell), np.log(times), values)) if dwell else values[0]
+
+
+def whole_error(found, dwell=None):
+    """How far a limit can be off, with what comes from the length of the points.
+
+    Args:
+        found (LinearRange): The limit.
+        dwell (float | None): Dwell time in ms; None for a short one.
+
+    Returns:
+        float: Relative standard error.
+    """
+    times, values = zip(*MOVES)
+    moves = float(np.interp(np.log(dwell), np.log(times), values)) if dwell else values[0]
+    return float(np.hypot(found.error, moves))
 
 
 def counted(real, end, sharpness=SHARPNESS[0][1]):

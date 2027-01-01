@@ -21,9 +21,10 @@ AUTOMATIC = "Automatic"
 AUTO_WATERSHED = "Auto Watershed (Dev new)"
 """The way to separate particles that overlap which compares the valley between them with the noise."""
 
-OFTEN_MISSING = {"alpha_user_set": False, "_sigma_from_sia": False}
+OFTEN_MISSING = {"alpha_user_set": False, "_sigma_from_sia": False, "spike_window": 0}
 """Settings that are off in an isotope that does not have them: the user typed
-its alpha, and its sigma is its own rather than the one of all isotopes."""
+its alpha, its sigma is its own rather than the one of all isotopes, and its
+background follows short spikes with a moving window of so many points."""
 
 
 def default_settings(sigma=DEFAULT_SIGMA):
@@ -107,7 +108,7 @@ def settings_hash(settings, regions):
     written = [(region.get("scope"), saved_name(region.get("element_key")),
                 tuple(round(float(bound), 6) for bound in region["bounds"]))
                for region in regions]
-    text = str(sorted(settings.items())) + str(sorted(written, key=str))
+    text = str(sorted((name, value) for name, value in settings.items() if value or name != "spike_window")) + str(sorted(written, key=str))
     return hashlib.md5(text.encode()).hexdigest()
 
 

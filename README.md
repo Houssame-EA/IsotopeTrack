@@ -31,9 +31,9 @@
 - **Multi-isotope** single-particle detection across all measured elements simultaneously
 - **Five detection methods** — Automatic, Gaussian, Compound Poisson Log-Normal, CPLN lookup table, and Manual threshold
 - **Single-ion distribution (SIA)** support — per-isotope σ fitted from real single-ion data
-- **Detector linear-range filter** — particles above each isotope's linear limit (measured in each sample from the isotopes of the element) removed or highlighted
+- **Detector linear-range filter** — particles above each isotope's linear limit marked or left out; the limit is measured in each sample from the isotopes of the element, or follows from the mass (*Dev new*)
 - **Coincidence** — peaks of different isotopes become one particle by their overlap (percentage of your choice), or by the distance of their centres, learned from your samples (Dev new)
-- **Warnings about the data** — signal drift, saturation and masses closed by the autoblanker in the main window, signal drift, closed masses and points off the line in Sensitivity and Transport Rate, each with a suggestion that can be applied and taken back
+- **Warnings about the data** — signal drift, short spikes, saturation and masses closed by the autoblanker in the main window, signal drift, spikes, closed masses and points off the line in Sensitivity and Transport Rate, each with a suggestion that can be applied and taken back
 - **Transport rate calibration** — liquid weight, particle number, and particle mass methods
 - **Ionic calibration** — force through zero, linear and weighted linear fits, with the best R² for every isotope in one click
 - **16 result plot types** on a drag-and-drop canvas — histograms, heatmaps, correlation, clustering, isotope ratios, ternary plots, network graphs, and more
@@ -53,7 +53,7 @@ Click **Import Data** in the *File* menu or sidebar. Load all samples you plan t
 Use the periodic table interface to select the isotopes of interest. Selected isotopes are carried automatically into all calibration panels.
 
 ### 3 · Look at the Warnings
-A blue button at the top right says when a signal drifts, when particles are too high for the detector, or when the autoblanker closed a mass. Each message has a suggestion that you can apply and take back. Nothing is changed by itself.
+A blue button at the top right says when a signal drifts or has short spikes, when particles are too high for the detector, or when the autoblanker closed a mass. Each message has a suggestion that you can apply and take back. Nothing is changed by itself.
 
 ### 4 · Ionic Calibration (Sensitivity)
 Configure ionic calibration to convert raw counts to mass. Use `-1` to exclude samples from specific calibration sets. When a standard was measured several times, **Drift and correction** shows its signals next to each other, with the drift and the signal after the correction. IsotopeTrack fits three calibration models. Force through zero is used until you choose another one, or **Auto (Best R²)** for the best one of every isotope. A slope can also be typed by hand.
@@ -98,7 +98,7 @@ A click on the title of the last three hides them, and the plot gets the room.
 
 The units, the decimals and the notation (decimal or scientific) of the whole app are chosen in one place: **Tools → Settings… → Units & Format**. The tables, the figures, Insights, the calibration windows and the exported files follow.
 
-When something may be wrong with the open sample, a **blue button** and a message appear at the top right — signal drift, saturation, or times that the autoblanker closed — with a suggestion that you can apply and take back. A click anywhere else hides the message, the button stays:
+When something may be wrong with the open sample, a **blue button** and a message appear at the top right — signal drift, a spiked signal, saturation, or times that the autoblanker closed — with a suggestion that you can apply and take back. A click anywhere else hides the message, the button stays:
 
 <img src="images/warning_card.png" width="600">
 
@@ -177,10 +177,11 @@ Upload a **single-ion distribution** (Nu Vitesse or TOFWERK) to fit the log-norm
 <img src="images/SIA_1.png" width="650">
 <img src="images/SIA_2.png" width="650">
 
-The **detector linear-range filter** flags particles whose highest point is above their isotope's limit, measured in each sample: the abundant isotope is compared with the rarer isotopes of the same element in the same particles, and the limit is where 5 % of its counts are lost. An element with one isotope, or with too few large particles, has no limit until one is typed. Flagged events are removed for all isotopes with their time, or only highlighted. Red marks a particle above its own limit, grey one removed because another isotope of the same particle was above its limit:
+The **detector linear-range filter** flags particles whose highest point is above their isotope's limit, measured in each sample: the abundant isotope is compared with the rarer isotopes of the same element in the same particles, and the limit is where 5 % of its counts are lost. An element with one isotope, or with too few large particles, gets its limit from the mass (*Dev new*): the limit goes up with the mass in the same way in every session, and the elements that show theirs in the sample tell how high it is. This was tested on a Nu Vitesse with dwell times of 0.1 to 0.8 ms; for other runs, such as TOFWERK, a limit can be typed. The limits of every session are kept in the **Saturation history**, and the curve can be fitted again from them. Flagged events are only marked, or left out for all isotopes with their time. Red marks a particle above its own limit, grey one removed because another isotope of the same particle was above its limit:
 
 <img src="images/non-linear.png" width="850">
 <img src="images/filter_non_linear.png" width="600">
+<img src="images/saturation_history.png" width="600">
 
 </details>
 
@@ -284,7 +285,7 @@ Example datasets for trying out IsotopeTrack (ionic calibration sets, transport 
 | **CPLN table** | Same quantile drawn from a precomputed λ×σ lookup table for speed and accuracy |
 | **Manual** | User-defined threshold value |
 
-The table is about the threshold. **Help → Detection Methods** also explains, with examples that you can change, how peaks are integrated and split, how they are put together (**Coincidence**), and what the app does about **signal drift**, **saturation** and the **autoblanker**.
+The table is about the threshold. **Help → Detection Methods** also explains, with examples that you can change, how peaks are integrated and split, how they are put together (**Coincidence**), and what the app does about **signal drift**, short spikes, **saturation** and the **autoblanker**.
 
 Every equation behind these methods — with parameter definitions, worked numerical examples, and clickable literature references — is documented in the app under **Help → Equations**.
 

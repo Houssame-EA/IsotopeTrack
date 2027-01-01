@@ -139,8 +139,8 @@ SECTION_MAIN_WINDOW = dict(
                     rect=(0.710, 0.029, 0.067, 0.026),
                     body="""
                     <p>A blue button appears when the app sees a problem in the
-                    <b>open sample</b>: <b>Signal drift</b>, <b>Saturation</b> or
-                    <b>Autoblanker</b>. Click it to open the message, with a
+                    <b>open sample</b>: <b>Signal drift</b>, <b>Spiked
+                    signal</b>, <b>Saturation</b> or <b>Autoblanker</b>. Click it to open the message, with a
                     suggestion. The number is how many particles it is about.</p>
                     <p>Nothing is changed by itself. See the next page of this
                     guide.</p>
@@ -277,7 +277,9 @@ SECTION_MAIN_WINDOW = dict(
                     the particles (recommended).</li>
                     <li><b>Window Size</b> — a moving window, so that the
                     background follows a signal that drifts. <b>Apply window</b>
-                    in the Signal drift message sets it for you.</li>
+                    in the Signal drift message sets it for you. <i>spikes
+                    50</i> means a short window of 50 points that is only used
+                    in the spikes of this isotope.</li>
                     <li><b>Integration Method</b> — <i>Background</i>,
                     <i>Threshold</i> or <i>Midpoint</i>. When the
                     background goes up and down, a particle ends where the
@@ -336,13 +338,13 @@ SECTION_MAIN_WINDOW = dict(
                     title="Linear-range Filter",
                     rect=(0.772, 0.784, 0.200, 0.031),
                     body="""
-                    <p>Leaves out the particles that are too high for the
-                    detector: when one point of a particle is above the limit of
-                    its isotope, the event is removed for all isotopes. The limit
-                    is measured in each sample. <b>Left-click</b> switches the
+                    <p>Marks the particles that are too high for the detector,
+                    or leaves them out: one point of such a particle is above the
+                    limit of its isotope. The limit is measured in each sample,
+                    or follows from the mass. <b>Left-click</b> switches the
                     filter on or off, without a new detection; <b>right-click</b>
                     opens the menu with the limits. The button says whether it is
-                    on and how many events were removed. See the Detection
+                    on, and how many events were left out. See the Detection
                     section.</p>
                     """),
                 dict(
@@ -389,9 +391,15 @@ SECTION_MAIN_WINDOW = dict(
                     <li><b>Autoblanker</b> — the instrument closed a mass for
                     a while, so no particles can be found there. Suggestion:
                     <b>Leave out</b> these times.</li>
-                    <li><b>Signal drift</b> — the background changes during
-                    the run. Suggestion: <b>Apply window</b>, a moving window
-                    for the background.</li>
+                    <li><b>Signal drift</b> — the background goes slowly up
+                    or down during the whole run. Suggestion: <b>Apply
+                    window</b>, a moving window for the background.</li>
+                    <li><b>Spiked signal</b> — the background goes up or down
+                    for a moment, up to 7&nbsp;s, in one isotope or in
+                    several. Suggestion: <b>Apply window</b>, a short window
+                    that is only used in the spikes. In a standard: leave out
+                    this time. Spikes that come after the same time again and
+                    again may come from the instrument.</li>
                     <li><b>Saturation</b> — particles are too high for the
                     detector and look too small. Suggestion: <b>Apply
                     filter</b>. When no limit can be measured, you can type
@@ -415,8 +423,8 @@ SECTION_MAIN_WINDOW = dict(
                     <p><b>‹ ›</b> go through the messages of this sample,
                     <b>✕</b> or a click anywhere else in the app only hides
                     the card. Nothing changes until you click.</p>
-                    <p>Help → Detection Methods has a page about <b>Signal
-                    Drift</b> and one about <b>Saturation</b>.</p>
+                    <p>Help → Detection Methods has a page about <b>Drift
+                    and Spikes</b> and one about <b>Saturation</b>.</p>
                     """),
             ],
         ),
@@ -965,8 +973,8 @@ SECTION_MENUS = dict(
                     title="Check the Signals",
                     rect=(0.000, 0.742, 1.000, 0.124),
                     body="""
-                    <p>Looks at all samples again for signal drift, saturation
-                    and times that the autoblanker closed, and opens the
+                    <p>Looks at all samples again for signal drift, spikes,
+                    saturation and times that the autoblanker closed, and opens the
                     message about the open sample. It says so when the sample
                     is fine. The app also does this by itself.</p>
                     """),
@@ -1008,7 +1016,7 @@ SECTION_MENUS = dict(
                     <p>Explains how the app finds particles, with examples
                     that you can change: Signal Simulator, Peak Integration,
                     Iterative Threshold, Watershed Splitting, Coincidence,
-                    Signal Drift, Saturation and the CPLN Lookup Table.</p>
+                    Drift and Spikes, Saturation and the CPLN Lookup Table.</p>
                     """),
                 dict(
                     id="calibration_methods",
@@ -2043,86 +2051,208 @@ SECTION_DETECTION = dict(
             ],
         ),
         dict(
-            title="Linear-range Filter Settings",
+            title="Detector Saturation",
             image="filter_non_linear.png",
             intro="""
             <p>Right-click the Linear-range filter button →
             <b>Limits and settings…</b>. The detector (ADC) under-counts a
             particle when one of its points is higher than its isotope's
-            limit.</p>
+            limit. <i>Dev new, still in development.</i></p>
             """,
             hotspots=[
                 dict(
-                    id="description",
-                    title="How the limit is set",
-                    rect=(0.009, 0.011, 0.982, 0.113),
+                    id="tiles",
+                    title="What was found",
+                    rect=(0.014, 0.079, 0.971, 0.088),
                     body="""
-                    <p>Each element shows its limit in its own sample. The
-                    abundant isotope is compared with the rarer isotopes of
-                    the same element in the same particles: while the detector
-                    counts well their ratio stays the same, and it changes
-                    when the abundant one is counted too little. The limit is
-                    where 5&nbsp;% of the counts are lost.</p>
-                    <p>An element with one isotope, or with too few large
-                    particles, has no limit. Nothing is removed for it, unless
-                    you type one. Help → Detection Methods → <b>Saturation</b>
-                    shows how it works.</p>
+                    <p>How many particles of the open sample are too high for
+                    the detector; one that is too high in several isotopes
+                    counts once. Then the elements whose limit comes from the
+                    mass curve, and the height of this curve at mass 60.</p>
                     """),
                 dict(
                     id="table",
-                    title="Limits of the current sample",
-                    rect=(0.009, 0.153, 0.982, 0.604),
+                    title="Limits in this sample",
+                    rect=(0.014, 0.170, 0.463, 0.656),
                     body="""
-                    <p>One row per isotope: the limit, where it comes from
-                    (<i>measured</i>, <i>typed</i> or <i>not found</i>) and
-                    how many particles are above it. Double-click a limit to
-                    type your own value for that isotope; clear it to go back
-                    to the measured one. A typed limit is for this sample, or
-                    for all samples when you tick the box, and is saved with
-                    the project.</p>
+                    <p>One row per isotope, those with saturated particles
+                    first.</p>
+                    <ul>
+                    <li><b>measured here</b> — the abundant isotope is compared
+                    with the rarer ones of the same element in the same
+                    particles. The limit is where 5&nbsp;% of the counts are
+                    lost.</li>
+                    <li><b>mass curve</b> — the element has one isotope, such
+                    as Al, or too few large particles. Its limit follows from
+                    its mass.</li>
+                    <li><b>typed</b> — your own value. Double-click a limit to
+                    type it, clear it to go back. It is for this sample, or
+                    for all samples when you tick the box below, and is saved
+                    with the project.</li>
+                    <li><b>not found</b> — nothing is marked, unless you type a
+                    limit.</li>
+                    </ul>
+                    """),
+                dict(
+                    id="curve",
+                    title="Limit over the mass",
+                    rect=(0.479, 0.170, 0.507, 0.714),
+                    body="""
+                    <p>The limit goes up with the mass, in the same way in
+                    every session, so the shape of the curve is fixed
+                    (<b>History…</b> can fit it again from your sessions). Only
+                    its height is fitted here: each element that shows its
+                    limit in this sample (full points) gives a height, and the
+                    middle one is taken. The curve gives the limits of the
+                    others (empty points), about ±&nbsp;10&nbsp;% at a dwell
+                    time of 0.2&nbsp;ms and ±&nbsp;25&nbsp;% at
+                    0.8&nbsp;ms.</p>
+                    <p>It is used for Nu runs with a dwell time up to
+                    1.7&nbsp;ms, not for TOFWERK runs, unless you fitted one
+                    in the history. Help → Detection Methods → <b>Saturation</b> tells
+                    more.</p>
+                    """),
+                dict(
+                    id="on_curve",
+                    title="Put all points on the curve",
+                    rect=(0.798, 0.888, 0.173, 0.041),
+                    body="""
+                    <p>Also gives the elements that show their own limit the
+                    one of the curve at their mass, in every sample. What was
+                    measured stays in the plot as small grey points. Press it
+                    again to go back to the measured limits; typed ones are
+                    never changed.</p>
+                    <p>Fe is always measured below the curve, 11&nbsp;% at a
+                    dwell time of 0.2&nbsp;ms and 23&nbsp;% at 0.8&nbsp;ms, so
+                    on the curve a few of its saturated particles are not
+                    marked.</p>
+                    """),
+                dict(
+                    id="choice",
+                    title="Particles above the limit",
+                    rect=(0.014, 0.828, 0.463, 0.116),
+                    body="""
+                    <p><b>Keep</b>: nothing is changed, the particles are only
+                    marked. <b>Leave out</b>: the whole event is left out for
+                    <b>all</b> isotopes, and its time is subtracted from the
+                    analysis time used for particle number
+                    concentrations.</p>
+                    """),
+                dict(
+                    id="highlight",
+                    title="Show them in the signal plot",
+                    rect=(0.014, 0.951, 0.185, 0.031),
+                    body="""
+                    <p>Marks particles above their isotope's limit in red, and
+                    particles left out because another isotope was above its
+                    limit with a grey circle.</p>
                     """),
                 dict(
                     id="everywhere",
                     title="Use the limits that I type for all samples",
-                    rect=(0.009, 0.757, 0.982, 0.031),
+                    rect=(0.199, 0.951, 0.245, 0.031),
                     body="""
                     <p>A typed limit is for the open sample only. Tick this to
                     use it in every sample.</p>
                     """),
                 dict(
-                    id="choice",
-                    title="Particles above the limit",
-                    rect=(0.009, 0.787, 0.982, 0.122),
+                    id="history",
+                    title="History…",
+                    rect=(0.635, 0.947, 0.082, 0.042),
                     body="""
-                    <p><b>Remove</b> (default): the whole event is removed for
-                    <b>all</b> isotopes, and its time is subtracted from the
-                    analysis time used for particle number concentrations.
-                    <b>Keep</b>: nothing is removed; the particles are only
-                    highlighted in the signal plot.</p>
-                    """),
-                dict(
-                    id="highlight",
-                    title="Highlight them in the signal plot",
-                    rect=(0.009, 0.910, 0.982, 0.031),
-                    body="""
-                    <p>Marks particles above their isotope's limit in red, and
-                    particles removed because another isotope was above its
-                    limit with a grey circle.</p>
+                    <p>The limits of all earlier sessions, and a new fit of the
+                    curve from them. See the next page of this guide.</p>
                     """),
                 dict(
                     id="reset",
-                    title="Reset all to measured",
-                    rect=(0.009, 0.940, 0.174, 0.049),
+                    title="Reset limits",
+                    rect=(0.717, 0.947, 0.096, 0.042),
                     body="""
                     <p>Takes every typed limit away.</p>
                     """),
                 dict(
                     id="buttons",
-                    title="OK / Cancel",
-                    rect=(0.853, 0.940, 0.138, 0.049),
+                    title="Cancel / Apply",
+                    rect=(0.812, 0.947, 0.173, 0.042),
                     body="""
-                    <p><b>OK</b> uses the limits at once; a new detection is
-                    not needed.</p>
+                    <p><b>Apply</b> uses the limits and switches the filter
+                    on; a new detection is not needed.</p>
+                    """),
+            ],
+        ),
+        dict(
+            title="Saturation History",
+            image="saturation_history.png",
+            intro="""
+            <p>Right-click the Linear-range filter button →
+            <b>Saturation history…</b>, or <b>History…</b> in the window with
+            the limits. Every sample that shows its own limits is added by
+            itself, from all your projects.</p>
+            """,
+            hotspots=[
+                dict(
+                    id="tiles",
+                    title="How good the curve is",
+                    rect=(0.014, 0.077, 0.971, 0.086),
+                    body="""
+                    <p>One element of a sample is hidden and worked out from
+                    the others: half of them are closer than the first number.
+                    A new fit is tested on sessions that were left out of it.
+                    The arrow goes from the curve that is used now to the new
+                    fit.</p>
+                    <p><b>Beside the curve</b> are elements that are always
+                    above or below it in at least 3 sessions, and by how
+                    much.</p>
+                    """),
+                dict(
+                    id="mass",
+                    title="Limits of the ticked sessions",
+                    rect=(0.014, 0.166, 0.533, 0.423),
+                    body="""
+                    <p>One point for each element of a session, over the height
+                    of its curve, so that all sessions can be compared. Hold
+                    the mouse over a point to see which one it is.</p>
+                    """),
+                dict(
+                    id="sessions",
+                    title="From session to session",
+                    rect=(0.549, 0.166, 0.437, 0.423),
+                    body="""
+                    <p>The height of the curve at mass 60. It changes with the
+                    settings of the detector, so it is fitted in every sample
+                    and never comes from the history.</p>
+                    """),
+                dict(
+                    id="table",
+                    title="Sessions",
+                    rect=(0.014, 0.591, 0.971, 0.355),
+                    body="""
+                    <p>The samples of a project that were measured on the same
+                    day, with their <b>instrument</b>. Take a <b>tick</b> away
+                    to leave a session out of the fit. Each instrument has its
+                    own curve, and they are never put together: the plots and
+                    the fit are about the one that you choose above the table.
+                    A click on a session shows its instrument.</p>
+                    """),
+                dict(
+                    id="left",
+                    title="Export / Remove",
+                    rect=(0.014, 0.948, 0.154, 0.041),
+                    body="""
+                    <p>Saves every limit as a CSV file, or takes the chosen
+                    sessions out of the history.</p>
+                    """),
+                dict(
+                    id="right",
+                    title="Fit / Use this fit",
+                    rect=(0.635, 0.948, 0.288, 0.041),
+                    body="""
+                    <p><b>Fit from the ticked sessions</b> needs at least 3
+                    sessions with 5 different elements. Nothing changes until
+                    you click <b>Use this fit</b>: it is then used in this
+                    project and in new ones. Other projects keep the curve
+                    they were analysed with. <b>Back to the curve of the
+                    app</b> undoes it.</p>
                     """),
             ],
         ),
@@ -2140,9 +2270,9 @@ SECTION_DETECTION = dict(
                     rect=(0.336, 0.013, 0.129, 0.765),
                     body="""
                     <p>The highest point of these particles is above the 56Fe
-                    limit. They are marked red and removed from results,
-                    summaries and exports for all isotopes, and their duration
-                    is removed from the analysis time.</p>
+                    limit. They are marked red. With <b>Leave them out</b> they
+                    are not in results, summaries and exports, for all isotopes,
+                    and their duration is not in the analysis time.</p>
                     """),
                 dict(
                     id="removed_other",
@@ -2267,7 +2397,8 @@ SECTION_CALIBRATION = dict(
                     rect=(0.847, 0.011, 0.073, 0.036),
                     body="""
                     <p>The same blue buttons as in the main window: <b>Signal
-                    drift</b>, <b>Autoblanker</b> and <b>Not linear</b>, for a
+                    drift</b>, <b>Spiked signal</b>, <b>Autoblanker</b> and
+                    <b>Not linear</b>, for a
                     standard that is not on the line of the others. Here ¹⁹⁷Au
                     at 5 ppb is too low. The message suggests to leave it out,
                     for this isotope only, and says what changes.</p>
@@ -2532,8 +2663,8 @@ SECTION_CALIBRATION = dict(
                     rect=(0.919, 0.004, 0.073, 0.012),
                     body="""
                     <p>The same blue buttons as in the main window, for the
-                    method that is shown: <b>Signal drift</b>,
-                    <b>Autoblanker</b> and <b>Not linear</b>.</p>
+                    method that is shown: <b>Signal drift</b>, <b>Spiked
+                    signal</b>, <b>Autoblanker</b> and <b>Not linear</b>.</p>
                     """),
                 dict(
                     id="step1",
