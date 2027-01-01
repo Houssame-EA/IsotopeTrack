@@ -349,6 +349,8 @@ class Dressed:
     def set_usual(self, item, **look):
         """Change what a line or points look like by themselves, such as after another theme.
 
+        What is the same already is left alone: it takes long with many points.
+
         Args:
             item: The line or the points.
             **look: Their ``pen``, ``brush``, ``size`` or ``symbol``.
@@ -356,7 +358,8 @@ class Dressed:
         self._usual_of(item).update(look)
         if not getattr(item, "_is_dressed", False):
             for key, value in look.items():
-                getattr(item, f"set{key.capitalize()}")(value)
+                if item.opts.get(key) != value:
+                    getattr(item, f"set{key.capitalize()}")(value)
 
     def _dress(self, item, look):
         """Give a line or points their look and their name."""

@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 
 from core.detection.points import highest_points, integrated_points, peaks_in
+from ui.widgets.long_line import LongLine
 from utils.contrast import visible_on
 from widget.plot_look import make_trace_pen
 
@@ -64,7 +65,7 @@ def show_level(plot, start, end, level, marked=None):
 
 
 def add_line(plot, time, counts, name, color=SIGNAL, style=Qt.PenStyle.SolidLine):
-    """Draw a line, without the points in the middle of its straight parts.
+    """Draw a line, without the points in the middle of its straight parts, see :mod:`ui.widgets.long_line`.
 
     Args:
         plot (EnhancedPlotWidget): Plot to draw on.
@@ -75,8 +76,8 @@ def add_line(plot, time, counts, name, color=SIGNAL, style=Qt.PenStyle.SolidLine
         style (Qt.PenStyle): Style of the line.
     """
     bends = np.diff(counts, n=2, append=np.inf, prepend=np.inf) != 0
-    plot.addItem(pg.PlotCurveItem(x=time[bends], y=counts[bends], pen=make_trace_pen(color, 1, style), name=name,
-                                  skipFiniteCheck=True, antialias=False))
+    plot.addItem(LongLine(x=time[bends], y=counts[bends], pen=make_trace_pen(color, 1, style), name=name,
+                          skipFiniteCheck=True, antialias=False))
 
 
 def add_points(plot, x, y, name, role, brush, size, pen=None, **options):
@@ -99,8 +100,10 @@ def add_points(plot, x, y, name, role, brush, size, pen=None, **options):
     """
     if not len(x):
         return None
-    points = pg.ScatterPlotItem(x=x, y=y, symbol="o", size=size, pen=pg.mkPen(pen), name=name, **options)
-    fill_points(plot, points, brush)
+    look = _brush_on(brush)
+    points = pg.ScatterPlotItem(x=x, y=y, symbol="o", size=size, pen=pg.mkPen(pen), name=name, **look(plot.ground),
+                                **options)
+    points.by_ground = look
     points._role = role
     plot.addItem(points)
     return points
@@ -114,11 +117,13 @@ def fill_points(plot, points, color):
         points (pg.ScatterPlotItem): The points.
         color: Any colour of pyqtgraph, None for no filling.
     """
-    def brush_on(ground):
-        return {"brush": pg.mkBrush(None if color is None else visible_on(pg.mkColor(color), ground))}
+    points.by_ground = _brush_on(color)
+    points.setBrush(points.by_ground(plot.ground)["brush"])
 
-    points.by_ground = brush_on
-    points.setBrush(brush_on(plot.ground)["brush"])
+
+def _brush_on(color):
+    """What gives points a colour that can be seen on a background; None for no filling."""
+    return lambda ground: {"brush": pg.mkBrush(None if color is None else visible_on(pg.mkColor(color), ground))}
 
 
 def add_legend(plot):
