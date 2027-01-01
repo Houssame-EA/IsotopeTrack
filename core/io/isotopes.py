@@ -12,6 +12,7 @@ from collections.abc import Mapping
 
 from core.calibration.sensitivity import SENSITIVITY
 from core.model.isotope import SAME_MASS, Isotope, isotope_at, isotopes_by_name, isotopes_of
+from core.model.signals import renamed
 
 BY_ISOTOPE = ("isotope_method_preferences", "saturation_limit_overrides")
 """Entries of a project that are ``{isotope: value}``."""
@@ -119,11 +120,11 @@ def signals_to_project(signals, selection):
             masses by element symbol.
 
     Returns:
-        dict[float, np.ndarray]: The same signals, by the mass of the isotope.
+        Mapping[float, np.ndarray]: The same signals, by the mass of the isotope.
     """
     selected = isotopes_by_name(selection)
-    return {(selected.get(name) or Isotope.named(name)).mass: signal
-            for name, signal in (signals or {}).items()}
+    return renamed(signals or {}, ((name, (selected.get(name) or Isotope.named(name)).mass)
+                                   for name in signals or ()))
 
 
 def signals_from_project(signals, selection):
@@ -138,8 +139,8 @@ def signals_from_project(signals, selection):
         selection (dict[str, list[float]] | None): The selected isotopes.
 
     Returns:
-        tuple[dict[str, np.ndarray], dict[str, np.ndarray]]: The signals of the
-        selected isotopes, and those of other ones.
+        tuple[Mapping[str, np.ndarray], Mapping[str, np.ndarray]]: The signals
+        of the selected isotopes, and those of other ones.
     """
     signals = signals or {}
     isotopes = {}
@@ -147,9 +148,9 @@ def signals_from_project(signals, selection):
         mass = min(signals, key=lambda mass: abs(mass - isotope.mass), default=None)
         if mass is not None and abs(mass - isotope.mass) <= SAME_MASS:
             isotopes.setdefault(mass, []).append(isotope.name)
-    return ({name: signal for mass, signal in signals.items() for name in isotopes.get(mass, ())},
-            {name: signal for mass, signal in signals.items()
-             if mass not in isotopes and (name := isotope_at(mass))})
+    return (renamed(signals, ((mass, name) for mass in signals for name in isotopes.get(mass, ()))),
+            renamed(signals, ((mass, name) for mass in signals
+                              if mass not in isotopes and (name := isotope_at(mass)))))
 
 
 def session_to_file(session, selection):

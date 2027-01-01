@@ -7,7 +7,7 @@ import numpy as np
 
 from app.limit_history import instrument_of, shape_for
 from core.checks.mass_curve import curve_through
-from core.model import Isotope
+from core.model import Isotope, kept
 
 SAME_POINTS = 5_000
 """Points of a run that are enough for its background."""
@@ -98,11 +98,12 @@ class MassLimits:
         self._backgrounds.clear()
 
     def _background(self, sample, name):
-        signal = (self._window().data_by_sample.get(sample) or {}).get(name)
-        if signal is None or not len(signal):
+        signals = self._window().data_by_sample.get(sample) or {}
+        same = kept(signals, name)
+        if same is None or not len(same):
             return 0.0
         seen, background = self._backgrounds.get((sample, name), (None, 0.0))
-        if seen is None or seen() is not signal:
-            background = float(np.nanmedian(signal[::max(len(signal) // SAME_POINTS, 1)]))
-            self._backgrounds[sample, name] = weakref.ref(signal), background
+        if seen is None or seen() is not same:
+            background = float(np.nanmedian(signals[name][::max(len(same) // SAME_POINTS, 1)]))
+            self._backgrounds[sample, name] = weakref.ref(same), background
         return background

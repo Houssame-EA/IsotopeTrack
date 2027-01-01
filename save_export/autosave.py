@@ -40,6 +40,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, QStandardPaths, QSettings, QThread
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QCheckBox,
                                 QSpinBox, QLabel, QPushButton, QFrame)
+from core.model import kept
 from ui.busy_lock import is_busy
 import logging
 
@@ -184,7 +185,7 @@ class AutosaveManager(QObject):
     def _signals_sig(self):
         """Signature of the loaded signals; a change forces a heavy rewrite."""
         signals = getattr(self.main_window, "data_by_sample", None) or {}
-        return {sample: {isotope: id(signal) for isotope, signal in mine.items()}
+        return {sample: {isotope: id(kept(mine, isotope)) for isotope in mine}
                 for sample, mine in signals.items()}
 
     def _fingerprint(self) -> bytes:

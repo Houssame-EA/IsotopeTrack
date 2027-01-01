@@ -208,17 +208,11 @@ class SampleSelectorNode(SharesParticles, OwnDilutions, WorkflowNode):
         name = (f"Summed: {', '.join(self.replicate_samples)}"
                 if self.sum_replicates and self.replicate_samples
                 else self.selected_sample)
-        all_dt = {}
-        sd = self._sample_data()
-        if sd:
-            for k, v in sd.items():
-                if isinstance(v, dict):
-                    all_dt[k] = v
         conc_meta = combined_meta([self._concentration_meta(m) for m in members])
         mean_signal = {m: self._member_means(m) for m in members}
         return {
             'type': 'sample_data', 'sample_name': name,
-            'data_types': all_dt, 'data': sd,
+            'data': self._sample_data(),
             'particle_data': filtered, 'selected_isotopes': self.isotopes_left(),
             'total_particles': total, 'filtered_particles': len(filtered),
             'sum_replicates': self.sum_replicates,
@@ -436,17 +430,8 @@ class MultipleSampleSelectorNode(SharesParticles, OwnDilutions, WorkflowNode):
         else:
             combined = collect()
 
-        csd, adt = {}, {}
         src = self.batch_sample_data or getattr(self.parent_window, 'data_by_sample', {})
-        for s in included:
-            sd = src.get(s)
-            if sd:
-                csd[s] = sd
-                for dt, dv in sd.items():
-                    if isinstance(dv, dict):
-                        adt.setdefault(dt, {})
-                        for el, val in dv.items():
-                            adt[dt].setdefault(el, []).append(val)
+        csd = {s: src[s] for s in included if src.get(s)}
 
         name_members = {}
         if sample_config:
@@ -467,7 +452,7 @@ class MultipleSampleSelectorNode(SharesParticles, OwnDilutions, WorkflowNode):
             'type': 'multiple_sample_data', 'sample_names': names,
             'original_sample_names': list(included),
             'sample_config': self.sample_config or None,
-            'data_types': adt, 'data': csd, 'particle_data': combined,
+            'data': csd, 'particle_data': combined,
             'selected_isotopes': self.isotopes_left(),
             'total_particles': total, 'filtered_particles': len(combined),
             'sum_replicates': self.sum_replicates,

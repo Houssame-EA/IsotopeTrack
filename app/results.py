@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from core.detection.exclusions import regions_of
+from core.model import kept
 from processing import detection_registry
 from utils.signal_stats import mean_signal, mean_std_signal
 
@@ -123,14 +124,14 @@ def mean_signals(window, known=None, progress=lambda done: None):
         means[sample] = {}
         time = window.time_array_by_sample.get(sample)
         for isotope in window.isotopes:
-            signal = channels.get(isotope.name)
+            signal = kept(channels, isotope.name)
             if signal is None:
                 continue
             left_out = repr(list(regions_of(window._exclusion_regions_by_sample.get(sample), isotope.name)))
             entry = before.get((sample, isotope.name))
             if entry is None or entry[0]() is not signal or entry[1] != (id(time), left_out):
                 entry = _weak(signal), (id(time), left_out), mean_signal(
-                    window, sample, isotope.name, signal, default=float("nan"))
+                    window, sample, isotope.name, channels[isotope.name], default=float("nan"))
             known[sample, isotope.name] = entry
             if np.isfinite(entry[2]):
                 means[sample][isotope.name] = entry[2]

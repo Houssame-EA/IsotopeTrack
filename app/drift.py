@@ -11,6 +11,7 @@ import numpy as np
 from app import detection
 from app.signals import used_signal
 from core.checks.drift import WINDOW_S, Levels, background_levels, find_drift, points_in_piece
+from core.model import kept, start_of
 
 LEAST_WINDOW = 50
 """Points of the shortest window that is set."""
@@ -85,6 +86,21 @@ class SampleSignals:
         signal = (self._window.data_by_sample.get(sample) or {}).get(name)
         return signal if signal is None or not used else used_signal(self._window, sample, name, signal)
 
+    def beginning(self, sample, name, points):
+        """What tells quickly whether a signal is still the same.
+
+        Args:
+            sample (str): Name of the sample.
+            name (str): Name of the isotope.
+            points (int): How many points to look at.
+
+        Returns:
+            tuple[int, np.ndarray] | None: Its length and its first points,
+            None when the sample or the isotope is gone.
+        """
+        signals = self._window.data_by_sample.get(sample) or {}
+        return (len(kept(signals, name)), start_of(signals, name, points)) if name in signals else None
+
 
 class DriftSearch:
     """Finds the drift in runs, and remembers it while the data stay the same."""
@@ -95,11 +111,11 @@ class DriftSearch:
     @staticmethod
     def _state(source, run, names, clock):
         """What the result for a run depends on, None when a signal is gone."""
-        signals = [source.signal(run, name, used=False) for name in names]
-        if any(signal is None for signal in signals):
+        found = [source.beginning(run, name, SAME_POINTS) for name in names]
+        if None in found:
             return None
-        starts = tuple(float(np.nansum(signal[:SAME_POINTS])) for signal in signals)
-        return tuple(names), len(signals[0]), clock, starts, str(sorted(map(str, source.regions(run))))
+        starts = tuple(float(np.nansum(first)) for _, first in found)
+        return tuple(names), found[0][0], clock, starts, str(sorted(map(str, source.regions(run))))
 
     def run(self, source):
         """Look at every run, in small steps so that the window can be kept alive.

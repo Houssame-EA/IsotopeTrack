@@ -15,7 +15,8 @@ import os
 import sys
 import weakref
 
-from core.model import ParticleTable
+from core.model import ParticleTable, Signals
+from core.model.signals import PackedSignal
 
 _itk_log = logging.getLogger("IsotopeTrack.tools.memory_probe")
 
@@ -308,6 +309,10 @@ def estimate_size(obj, seen=None, sample_limit=SAMPLE_LIMIT):
         return _array_size(obj, seen)
     if isinstance(obj, ParticleTable):
         return obj.nbytes()
+    if isinstance(obj, PackedSignal):
+        return sys.getsizeof(obj) + obj.nbytes
+    if isinstance(obj, Signals):
+        return sys.getsizeof(obj) + sum(estimate_size(obj.kept(name), seen, sample_limit) for name in obj)
     size = sys.getsizeof(obj)
     if isinstance(obj, dict) or (hasattr(obj, "items") and hasattr(obj, "keys") and not isinstance(obj, type)):
         items = list(obj.items())

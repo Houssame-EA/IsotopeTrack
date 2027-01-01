@@ -23,7 +23,8 @@ from core.checks.linear_range import (
     isotopes_to_compare,
     usable_isotopes,
 )
-from core.model import Isotope, isotope_at
+from core.detection.exclusions import regions_of
+from core.model import Isotope, isotope_at, kept
 from loading.tofwerk_tuning import near_notch
 from save_export.isotope_reserve import read_reserve_channels
 from utils.interference_detection import default_elements, isotope_table
@@ -83,22 +84,24 @@ class LinearLimits:
 
     def __init__(self, window):
         self._window = weakref.ref(window)
-        self._known = {}
+        self._known, self._looks = {}, {}
         self.looked = None
 
     def forget(self):
         """Forget every limit, such as when the project is closed."""
         self._known.clear()
+        self._looks.clear()
 
     def _sources(self, sample, symbol):
         """Where the isotopes to compare are.
 
         Returns:
-            tuple[list[float], float | None, dict[float, np.ndarray], dict[float, float]]:
+            tuple[list[float], float | None, dict[float, tuple], dict[float, float]]:
             Their masses, the most abundant first; the natural ratio of the
             rarer ones over it, None when the notch filter of a TOFWERK
-            instrument weakens one of them; those in memory; the channels of
-            those in the project file. No masses when the sample has too few.
+            instrument weakens one of them; the name of those in memory, with
+            the signals it is among; the channels of those in the project
+            file. No masses when the sample has too few.
         """
         window = self._window()
         held = [signals.get(sample) or {} for signals in (
@@ -112,7 +115,7 @@ class LinearLimits:
             for signals in held:
                 name = isotope_at(mass, signals, SAME_CHANNEL)
                 if name is not None:
-                    memory[mass] = name, signals[name]
+                    memory[mass] = name, signals
                     break
             else:
                 channel = min(stored, key=lambda one: abs(float(one) - mass), default=None)
@@ -124,14 +127,24 @@ class LinearLimits:
         notches = (blanking(window.samples.get(sample)) or {}).get("notches") or ()
         if any(near_notch(mass, notches) for mass in masses):
             natural = None
-        signals = {mass: used_signal(window, sample, *memory[mass]) for mass in masses if mass in memory}
-        return masses, natural, signals, {mass: files[mass] for mass in masses if mass in files}
+        return (masses, natural, {mass: memory[mass] for mass in masses if mass in memory},
+                {mass: files[mass] for mass in masses if mass in files})
 
-    def _state(self, sample, masses, signals, files):
+    def _look_of(self, sample, name, signals):
+        """What tells whether a signal is another one; it is read once, as long as it stays the same."""
+        window, same = self._window(), kept(signals, name)
+        regions = repr(regions_of(window._exclusion_regions_by_sample.get(sample), name))
+        seen, before, look = self._looks.get((sample, name), (lambda: None, None, None))
+        if seen() is not same or before != regions:
+            signal = used_signal(window, sample, name, signals[name])
+            look = (len(signal), float(np.nansum(signal[:SAME_POINTS])),
+                    int(np.isnan(signal[::max(len(signal) // 1000, 1)]).sum()))
+            self._looks[sample, name] = weakref.ref(same), regions, look
+        return look
+
+    def _state(self, sample, masses, memory, files):
         """What a limit depends on."""
-        starts = tuple((mass, len(signal), float(np.nansum(signal[:SAME_POINTS])),
-                        int(np.isnan(signal[::max(len(signal) // 1000, 1)]).sum()))
-                       for mass, signal in signals.items())
+        starts = tuple((mass, *self._look_of(sample, *found)) for mass, found in memory.items())
         window = self._window()
         return (tuple(masses), starts, tuple(files.items()), window._project_filepath if files else None,
                 window.sample_dwell_times.get(sample))
@@ -144,13 +157,14 @@ class LinearLimits:
             for, and what a thread runs; None when the limit is known, or
             cannot be found.
         """
-        masses, natural, signals, files = self._sources(sample, symbol)
-        state = self._state(sample, masses, signals, files)
+        masses, natural, memory, files = self._sources(sample, symbol)
+        state = self._state(sample, masses, memory, files)
         if self._known.get((sample, symbol), (None,))[0] == state:
             return None
         if not masses:
             self._known[sample, symbol] = state, None
             return None
+        signals = {mass: used_signal(self._window(), sample, name, held[name]) for mass, (name, held) in memory.items()}
         return state, partial(_measure, signals, self._window()._project_filepath, sample, files,
                               masses, natural, self._window().sample_dwell_times.get(sample))
 

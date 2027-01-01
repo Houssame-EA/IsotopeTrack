@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
+from core.model import renamed
 from save_export.zip_copy import copy_raw_entry
 
 _itk_log = logging.getLogger("IsotopeTrack.save_export.isotope_reserve")
@@ -354,7 +355,7 @@ def write_sample_reserve(zf, sample_name, selected_masses, folder_path, source, 
             at which they were measured when that is known.
         folder_path (str | Path | None): Raw data source of the sample.
         source (ReserveSource): Reserve of the currently open project.
-        kept (dict | None): ``{mass: signal}`` deselected in this session.
+        kept (Mapping | None): ``{mass: signal}`` deselected in this session.
         max_diff (float): How far the channel of a selected mass may be, in u.
             With measured masses this is next to nothing: the peak beside
             a selected one, such as N₂⁺ beside 28Si, is not selected.
@@ -365,7 +366,7 @@ def write_sample_reserve(zf, sample_name, selected_masses, folder_path, source, 
     """
     selected_masses = [float(m) for m in selected_masses]
     written, origin = _write_stored_reserve(zf, sample_name, selected_masses, folder_path, source, max_diff)
-    extra = {float(m): v for m, v in (kept or {}).items()}
+    extra = renamed(kept or {}, ((mass, float(mass)) for mass in kept or ()))
     taken = closest_channel_indices(list(extra), selected_masses + [float(m) for m in written],
                                     max_diff=0.001)
     for idx, (mass, signal) in enumerate(extra.items()):

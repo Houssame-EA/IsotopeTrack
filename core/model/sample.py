@@ -32,6 +32,8 @@ from collections.abc import Iterator, MutableMapping, MutableSet
 from dataclasses import dataclass, field, fields
 from typing import Any
 
+from core.model.signals import as_signals
+
 
 class _Unset:
     """Marker for a field that was never given a value."""
@@ -92,9 +94,16 @@ class SampleInfo:
     source_checked: bool = False
 
 
+SIGNAL_FIELDS = ("channels", "session_reserve", "other_masses", "isobaric_backup")
+"""The fields of :class:`SampleSignals` that hold signals by isotope or by mass."""
+
+
 @dataclass
 class SampleSignals:
     """A sample's signals and what belongs to them.
+
+    A dictionary of signals that is given to one of :data:`SIGNAL_FIELDS`
+    becomes a :class:`core.model.signals.Signals`, which needs less memory.
 
     Attributes:
         time: Time array of the signals.
@@ -122,6 +131,9 @@ class SampleSignals:
     raw_spectrum_on_request: bool = False
     mean_signal: Any = UNSET
     isobaric_backup: Any = UNSET
+
+    def __setattr__(self, name, value):
+        super().__setattr__(name, as_signals(value) if name in SIGNAL_FIELDS else value)
 
 
 @dataclass
@@ -411,6 +423,12 @@ class SampleView(MutableMapping):
             raise KeyError(key)
         setattr(getattr(sample, self._part), self._name, UNSET)
         self._store.prune(key)
+
+    def setdefault(self, key, default=None):
+        """The value of a sample, or *default* as it is kept from now on."""
+        if key not in self:
+            self[key] = default
+        return self[key]
 
     def __iter__(self) -> Iterator:
         return iter([n for n in self._store if self._value(self._store[n]) is not UNSET])

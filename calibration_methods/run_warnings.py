@@ -72,6 +72,11 @@ class RunSignals:
             return signal
         return np.where(kept_points(run.time, regions), signal, np.nan)
 
+    def beginning(self, key, name, points):
+        """What tells whether a signal is still the same, see :meth:`app.drift.SampleSignals.beginning`."""
+        signal = self._read(self._runs[key], name)
+        return None if signal is None else (len(signal), signal[:points])
+
 
 MEAN_CHANGE = 0.005
 """How much a spike changes the mean of a standard, at least, to be worth a warning."""

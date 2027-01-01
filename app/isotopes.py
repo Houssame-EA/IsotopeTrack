@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 
 from app import detection
-from core.model import Isotope, isotope_at, isotopes_of
+from core.model import Isotope, Signals, isotope_at, isotopes_of, kept, part_of
 from core.model.sample import UNSET
 from loading.sample_reader import Job
 from save_export.isotope_reserve import MAX_MASS_DIFF, match_reserve_masses, read_reserve_channels
@@ -79,7 +79,7 @@ def _take_at_its_mass(window, sample, isotope):
     mine = held and window.mass_rules.measured(isotope.name, isotope.mass, sample.info.masses or window.all_masses)
     found = next((mass for mass in held if mine and abs(mass - mine) <= SAME_PEAK), None)
     if found is not None:
-        sample.signals.channels[isotope.name] = held[found]
+        sample.signals.channels[isotope.name] = kept(held, found)
     return found is not None
 
 
@@ -98,14 +98,15 @@ def _take_from_memory(signals, isotope, masses, rules):
     Returns:
         bool: Whether it was there.
     """
-    kept, measured = signals.session_reserve or {}, signals.isobaric_backup or {}
-    if isotope.name in kept:
-        signals.channels[isotope.name] = kept.pop(isotope.name)
+    taken_out, measured = signals.session_reserve or {}, signals.isobaric_backup or {}
+    if isotope.name in taken_out:
+        signals.channels[isotope.name] = kept(taken_out, isotope.name)
+        del taken_out[isotope.name]
         return True
-    for held in (signals.channels, kept):
+    for held in (signals.channels, taken_out):
         same = _at_the_same_mass(isotope, held, masses, rules)
         if same is not None:
-            signals.channels[isotope.name] = measured.get(same, held[same])
+            signals.channels[isotope.name] = kept(measured if same in measured else held, same)
             return True
     return False
 
@@ -183,7 +184,7 @@ def read_reserve(project, stored, report):
         except Exception:
             _itk_log.exception("Could not read isotopes of %s from the project", name)
             found = {}
-        yield name, {isotope: found[mass] for isotope, mass in channels.items() if mass in found}
+        yield name, Signals({isotope: found[mass] for isotope, mass in channels.items() if mass in found})
 
 
 def jobs_for(window, missing):
@@ -216,8 +217,9 @@ def take_out(window, isotopes, progress=lambda done: None):
     for sample, signals in window.data_by_sample.items():
         taken = [name for name in signals if name in names]
         if taken:
-            window.session_reserve.setdefault(sample, {}).update(
-                {name: signals.pop(name) for name in taken})
+            window.session_reserve.setdefault(sample, {}).update(part_of(signals, taken))
+            for name in taken:
+                del signals[name]
     if any(names & peaks.keys() for peaks in window.sample_detected_peaks.values()):
         detection.drop_isotopes(window, names, progress)
 

@@ -11,7 +11,15 @@ from functools import lru_cache
 
 from app import detection, isotopes
 from app.isotopes import SAME_PEAK
-from core.model import SAME_MASS, Isotope, MassRules, element_data
+from core.model import (
+    SAME_MASS,
+    Isotope,
+    MassRules,
+    Signals,
+    element_data,
+    kept,
+    part_of,
+)
 from core.model.plasma_ions import ion_at
 
 CLOSE_ENOUGH = 0.01
@@ -163,8 +171,10 @@ class Change:
             measured = sample.info.masses or window.all_masses
             moved = self._moved[sample.name] = {
                 name for name in names if _moves(window, measured, name, Isotope.named(name).mass, rules)}
-            self._taken[sample.name] = [{name: signals.pop(name) for name in moved & signals.keys()}
-                                        for signals in held]
+            self._taken[sample.name] = [part_of(signals, moved & signals.keys()) for signals in held]
+            for signals, taken in zip(held, self._taken[sample.name]):
+                for name in taken:
+                    del signals[name]
         window.mass_rules = rules
 
     def take_back(self):
@@ -205,15 +215,15 @@ class Change:
                 isotopes with an isobaric correction.
         """
         measured = sample.info.masses or self._window.all_masses
-        held = dict(sample.signals.other_masses or {})
+        held = Signals(sample.signals.other_masses or {})
         for signals in taken:
-            for name, signal in signals.items():
+            for name in signals:
                 mass = self._before.measured(name, Isotope.named(name).mass, measured)
                 if mass is not None:
-                    held[mass] = corrected.get(name, signal)
+                    held[mass] = kept(corrected if name in corrected else signals, name)
         used, _within = isotopes.used_masses(self._window, sample.name)
-        sample.signals.other_masses = {
-            mass: signal for mass, signal in held.items() if all(abs(mass - other) > SAME_PEAK for other in used)}
+        sample.signals.other_masses = part_of(
+            held, [mass for mass in held if all(abs(mass - other) > SAME_PEAK for other in used)])
 
     def keep(self):
         """Forget what was detected in all samples, as after a new import.

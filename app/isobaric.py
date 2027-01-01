@@ -16,7 +16,7 @@ import numpy as np
 import utils.isobaric_correction as isobaric
 from app import detection
 from app.window_attributes import forward_attributes
-from core.model import Isotope, isotope_at
+from core.model import Isotope, Signals, isotope_at, part_of
 
 
 def measured_masses(window):
@@ -40,11 +40,12 @@ def measured_signals(window, sample):
         sample (str): Its name.
 
     Returns:
-        dict[str, np.ndarray]: The signal of each isotope.
+        Mapping[str, np.ndarray]: The signal of each isotope.
     """
-    signals = window.data_by_sample.get(sample) or {}
+    found = Signals(window.data_by_sample.get(sample) or {})
     measured = window._isobaric_raw_backup.get(sample) or {}
-    return {name: measured.get(name, signal) for name, signal in signals.items()}
+    found.update(part_of(measured, found.keys() & measured.keys()))
+    return found
 
 
 def corrected(signals, corrections):
@@ -194,10 +195,13 @@ class IsobaricCorrector:
             found = corrected(measured, corrections)
             if found:
                 changed[sample] = len(found)
-                w.data_by_sample[sample].update({**measured, **found})
-                taken_out = {name: signal for name, signal in w._isobaric_raw_backup.get(sample, {}).items()
-                             if name not in measured}
-                w._isobaric_raw_backup[sample] = {**taken_out, **{name: measured[name] for name in found}}
+                w.data_by_sample[sample].update(measured)
+                w.data_by_sample[sample].update(found)
+                before = Signals(w._isobaric_raw_backup.get(sample, {}))
+                for name in before.keys() & measured.keys():
+                    del before[name]
+                before.update(part_of(measured, found))
+                w._isobaric_raw_backup[sample] = before
         return sum(changed.values()), detection.clear(w, changed)
 
     def revert(self, sample_names=None):
@@ -223,7 +227,7 @@ class IsobaricCorrector:
             measured = backup.pop(sample)
             for held in (w.data_by_sample, w.session_reserve):
                 signals = held.get(sample) or {}
-                signals.update({name: signal for name, signal in measured.items() if name in signals})
+                signals.update(part_of(measured, measured.keys() & signals.keys()))
         return detection.clear(w, reverted_samples)
 
 

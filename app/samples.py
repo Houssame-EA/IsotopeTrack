@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from app import sample_info
-from core.model import SAME_MASS
+from core.model import SAME_MASS, Signals
 from core.model.sample import UNSET
 from loading.csv.reader import masses_of, setups
 from loading.sample_reader import source_is_readable, source_kind
@@ -197,7 +197,7 @@ def fill(window, name, signals, run_info=None, time=None, analysed=None):
     """
     sample = window.samples[name]
     if sample.signals.channels is UNSET:
-        sample.signals.channels = dict(signals)
+        sample.signals.channels = Signals(signals)
         sample.signals.time = time.copy()
     else:
         sample.signals.channels.update(signals)

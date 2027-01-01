@@ -14,6 +14,7 @@ import zipfile
 import time
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +25,8 @@ from calibration_methods import calibration_registry
 from core.io import isotopes as isotope_names
 from core.io import sample_info
 from core.io.particles import pickled, to_project
-from core.model import MassRules, ParticleTable
+from core.model import MassRules, ParticleTable, Signals, kept, part_of
+from core.model.signals import PackedSignal
 from loading.sample_reader import source_kind
 from save_export.isotope_reserve import ReserveSource, write_sample_reserve, SOURCE_NONE
 from save_export.calibration_store import snapshot_state, te_snapshot_state, write_ionic_data
@@ -181,6 +183,21 @@ def _array_digest(arr):
     return h.hexdigest()
 
 
+def _signal_digest(signals, name):
+    """Checksum of a signal, see :func:`_array_digest`; it is worked out once and then known.
+
+    Args:
+        signals (Mapping): The signals of a sample.
+        name (str | float): The isotope, or the mass.
+    """
+    signal = kept(signals, name)
+    if not isinstance(signal, PackedSignal):
+        return _array_digest(signal)
+    if signal.digest is None:
+        signal.digest = _array_digest(signal.array())
+    return signal.digest
+
+
 def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample, measured=None):
     """Checksum of everything each sample stores in ``arrays/<sample>.npz``.
 
@@ -203,16 +220,15 @@ def fingerprint_sample_arrays(sample_names, data_by_sample, time_array_by_sample
     for name in sample_names:
         time_arr = time_array_by_sample.get(name)
         if time_arr is not None:
-            jobs.append((name, '__time__', time_arr))
-        for mass_key, arr in (data_by_sample.get(name) or {}).items():
-            jobs.append((name, f"mass_{mass_key:.6f}", arr))
-        for isotope, arr in ((measured or {}).get(name) or {}).items():
-            jobs.append((name, f"{MEASURED}{isotope}", arr))
+            jobs.append((name, '__time__', partial(_array_digest, time_arr)))
+        signals, before = data_by_sample.get(name) or {}, (measured or {}).get(name) or {}
+        jobs += [(name, f"mass_{mass:.6f}", partial(_signal_digest, signals, mass)) for mass in signals]
+        jobs += [(name, f"{MEASURED}{isotope}", partial(_signal_digest, before, isotope)) for isotope in before]
     if not jobs:
         return {}
     workers = max(1, min(len(jobs), os.cpu_count() or 4))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        digests = list(pool.map(lambda job: _array_digest(job[2]), jobs))
+        digests = list(pool.map(lambda job: job[2](), jobs))
     parts = {}
     for (name, key, _), digest in zip(jobs, digests):
         parts.setdefault(name, []).append((key, digest))
@@ -384,8 +400,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
     timer.mark("compress metadata")
     signals = {name: isotope_names.signals_to_project(channels, mw.selected_isotopes)
                for name, channels in mw.data_by_sample.items()}
-    measured = {name: {isotope: signal for isotope, signal in before.items()
-                       if isotope in mw.data_by_sample.get(name, ())}
+    measured = {name: part_of(before, [isotope for isotope in before if isotope in mw.data_by_sample.get(name, ())])
                 for name, before in mw._isobaric_raw_backup.items()}
     sample_names = list(signals)
     total_samples = len(sample_names)
@@ -492,14 +507,14 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
                         _progress(pct, f"Saving unselected isotopes: {sample_name}")
                         folder_path = mw.sample_to_folder_map.get(sample_name)
                         before = mw._isobaric_raw_backup.get(sample_name, {})
-                        kept = {isotope: before.get(isotope, signal) for isotope, signal
-                                in mw.session_reserve.get(sample_name, {}).items()}
+                        taken_out = Signals(mw.session_reserve.get(sample_name, {}))
+                        taken_out.update(part_of(before, before.keys() & taken_out.keys()))
                         try:
                             used, within = isotopes.used_masses(mw, sample_name)
-                            kept = isotope_names.signals_to_project(kept, mw.selected_isotopes)
-                            kept.update(mw.samples[sample_name].signals.other_masses or {})
+                            taken_out = isotope_names.signals_to_project(taken_out, mw.selected_isotopes)
+                            taken_out.update(mw.samples[sample_name].signals.other_masses or {})
                             written, origin = write_sample_reserve(
-                                zf, sample_name, used, folder_path, source, kept=kept, max_diff=within)
+                                zf, sample_name, used, folder_path, source, kept=taken_out, max_diff=within)
                         except Exception:
                             logger.exception(f"Could not save unselected isotopes for {sample_name}")
                             written, origin = [], SOURCE_NONE

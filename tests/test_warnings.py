@@ -61,8 +61,11 @@ def window(project_window):
     first, second = project_window.data_by_sample
     fill(project_window, first, (10.0, 12.0), 0)
     fill(project_window, second, (25.0, 27.0), 1)
-    for name, signal in project_window.data_by_sample[first].items():
+    signals = project_window.data_by_sample[first]
+    for name in list(signals):
+        signal = signals[name].copy()
         signal[int(25 / STEP):int(27 / STEP)] *= 0.6
+        signals[name] = signal
     project_window.resize(1300, 800)
     project_window.show()
     project_window.sample_table.open(first)

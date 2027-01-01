@@ -7,12 +7,19 @@ value of 0 and a missing value are the same.
 """
 from __future__ import annotations
 
+import functools
 import io
+import operator
 import pickle
 
 import numpy as np
 
 from core.model.particles import ISOTOPE_FIELDS, TOTALS, ParticleTable
+from utils.garbage import no_garbage_collection
+
+AT_ONCE = 20_000
+"""How many particles are dictionaries at the same time while a project is
+written or read. As dictionaries they need about ten times the memory of a table."""
 
 WHOLE_FIELDS = ('left_idx', 'right_idx', 'element_count')
 """Keys of :data:`SCALAR_FIELDS` that are whole numbers."""
@@ -100,14 +107,44 @@ def from_project(saved):
         {**particle, **extra} for particle, extra in zip(table.to_dicts(), extras))
 
 
+class _Call:
+    """Something that is worked out when a file is read: a function with its arguments."""
+
+    def __init__(self, function, *values):
+        self._call = function, values
+
+    def __reduce__(self):
+        return self._call
+
+
 class _ProjectPickler(pickle.Pickler):
-    """Writes every table as a list of particle dictionaries."""
+    """Writes every table as a list of particle dictionaries.
+
+    The list is written in parts, and put together when the file is read. Every
+    version of the app does that by itself, because :func:`pickle.loads`,
+    :func:`map` and :func:`functools.reduce` belong to Python.
+    """
 
     def reducer_override(self, obj):
         """How to write an object that is not a plain value; see :mod:`pickle`."""
-        if isinstance(obj, ParticleTable):
-            return list, (), None, iter(obj.to_dicts(share=True))
-        return NotImplemented
+        if not isinstance(obj, ParticleTable):
+            return NotImplemented
+        parts = [pickle.dumps(obj.take(np.arange(start, min(start + AT_ONCE, len(obj)))).to_dicts(share=True),
+                              protocol=pickle.HIGHEST_PROTOCOL) for start in range(0, len(obj) or 1, AT_ONCE)]
+        return functools.reduce, (operator.iconcat, _Call(map, pickle.loads, parts), [])
+
+
+class _ProjectUnpickler(pickle.Unpickler):
+    """Reads the lists that :class:`_ProjectPickler` wrote as tables, one part after the other."""
+
+    def find_class(self, module, name):
+        """What a name in the file stands for; see :mod:`pickle`."""
+        found = super().find_class(module, name)
+        return _table_of_parts if found is functools.reduce else found
+
+
+def _table_of_parts(_put_together, parts, _start):
+    return ParticleTable.joined(ParticleTable.from_dicts(part) for part in parts)
 
 
 def pickled(value):
@@ -123,3 +160,35 @@ def pickled(value):
     out = io.BytesIO()
     _ProjectPickler(out, protocol=pickle.HIGHEST_PROTOCOL).dump(value)
     return out.getvalue()
+
+
+def unpickled(data):
+    """Read what :func:`pickled` gives, from any version of the app.
+
+    Args:
+        data (bytes): The value as it was written.
+
+    Returns:
+        The value. Tables are tables again; only an older version wrote them as
+        one list of dictionaries, which stays a list.
+    """
+    with no_garbage_collection():
+        return _ProjectUnpickler(io.BytesIO(data)).load()
+
+
+def table_from(particles):
+    """The table of a long list of particles that an older version saved.
+
+    Args:
+        particles (list[dict] | ParticleTable | None): The particles.
+
+    Returns:
+        ParticleTable: They are turned into a table part by part, which needs
+        less memory than all at once.
+    """
+    if isinstance(particles, ParticleTable):
+        return particles
+    particles = particles or []
+    with no_garbage_collection():
+        return ParticleTable.joined(ParticleTable.from_dicts(particles[start:start + AT_ONCE])
+                                    for start in range(0, len(particles) or 1, AT_ONCE))

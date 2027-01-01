@@ -18,7 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from core.io.particles import from_project
+from core.io.particles import from_project, table_from, unpickled
+from core.model import Signals
 from save_export.isotope_reserve import safe_sample_name
 from utils.garbage import no_garbage_collection
 
@@ -39,17 +40,18 @@ def _read_sample_arrays(stored):
         stored (bytes): The entry as it is in the project file.
 
     Returns:
-        tuple: ``(time array or None, {mass: signal}, {isotope: signal})``;
+        tuple: ``(time array or None, signals by mass, signals by isotope)``;
         the last ones are as they were before an isobaric correction.
     """
     with np.load(io.BytesIO(stored), allow_pickle=False) as npz:
         time_arr = npz['__time__'] if '__time__' in npz else None
-        data = {}
+        data, measured = Signals(), Signals()
         if '__mass_keys__' in npz and '__mass_safe_keys__' in npz:
             for mass, key in zip(npz['__mass_keys__'], npz['__mass_safe_keys__']):
                 data[float(mass)] = npz[str(key)]
-        measured = {key.removeprefix(MEASURED): npz[key] for key in npz.files
-                    if key.startswith(MEASURED)}
+        for key in npz.files:
+            if key.startswith(MEASURED):
+                measured[key.removeprefix(MEASURED)] = npz[key]
     return time_arr, data, measured
 
 
@@ -87,6 +89,10 @@ def _read_all_arrays(zf, entries):
 def _unpack_metadata(stored, compression):
     """The settings and results of a project as they were saved.
 
+    The particles of a Batch Windows node, which can be from many windows, are
+    turned into a table here, before the signals are read: as dictionaries they
+    need several GB.
+
     Args:
         stored (bytes): The ``metadata.dat`` entry.
         compression (str): ``"lz4"`` or ``"gzip"``.
@@ -107,8 +113,12 @@ def _unpack_metadata(stored, compression):
         unpacked = lz4f.decompress(stored)
     else:
         unpacked = gzip.decompress(stored)
-    with no_garbage_collection():
-        return pickle.loads(unpacked)
+    metadata = unpickled(unpacked)
+    for node in (metadata.get("canvas_workflow") or {}).get("workflow_nodes") or ():
+        batch = node.get("batch_output_snapshot")
+        if batch:
+            batch["particle_data"] = table_from(batch.get("particle_data"))
+    return metadata
 
 
 def _read_spectrum(zf, sample_name, n_snapshots, meta, stored):

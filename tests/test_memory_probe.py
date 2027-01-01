@@ -91,14 +91,23 @@ def test_arrays_are_counted_exactly_by_category():
 
     from core.model import SampleStore
     store = SampleStore()
-    store.view("data_by_sample")["S1"] = {"56Fe": np.zeros(1_000_000, dtype=np.float32)}
+    store.view("data_by_sample")["S1"] = {"56Fe": np.ones(1_000_000, dtype=np.float32)}
     store.view("time_array_by_sample")["S1"] = np.zeros(1_000_000)
-    store.view("session_reserve")["S1"] = {"48Ti": np.zeros(500_000, dtype=np.float32)}
+    store.view("session_reserve")["S1"] = {"48Ti": np.ones(500_000, dtype=np.float32)}
     store.view("sample_raw_spectrum")["S1"] = {"spectrum": np.zeros(250_000, dtype=np.float32)}
     sizes = memory_probe.sample_memory(store)["S1"]
     assert 12_000_000 <= sizes["signals"] < 12_010_000
     assert 2_000_000 <= sizes["unselected isotopes"] < 2_010_000
     assert 1_000_000 <= sizes["spectrum"] < 1_010_000
+
+
+def test_signals_count_with_what_they_need_without_zeros():
+    import numpy as np
+
+    from core.model import SampleStore
+    store = SampleStore()
+    store.view("data_by_sample")["S1"] = {"56Fe": np.zeros(8_000_000, dtype=np.float32)}
+    assert 1_000_000 <= memory_probe.sample_memory(store)["S1"]["signals"] < 1_010_000
 
 
 def test_particle_estimate_is_close_to_a_full_count():
@@ -138,7 +147,7 @@ def test_report_samples_writes_totals_and_largest(caplog):
         samples = SampleStore()
 
     h = Holder()
-    h.samples.view("data_by_sample")["Big"] = {"56Fe": np.zeros(3_000_000, dtype=np.float32)}
+    h.samples.view("data_by_sample")["Big"] = {"56Fe": np.ones(3_000_000, dtype=np.float32)}
     h.samples.view("sample_particle_data")["Small"] = particles(100, 1)
     with caplog.at_level(logging.INFO, logger="IsotopeTrack.tools.memory_probe"):
         first, second = memory_probe.report_samples(h, "test")
@@ -195,7 +204,7 @@ def test_loaded_project_signals_are_counted():
         fio.load_project_v2(Path(__file__).resolve().parent / "data" / "old_project_v2.itproj", w)
         per = memory_probe.sample_memory(w.samples)
         for name, sizes in per.items():
-            expected = sum(a.nbytes for a in w.data_by_sample[name].values())
+            expected = w.data_by_sample[name].nbytes
             expected += w.time_array_by_sample[name].nbytes
             assert sizes["signals"] >= expected, name
     finally:

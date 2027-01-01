@@ -1,12 +1,21 @@
 """Particles written to a project and read back, also by the versions before the tables."""
+import gzip
 import pickle
 import random
 
 import numpy as np
 import pytest
 
-from core.io.particles import WHOLE_FIELDS, from_project, pickled, to_project
+from core.io.particles import (
+    WHOLE_FIELDS,
+    from_project,
+    pickled,
+    table_from,
+    to_project,
+    unpickled,
+)
 from core.model import RAW_KEY, ParticleTable
+from save_export.project_reader import _unpack_metadata
 
 LABELS = ["56Fe", "27Al", "48Ti", "208Pb"]
 
@@ -76,6 +85,30 @@ def test_tables_among_the_settings_are_written_as_lists():
     assert len({id(d) for d in dicts if d}) == 1
 
 
+@pytest.mark.parametrize("at_once", [1, 7, 60, 1000])
+def test_a_long_table_is_written_and_read_in_parts(at_once, monkeypatch):
+    monkeypatch.setattr("core.io.particles.AT_ONCE", at_once)
+    for held in (particles(), []):
+        table = ParticleTable.from_dicts(held)
+        data = pickled({"canvas": [{"particle_data": table}]})
+        assert pickle.loads(data) == {"canvas": [{"particle_data": held}]}
+        for read in (unpickled(data)["canvas"][0]["particle_data"], table_from(held)):
+            assert isinstance(read, ParticleTable) and read.to_dicts() == held
+            assert (read.labels, read.keys, read.total_names) == (table.labels, table.keys, table.total_names)
+        assert table_from(table) is table
+
+
+def test_the_results_of_other_windows_are_a_table_as_soon_as_a_project_is_read():
+    held = particles()
+    for written in (held, ParticleTable.from_dicts(held)):
+        project = {"canvas_workflow": {"workflow_nodes": [
+            {"id": 1}, {"id": 2, "batch_output_snapshot": {"particle_data": written}}]}}
+        read = _unpack_metadata(gzip.compress(pickled(project)), "gzip")
+        found = read["canvas_workflow"]["workflow_nodes"][1]["batch_output_snapshot"]["particle_data"]
+        assert isinstance(found, ParticleTable) and found.to_dicts() == held
+    assert _unpack_metadata(gzip.compress(pickled({"n": 1})), "gzip") == {"n": 1}
+
+
 def test_keys_that_fit_nowhere_are_kept_apart():
     held = particles()
     for i, p in enumerate(held):
@@ -119,9 +152,9 @@ def test_whole_numbers_and_missing_values():
 def test_an_autosave_from_before_the_tables_is_restored(tmp_path):
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
-    from ui.main_window import MainWindow
     from save_export.autosave import AutosaveManager
     from save_export.fast_project_io import build_metadata
+    from ui.main_window import MainWindow
     held = particles()
     w = MainWindow()
     try:

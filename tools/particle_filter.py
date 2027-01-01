@@ -869,17 +869,7 @@ def build_multi_sample_dict(sources, parent_window=None):
         return None
     parts = [(s['name'], s.get('particles') or []) for s in sources]
     combined = join_particles(regrouped(p, [name] * len(p)) for name, p in parts)
-    adt, csd = {}, {}
-    for s in sources:
-        sd = s.get('sample_data')
-        if not sd:
-            continue
-        csd[s['name']] = sd
-        for dt, dv in sd.items():
-            if isinstance(dv, dict):
-                adt.setdefault(dt, {})
-                for el, val in dv.items():
-                    adt[dt].setdefault(el, []).append(val)
+    csd = {s['name']: s['sample_data'] for s in sources if s.get('sample_data')}
     isotopes, seen = [], set()
     for s in sources:
         for iso in s.get('isotopes') or []:
@@ -895,7 +885,6 @@ def build_multi_sample_dict(sources, parent_window=None):
         'sample_names': names,
         'original_sample_names': list(names),
         'sample_config': None,
-        'data_types': adt,
         'data': csd,
         'particle_data': combined,
         'selected_isotopes': isotopes,
@@ -2680,13 +2669,10 @@ class ParticleFilterNode(QObject):
         Returns:
             dict: Single-sample data dict.
         """
-        sd = source['sample_data']
         return {
             'type': 'sample_data',
             'sample_name': source['name'],
-            'data_types': {k: v for k, v in (sd or {}).items()
-                           if isinstance(v, dict)},
-            'data': sd,
+            'data': source['sample_data'],
             'particle_data': kept,
             'selected_isotopes': source['isotopes'],
             'total_particles': source['total'],
@@ -2711,17 +2697,7 @@ class ParticleFilterNode(QObject):
         """
         names = [s['name'] for s in sources]
         combined = join_particles(kept for _name, kept, _total in results)
-        adt, csd = {}, {}
-        for s in sources:
-            sd = s['sample_data']
-            if not sd:
-                continue
-            csd[s['name']] = sd
-            for dt, dv in sd.items():
-                if isinstance(dv, dict):
-                    adt.setdefault(dt, {})
-                    for el, val in dv.items():
-                        adt[dt].setdefault(el, []).append(val)
+        csd = {s['name']: s['sample_data'] for s in sources if s['sample_data']}
         isotopes, seen = [], set()
         for s in sources:
             for iso in s['isotopes']:
@@ -2736,7 +2712,6 @@ class ParticleFilterNode(QObject):
             'sample_names': names,
             'original_sample_names': list(names),
             'sample_config': None,
-            'data_types': adt,
             'data': csd,
             'particle_data': combined,
             'selected_isotopes': isotopes,

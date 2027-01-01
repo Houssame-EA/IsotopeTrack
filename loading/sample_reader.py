@@ -14,7 +14,7 @@ from numpy.lib.recfunctions import structured_to_unstructured
 
 import loading.tofwerk_loading
 import loading.vitesse_loading
-from core.model import MassRules
+from core.model import MassRules, Signals
 from loading.instrument_tuning import read_tuning
 from loading.nu_blanking import read_nu_blanking
 from loading.nu_method import read_nu_method
@@ -212,7 +212,8 @@ def read_samples(jobs, report):
             yield index, None, SourceLostError(job.path)
             continue
         try:
-            yield index, _read(job, lambda percent: report((index, percent))), None
+            signals, *rest = _read(job, lambda percent: report((index, percent)))
+            yield index, (Signals(signals), *rest), None
         except Exception as exc:
             _itk_log.exception("Could not read %s", job.name)
             yield index, None, exc

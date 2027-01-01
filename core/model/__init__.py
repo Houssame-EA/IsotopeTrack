@@ -28,6 +28,7 @@ from core.model.sample import (
     SampleView,
     install_legacy_attributes,
 )
+from core.model.signals import Signals, kept, part_of, renamed, start_of
 
 __all__ = [
     "Calibration",
@@ -49,6 +50,7 @@ __all__ = [
     "SampleSignals",
     "SampleStore",
     "SampleView",
+    "Signals",
     "element_data",
     "grouped",
     "install_legacy_attributes",
@@ -56,4 +58,8 @@ __all__ = [
     "isotope_at",
     "isotopes_by_name",
     "isotopes_of",
+    "kept",
+    "part_of",
+    "renamed",
+    "start_of",
 ]
