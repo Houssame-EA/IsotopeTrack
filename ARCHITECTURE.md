@@ -12,7 +12,7 @@ mass, moles and diameter, and analyses them in a node-based results canvas.
 
 | Folder | What is in it |
 |---|---|
-| `Run.py` | Start-up: the splash screen, then the main window. |
+| `Run.py` | Start-up: shows the start screen, loads the libraries and the app behind it, then opens the main window. Nothing large may be imported at its top. |
 | `core/`, `app/`, `ui/` | The structure of section 2, with the parts that have moved so far. `MainWindow` (`ui/main_window.py`, ≈600 lines) holds the open project and puts the parts together. |
 | `loading/` | Readers for Nu Vitesse and TOFWERK data, CSV import (`loading/csv/`), blanking, tuning, raw spectrum, single-ion distribution (SIA). |
 | `processing/` | Peak detection and the registry of detection methods. |

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from enum import StrEnum, auto, IntEnum
 from pathlib import Path
 from typing import Any, Optional
@@ -51,6 +52,7 @@ class CompoundDatabase:
         self.df_og: pd.DataFrame = pd.DataFrame()
         self.df: pd.DataFrame = self.df_og
         self.is_loaded = False
+        self._loading = threading.Lock()
 
     def init_with_analysed_elements(self, analysed_elements: list[str] | None = None):
         """
@@ -126,9 +128,15 @@ class CompoundDatabase:
         return False
 
     def load_csv(self, csv_path: str | Path) -> bool:
-        """Loads the CSV and initializes with the analyzed elements."""
-        if self.is_loaded:
-            return True
+        """Loads the CSV and initializes with the analyzed elements.
+
+        Only one thread loads it; another one waits, and finds it loaded.
+        """
+        with self._loading:
+            return self.is_loaded or self._read_csv(csv_path)
+
+    def _read_csv(self, csv_path: str | Path) -> bool:
+        """Reads the CSV, and fills in what is missing in it."""
         try:
             csv_path = Path(csv_path)
             if not csv_path.exists() or not csv_path.is_file():

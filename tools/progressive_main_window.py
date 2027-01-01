@@ -1,5 +1,6 @@
 """Progressive loading system for main window with splash screen support."""
 import sys
+import threading
 from argparse import ArgumentParser
 
 from PySide6.QtCore import QObject, Signal, QTimer
@@ -32,21 +33,10 @@ class ProgressiveMainWindow(QObject):
             self.logger = logging_manager.get_logger('ProgressiveMainWindow')
         self.main_window = None
         self.current_step = 0
-        self.total_steps = 10
-
         self.loading_steps = [
-            (5, "Importing modules...", self.step_import_modules),
-            (15, "Initializing core systems...", self.step_init_core),
-            (25, "Setting up window layout...", self.step_setup_window),
-            (30, "Preloading Mass Fraction DB", self.step_preload_mass_fraction_db),
-            (35, "Creating central widgets...", self.step_create_widgets),
-            (45, "Initializing plot widgets...", self.step_init_plots),
-            (55, "Setting up data structures...", self.step_setup_data),
-            (70, "Configuring menu systems...", self.step_setup_menus),
-            (85, "Connecting signals...", self.step_connect_signals),
-            (90, "Finalizing interface...", self.step_finalize),
-            (95, "Parsing CLI arguments...", self.step_parse_cli_arguments),
-            (100, "Ready!", self.step_complete)
+            (80, "Building the main window...", self.step_init_core),
+            (95, "Opening...", self.step_preload_mass_fraction_db),
+            (95, "Opening...", self.step_parse_cli_arguments),
         ]
 
     def start_loading(self):
@@ -55,7 +45,7 @@ class ProgressiveMainWindow(QObject):
         self.process_next_step()
 
     def process_next_step(self):
-        """Process the next loading step in sequence."""
+        """Do the next step, and let the start screen draw itself before the one after it."""
         if self.current_step < len(self.loading_steps):
             progress, status, step_func = self.loading_steps[self.current_step]
             self.progress_updated.emit(progress, status)
@@ -65,7 +55,7 @@ class ProgressiveMainWindow(QObject):
                 step_func()
                 self.current_step += 1
 
-                QTimer.singleShot(100, self.process_next_step)
+                QTimer.singleShot(0, self.process_next_step)
 
             except Exception as e:
                 _itk_log.exception("Handled exception in process_next_step")
@@ -74,55 +64,12 @@ class ProgressiveMainWindow(QObject):
         else:
             self.loading_complete.emit()
 
-    def step_import_modules(self):
-        """
-        Step 1: Import additional modules if needed.
-        """
-        QApplication.processEvents()
-
     def step_init_core(self):
-        """Step 2: Initialize core MainWindow."""
+        """Build the main window."""
         self.main_window = MainWindow()
 
-    def step_setup_window(self):
-        """Step 3: Setup window properties."""
-        if self.main_window:
-            QApplication.processEvents()
-
-    def step_create_widgets(self):
-        """Step 4: Create central widgets."""
-        if self.main_window:
-            QApplication.processEvents()
-
-    def step_init_plots(self):
-        """Step 5: Initialize plot widgets."""
-        if self.main_window:
-            QApplication.processEvents()
-
-    def step_setup_data(self):
-        """Step 6: Setup data structures."""
-        if self.main_window:
-            QApplication.processEvents()
-
-    def step_setup_menus(self):
-        """Step 7: Configure menu systems."""
-        if self.main_window:
-            QApplication.processEvents()
-
-    def step_connect_signals(self):
-        """Step 8: Connect signals and slots."""
-        if self.main_window:
-            QApplication.processEvents()
-
-    def step_finalize(self):
-        """Step 9: Finalize interface."""
-        if self.main_window:
-            QApplication.processEvents()
-
     def step_parse_cli_arguments(self):
-        """
-        Step 10: Parsing and executing cli arguments.
-        """
+        """Parse the command line arguments, and do what they say."""
         if len(sys.argv) <= 1 or not isinstance(self.main_window, MainWindow):
             return
 
@@ -179,9 +126,6 @@ class ProgressiveMainWindow(QObject):
             else:
                 self.log_status("No periodic table loaded --> No isotope loaded")
 
-    def step_complete(self):
-        """Step 11: Loading complete."""
-
     def get_main_window(self):
         """
         Get the loaded main window.
@@ -192,19 +136,13 @@ class ProgressiveMainWindow(QObject):
         return self.main_window
 
     def step_preload_mass_fraction_db(self):
-        """Preload the Mass Fraction CSV database and cache it on the main window.
+        """Load the database of mass fractions in a second thread, so that the main window does not wait for it.
 
-        This step loads the CSV database during splash screen to avoid lag later.
+        A dialog that needs it earlier waits until it is there.
         """
         if not isinstance(self.main_window, MainWindow):
             return
-        try:
-            self.main_window.compound_db.auto_load_csv()
-            QApplication.processEvents()
-        except Exception as e:
-            _itk_log.exception("Handled exception in step_preload_mass_fraction_db")
-            _itk_log.error(f"[ProgressiveMainWindow] CSV preload skipped: {e}")
-            QApplication.processEvents()
+        threading.Thread(target=self.main_window.compound_db.auto_load_csv, name="mass-fractions", daemon=True).start()
 
     def log_status(self, message: str):
         """

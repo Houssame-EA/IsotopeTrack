@@ -5,18 +5,14 @@ import math
 import random
 import sys
 from argparse import ArgumentParser
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from typing import Optional
 
 from PySide6.QtCore import (
     Property,
-    QEasingCurve,
     QObject,
-    QParallelAnimationGroup,
     QPointF,
-    QPropertyAnimation,
     QRectF,
-    QSequentialAnimationGroup,
     QTimer,
     Qt,
     Signal,
@@ -34,14 +30,31 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
-    QGraphicsOpacityEffect,
     QLabel,
     QWidget,
 )
 
-from tools.cli_utils import get_argument_parser
 import logging
 _itk_log = logging.getLogger("IsotopeTrack.tools.splash_screen")
+
+
+def wait_for(work, draw):
+    """Do *work* in a second thread while this one keeps the start screen moving.
+
+    Args:
+        work: What to do. It must not use Qt.
+        draw: Called again and again until the work is done.
+
+    Returns:
+        What *work* gives back. An error in it is raised here.
+    """
+    with ThreadPoolExecutor(1) as thread:
+        job = thread.submit(work)
+        while not job.done():
+            draw()
+            wait([job], 0.005)
+    draw()
+    return job.result()
 
 
 # ---------------------------------------------------------------------------
@@ -60,10 +73,6 @@ class Config:
     LOGO_Y_OFFSET = -60
 
     FRAME_MS = 16
-    LOGO_ANIM_MS = 800
-    TEXT_ANIM_MS = 600
-    GLOW_ANIM_MS = 1000
-    COMPLETE_DELAY_MS = 500
     TIME_WRAP = 100_000
 
     ORBIT_RATIOS = (0.70, 0.85, 1.00, 1.15)
@@ -94,27 +103,6 @@ class Config:
     RING_BORDER = QColor(80, 80, 90, 150)
     INNER_BORDER = QColor(100, 100, 110, 100)
     PROGRESS_TRACK = QColor(60, 60, 70, 150)
-
-
-# ---------------------------------------------------------------------------
-# Animatable scalar — parented cleanly, no QObject.parent() shadowing
-# ---------------------------------------------------------------------------
-class AnimatedValue(QObject):
-    """Animatable float that triggers a widget repaint on every change."""
-
-    def __init__(self, widget: QWidget, initial: float = 0.0):
-        super().__init__(widget)
-        self._widget = widget
-        self._value = initial
-
-    def _get(self) -> float:
-        return self._value
-
-    def _set(self, value: float) -> None:
-        self._value = value
-        self._widget.update()
-
-    value = Property(float, _get, _set)
 
 
 # ---------------------------------------------------------------------------
@@ -164,7 +152,11 @@ class Particle:
 # Splash screen
 # ---------------------------------------------------------------------------
 class SplashScreen(QWidget):
-    """Animated circular splash screen with particle effects and progress."""
+    """Animated circular splash screen with particle effects and progress.
+
+    Everything is there from the first moment, because it only stays as long as
+    the main window needs.
+    """
 
     finished = Signal()
 
@@ -183,13 +175,9 @@ class SplashScreen(QWidget):
         self._configure_window()
         self.center = QPointF(Config.SIZE / 2, Config.SIZE / 2)
 
-        self._glow_intensity = AnimatedValue(self)
-        self._logo_scale = AnimatedValue(self)
-
         self._build_particles()
         self._build_ui()
         self._build_gradients()
-        self._build_animations()
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -257,14 +245,6 @@ class SplashScreen(QWidget):
         self.status_label.setAlignment(Qt.AlignCenter)
         self.status_label.setGeometry(cx - 120, cy + 140, 240, 25)
 
-        self._app_opacity = QGraphicsOpacityEffect(self.app_label)
-        self._app_opacity.setOpacity(0.0)
-        self.app_label.setGraphicsEffect(self._app_opacity)
-
-        self._version_opacity = QGraphicsOpacityEffect(self.version_label)
-        self._version_opacity.setOpacity(0.0)
-        self.version_label.setGraphicsEffect(self._version_opacity)
-
     def _build_gradients(self) -> None:
         """Pre-compute gradients that never change between frames."""
         self._bg_gradient = QRadialGradient(self.center, Config.PROGRESS_RADIUS)
@@ -281,41 +261,6 @@ class SplashScreen(QWidget):
         self._progress_gradient.setColorAt(0.5, c2)
         self._progress_gradient.setColorAt(1.0, c3)
 
-    def _build_animations(self) -> None:
-        logo_anim = QPropertyAnimation(self._logo_scale, b"value", self)
-        logo_anim.setDuration(Config.LOGO_ANIM_MS)
-        logo_anim.setStartValue(0.0)
-        logo_anim.setEndValue(1.0)
-        logo_anim.setEasingCurve(QEasingCurve.OutBack)
-
-        app_fade = QPropertyAnimation(self._app_opacity, b"opacity", self)
-        app_fade.setDuration(Config.TEXT_ANIM_MS)
-        app_fade.setStartValue(0.0)
-        app_fade.setEndValue(1.0)
-        app_fade.setEasingCurve(QEasingCurve.InOutQuad)
-
-        version_fade = QPropertyAnimation(self._version_opacity, b"opacity", self)
-        version_fade.setDuration(Config.TEXT_ANIM_MS)
-        version_fade.setStartValue(0.0)
-        version_fade.setEndValue(1.0)
-        version_fade.setEasingCurve(QEasingCurve.InOutQuad)
-
-        glow_anim = QPropertyAnimation(self._glow_intensity, b"value", self)
-        glow_anim.setDuration(Config.GLOW_ANIM_MS)
-        glow_anim.setStartValue(0.0)
-        glow_anim.setEndValue(1.0)
-        glow_anim.setEasingCurve(QEasingCurve.InOutSine)
-
-        parallel = QParallelAnimationGroup(self)
-        parallel.addAnimation(app_fade)
-        parallel.addAnimation(version_fade)
-        parallel.addAnimation(glow_anim)
-
-        self._animations = QSequentialAnimationGroup(self)
-        self._animations.addAnimation(logo_anim)
-        self._animations.addAnimation(parallel)
-        self._animations.start()
-
     # ---------- Public API ----------
 
     def update_progress(self, progress: float, status_text: str = "") -> None:
@@ -324,19 +269,19 @@ class SplashScreen(QWidget):
             progress (float): Progress value (0–100).
             status_text (str): The status text.
         """
-        self._progress = max(0.0, min(100.0, progress))
+        progress = max(0.0, min(100.0, progress))
+        if progress == self._progress and status_text in ("", self.current_status):
+            return
+        self._progress = progress
         if status_text:
             self.current_status = status_text
             self.status_label.setText(status_text)
         self.update()
 
     def set_loading_complete(self) -> None:
-        """Mark loading complete and schedule the close."""
-        self._progress = 100.0
-        self.current_status = "Loading complete!"
-        self.status_label.setText(self.current_status)
-        self.update()
-        QTimer.singleShot(Config.COMPLETE_DELAY_MS, self._finish)
+        """Say that everything is there, and close."""
+        self.update_progress(100, "Ready!")
+        QTimer.singleShot(0, self._finish)
 
     def get_progress(self) -> float:
         return self._progress
@@ -354,22 +299,6 @@ class SplashScreen(QWidget):
 
         for particle in self.particles:
             particle.update(self.time_factor)
-
-        if self.logo_label:
-            scale = self._logo_scale.value
-            if 0 < scale < 1.0:
-                size = int(Config.LOGO_SIZE * scale)
-                self.logo_label.resize(size, size)
-                self.logo_label.move(
-                    int(self.center.x()) - size // 2,
-                    int(self.center.y()) + Config.LOGO_Y_OFFSET,
-                )
-            elif scale >= 1.0 and self.logo_label.width() != Config.LOGO_SIZE:
-                self.logo_label.resize(Config.LOGO_SIZE, Config.LOGO_SIZE)
-                self.logo_label.move(
-                    int(self.center.x()) - Config.LOGO_SIZE // 2,
-                    int(self.center.y()) + Config.LOGO_Y_OFFSET,
-                )
 
         self.update()
 
@@ -391,15 +320,12 @@ class SplashScreen(QWidget):
             painter.end()
 
     def _paint_glow(self, painter: QPainter) -> None:
-        intensity = self._glow_intensity.value
-        if intensity <= 0:
-            return
         radius = Config.PROGRESS_RADIUS + Config.GLOW_EXTRA
         gradient = QRadialGradient(self.center, radius)
         inner = QColor(Config.GLOW_INNER)
-        inner.setAlpha(int(50 * intensity))
+        inner.setAlpha(50)
         mid = QColor(Config.GLOW_MID)
-        mid.setAlpha(int(30 * intensity))
+        mid.setAlpha(30)
         gradient.setColorAt(0.0, inner)
         gradient.setColorAt(0.7, mid)
         gradient.setColorAt(1.0, QColor(0, 0, 0, 0))
@@ -472,14 +398,12 @@ class SplashScreen(QWidget):
     # ---------- Lifecycle ----------
 
     def _finish(self) -> None:
-        self._timer.stop()
-        self._animations.stop()
-        self.close()
+        """Close, once the main window is on the screen, so that there is no moment without any window."""
         self.finished.emit()
+        self.close()
 
     def closeEvent(self, event) -> None:
         self._timer.stop()
-        self._animations.stop()
         super().closeEvent(event)
 
 
@@ -492,9 +416,10 @@ class SplashCoordinator(QObject):
     def __init__(self,
                  logo_path: str | None = None,
                  main_window_class: type | None = None,
-                 cli_parser: ArgumentParser = get_argument_parser()):
+                 cli_parser: ArgumentParser | None = None,
+                 splash: SplashScreen | None = None):
         super().__init__()
-        self.splash = SplashScreen(logo_path=logo_path)
+        self.splash = splash or SplashScreen(logo_path=logo_path)
         self.main_window_class = main_window_class
         self.main_window = None
         self.progressive_loader = None
@@ -520,7 +445,7 @@ class SplashCoordinator(QObject):
         self.progressive_loader = ProgressiveMainWindow(self.cli_parser)
         self.progressive_loader.progress_updated.connect(self.splash.update_progress)
         self.progressive_loader.loading_complete.connect(self._on_loading_complete)
-        QTimer.singleShot(100, self.progressive_loader.start_loading)
+        QTimer.singleShot(0, self.progressive_loader.start_loading)
 
     def _on_loading_complete(self) -> None:
         if self.progressive_loader:

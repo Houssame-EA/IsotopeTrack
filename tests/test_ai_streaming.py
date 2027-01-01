@@ -125,7 +125,7 @@ def test_run_py_releases_models_before_exiting():
     """Run.py frees the models itself, because os._exit skips atexit."""
     with open('Run.py', encoding='utf-8') as f:
         src = f.read()
-    assert src.index('release_models()') < src.index('os._exit(')
+    assert src.index('release_models()') < src.rindex('os._exit(')
 
 
 def test_stop_interrupts_running_code():

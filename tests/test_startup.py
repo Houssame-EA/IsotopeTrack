@@ -1,4 +1,4 @@
-"""Opening the app loads the large packages early and leaves UMAP for later."""
+"""Opening the app shows the start screen first, loads the large packages behind it, and leaves UMAP for later."""
 
 import os
 import subprocess
@@ -29,21 +29,41 @@ def test_early_packages_do_not_bring_qt():
     assert loaded == ["False", "True"]
 
 
-def test_start_loads_early_packages_first_and_no_umap():
-    """At the first import of PySide6 the large packages are there; UMAP is never loaded."""
+def test_the_helper_process_of_the_clustering_reads_a_small_file():
+    """It imports Run.py again, and must not load the whole app with it."""
+    assert _python("import sys, Run; print(*(p in sys.modules for p in ('numpy', 'PySide6', 'ui.main_window')))"
+                   ) == ["False"] * 3
+
+
+def test_the_start_screen_comes_before_the_libraries_and_umap_never():
     code = """
 import builtins, sys
-seen = []
-original = builtins.__import__
-def watch(name, *args, **kwargs):
-    if name.startswith('PySide6') and not seen:
-        seen.append(all(p in sys.modules for p in ('pandas', 'numba', 'sklearn.cluster')))
-    return original(name, *args, **kwargs)
-builtins.__import__ = watch
 import Run
-print(seen[0], 'umap' in sys.modules, 'ui.main_window' in sys.modules)
+app, splash = Run.show_start_screen()
+drawn = []
+splash._paint_glow = lambda painter: drawn.append('ui.main_window' in sys.modules)
+there = lambda: [p in sys.modules for p in ('numpy', 'pandas', 'numba', 'pyqtgraph')]
+before, import_of_qt = there(), builtins.__import__
+window_class = Run.load_app(app, splash)
+print(splash.isVisible(), any(before), all(there()), 'umap' in sys.modules)
+print(window_class.__name__, builtins.__import__ is import_of_qt, drawn.count(False) > 5)
 """
-    assert _python(code)[-3:] == ["True", "False", "True"]
+    assert _python(code)[-7:] == ["True", "False", "True", "False", "MainWindow", "True", "True"]
+
+
+def test_qt_does_not_read_the_source_files_of_the_libraries():
+    """PySide6 looks for its own name in every module that is imported through it."""
+    code = """
+import inspect, sys
+from utils import early_imports
+import PySide6.QtWidgets
+read, whole = [], inspect.getsource
+inspect.getsource = lambda module: read.append(module.__name__) or whole(module)
+import json.tool
+early_imports.load()
+print('json.tool' in read or 'json' in read, any(name.startswith(('pandas', 'sklearn', 'scipy')) for name in read))
+"""
+    assert _python(code) == ["True", "False"]
 
 
 def test_is_installed(monkeypatch):

@@ -158,7 +158,7 @@ def test_no_recovery_file_while_busy(window, monkeypatch):
 
 def test_a_project_from_the_finder_waits(window, monkeypatch):
     """Double-clicking a project file does nothing while the app is busy."""
-    from Run import IsotopeTrackApplication
+    from ui.application import IsotopeTrackApplication
     from ui.busy_lock import busy
     opened = []
     monkeypatch.setattr(window, "load_project", lambda filepath: opened.append(filepath), raising=False)
