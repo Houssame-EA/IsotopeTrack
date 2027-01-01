@@ -101,15 +101,20 @@ class RowHighlight:
         return [s for s in self.samples if s in self._highlighted]
 
     def _hl_refresh(self):
-        """Repaint the rows and update the action bar."""
-        p = _app_theme.palette
+        """Repaint the rows that look different now, and update the action bar.
+
+        A new style takes long for each row, and there can be hundreds of them.
+        """
+        p, highlighted = _app_theme.palette, set(self._highlighted)
+        styles = {on: f"#sampleRow {{ border-radius:5px; background:{p.bg_selected if on else 'transparent'};"
+                      f" border:1px solid {p.accent if on else 'transparent'};"
+                      f" border-left:5px solid {p.accent if on else 'transparent'}; }}"
+                      f"#sampleRow:hover {{ background:{p.bg_selected if on else p.bg_hover}; }}"
+                  for on in (False, True)}
         for s, row_w in self._hl_row.items():
-            on = s in self._highlighted
-            row_w.setStyleSheet(
-                f"#sampleRow {{ border-radius:5px; background:{p.bg_selected if on else 'transparent'};"
-                f" border:1px solid {p.accent if on else 'transparent'};"
-                f" border-left:5px solid {p.accent if on else 'transparent'}; }}"
-                f"#sampleRow:hover {{ background:{p.bg_selected if on else p.bg_hover}; }}")
+            style = styles[s in highlighted]
+            if row_w.styleSheet() != style:
+                row_w.setStyleSheet(style)
         n = len(self._highlighted)
         self._hl_bar.setVisible(n > 0)
         self._hl_label.setText(f"{n} highlighted")

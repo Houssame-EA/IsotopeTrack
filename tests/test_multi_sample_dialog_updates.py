@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from results.canvas.samples_dialog import MultipleSampleSelectorDialog
+from tools.theme import theme
 
 SAMPLES = [f"{root}_{i}" for root in ("soil", "water", "air") for i in range(1, 6)] + ["blank"]
 
@@ -58,3 +60,37 @@ def test_a_single_change_still_shows_at_once(dialog):
     assert dialog.refreshes == 1 and "1 individual" in dialog._preview.text()
     group.setText("control")
     assert dialog.refreshes == 2 and 'group "control"' in dialog._preview.text()
+
+
+def test_a_click_on_a_row_styles_only_the_rows_that_change(dialog):
+    """With hundreds of samples, a new style for every row made each click slow."""
+    styled = []
+    for sample, row in dialog._hl_row.items():
+        def style(css, sample=sample, whole=row.setStyleSheet):
+            styled.append(sample)
+            whole(css)
+
+        row.setStyleSheet = style
+    none = dialog._hl_row["blank"].styleSheet()
+    for sample, others in (("soil_1", []), ("water_2", ["soil_1"])):
+        styled.clear()
+        dialog._hl_click(sample, Qt.KeyboardModifier.NoModifier)
+        assert sorted(styled) == sorted([*others, sample])
+        assert [s for s, row in dialog._hl_row.items() if row.styleSheet() != none] == [sample]
+    styled.clear()
+    dialog._hl_click("water_2", Qt.KeyboardModifier.NoModifier)
+    assert not styled
+    dialog._hl_click("air_1", Qt.KeyboardModifier.ShiftModifier)
+    assert dialog._hl_ordered() == ["water_2", "water_3", "water_4", "water_5", "air_1"]
+    assert sorted(styled) == ["air_1", "water_3", "water_4", "water_5"]
+
+
+def test_all_rows_follow_another_theme(dialog):
+    dialog._hl_click("soil_1", Qt.KeyboardModifier.NoModifier)
+    name = theme.palette.name
+    before = [row.styleSheet() for row in dialog._hl_row.values()]
+    theme.set_theme("light" if name == "dark" else "dark")
+    dialog._hl_refresh()
+    after = [row.styleSheet() for row in dialog._hl_row.values()]
+    theme.set_theme(name)
+    assert all(a != b for a, b in zip(before, after))
