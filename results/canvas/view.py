@@ -46,6 +46,16 @@ class CanvasView(QGraphicsView):
         self._pan_start = QPoint()
         self._setup_shortcuts()
 
+    def showEvent(self, event):
+        """Let the canvas move while it can be seen."""
+        super().showEvent(event)
+        self.scene.set_moving(True)
+
+    def hideEvent(self, event):
+        """Let it rest."""
+        super().hideEvent(event)
+        self.scene.set_moving(False)
+
     def _apply_view_theme(self):
         p = _app_theme.palette
         self.setStyleSheet(

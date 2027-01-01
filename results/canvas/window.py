@@ -74,6 +74,13 @@ class CanvasResultsDialog(QDialog):
         except RuntimeError:
             _itk_log.exception("Could not refresh the canvas after the results changed")
 
+    def end(self):
+        """Close for good: let go of the particles in the nodes, and free the window."""
+        self.close()
+        self.insights_panel.stop()
+        self.canvas.scene.end()
+        release_window(self)
+
     def _show_refresh_progress(self, remaining, total):
         """Show in the status bar how many nodes are still updating.
 

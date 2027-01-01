@@ -21,6 +21,7 @@ from results.figures.base.grounds import behind_text
 from results.figures.base.layouts import ONE_ROW, OVERLAID, layout_of
 from results.figures.base.legends import DOT, Entry
 from results.figures.base.names import Renderer, isotope_name
+from results.figures.base.particles import about_removed
 from results.figures.base.plot_window import SAMPLES, PlotWindow
 from results.figures.base.quantities import axis_label
 from results.figures.base.scatters import (
@@ -224,7 +225,8 @@ class CorrelationWindow(PlotWindow):
             return "No data available\nConnect to Sample Selector"
         if self._value("mode") == EQUATIONS and not (self._value("x_equation") and self._value("y_equation")):
             return "Type an equation for both axes in Configure plot quantities."
-        return "No valid paired data after filtering."
+        axes_isotopes = [] if self._value("mode") == EQUATIONS else [self._value("x_element"), self._value("y_element")]
+        return about_removed(self.node.input_data, axes_isotopes) or "No valid paired data after filtering."
 
     def _name_with_data(self, isotope):
         """An isotope with the kind of data that is shown of it."""

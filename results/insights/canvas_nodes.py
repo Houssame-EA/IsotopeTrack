@@ -209,7 +209,8 @@ def find_selector(scene, number: int):
 def node_labels(node) -> tuple[str, ...]:
     """The isotope labels a selector node sends on; empty when it keeps every element."""
     out = []
-    for item in getattr(node, "selected_isotopes", None) or []:
+    chosen = getattr(node, "selected_isotopes", None) or []
+    for item in (node.isotopes_left() if hasattr(node, "isotopes_left") else []) or chosen:
         label = item.get("label") if isinstance(item, dict) else item
         if label and str(label) not in out:
             out.append(str(label))

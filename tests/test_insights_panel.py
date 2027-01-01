@@ -38,7 +38,7 @@ def panel():
     shown._set_filter(None)
     app.processEvents()
     yield shown
-    shown._teardown()
+    shown.stop()
     shown.close()
     shown.deleteLater()
 

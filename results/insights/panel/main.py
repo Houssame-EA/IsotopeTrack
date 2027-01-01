@@ -95,7 +95,7 @@ class InsightsPanel(MenusPart, CardsPart, AddingPart, QWidget):
 
         self._build_ui()
         self._apply_theme()
-        self._theme_dc = _theme.connect_theme(lambda _: self._apply_theme())
+        _theme.themeChanged.connect(self._theme_changed)
         app_units.unitsChanged.connect(self._on_units_changed)
 
         self._poll = QTimer(self)
@@ -313,6 +313,10 @@ class InsightsPanel(MenusPart, CardsPart, AddingPart, QWidget):
         """The scope for the node being searched, or every loaded sample under "All"."""
         return resolve_scope(self._scene, self._pw, self._node_number, every=not self._node_number)
 
+    def _theme_changed(self, _name):
+        """Follow the theme. A function in place of this method would keep the closed panel, and its canvas, for good."""
+        self._apply_theme()
+
     def _on_units_changed(self, *_):
         """Write the findings again in the newly chosen units."""
         if self.isVisible():
@@ -479,25 +483,15 @@ class InsightsPanel(MenusPart, CardsPart, AddingPart, QWidget):
 
     def closeEvent(self, event):
         """Release resources if the panel is ever closed directly."""
-        self._teardown()
+        self.stop()
         super().closeEvent(event)
 
-    def _teardown(self):
-        """Drop the theme subscription and stop any running analysis.
+    def stop(self, *_):
+        """Stop watching for changes, and any running analysis.
 
         Safe to call more than once, since it may arrive from either the panel
-        closing or the parent dialog finishing.
+        closing or the parent dialog finishing. The panel can be shown again
+        after it, with the canvas.
         """
-        if getattr(self, "_torn_down", False):
-            return
-        self._torn_down = True
         self._poll.stop()
-        try:
-            self._theme_dc()
-        except Exception:
-            _itk_log.exception("[Insights] theme disconnect failed")
-        try:
-            app_units.unitsChanged.disconnect(self._on_units_changed)
-        except (RuntimeError, TypeError):
-            pass
         self._stop_worker()

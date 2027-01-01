@@ -119,7 +119,7 @@ def panel(canvas):
     p = InsightsPanel(sc, owner)
     p._poll.stop()
     yield p
-    p._teardown()
+    p.stop()
     p.deleteLater()
 
 

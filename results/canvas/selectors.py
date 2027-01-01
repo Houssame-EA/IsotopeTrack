@@ -6,7 +6,7 @@ from collections import Counter
 import numpy as np
 from PySide6.QtWidgets import QDialog
 
-from core.model import ParticleTable
+from core.model import ParticleTable, isotopes_of
 from results.canvas.actions import log_action
 from results.canvas.node import WorkflowNode
 from results.canvas.node_item import warn_before_changes
@@ -81,6 +81,22 @@ class SharesParticles:
         held = getattr(self.parent_window, 'sample_particle_data', None) or {}
         return [held.get(s) or NO_PARTICLES for s in samples]
 
+    def isotopes_left(self):
+        """The chosen isotopes without those that were taken out of the project since.
+
+        A removed isotope stays in the settings of the node, so that it is
+        back as soon as the project has it again, such as after an undo.
+
+        Returns:
+            list[dict]: Those that the node sends on.
+        """
+        there = (self.batch_available_isotopes if self.batch_particle_data is not None
+                 else getattr(self.parent_window, "selected_isotopes", None))
+        if not there:
+            return list(self.selected_isotopes)
+        names = {isotope.name for isotope in isotopes_of(there)}
+        return [isotope for isotope in self.selected_isotopes if isotope["label"] in names]
+
     def _filter(self, particles):
         """The particles holding a chosen isotope, with only those isotopes.
 
@@ -95,7 +111,7 @@ class SharesParticles:
         """
         if not self.selected_isotopes:
             return particles
-        return keep_isotopes(particles, [i['label'] for i in self.selected_isotopes],
+        return keep_isotopes(particles, [i['label'] for i in self.isotopes_left()],
                              above_zero=True)
 
 
@@ -181,11 +197,9 @@ class SampleSelectorNode(SharesParticles, OwnDilutions, WorkflowNode):
                    if self.sum_replicates and self.replicate_samples
                    else [self.selected_sample])
         total = self._count_particles(members)
-        if not total:
-            return None
         if self.selected_isotopes:
             filtered = self._share_particles(
-                (tuple(i['label'] for i in self.selected_isotopes), tuple(members),
+                (tuple(i['label'] for i in self.isotopes_left()), tuple(members),
                  bool(self.sum_replicates)),
                 self._particle_sources(members),
                 lambda: self._filter(self._get_particles()))
@@ -205,7 +219,7 @@ class SampleSelectorNode(SharesParticles, OwnDilutions, WorkflowNode):
         return {
             'type': 'sample_data', 'sample_name': name,
             'data_types': all_dt, 'data': sd,
-            'particle_data': filtered, 'selected_isotopes': self.selected_isotopes,
+            'particle_data': filtered, 'selected_isotopes': self.isotopes_left(),
             'total_particles': total, 'filtered_particles': len(filtered),
             'sum_replicates': self.sum_replicates,
             'replicate_samples': self.replicate_samples,
@@ -268,7 +282,7 @@ class SampleSelectorNode(SharesParticles, OwnDilutions, WorkflowNode):
 
         dlg = SampleSelectorDialog(
             parent_window, samples, self.selected_sample,
-            self.selected_isotopes, self.sum_replicates, self.replicate_samples,
+            self.isotopes_left(), self.sum_replicates, self.replicate_samples,
             counts=sample_particle_counts(parent_window, samples, self.batch_particle_data),
             on_step=on_step,
             dilutions=sample_dilutions_for(self, samples))
@@ -416,14 +430,11 @@ class MultipleSampleSelectorNode(SharesParticles, OwnDilutions, WorkflowNode):
         total = self._count_particles(order)
         if self.selected_isotopes:
             combined = self._share_particles(
-                (tuple(i['label'] for i in self.selected_isotopes), tuple(indiv),
+                (tuple(i['label'] for i in self.isotopes_left()), tuple(indiv),
                  tuple((g, tuple(ss)) for g, ss in groups.items())),
                 self._particle_sources(order), collect)
         else:
             combined = collect()
-
-        if not combined:
-            return None
 
         csd, adt = {}, {}
         src = self.batch_sample_data or getattr(self.parent_window, 'data_by_sample', {})
@@ -457,7 +468,7 @@ class MultipleSampleSelectorNode(SharesParticles, OwnDilutions, WorkflowNode):
             'original_sample_names': list(included),
             'sample_config': self.sample_config or None,
             'data_types': adt, 'data': csd, 'particle_data': combined,
-            'selected_isotopes': self.selected_isotopes,
+            'selected_isotopes': self.isotopes_left(),
             'total_particles': total, 'filtered_particles': len(combined),
             'sum_replicates': self.sum_replicates,
             'concentration_meta': concentration_meta,
@@ -510,7 +521,7 @@ class MultipleSampleSelectorNode(SharesParticles, OwnDilutions, WorkflowNode):
                    else list(getattr(parent_window, 'sample_to_folder_map', {}).keys()))
         dlg = MultipleSampleSelectorDialog(
             parent_window, samples, self.selected_samples,
-            self.selected_isotopes, self.sample_config,
+            self.isotopes_left(), self.sample_config,
             counts=sample_particle_counts(parent_window, samples, self.batch_particle_data),
             dilutions=sample_dilutions_for(self, samples))
         result = dlg.exec()

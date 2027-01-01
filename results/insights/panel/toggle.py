@@ -44,7 +44,7 @@ def add_insights_panel(canvas_dialog, splitter: QSplitter) -> InsightsPanel:
     splitter.setCollapsible(splitter.indexOf(panel), False)
 
     if hasattr(canvas_dialog, "finished"):
-        canvas_dialog.finished.connect(lambda *_: panel._teardown())
+        canvas_dialog.finished.connect(panel.stop)
     return panel
 
 
@@ -128,6 +128,7 @@ def insights_button(canvas_dialog, splitter: QSplitter) -> QPushButton:
     btn.setCursor(Qt.PointingHandCursor)
     btn.setToolTip("Open Insights")
     _style()
-    _theme.connect_theme(lambda _: _style())
+    forget_theme = _theme.connect_theme(lambda _: _style())
+    btn.destroyed.connect(lambda *_: forget_theme())
     btn.clicked.connect(_toggle)
     return btn

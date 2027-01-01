@@ -6,7 +6,7 @@ draws. The functions here take such links apart.
 """
 
 import pyqtgraph as pg
-from PySide6.QtCore import QObject, Qt
+from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
 from utils.garbage import no_garbage_collection
@@ -63,6 +63,20 @@ def delete_on_close(window):
     """
     window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     window.finished.connect(lambda *_: free_plot_menus(window))
+
+
+def stop_timers(owner):
+    """Stop the timers of an object that is not needed any more.
+
+    Python can take such an object away while it works in another thread. Qt
+    crashes when a timer that still runs is deleted there.
+
+    Args:
+        owner (object): What holds the timers in its attributes.
+    """
+    for part in list(getattr(owner, "__dict__", {}).values()):
+        if isinstance(part, QTimer) and is_alive(part):
+            part.stop()
 
 
 def free_plot_menus(window):

@@ -1,5 +1,6 @@
 """The samples and isotopes among the particles that reach a figure."""
 
+from core.model import isotopes_of
 from results import classifier_view
 from results.particle_reader import isotope_labels, split_by_sample
 from results.utils_sort import sort_elements_by_mass
@@ -53,3 +54,36 @@ def isotopes(input_data, raw=False):
     else:
         chosen = [isotope["label"] for isotope in input_data.get("selected_isotopes") or []]
     return sort_elements_by_mass(chosen or list(isotope_labels(input_data.get("particle_data") or [], raw=raw)))
+
+
+def is_still_there(input_data, name):
+    """Whether a figure can still show an isotope that was chosen in it before, also when no particle holds it now.
+
+    Args:
+        input_data (dict | None): The particles of one or several samples.
+        name (str): The isotope, or the group of a classifier.
+
+    Returns:
+        bool: False when it was taken out of the project, or is not sent to
+        the figure any more.
+    """
+    input_data = input_data or {}
+    sent = [isotope["label"] for isotope in input_data.get("selected_isotopes") or []]
+    if sent:
+        return name in sent
+    there = getattr(input_data.get("parent_window"), "selected_isotopes", None)
+    return not there or name in {isotope.name for isotope in isotopes_of(there)}
+
+
+def about_removed(input_data, names):
+    """What to write in an empty figure whose isotopes were taken out of the project, or an empty text.
+
+    Args:
+        input_data (dict | None): The particles of one or several samples.
+        names (Iterable[str]): The isotopes that the figure shows.
+    """
+    gone = [name for name in dict.fromkeys(names) if name and not is_still_there(input_data, name)]
+    if not gone:
+        return ""
+    return (f"{' and '.join(gone)} {'is' if len(gone) == 1 else 'are'} no longer in the project.\n"
+            "Choose other isotopes in Configure plot quantities.")

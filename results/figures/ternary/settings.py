@@ -3,7 +3,7 @@
 from results import classifier_view
 from results.figures.base.boxes import SampleBox
 from results.figures.base.palette import get_sample_color
-from results.figures.base.particles import is_multi
+from results.figures.base.particles import is_multi, is_still_there
 from results.figures.base.settings import SettingsWindow
 from results.figures.base.values import isotopes_in
 from results.figures.base.window import FORMAT, QUANTITIES
@@ -36,7 +36,8 @@ class TernarySettings(SettingsWindow):
             layout = self._choice(self._box("Multiple Sample Display"), "display_mode", "Display Mode:",
                                   data.DISPLAY_MODES)
         chosen = [self._value(key) for key in (*data.ISOTOPES, "color_isotope", "tribin_color_isotope")]
-        isotopes = list(dict.fromkeys([*isotopes_in(self._input_data, self._cfg), *filter(None, chosen)]))
+        kept = [name for name in chosen if name and is_still_there(self._input_data, name)]
+        isotopes = list(dict.fromkeys([*isotopes_in(self._input_data, self._cfg), *kept]))
         box = self._box("Isotopes")
         for key, label in zip(data.ISOTOPES, CORNERS):
             self._choice(box, key, label, {"": "-- Select --", **{name: name for name in isotopes}})

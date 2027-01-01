@@ -33,7 +33,7 @@ def window(project_window, monkeypatch):
 
         raise_ = activateWindow = showMaximized
 
-        def close(self):
+        def end(self):
             """Note it."""
             self.closed = True
 

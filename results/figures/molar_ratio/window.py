@@ -11,6 +11,7 @@ from results.figures.base.layouts import ONE_ROW, OVERLAID, layout_of
 from results.figures.base.legends import Entry
 from results.figures.base.names import Renderer, isotope_name
 from results.figures.base.per_ml import per_ml_active, per_ml_factor
+from results.figures.base.particles import about_removed
 from results.figures.base.plot_window import SAMPLES, PlotWindow
 from results.figures.base.typed_texts import (
     combined_key,
@@ -78,7 +79,8 @@ class MolarRatioWindow(PlotWindow):
             return "No molar ratio data available\nSelect two elements and connect data"
         if above == below:
             return "Choose different numerator and denominator elements."
-        return "No valid ratios after skipping zero or invalid values."
+        return (about_removed(self.node.input_data, (above, below))
+                or "No valid ratios after skipping zero or invalid values.")
 
     def _pair(self, between):
         """The two isotopes as the user wants them written."""

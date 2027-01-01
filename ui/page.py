@@ -113,7 +113,11 @@ class Page(QScrollArea):
         self._share()
 
     def _share(self):
-        """Keep the plot as high as when every panel is open, and leave the rest to the open panels."""
+        """Keep the plot as high as when every panel is open, and leave the rest to the open panels.
+
+        It runs after each request for a new layout. Every change of the layout is such a request, so nothing is
+        set that is the same already; otherwise this would never end.
+        """
         if not self.chosen:
             margins = self._layout.contentsMargins()
             plot = max(self._usual, self._plot.minimumSizeHint().height())
@@ -124,4 +128,6 @@ class Page(QScrollArea):
             if self._plot.maximumHeight() != height:
                 self._plot.setMaximumHeight(height)
         used = any(panel.gets_room and not panel.folded for panel in self._panels)
-        self._layout.setStretchFactor(self._empty, 0 if used else 1)
+        place, stretch = self._layout.indexOf(self._empty), 0 if used else 1
+        if self._layout.stretch(place) != stretch:
+            self._layout.setStretch(place, stretch)

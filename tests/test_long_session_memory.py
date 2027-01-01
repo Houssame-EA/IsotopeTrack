@@ -167,7 +167,7 @@ def test_insights_menus_keep_one_action_group(app):
     assert labels == ["All elements", "Ce", "La", "Fe"]
     group = panel._focus_menu.findChild(QActionGroup)
     assert len(group.actions()) == 4 and group.isExclusive()
-    panel._teardown()
+    panel.stop()
     panel.deleteLater()
 
 

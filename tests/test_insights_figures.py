@@ -231,7 +231,7 @@ def test_filter_shows_exactly_the_picked_type(app):
     assert len(panel._suggestions) == everything
     assert all(a.isEnabled() == bool(len([s for s in panel._found if shows_in(s, k)]))
                for k, a in panel._type_actions.items())
-    panel._teardown()
+    panel.stop()
 
 
 def test_new_findings_wait_while_the_pointer_is_over_the_list(app, monkeypatch):
@@ -249,7 +249,7 @@ def test_new_findings_wait_while_the_pointer_is_over_the_list(app, monkeypatch):
     assert not panel._held
     assert card_key(extra) in panel._cards
     assert all(panel._cards[k] is card for k, card in shown.items() if k in panel._cards)
-    panel._teardown()
+    panel.stop()
 
 
 def _splitter_with_panel(total_width):

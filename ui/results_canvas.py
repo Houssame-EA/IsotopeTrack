@@ -59,15 +59,20 @@ class ResultsCanvas:
         """Remember that results changed. An open canvas follows as soon as the app is free.
 
         To be called after everything that changes particles or their amounts.
-        Nothing happens while no sample has been detected, because there are no
-        results to open.
+        Nothing happens while no sample has been detected and nobody looks at
+        the results, because there are none to open. An open canvas also hears
+        of it when nothing is left, such as after the last isotope with
+        particles was removed.
 
         Args:
             samples (Iterable[str] | None): Samples whose results changed, None
                 when it can be all of them.
         """
         window = self._window()
-        if not any(window.sample_detected_peaks.values()):
+        followers = [canvas for other in main_windows()
+                     if (canvas := getattr(other, "results_canvas", None)) is not None and canvas is not self
+                     and window in canvas.batched_windows()]
+        if self.dialog is None and not followers and not any(window.sample_detected_peaks.values()):
             return
         if samples is None:
             self._all_changed = True
@@ -75,11 +80,9 @@ class ResultsCanvas:
             self._changed.update(samples)
         if self.dialog is not None and self.is_outdated:
             self._later.start()
-        for other in main_windows():
-            canvas = getattr(other, "results_canvas", None)
-            if canvas is not None and canvas is not self and window in canvas.batched_windows():
-                canvas._others_changed = True
-                canvas._later.start()
+        for canvas in followers:
+            canvas._others_changed = True
+            canvas._later.start()
 
     def batched_windows(self):
         """list[MainWindow]: The other open windows whose samples the Batch Windows nodes of the canvas take."""
@@ -161,6 +164,6 @@ class ResultsCanvas:
 
     def close(self):
         """Close the canvas for good, with its window."""
-        if self.dialog is not None:
-            self.dialog.close()
-            self.dialog = None
+        canvas, self.dialog = self.dialog, None
+        if canvas is not None:
+            canvas.end()

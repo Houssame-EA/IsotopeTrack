@@ -3,7 +3,7 @@
 import logging
 
 import qtawesome as qta
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QCursor,
@@ -157,42 +157,45 @@ class LinkCurveItem(QGraphicsWidget):
         self.__pen = QPen(QColor(DS.ACCENT), 2.5)
         self.__pen.setCapStyle(Qt.RoundCap)
         self.hover = False
+        self._dots_at = 0.0
+        self._bounds = None
 
-        self._dot_offset = 0.0
-        self._anim_timer = QTimer()
-        self._anim_timer.timeout.connect(self._advance_dots)
-        self._anim_timer.start(30)
+    def move_dots(self, place):
+        """Draw the dots at another place.
 
-    def _advance_dots(self):
-        self._dot_offset += 0.008
-        if self._dot_offset > 1.0:
-            self._dot_offset -= 1.0
+        Args:
+            place (float): How far along the link the first one is, from 0 to 1.
+        """
+        self._dots_at = place
         if not self.__curve_path.isEmpty():
             self.update()
 
     def set_curve_path(self, path):
         if path != self.__curve_path:
             self.prepareGeometryChange()
-            self.__curve_path = path
+            self.__curve_path, self._bounds = path, None
             self.update()
 
     def set_pen(self, pen):
         if pen != self.__pen:
-            self.__pen = pen
+            self.prepareGeometryChange()
+            self.__pen, self._bounds = pen, None
             self.update()
 
     def boundingRect(self):
         if self.__curve_path.isEmpty():
             return QRectF()
-        stroke = QPainterPathStroker()
-        stroke.setWidth(max(self.__pen.widthF() + 12, 18))
-        return stroke.createStroke(self.__curve_path).boundingRect()
+        if self._bounds is None:
+            stroke = QPainterPathStroker()
+            stroke.setWidth(max(self.__pen.widthF() + 12, 18))
+            self._bounds = stroke.createStroke(self.__curve_path).boundingRect()
+        return self._bounds
 
     def paint(self, painter, option, widget=None):
         """Draw the link and three small dots that keep moving along it.
 
-        The dots stop when the app is busy, so they double as a sign that
-        the interface is still responding.
+        The canvas moves them. They stop when the app is busy, so they double
+        as a sign that the interface is still responding.
         """
         if self.__curve_path.isEmpty():
             return
@@ -208,7 +211,7 @@ class LinkCurveItem(QGraphicsWidget):
         painter.setPen(Qt.NoPen)
         painter.setBrush(dot)
         for i in range(3):
-            t = (self._dot_offset + i * 0.33) % 1.0
+            t = (self._dots_at + i * 0.33) % 1.0
             painter.drawEllipse(self.__curve_path.pointAtPercent(t), 2.2, 2.2)
 
     def hoverEnterEvent(self, event):

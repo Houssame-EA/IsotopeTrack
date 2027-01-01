@@ -33,13 +33,16 @@ def runs_together(names):
 
 
 def gone_text(item):
-    """What the card says when the node uses a sample that is no longer in the project, or an empty text.
+    """What the card says when a sample, or every isotope, of the node is no longer in the project, or an empty text.
 
     Args:
         item (NodeItem): A Single or Multi-Sample node on the canvas.
     """
     used, there = item.samples_used(), available_samples(item.parent_window, item.workflow_node)
     gone = sorted(set(used or ()) - set(there)) if there is not None else []
+    node = item.workflow_node
+    if not gone and node.selected_isotopes and not node.isotopes_left():
+        gone = isotope_names(node.selected_isotopes)
     return f"Gone from the project: {', '.join(gone)}" if gone else ""
 
 
@@ -126,7 +129,7 @@ class SampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
         name = replicate_root(names[0]) if len(names) > 1 else names[0]
         return CardText("Single Sample", count_text(len(names), "run") if together else "",
                         [[without_time(name)], count_text(found, "particle") if found else "",
-                         isotope_names(wf.selected_isotopes)], gone_text(self))
+                         isotope_names(wf.isotopes_left())], gone_text(self))
 
 
 class MultipleSampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
@@ -221,7 +224,7 @@ class MultipleSampleSelectorNodeItem(HoverCardMixin, NodeItem, StatusNodeMixin):
             said.append(count_text(found, "particle"))
         return CardText("Multi-Sample", count_text(len(groups), "group" if together else "sample"),
                         [different_parts(groups) if together else runs_together(groups), " · ".join(said),
-                         isotope_names(wf.selected_isotopes)],
+                         isotope_names(wf.isotopes_left())],
                         gone_text(self))
 
 

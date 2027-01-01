@@ -19,7 +19,7 @@ from results.figures.base.names import (
     isotope_name,
 )
 from results.figures.base.palette import get_sample_color
-from results.figures.base.particles import by_sample, sample_names
+from results.figures.base.particles import about_removed, by_sample, sample_names
 from results.figures.ternary import data
 from results.figures.ternary.drawing import TernaryPlot
 from results.figures.ternary.layout import lay_out
@@ -151,6 +151,8 @@ class TernaryWindow(MatplotlibWindow):
             return super()._why_empty()
         if not data.chosen_isotopes(self.node.config):
             return 'Choose three isotopes in "Configure plot quantities".'
+        if gone := about_removed(self.node.input_data, data.chosen_isotopes(self.node.config)):
+            return gone
         return (f"No particle {self._which_particles(Renderer.MATHTEXT)}.\n"
                 'Change the isotopes or the filter in "Configure plot quantities".')
 

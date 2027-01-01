@@ -233,7 +233,7 @@ def test_switching_plot_type_replaces_the_cards_at_once():
         assert visible_types() == {key}, key
     panel._all_action.trigger()
     assert len(visible_types()) > 2
-    panel._teardown()
+    panel.stop()
     panel.close()
 
 
@@ -310,5 +310,5 @@ def test_panel_focus_menu_lists_elements_and_reruns():
     panel.set_focus("")
     wait()
     assert len(panel._suggestions) == everything
-    panel._teardown()
+    panel.stop()
     panel.close()

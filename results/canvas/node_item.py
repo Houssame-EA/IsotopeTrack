@@ -130,9 +130,9 @@ class NodeItem(QGraphicsWidget):
         """Note that the user opened the node, so what it reported is now seen."""
 
     def refresh_attention(self):
-        """Start or stop the pulsing ring to match :meth:`needs_attention`."""
+        """Start or stop the pulsing ring to match :meth:`needs_attention`; it rests while the canvas is not seen."""
         try:
-            on = bool(self.needs_attention())
+            on = getattr(self.scene(), "moving", False) and bool(self.needs_attention())
         except Exception:
             _itk_log.exception("Could not check whether a node needs attention")
             on = False
@@ -145,7 +145,12 @@ class NodeItem(QGraphicsWidget):
             anim.valueChanged.connect(self._on_attention_step)
             self._attention_anim = anim
             anim.start()
-        elif not on and self._attention_anim is not None:
+        elif not on:
+            self.rest()
+
+    def rest(self):
+        """Stop the pulsing ring, until the node looks again whether it needs attention."""
+        if self._attention_anim is not None:
             self._attention_anim.stop()
             self._attention_anim.deleteLater()
             self._attention_anim = None

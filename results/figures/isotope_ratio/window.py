@@ -9,7 +9,7 @@ from results.figures.base import axes, marks
 from results.figures.base.layouts import ONE_ROW, OVERLAID, layout_of
 from results.figures.base.legends import DOT, LINE, Entry, add_legend
 from results.figures.base.names import Renderer, isotope_name
-from results.figures.base.particles import by_sample
+from results.figures.base.particles import about_removed, by_sample
 from results.figures.base.plot_window import SAMPLES, PlotWindow
 from results.figures.base.quantities import axis_label, field_of
 from results.figures.base.scatters import (
@@ -138,7 +138,8 @@ class IsotopeRatioWindow(PlotWindow):
             return "No particle data available\nConnect to Sample Selector and Isotope Filter"
         if above == below:
             return "Choose different numerator and denominator isotopes."
-        return "No valid isotope ratios after skipping zero or invalid values."
+        return (about_removed(self.node.input_data, (above, below))
+                or "No valid isotope ratios after skipping zero or invalid values.")
 
     def _name(self, isotope):
         """An isotope as the user wants it written."""

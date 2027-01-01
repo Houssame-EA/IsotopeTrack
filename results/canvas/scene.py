@@ -29,6 +29,7 @@ from results.canvas.palette import palette_groups
 from results.canvas.style import DS, keys, menu_style
 from tools.particle_classifier_node import maybe_show_classifier_onboarding
 from utils.unit import units
+from widget.windows import release_window, stop_timers
 
 _itk_log = logging.getLogger("IsotopeTrack.results.canvas.scene")
 
@@ -37,6 +38,12 @@ BASE = QRectF(-2000, -2000, 4000, 4000)
 
 MARGIN = 1500
 """How much empty canvas there is around the outermost node, in pixels."""
+
+OWN_WINDOWS = ("_card", "_preview_popup", "_fan")
+"""Small windows of a node, such as its preview, that belong to nothing else."""
+
+DOTS_MS, DOTS_STEP = 30, 0.008
+"""How often the dots on the links move, and how far, as a part of the link."""
 
 NUMBERED = "sample_selector", "multiple_sample_selector", "clustering_plot"
 """The kinds of nodes with a number, under which the Insights list what they find in them."""
@@ -63,6 +70,7 @@ class CanvasScene(QGraphicsScene):
         workflow_links (list[WorkflowLink]): The links.
         node_items (dict): Node → what is drawn of it.
         link_items (dict): Link → what is drawn of it.
+        moving (bool): Whether the dots and rings move, because the canvas can be seen.
     """
 
     node_selection_changed = Signal(int)
@@ -86,14 +94,24 @@ class CanvasScene(QGraphicsScene):
         self._attention_timer = QTimer(self)
         self._attention_timer.setInterval(1500)
         self._attention_timer.timeout.connect(self.refresh_attention)
-        self._attention_timer.start()
+        self._dots_timer, self._dots_at = QTimer(self), 0.0
+        self._dots_timer.setInterval(DOTS_MS)
+        self._dots_timer.timeout.connect(self._move_dots)
+        self.moving = False
         self.setSceneRect(BASE)
         self.selectionChanged.connect(self._count_selected)
         self._rect_timer = QTimer(self)
         self._rect_timer.setSingleShot(True)
         self._rect_timer.setInterval(40)
         self._rect_timer.timeout.connect(self.fit_scene_rect)
-        self.changed.connect(lambda _regions: self._rect_timer.start())
+        self.changed.connect(self._look_at_size)
+
+    def _look_at_size(self, _regions):
+        """Fit the reachable part of the canvas to the nodes, a moment after the last change.
+
+        This is a method, because a function in its place would keep the canvas in memory for good.
+        """
+        self._rect_timer.start()
 
     # ── Nodes ──────────────────────────────────────────────────────────
 
@@ -178,10 +196,28 @@ class CanvasScene(QGraphicsScene):
         for node in self.workflow_nodes:
             flow.let_go(node)
         flow.forget_findings()
+        for item in self.node_items.values():
+            stop_timers(item)
+            for name in OWN_WINDOWS:
+                release_window(getattr(item, name, None))
         for held in (self._done, self.workflow_nodes, self.workflow_links, self.node_items, self.link_items,
                      self._notes):
             held.clear()
         self.clear()
+
+    def end(self):
+        """Let go of everything when the canvas is closed for good.
+
+        Qt deletes it when it is back in its event loop. Python could do it in
+        another thread, where the timers cannot be stopped.
+        """
+        self.clear_workflow()
+        self.set_moving(False)
+        if self._gliding is not None:
+            self._gliding.stop()
+        self.blockSignals(True)
+        stop_timers(self)
+        self.deleteLater()
 
     def duplicate_node(self, item):
         """Put a copy of a node next to it, with the same settings and no links.
@@ -346,6 +382,27 @@ class CanvasScene(QGraphicsScene):
     def refresh_sources(self, changed_samples=None, progress=None):
         """Work out again the nodes that use changed samples, see :func:`results.canvas.flow.refresh_sources`."""
         flow.refresh_sources(self, changed_samples, progress)
+
+    def set_moving(self, on):
+        """Move what moves on the canvas, or let it rest while nobody sees it.
+
+        Args:
+            on (bool): Whether the canvas can be seen.
+        """
+        self.moving = on
+        for timer in (self._attention_timer, self._dots_timer):
+            timer.start() if on else timer.stop()
+        if on:
+            self.refresh_attention()
+        else:
+            for item in self.node_items.values():
+                item.rest()
+
+    def _move_dots(self):
+        """Move the dots of every link a little further."""
+        self._dots_at = (self._dots_at + DOTS_STEP) % 1.0
+        for item in self.link_items.values():
+            item.curve_item.move_dots(self._dots_at)
 
     def refresh_attention(self):
         """Let every node look whether the user should open it, such as after samples were added."""
@@ -560,6 +617,7 @@ class CanvasScene(QGraphicsScene):
     def removeItem(self, item):
         """Take away what is drawn."""
         super().removeItem(item)
+        stop_timers(item)
         if item in self._notes:
             self._notes.remove(item)
 
