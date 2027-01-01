@@ -1,6 +1,7 @@
 """Items made in a worker thread and handled in the thread of the window."""
 
 import gc
+import sys
 import threading
 import time
 
@@ -10,7 +11,9 @@ from PySide6.QtCore import QThread, QTimer
 from PySide6.QtWidgets import QApplication
 
 from loading.sample_reader import Job, SourceLostError, read_samples, scan_samples
+from save_export import fast_project_io, project_reader
 from ui.progress import each_in_background, run_in_background
+from utils import garbage
 from utils.garbage import no_garbage_collection
 
 
@@ -147,3 +150,19 @@ def test_overlapping_pauses_of_the_garbage_collection():
     assert not gc.isenabled()
     second.__exit__(None, None, None)
     assert gc.isenabled()
+
+
+@pytest.mark.parametrize("system", [sys.platform, "darwin", "win32", "other"])
+def test_free_memory_is_given_back_where_the_system_can_take_it(system, monkeypatch):
+    """It never fails, also when the system does not know how."""
+    monkeypatch.setattr(garbage.sys, "platform", system)
+    garbage.give_back_memory()
+
+
+def test_free_memory_is_given_back_after_opening_and_saving(project_window, tmp_path, monkeypatch):
+    given = []
+    for module in (fast_project_io, project_reader):
+        monkeypatch.setattr(module, "give_back_memory", lambda name=module.__name__: given.append(name))
+    fast_project_io.save_project_v2(tmp_path / "a.itproj", project_window, include_reserve=False)
+    assert fast_project_io.load_project_v2(tmp_path / "a.itproj", project_window)
+    assert given == ["save_export.fast_project_io", "save_export.project_reader"]

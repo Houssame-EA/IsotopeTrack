@@ -21,7 +21,7 @@ import numpy as np
 from core.io.particles import from_project, table_from, unpickled
 from core.model import Signals
 from save_export.isotope_reserve import safe_sample_name
-from utils.garbage import no_garbage_collection
+from utils.garbage import give_back_memory, no_garbage_collection
 
 _itk_log = logging.getLogger("IsotopeTrack.save_export.project_reader")
 
@@ -196,3 +196,4 @@ def read_project(filepath, report):
                 _itk_log.exception(f"Could not read the resolved spectrum of {name}")
                 continue
             yield "spectrum", name, entry
+    give_back_memory()

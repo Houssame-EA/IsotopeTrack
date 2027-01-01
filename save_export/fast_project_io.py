@@ -33,6 +33,7 @@ from save_export.calibration_store import snapshot_state, te_snapshot_state, wri
 from save_export.te_store import write_te_data
 from save_export.project_reader import MEASURED, read_project
 from ui.progress import each_in_background, run_in_background
+from utils.garbage import give_back_memory
 _itk_log = logging.getLogger("IsotopeTrack.save_export.fast_project_io")
 
 logger = logging.getLogger("IsotopeTrack.save_export.fast_project_io")
@@ -397,6 +398,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
         meta_compressed = buf.getvalue()
         compression_lib = 'gzip'
 
+    del metadata, meta_pkl
     timer.mark("compress metadata")
     signals = {name: isotope_names.signals_to_project(channels, mw.selected_isotopes)
                for name, channels in mw.data_by_sample.items()}
@@ -412,6 +414,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
             zf.writestr('__format__', 'ITPROJ_V2')
 
             zf.writestr('metadata.dat', meta_compressed)
+            del meta_compressed
             timer.mark("write metadata")
 
             _progress(13, "Checking which samples changed...")
@@ -562,6 +565,7 @@ def save_project_v2(filepath, mw: MainWindow, progress_callback=None, include_re
         _progress(100, f"Saved in {elapsed:.1f}s")
         logger.info(f"Project saved (v2) in {elapsed:.1f}s: {filepath}")
         timer.report(filepath, include_reserve)
+        give_back_memory()
         _report_sample_memory(mw, "project saved")
         logger.info("Save sizes: " + ", ".join(
             f"{part} {size / 1e6:.1f} MB ({count})"
